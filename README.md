@@ -9,6 +9,11 @@ clicking through long action sequences.
 The interface is a PySide6 (Qt 6) application with seven screens: **Advisor**, **Trainer**,
 **Explorer**, **Review Hands**, **Analytics**, **Simulations** and **Configuration**.
 
+> **Original author.** Preflop Advisor was created by **Johann ksoeze**
+> ([github.com/ksoeze](https://github.com/ksoeze)), whose original project lives at
+> [ksoeze/PreflopAdvisor](https://github.com/ksoeze/PreflopAdvisor). This repository is a
+> fork that builds on that work. See [Credits](#credits).
+
 ## Table of contents
 
 - [Description](#description)
@@ -21,6 +26,7 @@ The interface is a PySide6 (Qt 6) application with seven screens: **Advisor**, *
 - [Usage](#usage)
 - [The interface](#the-interface)
 - [Development](#development)
+- [Credits](#credits)
 - [License](#license)
 - [Contact](#contact)
 
@@ -178,7 +184,7 @@ installation. [`uv`](https://docs.astral.sh/uv/) is used to manage the environme
 ### Installation steps
 
 1. **Download the repository.** Clone it, or open the
-   [PreflopAdvisor GitHub page](https://github.com/ksoeze/PreflopAdvisor), click the green
+   [PreflopAdvisor GitHub page](https://github.com/jejellyroll-fr/PreflopAdvisor), click the green
    **Code** button and select **Download ZIP**, then extract it.
 
 2. **Open a terminal** in the project directory.
@@ -708,6 +714,14 @@ Two design documents go deeper:
   read, each reading checked against the solver's own export of the same simulation.
 - [`docs/simulation-catalog.md`](docs/simulation-catalog.md) — how a real hand is matched to
   a simulation before any EV is compared.
+
+## Credits
+
+Preflop Advisor was originally written by **Johann ksoeze** —
+[github.com/ksoeze](https://github.com/ksoeze). The original project and the idea of
+reading Monker preflop exports hand by hand come from that work; see
+[ksoeze/PreflopAdvisor](https://github.com/ksoeze/PreflopAdvisor). This fork is maintained
+separately and adds the PySide6 interface and the features described above.
 
 ## License
 
