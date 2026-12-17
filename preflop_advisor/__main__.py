@@ -3,7 +3,10 @@
 import argparse
 import logging
 import sys
+import traceback
+from types import TracebackType
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from . import gui, theme
@@ -37,7 +40,47 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
         metavar="FILE",
         help="open on Review Hands with this hand-review document loaded (as fpdb-3 writes it)",
     )
+    parser.add_argument(
+        "--smoke-test",
+        metavar="REPORT",
+        help="build the main window, quit at once, and write the outcome to REPORT (used by the release CI)",
+    )
     return parser.parse_known_args(argv)
+
+
+def smoke_test(app: QApplication, report: str) -> int:
+    """Start the application as far as its event loop, then stop, and say how it went.
+
+    Run against the packaged bundle, this is what proves the bundle works: every module
+    and Qt plugin the window needs is reached, which a PyInstaller exit status of 0 does
+    not show. The outcome goes to a file because a windowed bundle has no stderr on
+    Windows, and an exception left to escape there opens a dialog that would hold the CI
+    job until it times out. Exceptions raised inside Qt slots never reach this frame, so
+    the excepthook collects them too.
+    """
+    errors: list[str] = []
+
+    def record(kind: type[BaseException], value: BaseException, tb: TracebackType | None) -> None:
+        errors.append("".join(traceback.format_exception(kind, value, tb)))
+
+    previous = sys.excepthook
+    sys.excepthook = record
+    try:
+        ui = MainWindow()
+        ui.show()
+        QTimer.singleShot(0, app.quit)
+        status = int(app.exec())
+    except Exception:  # noqa: BLE001 -- whatever it is, it goes in the report
+        errors.append(traceback.format_exc())
+        status = 1
+    finally:
+        sys.excepthook = previous
+
+    if errors and status == 0:
+        status = 1
+    with open(report, "w", encoding="utf-8") as handle:
+        handle.write("".join(errors) if errors else "ok\n")
+    return status
 
 
 def main() -> None:
@@ -50,6 +93,8 @@ def main() -> None:
     app.setOrganizationName(gui.SETTINGS_ORGANIZATION)
     app.setApplicationName(gui.SETTINGS_APPLICATION)
     app.setStyleSheet(theme.APPLICATION_QSS)
+    if args.smoke_test:
+        sys.exit(smoke_test(app, args.smoke_test))
     ui = MainWindow()
     ui.show()
     if args.review:
