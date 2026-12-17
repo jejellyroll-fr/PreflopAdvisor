@@ -12,7 +12,7 @@ the binary did. ``subprocess`` waits on every platform.
 """
 
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 
@@ -40,7 +40,10 @@ def main() -> int:
         environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
         print(f"Starting {executable} --smoke-test")
         try:
-            completed = subprocess.run(
+            # The command is the executable scripts/build.py wrote under dist/ and a temporary
+            # file: no part of it comes from outside the checkout.
+            # nosemgrep
+            completed = subprocess.run(  # nosec B603
                 [executable, "--smoke-test", report],
                 env=environment,
                 timeout=TIMEOUT_SECONDS,

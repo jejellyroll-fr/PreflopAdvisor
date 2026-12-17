@@ -262,13 +262,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$RELEASE_TAG" "$ASSET" --clobber --repo "$GITHUB_REPOSITORY"
 
-  publish-release:
-    name: Publish the GitHub release
-    # Only a release this run drafted: one made by hand stays as its author left it. A
-    # failed build or test leaves the draft unpublished, with whatever archives did build,
-    # for a look before publishing by hand.
-    needs: [release, build, lint, test]
-    if: needs.release.outputs.drafted == 'true'
+  # On every tag whose builds all passed, not only on a release this run drafted: a run
+  # started by hand on a published tag replaces its archives with --clobber, and checksums
+  # left over from the previous archives would fail every download checked against them.
+  checksums:
+    name: Attach checksums
+    needs: [release, build]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -280,8 +280,8 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      # Computed from the very files attached above, so a download can be checked against
-      # the release page with `sha256sum -c SHA256SUMS.txt --ignore-missing`.
+      # Computed from the very files attached by the build jobs, so a download can be
+      # checked against the release page with `sha256sum -c SHA256SUMS.txt --ignore-missing`.
       - name: Attach checksums
         working-directory: artifacts
         env:
@@ -291,6 +291,18 @@ jobs:
           cat SHA256SUMS.txt
           gh release upload "$RELEASE_TAG" SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
 
+  publish-release:
+    name: Publish the GitHub release
+    # Only a release this run drafted: one made by hand stays as its author left it. A
+    # failed build or test leaves the draft unpublished, with whatever archives did build,
+    # for a look before publishing by hand.
+    needs: [release, checksums, lint, test]
+    if: needs.release.outputs.drafted == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
       - name: Publish the drafted release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
