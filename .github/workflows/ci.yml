@@ -66,7 +66,7 @@ jobs:
           - { os: ubuntu-latest, python: "3.10" }
           - { os: ubuntu-latest, python: "3.11" }
           - { os: ubuntu-latest, python: "3.12" }
-          - { os: macos-14, python: "3.12" }
+          - { os: macos-15, python: "3.12" }
           - { os: windows-latest, python: "3.12" }
     runs-on: ${{ matrix.os }}
     name: test (${{ matrix.os }}, py${{ matrix.python }})
@@ -162,9 +162,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # macos-14 is retired: jobs asking for it queue until they are cancelled.
           # Apple Silicon and Intel are separate binaries: the spec does not build a
           # universal2 bundle, so a Mac of the other kind gets nothing it can run.
-          - { os: macos-14, name: macos-arm64, archive: zip }
+          - { os: macos-15, name: macos-arm64, archive: zip }
           # GitHub retired the macos-13 runners; macos-15-intel is the Intel image now.
           - { os: macos-15-intel, name: macos-x86_64, archive: zip }
           # Pinned, not "latest": the glibc of the runner is the floor of what the binary
@@ -178,6 +179,7 @@ jobs:
       contents: write
     env:
       ASSET: PreflopAdvisor-${{ matrix.name }}.${{ matrix.archive }}
+      BUILD_PYTHON: "3.12"
 
     steps:
       - uses: actions/checkout@v4
@@ -198,8 +200,12 @@ jobs:
         with:
           enable-cache: true
 
+      # Pinned: left to itself uv takes whichever interpreter the runner ships, which on
+      # the Intel image is 3.14. The locked PyInstaller predates 3.14, so the build passes
+      # and the bundle dies at start with "Failed to allocate PyConfig structure". 3.12 is
+      # the interpreter the test matrix runs on every platform.
       - name: Install dependencies
-        run: uv sync --extra build
+        run: uv sync --extra build --python ${{ env.BUILD_PYTHON }}
 
       - name: Build standalone bundle
         run: uv run python scripts/build.py
