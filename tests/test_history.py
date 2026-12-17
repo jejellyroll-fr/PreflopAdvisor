@@ -354,7 +354,10 @@ def test_the_history_can_be_read_by_date(history):
     history.record(answer(answered_at="2026-08-01T10:00:00+00:00", ev_loss=1.00))
     history.record(answer(answered_at="2026-09-10T10:00:00+00:00", ev_loss=0.10))
 
-    recent = history.snapshot(HistoryFilter(since=daily_since(30)))
+    # Measured from a fixed day: from today, both answers age out of the window and the
+    # test starts failing a month after the dates above were written.
+    reference = datetime(2026, 9, 22, 18, 0, tzinfo=timezone.utc)
+    recent = history.snapshot(HistoryFilter(since=daily_since(30, reference)))
 
     assert recent.hands == 1
     assert recent.ev_loss == pytest.approx(0.10)
