@@ -109,6 +109,78 @@ def test_main_opens_the_review_it_is_given(monkeypatch, argv):
     assert calls == expected
 
 
+def test_smoke_test_is_not_passed_to_qt():
+    from preflop_advisor.__main__ import parse_args
+
+    args, qt_args = parse_args(["--smoke-test", "report.txt", "-platform", "offscreen"])
+
+    assert args.smoke_test == "report.txt"
+    assert qt_args == ["-platform", "offscreen"]
+    assert parse_args([])[0].smoke_test is None
+
+
+class _SmokeApplication:
+    """Stands in for QApplication: exec() runs the single-shot timers, like one event-loop pass."""
+
+    def __init__(self, status=0, slot_error=None):
+        self.status = status
+        self.slot_error = slot_error
+
+    def quit(self):
+        pass
+
+    def exec(self):
+        if self.slot_error is not None:
+            # What PySide6 does with an exception raised inside a slot: hand it to the hook.
+            error = self.slot_error
+            sys.excepthook(type(error), error, error.__traceback__)
+        return self.status
+
+
+@pytest.fixture
+def smoke(monkeypatch):
+    from preflop_advisor import __main__ as entry
+
+    monkeypatch.setattr(entry.QTimer, "singleShot", lambda delay, slot: None)
+    return entry
+
+
+def test_the_smoke_test_reports_a_clean_start(smoke, monkeypatch, tmp_path):
+    shown = []
+    monkeypatch.setattr(smoke, "MainWindow", lambda: type("W", (), {"show": lambda self: shown.append(1)})())
+    report = tmp_path / "report.txt"
+    hook = sys.excepthook
+
+    assert smoke.smoke_test(_SmokeApplication(), str(report)) == 0
+
+    assert shown == [1]
+    assert report.read_text(encoding="utf-8") == "ok\n"
+    assert sys.excepthook is hook, "the excepthook is put back"
+
+
+def test_the_smoke_test_reports_a_window_that_cannot_be_built(smoke, monkeypatch, tmp_path):
+    def broken():
+        raise FileNotFoundError("config.ini")
+
+    monkeypatch.setattr(smoke, "MainWindow", broken)
+    report = tmp_path / "report.txt"
+
+    assert smoke.smoke_test(_SmokeApplication(), str(report)) == 1
+
+    text = report.read_text(encoding="utf-8")
+    assert "Traceback" in text and "config.ini" in text
+
+
+def test_the_smoke_test_fails_on_an_error_raised_inside_a_slot(smoke, monkeypatch, tmp_path):
+    monkeypatch.setattr(smoke, "MainWindow", lambda: type("W", (), {"show": lambda self: None})())
+    report = tmp_path / "report.txt"
+
+    status = smoke.smoke_test(_SmokeApplication(slot_error=RuntimeError("slot blew up")), str(report))
+
+    assert status == 1, "an exit status of 0 from the loop does not hide the error"
+    assert "slot blew up" in report.read_text(encoding="utf-8")
+
+
 def test_the_package_imports_without_touching_sys_path():
     """Modules used to append the project root to sys.path at import time."""
     before = list(sys.path)

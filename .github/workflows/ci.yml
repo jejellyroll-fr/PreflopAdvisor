@@ -3,15 +3,31 @@ name: CI
 on:
   push:
     branches: [main]
+    # Pushing a version tag cuts a release: the release job drafts it, each build attaches
+    # its archive, and the draft is published once every build and every test has passed.
+    # `gh release create vX.Y` and the GitHub release form create the tag too, so they go
+    # through the same path.
+    tags: ["v*"]
   pull_request:
+  # By hand from the Actions tab: on a branch it builds the four bundles and keeps them as
+  # workflow artifacts, which is how a packaging change gets tried without a release; on a
+  # tag (`gh workflow run CI --ref vX.Y`) it rebuilds that release's archives.
+  workflow_dispatch:
 
 env:
   # Qt needs no display: widgets are built and driven headlessly.
   QT_QPA_PLATFORM: offscreen
+  # The release this run builds for: the version tag it runs on, or empty for a branch.
+  RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
 
+# A new push supersedes the run still going for the same branch or pull request. A tag
+# is never cancelled: a release half built is worse than one built twice.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
 
 jobs:
   # Style and types depend on neither the platform nor the interpreter, so they run once
@@ -50,7 +66,7 @@ jobs:
           - { os: ubuntu-latest, python: "3.10" }
           - { os: ubuntu-latest, python: "3.11" }
           - { os: ubuntu-latest, python: "3.12" }
-          - { os: macos-14, python: "3.12" }
+          - { os: macos-15, python: "3.12" }
           - { os: windows-latest, python: "3.12" }
     runs-on: ${{ matrix.os }}
     name: test (${{ matrix.os }}, py${{ matrix.python }})
@@ -81,28 +97,219 @@ jobs:
       - name: Test
         run: uv run pytest
 
-  # The package imports itself by absolute name, which PyInstaller resolves through the
-  # spec's hiddenimports. Built on every platform the spec branches on -- the macOS bundle,
-  # the UPX setting and the icon differ -- so a broken spec is caught here and not at the
-  # moment a release is tagged.
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-14, windows-latest]
-    runs-on: ${{ matrix.os }}
-    name: build (${{ matrix.os }})
+  release:
+    name: Draft the GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      drafted: ${{ steps.draft.outputs.drafted }}
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: The tag and the packaged version must agree
+        shell: bash
+        run: |
+          tag="${RELEASE_TAG#v}"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -n 1)
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Tag $RELEASE_TAG does not match the version in pyproject.toml ($version)."
+            echo "The bundle stamps itself from pyproject, so releasing would ship the wrong number." >&2
+            exit 1
+          fi
+
+      # A release that already exists -- made by hand, or by an earlier run on this tag --
+      # is left as its author made it: the builds attach to it and nothing publishes it.
+      - name: Draft the release unless the tag already has one
+        id: draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$RELEASE_TAG already has a release; the builds attach to it."
+            echo "drafted=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version="${RELEASE_TAG#v}"
+          notes="docs/RELEASE_NOTES_${version}.md"
+          body="$(cat .github/release-downloads.md)"
+          args=(--draft --verify-tag --title "PreflopAdvisor ${version}")
+          if [[ -f "$notes" ]]; then
+            body="$(cat "$notes")"$'\n\n'"${body}"
+          else
+            # The downloads section comes first and GitHub's changelog is appended to it.
+            echo "::warning::$notes not found; the release gets GitHub's generated notes"
+            args+=(--generate-notes)
+          fi
+          # v0.3-rc1 and the like are prereleases.
+          if [[ "$version" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" "${args[@]}" --notes "$body" --repo "$GITHUB_REPOSITORY"
+          echo "drafted=true" >> "$GITHUB_OUTPUT"
+
+  # Built on every push and pull request, not only for a release: the spec branches on the
+  # platform (the macOS bundle, the UPX setting, the icon), so a broken spec is caught when
+  # it is written and not at the moment a release is tagged. `release` is skipped on a
+  # branch, hence the explicit status check.
+  build:
+    needs: release
+    if: ${{ !cancelled() && !failure() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macos-14 is retired: jobs asking for it queue until they are cancelled.
+          # Apple Silicon and Intel are separate binaries: the spec does not build a
+          # universal2 bundle, so a Mac of the other kind gets nothing it can run.
+          - { os: macos-15, name: macos-arm64, archive: zip }
+          # GitHub retired the macos-13 runners; macos-15-intel is the Intel image now.
+          - { os: macos-15-intel, name: macos-x86_64, archive: zip }
+          # Pinned, not "latest": the glibc of the runner is the floor of what the binary
+          # runs on, and 24.04 would leave Debian 12 out.
+          - { os: ubuntu-22.04, name: linux-x86_64, archive: tar.gz }
+          - { os: windows-latest, name: windows-x86_64, archive: zip }
+    runs-on: ${{ matrix.os }}
+    name: build (${{ matrix.name }})
+    # Only the step that attaches the archive to the release writes anything.
+    permissions:
+      contents: write
+    env:
+      ASSET: PreflopAdvisor-${{ matrix.name }}.${{ matrix.archive }}
+      BUILD_PYTHON: "3.12"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Needed by the smoke test below, not by the build: the bundle carries Qt but links
+      # against the system's GL and xkbcommon, as it will on the user's machine.
+      - name: Install Qt runtime libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon-x11-0 libdbus-1-3 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
 
+      # Pinned: left to itself uv takes whichever interpreter the runner ships, which on
+      # the Intel image is 3.14. The locked PyInstaller predates 3.14, so the build passes
+      # and the bundle dies at start with "Failed to allocate PyConfig structure". 3.12 is
+      # the interpreter the test matrix runs on every platform.
       - name: Install dependencies
-        run: uv sync --extra build
+        run: uv sync --extra build --python ${{ env.BUILD_PYTHON }}
 
       - name: Build standalone bundle
         run: uv run python scripts/build.py
+
+      # ditto rather than zip: the .app carries an ad-hoc signature in its extended
+      # attributes, and an archiver that drops them produces a bundle macOS refuses to
+      # launch for a reason it does not explain.
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          stage="PreflopAdvisor-${{ matrix.name }}"
+          mkdir -p "$stage"
+          ditto dist/PreflopAdvisor.app "$stage/PreflopAdvisor.app"
+          cp LICENSE README.md "$stage/"
+          ditto -c -k --sequesterRsrc --keepParent "$stage" "$ASSET"
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          stage="PreflopAdvisor-${{ matrix.name }}"
+          mkdir -p "$stage"
+          cp -R dist/PreflopAdvisor "$stage/"
+          cp LICENSE README.md "$stage/"
+          tar -czf "$ASSET" "$stage"
+
+      # A folder zipped, not a single-file exe: onedir keeps the Qt libraries as separate
+      # files, which is both what the LGPL asks for and what antivirus heuristics treat
+      # least badly.
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "PreflopAdvisor-${{ matrix.name }}"
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item -Recurse dist/PreflopAdvisor "$stage/"
+          Copy-Item LICENSE, README.md "$stage/"
+          Compress-Archive -Path $stage -DestinationPath $env:ASSET
+
+      # After packaging, so whatever the run writes cannot end up in the archive, and before
+      # anything is uploaded, so a bundle that does not start is never attached.
+      - name: Start the bundle
+        run: uv run python scripts/smoke_bundle.py
+
+      # Kept a week on a branch, which is long enough to download and try; a release keeps
+      # its own copy attached below.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PreflopAdvisor-${{ matrix.name }}
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ env.RELEASE_TAG != '' && 90 || 7 }}
+
+      - name: Attach the archive to the release
+        if: env.RELEASE_TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$RELEASE_TAG" "$ASSET" --clobber --repo "$GITHUB_REPOSITORY"
+
+  # On every tag whose builds all passed, not only on a release this run drafted: a run
+  # started by hand on a published tag replaces its archives with --clobber, and checksums
+  # left over from the previous archives would fail every download checked against them.
+  checksums:
+    name: Attach checksums
+    needs: [release, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: PreflopAdvisor-*
+          path: artifacts
+          merge-multiple: true
+
+      # Computed from the very files attached by the build jobs, so a download can be
+      # checked against the release page with `sha256sum -c SHA256SUMS.txt --ignore-missing`.
+      - name: Attach checksums
+        working-directory: artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha256sum PreflopAdvisor-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+
+  publish-release:
+    name: Publish the GitHub release
+    # Only a release this run drafted: one made by hand stays as its author left it. A
+    # failed build or test leaves the draft unpublished, with whatever archives did build,
+    # for a look before publishing by hand.
+    needs: [release, checksums, lint, test]
+    if: needs.release.outputs.drafted == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Publish the drafted release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$RELEASE_TAG" --draft=false --repo "$GITHUB_REPOSITORY"
