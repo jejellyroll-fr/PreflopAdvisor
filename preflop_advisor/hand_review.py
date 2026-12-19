@@ -600,7 +600,9 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         game_type=str(raw.get("game_type") or ""),
         tournament_context=tournament_context,
         game_stated=bool(raw.get("game")),
-        table_size_stated=raw.get("table_size") is not None or isinstance(raw.get("players"), int),
+        table_size_stated=raw.get("table_size") is not None
+        or isinstance(raw.get("players"), int)
+        or (isinstance(raw.get("players"), Sequence) and not isinstance(raw.get("players"), (str, bytes))),
         stack_stated=raw.get("effective_stack_bb") is not None or raw.get("stack_bb") is not None,
         ante_stated=raw.get("ante_bb") is not None,
     )
