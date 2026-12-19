@@ -359,9 +359,9 @@ class AnalyticsPanel(QWidget):
             stack_bb=metadata.stack_bb,
             table_size=metadata.num_players,
             ante_bb=metadata.ante_bb,
-            strategy_revision=str(revision) if revision else None,
-            economic_context_id=str(economic_context) if economic_context else None,
-            identity_status=identity_status,
+            strategy_revision=str(revision) if identity_status == "verified" else "",
+            economic_context_id=str(economic_context) if identity_status == "verified" else "",
+            identity_status="verified",
         )
 
         # A survey is a bounded walk, and still the longest thing this tab does: the cursor
