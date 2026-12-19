@@ -30,11 +30,14 @@ from PySide6.QtGui import QCloseEvent, QFont, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
     QDoubleSpinBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
     QProgressDialog,
     QPushButton,
     QScrollArea,
@@ -59,11 +62,13 @@ from .analytics import (
     rank,
     select,
 )
-from .background_jobs import StrategySurveyJob
+from .background_jobs import OpportunityImportJob, StrategySurveyJob
 from .hand_convert_helper import looks_like_cards
 from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_status
+from .hand_review import NodeMatcher
 from .history import HistoryFilter, TrainingHistory
 from .node_explorer import NodeExplorer
+from .observed_opportunities import OpportunityReport, load_opportunities
 from .sampler import VIABLE_GAP_BB, TrackRecord
 from .trainer import Spot
 
@@ -91,6 +96,7 @@ COLUMNS = (
 #: How many nodes the list shows at once. A survey is bounded; a reading list longer than
 #: this is a table nobody scrolls, and the filters are how a specific decision is found.
 LIST_LIMIT = 200
+BACKGROUND_OPPORTUNITY_BYTES = 24_000
 #: What "any" is called in the two filters whose values come from the survey.
 ANY_SEAT = "Any position"
 ANY_FAMILY = "Any line"
@@ -111,6 +117,11 @@ def value_of(widget: QComboBox) -> Any:
     return widget.currentData()
 
 
+def _percent(value: float | None) -> str:
+    """Format a measured rate, or show no rate when its denominator is zero."""
+    return "—" if value is None else f"{value:.1%}"
+
+
 class AnalyticsPanel(QWidget):
     """The selected simulation's strategy, its study list, and the training record."""
 
@@ -126,6 +137,7 @@ class AnalyticsPanel(QWidget):
         tree_reader_configs: Any,
         history: TrainingHistory | None = None,
         parent: QWidget | None = None,
+        matcher_source: Callable[[], Callable[[], NodeMatcher]] | None = None,
     ) -> None:
         super().__init__(parent)
         self.tree_source = tree_source
@@ -133,6 +145,12 @@ class AnalyticsPanel(QWidget):
         #: The training history, or ``None`` when there is none. Read through the panel's own
         #: section rather than written to: nothing here answers anything.
         self.history = history
+        self.matcher_source = matcher_source
+        self.opportunity_report: OpportunityReport | None = None
+        self._opportunity_request_id = 0
+        self._opportunity_job: OpportunityImportJob | None = None
+        self._opportunity_jobs: list[OpportunityImportJob] = []
+        self._opportunity_progress: QProgressDialog | None = None
         self.explorer: NodeExplorer | None = None
         self.survey: Survey | None = None
         self._history_context_filters: HistoryFilter | None = None
@@ -167,6 +185,13 @@ class AnalyticsPanel(QWidget):
         )
         self.survey_button.clicked.connect(self.survey_tree)
         heading.addWidget(self.survey_button)
+        self.opportunities_button = QPushButton("Import observed opportunities…")
+        self.opportunities_button.setToolTip(
+            "Verify an FPDB opportunities export and compare only its observed decisions with configured simulations."
+        )
+        self.opportunities_button.clicked.connect(self.choose_opportunities)
+        self.opportunities_button.setEnabled(matcher_source is not None)
+        heading.addWidget(self.opportunities_button)
         layout.addLayout(heading)
 
         self.sections = QTabWidget()
@@ -178,6 +203,169 @@ class AnalyticsPanel(QWidget):
         ):
             self.sections.addTab(scrolled(section), title)
         layout.addWidget(self.sections, stretch=1)
+
+    def choose_opportunities(self) -> None:
+        """Load a verified FPDB export and show only its contributing decisions."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import FPDB opportunities", "", "FPDB opportunities (opportunities.json);;JSON files (*.json)"
+        )
+        if not path or self.matcher_source is None:
+            return
+        try:
+            is_large = Path(path).stat().st_size >= BACKGROUND_OPPORTUNITY_BYTES
+        except OSError:
+            is_large = True
+        matcher_builder = self.matcher_source()
+        if is_large:
+            self.start_opportunity_import(path, matcher_builder)
+            return
+        try:
+            report = load_opportunities(path, matcher_builder())
+        except (OSError, TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Import failed", str(error))
+            return
+        self.opportunity_report = report
+        self.show_opportunities(report)
+
+    def start_opportunity_import(self, path: str, matcher_builder: Callable[[], NodeMatcher]) -> None:
+        """Verify and compare a large export in a cancellable worker."""
+        self._opportunity_request_id += 1
+        request_id = self._opportunity_request_id
+        self._opportunity_progress = QProgressDialog("Verifying and matching opportunities…", "Cancel", 0, 0, self)
+        self._opportunity_progress.setWindowTitle("Import observed opportunities")
+        self._opportunity_progress.setWindowModality(Qt.WindowModality.NonModal)
+        self._opportunity_progress.canceled.connect(self.cancel_opportunity_import)
+        job = OpportunityImportJob(request_id, path, matcher_builder)
+        job.progress.connect(self.update_opportunity_progress)
+        job.completed.connect(self.finish_opportunity_import)
+        job.failed.connect(self.fail_opportunity_import)
+        job.cancelled.connect(self.finish_cancelled_opportunity_import)
+        self._opportunity_job = job
+        self._opportunity_jobs.append(job)
+        job.finished.connect(
+            lambda job=job: self._opportunity_jobs.remove(job) if job in self._opportunity_jobs else None
+        )
+        self.opportunities_button.setEnabled(False)
+        self._opportunity_progress.show()
+        job.start()
+
+    def update_opportunity_progress(self, done: int, total: int) -> None:
+        """Show periodic verification and matching progress without blocking Qt."""
+        if self._opportunity_progress is None:
+            return
+        if self._opportunity_progress.maximum() != total:
+            self._opportunity_progress.setRange(0, total)
+        self._opportunity_progress.setValue(done)
+
+    def cancel_opportunity_import(self) -> None:
+        """Request cancellation at the next bounded decision batch."""
+        if self._opportunity_job is not None and self._opportunity_job.isRunning():
+            self._opportunity_job.requestInterruption()
+
+    def finish_opportunity_import(self, request_id: int, report: OpportunityReport) -> None:
+        """Display results only for the current import request."""
+        if request_id != self._opportunity_request_id:
+            return
+        self._close_opportunity_progress()
+        self.opportunities_button.setEnabled(self.matcher_source is not None)
+        self.opportunity_report = report
+        self.show_opportunities(report)
+
+    def fail_opportunity_import(self, request_id: int, message: str) -> None:
+        """Report a worker failure while leaving Analytics responsive."""
+        if request_id != self._opportunity_request_id:
+            return
+        self._close_opportunity_progress()
+        self.opportunities_button.setEnabled(self.matcher_source is not None)
+        QMessageBox.warning(self, "Import failed", message)
+
+    def finish_cancelled_opportunity_import(self, request_id: int) -> None:
+        """Close the progress surface after cancellation without publishing partial data."""
+        if request_id != self._opportunity_request_id:
+            return
+        self._close_opportunity_progress()
+        self.opportunities_button.setEnabled(self.matcher_source is not None)
+
+    def _close_opportunity_progress(self) -> None:
+        if self._opportunity_progress is not None:
+            self._opportunity_progress.close()
+            self._opportunity_progress = None
+
+    def show_opportunities(self, report: OpportunityReport) -> None:
+        """Show selection coverage and the exact rows that contributed to its comparison."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Observed FPDB opportunities")
+        dialog.resize(1050, 620)
+        layout = QVBoxLayout(dialog)
+        summary = QLabel("\n".join(self.opportunity_summary_lines(report)))
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
+        layout.addWidget(self.opportunity_spot_table(report))
+        layout.addWidget(self.opportunity_decision_table(report), stretch=1)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
+
+    @staticmethod
+    def opportunity_summary_lines(report: OpportunityReport) -> list[str]:
+        """Describe selection denominators and measured comparison coverage."""
+        lines = [
+            (
+                f"FPDB selection: {report.candidate_hands:,} candidate hands; {report.eligible_hands:,} eligible hands; "
+                f"{report.eligible_decisions:,} eligible decisions; {report.exported_decisions:,} exported decisions."
+            ),
+            (
+                f"Matched: {report.matched:,} ({_percent(report.match_rate)}). EV priced: {report.priced:,} "
+                f"({_percent(report.ev_coverage)}). Errors among priced: {report.errors:,} ({_percent(report.error_rate)})."
+            ),
+            "Counts describe this export only; they do not estimate the population's true opportunity rate.",
+        ]
+        if report.unavailable or report.exclusions:
+            exclusions = ", ".join(f"{name}: {count:,}" for name, count in report.exclusions) or "none"
+            lines.append(f"FPDB unavailable hands: {report.unavailable:,}. Exclusions: {exclusions}.")
+        return lines
+
+    @staticmethod
+    def opportunity_spot_table(report: OpportunityReport) -> QTableWidget:
+        """Build the three PLO4 cash spot outcomes."""
+        spots = QTableWidget(len(report.by_spot), 6)
+        spots.setHorizontalHeaderLabels(["Spot", "Exported", "Matched", "Match rate", "EV priced", "Errors / priced"])
+        spots.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        for row, outcome in enumerate(report.by_spot):
+            values = (
+                outcome.spot,
+                str(outcome.exported),
+                str(outcome.matched),
+                _percent(outcome.match_rate),
+                str(outcome.priced),
+                "—"
+                if outcome.error_rate is None
+                else f"{outcome.errors} / {outcome.priced} ({_percent(outcome.error_rate)})",
+            )
+            for column, value in enumerate(values):
+                spots.setItem(row, column, QTableWidgetItem(value))
+        return spots
+
+    @staticmethod
+    def opportunity_decision_table(report: OpportunityReport) -> QTableWidget:
+        """List only exported rows that contributed to the reported comparison."""
+        rows = QTableWidget(len(report.decisions), 6)
+        rows.setHorizontalHeaderLabels(["Hand", "Spot", "Position", "Action", "Match", "EV loss (bb)"])
+        rows.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        rows.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        for row, (entry, spot) in enumerate(zip(report.decisions, report.decision_spots)):
+            values = (
+                entry.decision.hand.hand_id,
+                spot,
+                entry.decision.hand.hero,
+                entry.decision.taken.action,
+                entry.status,
+                "—" if entry.ev_loss_bb is None else f"{entry.ev_loss_bb:.3f}",
+            )
+            for column, value in enumerate(values):
+                rows.setItem(row, column, QTableWidgetItem(str(value)))
+        return rows
 
     # ------------------------------------------------------------------
     # The three sections, one sub-tab each
@@ -431,10 +619,14 @@ class AnalyticsPanel(QWidget):
 
     def stop_background_job(self) -> None:
         """Stop and join an active tree reader before its owning widget is destroyed."""
-        for job in list(self._survey_jobs):
-            if job.isRunning():
-                job.requestInterruption()
-                job.wait()
+        for survey_job in list(self._survey_jobs):
+            if survey_job.isRunning():
+                survey_job.requestInterruption()
+                survey_job.wait()
+        for opportunity_job in list(self._opportunity_jobs):
+            if opportunity_job.isRunning():
+                opportunity_job.requestInterruption()
+                opportunity_job.wait()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Join the tree reader before Qt releases this panel and its worker children."""

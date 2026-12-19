@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from time import perf_counter
 from typing import Any
@@ -12,6 +12,7 @@ from PySide6.QtCore import QThread, Signal
 from .analytics import StrategySurvey
 from .hand_review import NodeMatcher, Review, load_document, ranked_by_loss, review_hands
 from .node_explorer import NodeExplorer
+from .observed_opportunities import load_opportunities
 from .sampler import TrackRecord
 from .settings import ConfigSource
 from .simulation_catalog import Rake, candidates_of, catalog_of
@@ -86,6 +87,42 @@ class HandReviewJob(QThread):
                 Review(decisions=ranked_by_loss(reviewed), report=report, path=self.path),
                 candidate_labels,
             )
+        except Exception as error:  # noqa: BLE001 - delivered to the owning panel
+            self.failed.emit(self.request_id, str(error))
+
+
+class OpportunityImportJob(QThread):
+    """Verify, match and price an FPDB opportunity export away from the GUI thread."""
+
+    progress = Signal(int, int)
+    completed = Signal(int, object)
+    failed = Signal(int, str)
+    cancelled = Signal(int)
+
+    def __init__(self, request_id: int, path: str, matcher_source: Callable[[], NodeMatcher]) -> None:
+        super().__init__()
+        self.request_id = request_id
+        self.path = path
+        self.matcher_source = matcher_source
+
+    def run(self) -> None:
+        try:
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+                return
+            matcher = self.matcher_source()
+            report = load_opportunities(
+                self.path,
+                matcher,
+                cancelled=self.isInterruptionRequested,
+                progress=self.progress.emit,
+            )
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+                return
+            self.completed.emit(self.request_id, report)
+        except InterruptedError:
+            self.cancelled.emit(self.request_id)
         except Exception as error:  # noqa: BLE001 - delivered to the owning panel
             self.failed.emit(self.request_id, str(error))
 
