@@ -180,10 +180,7 @@ def kind_of_action(action: str) -> str:
     word = str(action).strip().lower().replace("_", "").replace("-", "")
     if word in {"raise", "raises", "raised", "bet", "bets", "open", "opened", "pot", "3xopen", "openraise"}:
         return "Raise"
-    if any(
-        word.startswith(prefix) and word[len(prefix) :].replace(".", "", 1).isdigit()
-        for prefix in ("raise", "bet", "open")
-    ):
+    if any(_has_sized_action_suffix(word, prefix) for prefix in ("raise", "bet", "open")):
         return "Raise"
     for kind, spellings in ACTION_KINDS:
         normalized = {spelling.replace("-", "") for spelling in spellings}
@@ -191,6 +188,19 @@ def kind_of_action(action: str) -> str:
         if word == kind_word or word in normalized:
             return kind
     return "Unknown"
+
+
+def _has_sized_action_suffix(word: str, prefix: str) -> bool:
+    if not word.startswith(prefix):
+        return False
+    suffix = word[len(prefix) :]
+    if suffix in {"pot", "allin"}:
+        return True
+    for ending in ("bb", "pot", "%"):
+        if suffix.endswith(ending):
+            suffix = suffix[: -len(ending)]
+            break
+    return suffix.replace(".", "", 1).isdigit()
 
 
 def _provider_action_kind(action: str, sizings: Mapping[str, Sizing]) -> str:

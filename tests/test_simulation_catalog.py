@@ -700,6 +700,9 @@ def test_the_four_kinds_of_action_are_read_from_how_they_are_written():
     assert kind_of_action("mystery") == "Unknown"
     assert kind_of_action("RaiseFutureAction") == "Unknown"
     assert kind_of_action("AllInOrFold") == "Unknown"
+    assert kind_of_action("Raise2.5bb") == "Raise"
+    assert kind_of_action("Raise75Pot") == "Raise"
+    assert kind_of_action("RaisePot") == "Raise"
     assert kind_of_action("Pot") == "Raise"
     assert kind_of_action("3xOpen") == "Raise"
 
