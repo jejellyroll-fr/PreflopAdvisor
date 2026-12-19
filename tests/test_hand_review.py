@@ -321,7 +321,7 @@ def test_a_manual_simulation_cannot_override_a_different_game():
     assert match.comparison.of("game").status == INCOMPATIBLE
 
 
-def test_multiway_prefix_is_not_scored_as_a_heads_up_tree():
+def test_provider_can_match_a_supported_multiway_prefix():
     hands, _ = parse_document(
         payload(
             raw_hand(
@@ -341,8 +341,7 @@ def test_multiway_prefix_is_not_scored_as_a_heads_up_tree():
 
     match = matcher.match(hands[0].decisions()[0])
 
-    assert match.status == "unsupported"
-    assert "multiple opponents committed chips" in match.note
+    assert match.matched
 
 
 def test_a_short_all_in_does_not_reopen_action_for_a_seat_that_already_acted():
