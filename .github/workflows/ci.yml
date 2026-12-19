@@ -124,6 +124,12 @@ jobs:
       - name: Install the optional native extra
         run: uv sync --extra test --extra poker-eval --python 3.11
 
+      - name: Require the native batch API
+        run: >-
+          uv run python -c "from preflop_advisor.hand_features import hand_features_status;
+          status = hand_features_status();
+          assert status.available, f'Native hand-features API unavailable: {status.state}: {status.reason}'"
+
       - name: Exercise the real poker-eval binding
         run: uv run pytest --no-cov tests/test_hand_features_native.py -q
 
