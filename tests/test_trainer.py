@@ -163,6 +163,7 @@ def test_missing_legal_action_makes_an_otherwise_priced_vector_unavailable():
 
     assert score.loss_bb is None
     assert score.reason == "incomplete_legal_actions"
+    assert gradable(MIXED, CHIPS_PER_BB, ("Fold", "Call", "Raise100", "Check")) is False
 
 
 # --------------------------------------------------------------------------------------

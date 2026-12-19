@@ -719,6 +719,12 @@ class CsvStrategyProvider:
             return EMPTY_NODE
         return self.index.strategy(node_id, hand_key_of(hand))
 
+    def legal_actions(self, node: Node) -> tuple[str, ...]:
+        """Every action the export declares at this node, regardless of one hand's rows."""
+        resolved = self.resolve(node)
+        node_id = None if resolved is None else self._node_id(resolved)
+        return () if node_id is None else tuple(self.index.action_names(node_id))
+
     def hands_at(self, node: Node) -> list[str]:
         """The hands the export holds behind this node, as its own keys, sorted."""
         resolved = self.resolve(node)

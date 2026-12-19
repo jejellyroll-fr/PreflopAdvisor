@@ -899,12 +899,8 @@ def test_a_sparse_holdem_node_is_asked(main_window, tmp_path, monkeypatch):
     assert convert_hand(question.hand) == "AKs"
 
 
-def test_an_empty_action_file_does_not_hide_a_full_one(main_window, tmp_path, monkeypatch):
-    """A spot is one file per action, and a truncated export can leave one of them empty.
-
-    Looking only at the first that exists let the empty Fold hide the Call beside it, and
-    the spot was passed over as though the tree had nothing for it.
-    """
+def test_a_partial_action_set_is_not_offered_for_economic_grading(main_window, tmp_path, monkeypatch):
+    """A hand absent from the fold file keeps the legal EV vector incomplete."""
     from preflop_advisor import trainer_panel
 
     folder = tmp_path / "lopsided"
@@ -916,9 +912,8 @@ def test_an_empty_action_file_does_not_hide_a_full_one(main_window, tmp_path, mo
 
     main_window.trainer.next_hand()
 
-    question = main_window.trainer.question
-    assert question is not None
-    assert convert_hand(question.hand) == "AAAA"
+    assert main_window.trainer.question is None
+    assert "No situation in this tree answered" in main_window.trainer.spot_label.text()
 
 
 # --------------------------------------------------------------------------------------
@@ -1580,9 +1575,12 @@ def test_a_node_the_trainer_cannot_grade_is_not_offered_for_drilling(tmp_path, m
 
 def test_invalid_ev_units_do_not_offer_a_trainer_question(main_window):
     trainer = main_window.trainer
+    result = (StrategyResult("Call", 1.0, 0.0),)
+    assert trainer.asks(result, REFERENCE_HAND, ("Call",)) is True
+    assert trainer.asks(result, REFERENCE_HAND) is False
     trainer.chips_per_bb = 0.0
 
-    assert trainer.asks((StrategyResult("Call", 1.0, 0.0),), REFERENCE_HAND) is False
+    assert trainer.asks(result, REFERENCE_HAND, ("Call",)) is False
 
 
 def test_the_explorer_says_so_when_there_is_nothing_to_walk(main_window):
