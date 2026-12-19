@@ -1645,12 +1645,23 @@ class Review:
     def summary(self) -> str:
         """One block saying what was reviewed and how much of it could be compared."""
         counts = self.by_status()
-        lines = [f"Decisions reviewed: {len(self.decisions):,}"]
-        lines += [f"{status}: {counts[status]:,}" for status in STATUSES if counts.get(status)]
+        total = len(self.decisions)
+        matched = sum(entry.match.matched for entry in self.decisions)
         priced = [entry for entry in self.decisions if entry.ev_loss_bb is not None]
+        unpriced = total - len(priced)
+        lines = [
+            f"Decisions reviewed: {total:,}",
+            f"Matched decisions: {matched:,} / {total:,}",
+            f"Priced decisions: {len(priced):,} / {total:,}",
+            f"Exact EV unavailable: {unpriced:,} / {total:,}",
+        ]
+        lines += [f"{status}: {counts[status]:,}" for status in STATUSES if counts.get(status)]
         if priced:
-            total = sum(entry.ev_loss_bb or 0.0 for entry in priced)
-            lines.append(f"EV lost over {len(priced):,} priced decisions: {total:.2f} bb")
+            local_gaps = sum(entry.ev_loss_bb or 0.0 for entry in priced)
+            lines.append(
+                f"Sum of local decision gaps (not session profit): {local_gaps:.2f} bb "
+                f"over {len(priced):,} priced decisions"
+            )
         return "\n".join(lines)
 
 

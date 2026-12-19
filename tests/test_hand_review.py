@@ -24,6 +24,7 @@ from preflop_advisor.hand_review import (
     NodeMatcher,
     RealAction,
     RealHand,
+    Review,
     Tolerance,
     economic_mistakes,
     load_document,
@@ -1359,7 +1360,30 @@ def test_a_review_counts_what_matched_and_what_did_not(tmp_path, table):
     assert review_of_file.by_status()["no simulation"] == 1
     assert len(review_of_file.matched) == 1
     assert len(review_of_file.unmatched) == 2
-    assert "EV lost over 1 priced decisions: 1.70 bb" in review_of_file.summary()
+    summary = review_of_file.summary()
+    assert "Matched decisions: 1 / 3" in summary
+    assert "Priced decisions: 1 / 3" in summary
+    assert "Exact EV unavailable: 2 / 3" in summary
+    assert "Sum of local decision gaps (not session profit): 1.70 bb over 1 priced decisions" in summary
+
+
+def test_review_summary_counts_each_decision_in_a_multi_turn_hand():
+    simulation = FakeSimulation(strategy={"Raise75": (0.5, 120.0), "Call": (0.5, 0.0), "Fold": (0.0, -50.0)})
+    hand = hand_of(
+        act("SB", "Raise", 2.5),
+        act("BB", "Call"),
+        RealAction("SB", "Call", to_call_bb=0.0),
+        hand_id="two-turn-hand",
+    )
+    reviewed = review_hands([hand], matcher_over(simulation))
+
+    summary = Review(decisions=reviewed).summary()
+
+    assert len(reviewed) == 2
+    assert "Matched decisions: 2 / 2" in summary
+    assert "Priced decisions: 2 / 2" in summary
+    assert "Exact EV unavailable: 0 / 2" in summary
+    assert "Sum of local decision gaps (not session profit): 1.20 bb over 2 priced decisions" in summary
 
 
 def test_a_review_keeps_the_problems_the_document_had(tmp_path, table):
