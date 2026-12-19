@@ -271,6 +271,48 @@ def test_context_filters_isolate_game_depth_and_economic_identity(history):
     assert history.answers(selected)[0].economic_context_id == "cash-rake-5"
 
 
+def test_context_filters_keep_revision_and_each_economic_decision_separate(history):
+    common = {
+        "game": "PLO",
+        "stack_bb": 40.0,
+        "table_size": 6,
+        "ante_bb": 0.0,
+        "simulation_id": "catalogue:table-1",
+        "identity_status": "verified",
+        "strategy_revision": "sha256:solution-v1",
+        "economic_context_id": "cash:rake-5",
+    }
+    history.record(answer(ev_loss=0.0, **common))
+    history.record(answer(ev_loss=1.0, **{**common, "stack_bb": 100.0}))
+    history.record(answer(ev_loss=3.0, **{**common, "game": "PLO8"}))
+    history.record(answer(ev_loss=5.0, **{**common, "economic_context_id": "cash:rake-8"}))
+    history.record(answer(ev_loss=7.0, **{**common, "strategy_revision": "sha256:solution-v2"}))
+
+    def selected(**changes: object) -> HistoryFilter:
+        return HistoryFilter(**{**common, **changes})
+
+    assert history.snapshot(selected()).ev_loss_per_hand == pytest.approx(0.0)
+    assert history.snapshot(selected(stack_bb=100.0)).ev_loss_per_hand == pytest.approx(1.0)
+    assert history.snapshot(selected(game="PLO8")).ev_loss_per_hand == pytest.approx(3.0)
+    assert history.snapshot(selected(economic_context_id="cash:rake-8")).ev_loss_per_hand == pytest.approx(5.0)
+    assert history.snapshot(selected(strategy_revision="sha256:solution-v2")).ev_loss_per_hand == pytest.approx(7.0)
+
+
+def test_context_query_uses_the_composite_training_index(history):
+    plan = history.connection.execute(
+        """
+        EXPLAIN QUERY PLAN
+        SELECT a.node_id FROM answers a
+        WHERE a.simulation_id = ? AND a.game = ? AND a.stack_bb = ?
+          AND a.table_size = ? AND a.ante_bb = ? AND a.strategy_revision = ?
+          AND a.economic_context_id = ? AND a.identity_status = ?
+        """,
+        ("table-1", "PLO", 40.0, 6, 0.0, "sha256:solution-v1", "cash:rake-5", "verified"),
+    ).fetchall()
+
+    assert any("idx_answers_training_context" in row[3] for row in plan)
+
+
 @pytest.mark.parametrize("version", [2, 3])
 def test_prior_family_versions_are_kept_separate_from_current_labels(history, tmp_path, version):
     history.record(answer())
