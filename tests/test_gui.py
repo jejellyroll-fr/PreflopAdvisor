@@ -1891,6 +1891,20 @@ def test_source_selected_actions_in_multiple_hands_remain_selected(review):
     assert review.table.currentRow() == 0
 
 
+def test_producer_selected_hero_turn_stays_focused_in_the_review(review):
+    fixture = Path(__file__).parent / "fixtures" / "fpdb-v1" / "golden.json"
+
+    review.load(str(fixture))
+
+    current_row = review.table.currentRow()
+    selected_rows = {index.row() for index in review.table.selectionModel().selectedRows()}
+    assert current_row >= 0
+    assert current_row in selected_rows
+    selected_ids = {review.table.item(row, 0).text() for row in selected_rows}
+    assert any("selected-second-hero-turn" in hand_id for hand_id in selected_ids)
+    assert "Selected action 2 for Synthetic#selected-second-hero-turn is unavailable" in review.problems.text()
+
+
 def test_an_invalid_source_selected_action_is_reported_without_substitution(review):
     path = review.path
     document = json.loads(Path(path).read_text(encoding="utf-8"))
