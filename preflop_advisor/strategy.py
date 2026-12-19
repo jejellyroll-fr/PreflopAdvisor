@@ -193,6 +193,10 @@ class StrategyProvider(Protocol):
         """
         ...
 
+    def legal_actions(self, node: Node) -> tuple[str, ...]:
+        """The complete legal action set at a node, independent of one hand's range rows."""
+        ...
+
     def hands_at(self, node: Node) -> list[str]:
         """The hands the source holds behind this node, as its own keys.
 

@@ -329,6 +329,18 @@ class MkrStrategyProvider:
             results.append(StrategyResult(action=name, frequency=frequency / total, ev=ev))
         return tuple(results)
 
+    def legal_actions(self, node: Node) -> tuple[str, ...]:
+        """Every action child in the native tree, including zero-frequency choices."""
+        index = self._index_of(node)
+        if index is None:
+            return ()
+        tree = self.structure.tree
+        return tuple(
+            name
+            for child in tree.nodes[index].children
+            if (name := action_name(tree.nodes[child].action or 0)) is not None
+        )
+
     def _class_of(self, hand: str) -> int | None:
         """The hand class a dealt hand belongs to, or ``None`` for one this file is not indexed by."""
         try:
