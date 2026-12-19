@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from . import sampler, theme
 from .errors import PreflopAdvisorError
+from .hand_convert_helper import looks_like_cards
 from .hand_review import Match, RealDecision, ReviewedDecision
 from .history import HistoryFilter, TrainingAnswer, TrainingHistory
 from .history_dialog import HistoryDialog
@@ -445,7 +446,7 @@ class TrainerPanel(QWidget):
         if reason:
             return self.exact_replay_unavailable(reason)
         hand = str(decision.hand.hero_cards).replace(" ", "")
-        if not decision.hand.hand_key:
+        if not decision.hand.hand_key or not looks_like_cards(decision.hand.hero_cards):
             return self.exact_replay_unavailable("the source cards are absent or invalid")
         tree = self.tree_source()
         if tree is None:
@@ -537,6 +538,9 @@ class TrainerPanel(QWidget):
         """Read the selected provider and validate a replay against its current strategy."""
         provider = provider_for(tree, self.tree_reader_configs)
         metadata = provider.metadata()
+        context_error = self.replay_economic_context_error(decision, metadata)
+        if context_error:
+            return None, None, context_error
         self.note_simulation(tree)
         self.chips_per_bb = metadata.chips_per_bb
         self.stack = metadata.stack_bb
@@ -594,6 +598,22 @@ class TrainerPanel(QWidget):
         if question.table is None:
             return None, "the source table state cannot be displayed"
         return question, ""
+
+    @staticmethod
+    def replay_economic_context_error(decision: RealDecision, metadata: Any) -> str:
+        """Require the current provider to retain the hand's stated economic assumptions."""
+        hand = decision.hand
+        if not hand.game_stated or hand.game.upper() != metadata.game.upper():
+            return "the source game context does not match the selected simulation"
+        if not hand.table_size_stated or hand.table_size != len(metadata.seats):
+            return "the source table size does not match the selected simulation"
+        if not hand.stack_stated or abs(hand.stack_bb - metadata.stack_bb) > 1e-6:
+            return "the source starting stack does not match the selected simulation"
+        if not hand.ante_stated or metadata.ante_bb is None:
+            return "the source ante context is unknown for the selected simulation"
+        if abs(hand.ante_bb - metadata.ante_bb) > 1e-6:
+            return "the source ante does not match the selected simulation"
+        return ""
 
     @staticmethod
     def replay_stack_mismatch(

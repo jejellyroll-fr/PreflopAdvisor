@@ -2147,6 +2147,27 @@ def test_exact_replay_refuses_a_source_stack_different_from_the_simulation(revie
     assert "starting stack does not match" in window.trainer.spot_label.text()
 
 
+def test_exact_replay_refuses_an_abstract_hand_class(review):
+    window = review.window()
+    entry = review.shown()[0]
+    changed_hand = replace(entry.decision.hand, hero_cards="(3K)(4A)")
+    changed_entry = replace(entry, decision=replace(entry.decision, hand=changed_hand))
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "cards are absent or invalid" in window.trainer.spot_label.text()
+
+
+def test_exact_replay_revalidates_current_ante_against_loaded_review(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    changed_hand = replace(entry.decision.hand, ante_bb=1.0, ante_stated=True)
+    changed_entry = replace(entry, decision=replace(entry.decision, hand=changed_hand))
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "ante does not match" in window.trainer.spot_label.text()
+
+
 def test_a_matched_simulation_that_is_gone_is_reported_rather_than_drilled(review):
     """A tree the document matched and the configuration no longer offers has nothing to drill.
 

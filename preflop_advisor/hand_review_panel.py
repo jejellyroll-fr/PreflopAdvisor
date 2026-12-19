@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
 
 from . import theme
 from .background_jobs import HandReviewJob
+from .hand_convert_helper import looks_like_cards
 from .hand_review import (
     MIN_LOSS_BB,
     NodeMatcher,
@@ -829,7 +830,7 @@ class HandReviewPanel(QWidget):
         match = entry.match
         if match.status != "exact" or not match.comparable:
             return match.note or match.compatibility or match.status
-        if match.node is None or decision.hand.hand_key is None:
+        if match.node is None or decision.hand.hand_key is None or not looks_like_cards(decision.hand.hero_cards):
             return "the source node or concrete cards are missing"
         return ""
 
