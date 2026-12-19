@@ -595,6 +595,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.save_layout()
+        self.analytics.stop_background_job()
+        self.review.stop_background_job()
         # Closed rather than left to the process: an answer written as the window goes
         # away would otherwise be lost with the interpreter, and the connection is ours.
         if self.history is not None:

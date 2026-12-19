@@ -22,12 +22,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont, QShowEvent
+from PySide6.QtGui import QCloseEvent, QFont, QShowEvent
 from PySide6.QtWidgets import (
-    QApplication,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QProgressDialog,
     QPushButton,
     QScrollArea,
     QTableWidget,
@@ -46,23 +47,22 @@ from PySide6.QtWidgets import (
 
 from . import theme
 from .analytics import (
+    DEFAULT_BUDGET,
     PERFORMANCE_GROUPINGS,
     RANKINGS,
     NodeFilter,
     NodeReading,
     Performance,
-    StrategySurvey,
     Survey,
     filter_options,
     performance,
     rank,
     select,
 )
-from .errors import PreflopAdvisorError
+from .background_jobs import StrategySurveyJob
 from .history import HistoryFilter, TrainingHistory
 from .node_explorer import NodeExplorer
 from .sampler import VIABLE_GAP_BB, TrackRecord
-from .strategy import provider_for
 from .trainer import Spot
 
 logger = logging.getLogger(__name__)
@@ -137,6 +137,11 @@ class AnalyticsPanel(QWidget):
         #: Which simulation the survey is of, so opening the tab again does not re-read a
         #: tree that has not changed underneath it.
         self._surveyed: str | None = None
+        self._survey_request_id = 0
+        self._survey_job: StrategySurveyJob | None = None
+        self._survey_jobs: list[StrategySurveyJob] = []
+        self._survey_progress: QProgressDialog | None = None
+        self._survey_folder: str | None = None
         #: The training record as it was last read, kept so switching the breakdown grouping
         #: re-ranks what has already been read rather than querying the history again.
         self.training_record: Performance = Performance()
@@ -337,14 +342,11 @@ class AnalyticsPanel(QWidget):
             self.clear(EMPTY_STATE)
             self.refresh_performance()
             return
-        try:
-            provider = provider_for(tree, self.tree_reader_configs)
-            explorer = NodeExplorer(provider)
-        except PreflopAdvisorError as error:
-            self.clear(str(error))
+        folder = Path(str(tree.get("folder", "")))
+        if not folder.exists():
+            self.clear(f"Simulation folder was not found: {folder}")
             self.refresh_performance()
             return
-        metadata = provider.metadata()
         revision = tree.get("strategy_revision") or tree.get("policy_id")
         economic_context = tree.get("economic_context_id") or tree.get("context_id")
         declared_status = str(tree.get("identity_status", "")).lower()
@@ -355,33 +357,104 @@ class AnalyticsPanel(QWidget):
         )
         self._history_context_filters = HistoryFilter(
             simulation_id=str(tree.get("table_key") or tree.get("folder") or tree.get("name") or "") or None,
-            game=metadata.game,
-            stack_bb=metadata.stack_bb,
-            table_size=metadata.num_players,
-            ante_bb=metadata.ante_bb,
+            game=str(tree.get("game")) if tree.get("game") else None,
+            stack_bb=float(cast(float, tree.get("bb"))) if tree.get("bb") is not None else None,
+            table_size=int(cast(int, tree.get("plrs"))) if tree.get("plrs") is not None else None,
+            ante_bb=float(cast(float, tree.get("ante_bb"))) if tree.get("ante_bb") is not None else None,
             strategy_revision=str(revision) if identity_status == "verified" else "",
             economic_context_id=str(economic_context) if identity_status == "verified" else "",
             identity_status="verified",
         )
+        self._survey_request_id += 1
+        request_id = self._survey_request_id
+        self._survey_folder = str(tree.get("folder", ""))
+        if self._survey_progress is not None:
+            self._survey_progress.close()
+            self._survey_progress = None
+        if self._survey_job is not None and self._survey_job.isRunning():
+            self._survey_job.requestInterruption()
+        self._survey_progress = QProgressDialog("Surveying strategy…", "Cancel", 0, DEFAULT_BUDGET, self)
+        self._survey_progress.setWindowTitle("Strategy survey")
+        self._survey_progress.setWindowModality(Qt.WindowModality.NonModal)
+        self._survey_progress.canceled.connect(self.cancel_survey)
+        job = StrategySurveyJob(
+            request_id,
+            tree,
+            self.tree_reader_configs,
+            TrackRecord.of(self.history, "node", self.active_context_filters()),
+        )
+        job.progress.connect(self.update_survey_progress)
+        job.completed.connect(self.finish_survey)
+        job.failed.connect(self.fail_survey)
+        job.cancelled.connect(self.finish_cancelled_survey)
+        self._survey_job = job
+        self._survey_jobs.append(job)
+        job.finished.connect(lambda job=job: self._survey_jobs.remove(job) if job in self._survey_jobs else None)
+        self.survey_button.setEnabled(False)
+        self._survey_progress.show()
+        job.start()
 
-        # A survey is a bounded walk, and still the longest thing this tab does: the cursor
-        # says so, rather than the window looking frozen for a second with no explanation.
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            survey = StrategySurvey(
-                explorer,
-                record=TrackRecord.of(self.history, "node", self.active_context_filters()),
-            ).run()
-        finally:
-            QApplication.restoreOverrideCursor()
-        self.explorer = explorer
+    def update_survey_progress(self, done: int, total: int) -> None:
+        """Show periodic progress without making the walk's provider cross threads."""
+        if self._survey_progress is not None:
+            self._survey_progress.setRange(0, total)
+            self._survey_progress.setValue(done)
+
+    def cancel_survey(self) -> None:
+        """Stop the active walk at the next node boundary."""
+        if self._survey_job is not None and self._survey_job.isRunning():
+            self._survey_job.requestInterruption()
+
+    def stop_background_job(self) -> None:
+        """Stop and join an active tree reader before its owning widget is destroyed."""
+        for job in list(self._survey_jobs):
+            if job.isRunning():
+                job.requestInterruption()
+                job.wait()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Join the tree reader before Qt releases this panel and its worker children."""
+        self.stop_background_job()
+        super().closeEvent(event)
+
+    def finish_survey(self, request_id: int, survey: Survey) -> None:
+        """Commit a survey only while its simulation request remains current."""
+        if request_id != self._survey_request_id:
+            return
+        tree = self.tree_source()
+        if tree is None or str(tree.get("folder", "")) != self._survey_folder:
+            self.survey_tree()
+            return
         self.survey = survey
-        # Remembered only once the walk succeeded: a tree whose configuration is still wrong
-        # is worth reading again when the tab is next opened.
-        self._surveyed = str(tree.get("folder", ""))
+        self.explorer = None  # The worker-owned provider must never be read from the GUI thread.
+        self._surveyed = self._survey_folder
+        self.survey_button.setEnabled(True)
+        if self._survey_progress is not None:
+            self._survey_progress.close()
+            self._survey_progress = None
         self.fill_overview(survey)
         self.fill_filters(survey)
         self.refill()
+
+    def fail_survey(self, request_id: int, message: str) -> None:
+        """Report a failed tree read only when it belongs to the selected simulation."""
+        if request_id != self._survey_request_id:
+            return
+        self.survey_button.setEnabled(True)
+        if self._survey_progress is not None:
+            self._survey_progress.close()
+            self._survey_progress = None
+        self.clear(message)
+        self.refresh_performance()
+
+    def finish_cancelled_survey(self, request_id: int) -> None:
+        """Dismiss this canceled survey and leave the prior complete view intact."""
+        if request_id != self._survey_request_id:
+            return
+        self.survey_button.setEnabled(True)
+        if self._survey_progress is not None:
+            self._survey_progress.close()
+            self._survey_progress = None
 
     def forget(self) -> None:
         """Forget which simulation was surveyed, so the next opening reads it again.
@@ -391,6 +464,13 @@ class AnalyticsPanel(QWidget):
         a reading of a simulation that no longer exists.
         """
         self._surveyed = None
+        self._survey_request_id += 1
+        if self._survey_job is not None and self._survey_job.isRunning():
+            self._survey_job.requestInterruption()
+        if self._survey_progress is not None:
+            self._survey_progress.close()
+            self._survey_progress = None
+        self.survey_button.setEnabled(True)
 
     def clear(self, message: str) -> None:
         """Say why there is nothing to show, and show nothing."""
