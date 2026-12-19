@@ -30,7 +30,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QComboBox,
@@ -353,10 +353,12 @@ class HandReviewPanel(QWidget):
             if row is not None:
                 rows.append(row)
 
+        selection = self.table.selectionModel()
+        select_rows = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
         for row in rows:
-            self.table.selectRow(row)
+            selection.select(self.table.model().index(row, 0), select_rows)
         if rows:
-            self.table.setCurrentCell(rows[0], 0)
+            self.table.setCurrentCell(rows[0], 0, QItemSelectionModel.SelectionFlag.NoUpdate)
 
     def source_selections(self) -> dict[str, int]:
         """Return the selected producer action for each imported hand."""

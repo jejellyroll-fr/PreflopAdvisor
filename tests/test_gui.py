@@ -1849,6 +1849,19 @@ def test_source_selected_action_zero_tracks_its_row_through_sorting_and_filters(
     assert "hidden by the current filters" in review.problems.text()
 
 
+def test_source_selected_actions_in_multiple_hands_remain_selected(review):
+    path = review.path
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    document["hands"][0]["selected_decision"] = 0
+    document["hands"][2]["selected_decision"] = 0
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle)
+    review.load(path)
+
+    assert {index.row() for index in review.table.selectionModel().selectedRows()} == {0, 2}
+    assert review.table.currentRow() == 0
+
+
 def test_an_invalid_source_selected_action_is_reported_without_substitution(review):
     path = review.path
     document = json.loads(Path(path).read_text(encoding="utf-8"))
