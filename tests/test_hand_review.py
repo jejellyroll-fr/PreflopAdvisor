@@ -18,6 +18,7 @@ import pytest
 
 from preflop_advisor.hand_review import (
     MIN_LOSS_BB,
+    PAYLOAD_SCHEMA,
     PAYLOAD_VERSION,
     Candidate,
     NodeMatcher,
@@ -196,6 +197,100 @@ def test_a_payload_from_another_version_is_refused():
     """Its fields would read as blanks, which is worse than refusing the file."""
     with pytest.raises(ValueError, match="version 2"):
         parse_document(payload(raw_hand(), version=2))
+
+
+def test_a_payload_from_another_schema_is_refused():
+    with pytest.raises(ValueError, match="schema"):
+        parse_document({"version": PAYLOAD_VERSION, "schema": "fpdb-3/hand-review", "hands": [raw_hand()]})
+
+
+def test_a_string_payload_version_is_not_coerced():
+    with pytest.raises(ValueError, match="version"):
+        parse_document({"version": str(PAYLOAD_VERSION), "hands": [raw_hand()]})
+
+
+def test_source_action_indices_and_zero_selection_are_preserved():
+    hands, report = parse_document(
+        {
+            "version": PAYLOAD_VERSION,
+            "schema": PAYLOAD_SCHEMA,
+            "hands": [
+                raw_hand(
+                    selected_decision=0,
+                    actions=[
+                        {"seat": "SB", "action": "Raise", "to_bb": 2.5, "index": 0, "seat_no": 1},
+                        {"seat": "BB", "action": "Fold", "index": 1, "seat_no": 2, "fpdb_action": "folds"},
+                    ],
+                )
+            ],
+        }
+    )
+
+    assert report.problems == ()
+    assert hands[0].selected_decision == 0
+    assert hands[0].actions[0].source_index == 0
+    assert hands[0].actions[0].seat_no == 1
+    assert hands[0].actions[1].source_action == "folds"
+
+
+def test_fpdb_tournament_metadata_is_context_not_a_boolean_flag():
+    raw = raw_hand(
+        effective_stack_bb=40.0,
+        tournament={"name": "Weekly", "buy_in": 10},
+        players=[
+            {"position": "SB", "seat_no": 1, "stack_bb": 40.0, "is_hero": True},
+            {"position": "BB", "seat_no": 2, "stack_bb": 40.0, "is_hero": False},
+        ],
+        table_size=2,
+        actions=[
+            {
+                "seat": "SB",
+                "action": "Raise",
+                "index": 0,
+                "seat_no": 1,
+                "is_hero": True,
+                "fpdb_action": "raises",
+                "to_bb": 2.5,
+                "amount_bb": 2.0,
+                "pot_before_bb": 1.5,
+                "to_call_bb": 1.0,
+                "effective_stack_bb": 40.0,
+                "street": "PREFLOP",
+                "all_in": False,
+            }
+        ],
+        blinds={"sb": 0.5, "bb": 1.0, "sb_bb": 0.5},
+    )
+    hands, report = parse_document({"version": PAYLOAD_VERSION, "schema": PAYLOAD_SCHEMA, "hands": [raw]})
+
+    assert report.problems == ()
+    assert hands[0].tournament_context is True
+    assert hands[0].stack_bb == 40.0
+    assert hands[0].actions[0].source_action == "raises"
+
+
+def test_incremental_raise_chips_resolve_the_raise_to_for_matching():
+    hands, _ = parse_document(payload(raw_hand(actions=[{"seat": "SB", "action": "Raise", "amount_bb": 1.5}])))
+    hand = hands[0]
+
+    assert hand.actions[0].to_bb is None
+    assert hand.decisions()[0].taken.to_bb == 2.0
+
+
+def test_interleaved_omaha5_suit_groups_remain_valid():
+    hands, _ = parse_document(payload(raw_hand(game="PLO5", hero_cards="(54)A(32)")))
+    hand = hands[0]
+
+    assert hand.hand_key is not None
+
+
+def test_a_selected_decision_must_name_a_hero_action():
+    hands, report = parse_document(
+        payload(raw_hand(selected_decision=1, actions=[{"seat": "SB", "action": "Raise", "to_bb": 2.5}]))
+    )
+
+    assert hands == []
+    assert "selected decision is not a hero action" in report.problems[0]
 
 
 def test_a_payload_that_holds_no_list_of_hands_is_refused():

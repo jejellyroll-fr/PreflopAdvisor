@@ -135,6 +135,7 @@ logger = logging.getLogger(__name__)
 #: The version of the payload this reads. A document declaring another one is refused rather
 #: than parsed hopefully: the fields it does not have would read as blanks.
 PAYLOAD_VERSION = 1
+PAYLOAD_SCHEMA = "fpdb-3/preflop-hand-review"
 #: The statuses a decision can carry, worst news last.
 STATUSES = ("exact", "sized", "ambiguous", "no node", "no simulation", "ambiguous simulation", "unsupported")
 #: A status that means the decision was matched to a node, and therefore has a strategy.
@@ -172,6 +173,10 @@ class RealAction:
     effective_stack_bb: float | None = None
     to_call_bb: float | None = None
     all_in: bool = False
+    source_index: int | None = None
+    seat_no: int | None = None
+    source_action: str = ""
+    street: str = "PREFLOP"
 
     @property
     def kind(self) -> str:
@@ -229,6 +234,7 @@ class RealHand:
     stack_stated: bool = True
     ante_stated: bool = True
     payout_model: str = ""
+    selected_decision: int | None = None
 
     @property
     def hand_key(self) -> str | None:
@@ -262,13 +268,19 @@ class RealHand:
         )
         level = BIG_BLIND
         for index, action in enumerate(self.actions):
+            effective_action = action
+            if action.kind in RAISE_KINDS and action.to_bb is None and action.added_bb is not None:
+                effective_action = replace(
+                    action,
+                    to_bb=contributed.get(action.seat, 0.0) + action.added_bb,
+                )
             if action.seat == self.hero:
                 decisions.append(
                     RealDecision(
                         hand=self,
                         index=index,
                         line=tuple(line),
-                        taken=action,
+                        taken=effective_action,
                         pot_bb=action.pot_before_bb if action.pot_before_bb is not None else pot,
                         reconstructed_pot_bb=pot,
                         pot_discrepancy_bb=(
@@ -277,7 +289,7 @@ class RealHand:
                     )
                 )
             line.append((action.seat, action.kind))
-            pot, level = _after(pot, level, contributed, action)
+            pot, level = _after(pot, level, contributed, effective_action)
         return decisions
 
     def posted(self) -> dict[str, float]:
@@ -486,9 +498,12 @@ def parse_document(payload: Mapping[str, Any], path: str = "") -> tuple[list[Rea
         problem *inside* a readable document, not a refusal of the document.
     :raises TypeError: on something that is not a hand-review payload at all.
     """
-    version = int(payload.get("version", PAYLOAD_VERSION))
-    if version != PAYLOAD_VERSION:
+    version = payload.get("version", PAYLOAD_VERSION)
+    if not isinstance(version, int) or isinstance(version, bool) or version != PAYLOAD_VERSION:
         raise ValueError(f"Hand review payload version {version} is not one this reads ({PAYLOAD_VERSION})")
+    schema = payload.get("schema")
+    if schema is not None and schema != PAYLOAD_SCHEMA:
+        raise ValueError(f"Hand review payload schema {schema!r} is not one this reads ({PAYLOAD_SCHEMA})")
     raw_hands = payload.get("hands")
     if not isinstance(raw_hands, Sequence) or isinstance(raw_hands, (str, bytes)):
         raise TypeError("A hand review payload needs a list of hands")
@@ -531,8 +546,14 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         raise ValueError("no hero cards")
     _validate_hero_cards(cards, raw.get("game"))
     actions = tuple(_real_action(entry) for entry in raw.get("actions") or ())
+    if any(action.source_index is not None and action.source_index != index for index, action in enumerate(actions)):
+        raise ValueError("action indices must match their positions in the hand")
     if not any(action.seat == hero for action in actions):
         raise ValueError(f"the hero {hero} has no action in this hand")
+    selected_decision = _optional_index(raw.get("selected_decision"))
+    hero_indices = {index for index, action in enumerate(actions) if action.seat == hero}
+    if selected_decision is not None and selected_decision not in hero_indices:
+        raise ValueError("selected decision is not a hero action")
     seats = _seats(raw.get("seats"))
     if seats and any(action.seat not in seats for action in actions):
         raise ValueError("an action names a seat outside the table order")
@@ -569,7 +590,9 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
             raise ValueError("player positions must be distinct")
     else:
         seat_stacks = []
-    tournament_context = _boolean(raw.get("tournament"), "tournament context") if "tournament" in raw else None
+    tournament_context = (
+        _tournament_context(raw.get("tournament"), "tournament context") if "tournament" in raw else None
+    )
     raw_table_size = raw.get("table_size")
     if raw_table_size is None:
         raw_table_size = raw.get("players")
@@ -632,6 +655,7 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         game_type=str(raw.get("game_type") or ""),
         tournament_context=tournament_context,
         payout_model=_payout_model(raw.get("payout_model")),
+        selected_decision=selected_decision,
         game_stated=bool(raw.get("game")),
         table_size_stated=raw.get("table_size") is not None
         or isinstance(raw.get("players"), int)
@@ -669,7 +693,7 @@ def _valid_abstract_hand_key(key: str, expected: int | None) -> bool:
     """Recognize valid rank-only strategy keys separately from concrete card strings."""
     if _valid_holdem_key(key, expected):
         return True
-    if re.fullmatch(r"[AKQJT98765432]*(?:\([AKQJT98765432]{2,}\)){0,2}", key) is None:
+    if re.fullmatch(r"(?:[AKQJT98765432]+|\([AKQJT98765432]{2,}\))*", key) is None:
         return False
     rank_count = sum(character in RANKS for character in key)
     return 2 <= rank_count <= 6 and (expected is None or rank_count == expected)
@@ -709,6 +733,15 @@ def _boolean(value: Any, label: str) -> bool:
     return value
 
 
+def _tournament_context(value: Any, label: str) -> bool:
+    """FPDB sends tournament metadata as an object, or ``None`` for a cash hand."""
+    if isinstance(value, Mapping):
+        return bool(value)
+    if value is None:
+        return False
+    return _boolean(value, label)
+
+
 def _payout_model(value: Any) -> str:
     """The tournament utility model, if declared in an extended v1 payload."""
     model = str(value or "").strip().lower().replace(" ", "_")
@@ -730,6 +763,15 @@ def _optional_float(value: Any) -> float | None:
     return number
 
 
+def _optional_index(value: Any) -> int | None:
+    """A nonnegative source action index, where zero is a valid selection."""
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"{value!r} is not a nonnegative action index")
+    return value
+
+
 def _real_action(raw: Mapping[str, Any]) -> RealAction:
     """One action of a hand, or a :class:`ValueError` on one that names no seat or no move."""
     if not isinstance(raw, Mapping):
@@ -748,6 +790,10 @@ def _real_action(raw: Mapping[str, Any]) -> RealAction:
         effective_stack_bb=_optional_float(raw.get("effective_stack_bb")),
         to_call_bb=_optional_float(raw.get("to_call_bb")),
         all_in=_boolean(raw.get("all_in", False), "all-in flag"),
+        source_index=_optional_index(raw.get("index")),
+        seat_no=_optional_index(raw.get("seat_no")),
+        source_action=str(raw.get("fpdb_action") or raw.get("action") or ""),
+        street=str(raw.get("street") or "PREFLOP").upper(),
     )
 
 
