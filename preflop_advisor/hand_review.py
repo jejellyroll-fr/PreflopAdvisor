@@ -1116,6 +1116,16 @@ class Reading:
     note: str = ""
 
 
+def _is_multiway_prefix(decision: RealDecision) -> bool:
+    """Whether more than one opponent has invested before this decision."""
+    contributors = {
+        seat
+        for seat, kind in decision.line
+        if seat != decision.hand.hero and (kind in RAISE_KINDS or kind == "Call")
+    }
+    return len(contributors) > 1
+
+
 class NodeMatcher:
     """Matches real decisions to solver nodes, and says how sure it is of each one.
 
@@ -1191,6 +1201,11 @@ class NodeMatcher:
             return Match("unsupported", note=hand.unsupported_betting_context)
         if decision.reopening_issue:
             return Match("unsupported", note=decision.reopening_issue)
+        if _is_multiway_prefix(decision):
+            return Match(
+                "unsupported",
+                note="multiple opponents committed chips before this decision; the tree does not model multiway betting",
+            )
         stack_delta = decision.effective_stack_discrepancy_bb
         if stack_delta is not None and abs(stack_delta) > ACTION_STACK_TOLERANCE_BB:
             return Match(
@@ -1233,6 +1248,7 @@ class NodeMatcher:
                 overridden=self.manual is not None,
             )
         return self._match_in(candidate, decision, chosen)
+
 
     def _match_in(self, candidate: Candidate, decision: RealDecision, comparison: Compatibility) -> Match:
         """The verdict, carrying how compatible the simulation was with the hand."""

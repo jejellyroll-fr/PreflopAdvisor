@@ -314,6 +314,30 @@ def test_a_manual_simulation_cannot_override_a_different_game():
     assert match.comparison.of("game").status == INCOMPATIBLE
 
 
+def test_multiway_prefix_is_not_scored_as_a_heads_up_tree():
+    hands, _ = parse_document(
+        payload(
+            raw_hand(
+                hero="BB",
+                table_size=4,
+                seats=["CO", "BU", "SB", "BB"],
+                actions=[
+                    {"seat": "CO", "action": "Raise", "to_bb": 3.0},
+                    {"seat": "BU", "action": "Call", "to_bb": 3.0},
+                    {"seat": "BB", "action": "Call", "to_bb": 3.0},
+                ],
+            )
+        )
+    )
+    simulation = FakeSimulation(seats=("CO", "BU", "SB", "BB"))
+    matcher = NodeMatcher([Candidate(name="sim0", provider=simulation)], manual="sim0")
+
+    match = matcher.match(hands[0].decisions()[0])
+
+    assert match.status == "unsupported"
+    assert "multiple opponents committed chips" in match.note
+
+
 def test_a_short_all_in_does_not_reopen_action_for_a_seat_that_already_acted():
     hands, _ = parse_document(
         payload(
