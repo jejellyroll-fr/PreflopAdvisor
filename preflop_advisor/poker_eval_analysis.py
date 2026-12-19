@@ -88,6 +88,31 @@ class AnalysisRow:
 
 
 @dataclass(frozen=True)
+class WeightedAnalysisSummary:
+    """Row and reach-weighted aggregates over the rows present in one artifact.
+
+    Weighted values are available only for verified exact realization reach. Conditional
+    action EVs remain descriptive diagnostics and never make an artifact trainer-compatible.
+    The import does not claim that its rows exhaust the full range or population.
+    """
+
+    source_sha256: str
+    weight_kind: str
+    weight_semantics_status: str
+    context_identity_status: str
+    row_count: int
+    coverage_scope: str
+    positive_reach_rows: int
+    zero_reach_rows: int
+    row_mean_action_probabilities: tuple[tuple[str, float], ...]
+    weighted_action_probabilities: tuple[tuple[str, float], ...] | None
+    weighted_ev_coverage: float | None
+    weighted_conditional_action_evs: tuple[tuple[str, float | None], ...] | None
+    weighted_status: str
+    conditional_ev_status: str = "diagnostic-only"
+
+
+@dataclass(frozen=True)
 class AnalysisInspection:
     """Validated metadata for a bounded-memory, two-pass inspection."""
 
@@ -127,6 +152,108 @@ class AnalysisInspection:
                     raise
                 raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line_number) from error
             yield row
+
+    def weighted_summary(self) -> WeightedAnalysisSummary:
+        """Aggregate hand-row means and, when verified, realization-reach weights.
+
+        Class or abstraction rows are never expanded into physical combinations. Unit
+        fallback, prior and counterfactual weights are kept out of the verified weighted
+        result. The ordinary row mean is labeled separately as a descriptive fallback.
+        """
+        action_count = len(self.action_descriptors)
+        probability_sums = [0.0] * action_count
+        positive_reach_rows = 0
+        zero_reach_rows = 0
+        max_reach_weight = 0.0
+        can_weight = (
+            self.weight_semantics_status == ("exact_traversal_for_supplied_game_and_context_artifacts_verified")
+            and self.weight_kind == "realization_reach"
+            and self.context_artifacts_verified
+        )
+
+        for row in self.iter_rows():
+            for index, action in enumerate(row.actions):
+                probability_sums[index] += action.probability
+            if row.reach_weight == 0:
+                zero_reach_rows += 1
+            else:
+                positive_reach_rows += 1
+                max_reach_weight = max(max_reach_weight, row.reach_weight)
+            can_weight = can_weight and row.reach_usable
+
+        row_means = tuple(
+            (action, probability_sums[index] / self.row_count) for index, action in enumerate(self.action_descriptors)
+        )
+        if not can_weight:
+            return WeightedAnalysisSummary(
+                source_sha256=self.source_sha256,
+                weight_kind=self.weight_kind,
+                weight_semantics_status=self.weight_semantics_status,
+                context_identity_status=self.context_identity_status,
+                row_count=self.row_count,
+                coverage_scope="supplied_rows_only",
+                positive_reach_rows=positive_reach_rows,
+                zero_reach_rows=zero_reach_rows,
+                row_mean_action_probabilities=row_means,
+                weighted_action_probabilities=None,
+                weighted_ev_coverage=None,
+                weighted_conditional_action_evs=None,
+                weighted_status="unavailable_unverified_reach",
+            )
+
+        # Scale by the largest weight before summation. The ratios are invariant to this
+        # common scale and stay finite even when valid source weights are very large.
+        scaled_mass = 0.0
+        scaled_probability_sums = [0.0] * action_count
+        scaled_ev_mass = 0.0
+        scaled_ev_sums = [0.0] * action_count
+        for row in self.iter_rows():
+            scaled_weight = row.reach_weight / max_reach_weight if max_reach_weight else 0.0
+            scaled_mass += scaled_weight
+            for index, action in enumerate(row.actions):
+                scaled_probability_sums[index] += scaled_weight * action.probability
+            if row.actions[0].conditional_ev is not None:
+                scaled_ev_mass += scaled_weight
+                for index, action in enumerate(row.actions):
+                    # The parser requires a complete action-EV vector whenever it is present.
+                    assert action.conditional_ev is not None
+                    scaled_ev_sums[index] += scaled_weight * action.conditional_ev
+
+        weighted_probabilities = (
+            tuple(
+                (action, scaled_probability_sums[index] / scaled_mass)
+                for index, action in enumerate(self.action_descriptors)
+            )
+            if scaled_mass
+            else None
+        )
+        ev_coverage = scaled_ev_mass / scaled_mass if scaled_mass else None
+        weighted_evs = (
+            tuple(
+                (
+                    action,
+                    scaled_ev_sums[index] / scaled_ev_mass if scaled_ev_mass else None,
+                )
+                for index, action in enumerate(self.action_descriptors)
+            )
+            if scaled_mass
+            else None
+        )
+        return WeightedAnalysisSummary(
+            source_sha256=self.source_sha256,
+            weight_kind=self.weight_kind,
+            weight_semantics_status=self.weight_semantics_status,
+            context_identity_status=self.context_identity_status,
+            row_count=self.row_count,
+            coverage_scope="supplied_rows_only",
+            positive_reach_rows=positive_reach_rows,
+            zero_reach_rows=zero_reach_rows,
+            row_mean_action_probabilities=row_means,
+            weighted_action_probabilities=weighted_probabilities,
+            weighted_ev_coverage=ev_coverage,
+            weighted_conditional_action_evs=weighted_evs,
+            weighted_status="zero_reach_mass" if not scaled_mass else "verified_exact_reach_over_supplied_rows",
+        )
 
 
 def inspect_analysis_jsonl(path: str | Path) -> AnalysisInspection:
