@@ -173,14 +173,18 @@ def table_label(players: int) -> str:
 
 
 def kind_of_action(action: str) -> str:
-    """Which of the model's kinds an action name is, whether stored or written in a history."""
-    word = str(action).strip().lower().replace("_", "")
+    """Which of the model's kinds an action name is, or ``Unknown`` when unsupported."""
+    word = str(action).strip().lower().replace("_", "").replace("-", "")
+    if word.startswith(("raise", "bet", "open")) or word in ("pot", "3xopen"):
+        return "Raise"
     for kind, spellings in ACTION_KINDS:
-        if word == kind.lower() or word.startswith(kind.lower()) or word in spellings:
+        normalized = {spelling.replace("-", "") for spelling in spellings}
+        kind_word = kind.lower().replace("-", "")
+        if word == kind_word or word.startswith(kind_word) or word in normalized:
             return kind
-        if any(word.startswith(spelling) for spelling in spellings):
+        if any(word.startswith(spelling) for spelling in normalized):
             return kind
-    return "Raise"
+    return "Unknown"
 
 
 def _action_kind_of(action: Any) -> str:

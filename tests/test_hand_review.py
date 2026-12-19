@@ -378,6 +378,13 @@ def test_short_all_in_call_uses_the_real_total_contribution_and_pot_facts():
     assert hands[0].tournament_context is False
 
 
+def test_actions_are_normalized_using_their_legal_betting_state():
+    assert RealAction("BB", "Call", to_call_bb=0.0).kind == "Check"
+    assert RealAction("SB", "AllIn", to_bb=2.0, to_call_bb=3.0, all_in=True).kind == "Call"
+    assert RealAction("SB", "AllIn", to_bb=20.0, to_call_bb=3.0, all_in=True).kind == "AllIn"
+    assert RealAction("SB", "mystery", to_bb=3.0).kind == "Unknown"
+
+
 def test_a_producer_pot_disagreement_is_retained_beside_the_reconstruction():
     hand = hand_of(
         act("BU", "Raise", 3.5),
