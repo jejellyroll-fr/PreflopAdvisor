@@ -160,100 +160,121 @@ class AnalysisInspection:
         fallback, prior and counterfactual weights are kept out of the verified weighted
         result. The ordinary row mean is labeled separately as a descriptive fallback.
         """
-        action_count = len(self.action_descriptors)
-        probability_sums = [0.0] * action_count
-        positive_reach_rows = 0
-        zero_reach_rows = 0
-        max_reach_weight = 0.0
-        can_weight = (
-            self.weight_semantics_status == ("exact_traversal_for_supplied_game_and_context_artifacts_verified")
-            and self.weight_kind == "realization_reach"
-            and self.context_artifacts_verified
-        )
+        rows = _summarize_rows(self)
+        if not _has_verified_reach(self, rows):
+            return _unweighted_summary(self, rows)
+        return _weighted_summary(self, rows)
 
-        for row in self.iter_rows():
+
+@dataclass(frozen=True)
+class _RowSummary:
+    row_mean_action_probabilities: tuple[tuple[str, float], ...]
+    positive_reach_rows: int
+    zero_reach_rows: int
+    max_reach_weight: float
+    all_rows_reach_usable: bool
+
+
+def _summarize_rows(inspection: AnalysisInspection) -> _RowSummary:
+    sums = [0.0] * len(inspection.action_descriptors)
+    positive = zero = 0
+    max_weight = 0.0
+    usable = True
+    for row in inspection.iter_rows():
+        for index, action in enumerate(row.actions):
+            sums[index] += action.probability
+        if row.reach_weight == 0:
+            zero += 1
+        else:
+            positive += 1
+            max_weight = max(max_weight, row.reach_weight)
+        usable = usable and row.reach_usable
+    means = tuple((name, sums[i] / inspection.row_count) for i, name in enumerate(inspection.action_descriptors))
+    return _RowSummary(means, positive, zero, max_weight, usable)
+
+
+def _has_verified_reach(inspection: AnalysisInspection, rows: _RowSummary) -> bool:
+    return (
+        rows.all_rows_reach_usable
+        and inspection.weight_semantics_status == "exact_traversal_for_supplied_game_and_context_artifacts_verified"
+        and inspection.weight_kind == "realization_reach"
+        and inspection.context_artifacts_verified
+    )
+
+
+def _unweighted_summary(inspection: AnalysisInspection, rows: _RowSummary) -> WeightedAnalysisSummary:
+    return WeightedAnalysisSummary(
+        source_sha256=inspection.source_sha256,
+        weight_kind=inspection.weight_kind,
+        weight_semantics_status=inspection.weight_semantics_status,
+        context_identity_status=inspection.context_identity_status,
+        row_count=inspection.row_count,
+        coverage_scope="supplied_rows_only",
+        positive_reach_rows=rows.positive_reach_rows,
+        zero_reach_rows=rows.zero_reach_rows,
+        row_mean_action_probabilities=rows.row_mean_action_probabilities,
+        weighted_action_probabilities=None,
+        weighted_ev_coverage=None,
+        weighted_conditional_action_evs=None,
+        weighted_status="unavailable_unverified_reach",
+    )
+
+
+def _weighted_summary(inspection: AnalysisInspection, rows: _RowSummary) -> WeightedAnalysisSummary:
+    mass, probabilities, ev_mass, ev_values = _accumulate_weighted_rows(inspection, rows.max_reach_weight)
+    weighted_probabilities = _normalize(probabilities, mass, inspection.action_descriptors)
+    weighted_evs = _normalize_evs(ev_values, ev_mass, inspection.action_descriptors) if mass else None
+    status = "zero_reach_mass" if not mass else "verified_exact_reach_over_supplied_rows"
+    return WeightedAnalysisSummary(
+        source_sha256=inspection.source_sha256,
+        weight_kind=inspection.weight_kind,
+        weight_semantics_status=inspection.weight_semantics_status,
+        context_identity_status=inspection.context_identity_status,
+        row_count=inspection.row_count,
+        coverage_scope="supplied_rows_only",
+        positive_reach_rows=rows.positive_reach_rows,
+        zero_reach_rows=rows.zero_reach_rows,
+        row_mean_action_probabilities=rows.row_mean_action_probabilities,
+        weighted_action_probabilities=weighted_probabilities,
+        weighted_ev_coverage=ev_mass / mass if mass else None,
+        weighted_conditional_action_evs=weighted_evs,
+        weighted_status=status,
+    )
+
+
+def _accumulate_weighted_rows(
+    inspection: AnalysisInspection, max_weight: float
+) -> tuple[float, list[float], float, list[float]]:
+    count = len(inspection.action_descriptors)
+    mass = ev_mass = 0.0
+    probabilities = [0.0] * count
+    ev_values = [0.0] * count
+    for row in inspection.iter_rows():
+        weight = row.reach_weight / max_weight if max_weight else 0.0
+        mass += weight
+        for index, action in enumerate(row.actions):
+            probabilities[index] += weight * action.probability
+        if row.actions[0].conditional_ev is not None:
+            ev_mass += weight
             for index, action in enumerate(row.actions):
-                probability_sums[index] += action.probability
-            if row.reach_weight == 0:
-                zero_reach_rows += 1
-            else:
-                positive_reach_rows += 1
-                max_reach_weight = max(max_reach_weight, row.reach_weight)
-            can_weight = can_weight and row.reach_usable
+                if action.conditional_ev is None:
+                    raise AnalysisImportError("row contains an incomplete conditional-EV vector")
+                ev_values[index] += weight * action.conditional_ev
+    return mass, probabilities, ev_mass, ev_values
 
-        row_means = tuple(
-            (action, probability_sums[index] / self.row_count) for index, action in enumerate(self.action_descriptors)
-        )
-        if not can_weight:
-            return WeightedAnalysisSummary(
-                source_sha256=self.source_sha256,
-                weight_kind=self.weight_kind,
-                weight_semantics_status=self.weight_semantics_status,
-                context_identity_status=self.context_identity_status,
-                row_count=self.row_count,
-                coverage_scope="supplied_rows_only",
-                positive_reach_rows=positive_reach_rows,
-                zero_reach_rows=zero_reach_rows,
-                row_mean_action_probabilities=row_means,
-                weighted_action_probabilities=None,
-                weighted_ev_coverage=None,
-                weighted_conditional_action_evs=None,
-                weighted_status="unavailable_unverified_reach",
-            )
 
-        # Scale by the largest weight before summation. The ratios are invariant to this
-        # common scale and stay finite even when valid source weights are very large.
-        scaled_mass = 0.0
-        scaled_probability_sums = [0.0] * action_count
-        scaled_ev_mass = 0.0
-        scaled_ev_sums = [0.0] * action_count
-        for row in self.iter_rows():
-            scaled_weight = row.reach_weight / max_reach_weight if max_reach_weight else 0.0
-            scaled_mass += scaled_weight
-            for index, action in enumerate(row.actions):
-                scaled_probability_sums[index] += scaled_weight * action.probability
-            if row.actions[0].conditional_ev is not None:
-                scaled_ev_mass += scaled_weight
-                for index, action in enumerate(row.actions):
-                    # The parser requires a complete action-EV vector whenever it is present.
-                    assert action.conditional_ev is not None
-                    scaled_ev_sums[index] += scaled_weight * action.conditional_ev
+def _normalize(
+    values: list[float], mass: float, action_descriptors: tuple[str, ...]
+) -> tuple[tuple[str, float], ...] | None:
+    if not mass:
+        return None
+    return tuple((name, values[index] / mass) for index, name in enumerate(action_descriptors))
 
-        weighted_probabilities = (
-            tuple(
-                (action, scaled_probability_sums[index] / scaled_mass)
-                for index, action in enumerate(self.action_descriptors)
-            )
-            if scaled_mass
-            else None
-        )
-        ev_coverage = scaled_ev_mass / scaled_mass if scaled_mass else None
-        weighted_evs = (
-            tuple(
-                (
-                    action,
-                    scaled_ev_sums[index] / scaled_ev_mass if scaled_ev_mass else None,
-                )
-                for index, action in enumerate(self.action_descriptors)
-            )
-            if scaled_mass
-            else None
-        )
-        return WeightedAnalysisSummary(
-            source_sha256=self.source_sha256,
-            weight_kind=self.weight_kind,
-            weight_semantics_status=self.weight_semantics_status,
-            context_identity_status=self.context_identity_status,
-            row_count=self.row_count,
-            coverage_scope="supplied_rows_only",
-            positive_reach_rows=positive_reach_rows,
-            zero_reach_rows=zero_reach_rows,
-            row_mean_action_probabilities=row_means,
-            weighted_action_probabilities=weighted_probabilities,
-            weighted_ev_coverage=ev_coverage,
-            weighted_conditional_action_evs=weighted_evs,
-            weighted_status="zero_reach_mass" if not scaled_mass else "verified_exact_reach_over_supplied_rows",
-        )
+
+def _normalize_evs(
+    values: list[float], mass: float, action_descriptors: tuple[str, ...]
+) -> tuple[tuple[str, float | None], ...]:
+    return tuple((name, values[index] / mass if mass else None) for index, name in enumerate(action_descriptors))
 
 
 def inspect_analysis_jsonl(path: str | Path) -> AnalysisInspection:
