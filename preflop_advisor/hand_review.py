@@ -1241,7 +1241,6 @@ class NodeMatcher:
             )
         return self._match_in(candidate, decision, chosen)
 
-
     def _match_in(self, candidate: Candidate, decision: RealDecision, comparison: Compatibility) -> Match:
         """The verdict, carrying how compatible the simulation was with the hand."""
         return replace(self._walk(candidate, decision), comparison=comparison, overridden=self.manual is not None)
