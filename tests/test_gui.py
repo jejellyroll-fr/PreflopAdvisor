@@ -1521,6 +1521,13 @@ def test_a_weakness_session_reads_only_the_selected_simulation(main_window):
     assert trainer.history is not None
     line = [("SB", "Raise")]
     trainer.simulation_id = "selected-table"
+    trainer.game = "PLO"
+    trainer.stack = 100.0
+    trainer.seats = ["SB", "BB"]
+    trainer.ante = 0.0
+    trainer.strategy_revision = "strategy-revision-1"
+    trainer.economic_context_id = "cash-rake-5"
+    trainer.identity_status = "verified"
 
     for simulation_id, loss in (("other-table", 0.0), ("selected-table", 1.0)):
         trainer.history.record(
@@ -1534,6 +1541,13 @@ def test_a_weakness_session_reads_only_the_selected_simulation(main_window):
                 verdict="Mistake",
                 simulation="HU",
                 simulation_id=simulation_id,
+                game=trainer.game,
+                stack_bb=trainer.stack,
+                table_size=len(trainer.seats),
+                ante_bb=trainer.ante,
+                strategy_revision=trainer.strategy_revision,
+                economic_context_id=trainer.economic_context_id,
+                identity_status="verified",
             )
         )
 
@@ -2111,6 +2125,10 @@ def analytics_tree(folder):
         "ante": 0.0,
         "kind": "csv",
         "columns": {},
+        "table_key": "analytics-table",
+        "strategy_revision": "analytics-strategy-v1",
+        "economic_context_id": "analytics-cash-rake-v1",
+        "identity_status": "verified",
     }
 
 
@@ -2246,6 +2264,33 @@ def test_reopening_the_dashboard_reads_the_training_columns_again(analytics):
             ev_loss=0.40,
             verdict="Mistake",
             simulation=str(analytics.tree_source()["folder"]),
+            simulation_id="analytics-table",
+            game="PLO",
+            stack_bb=100.0,
+            table_size=2,
+            ante_bb=0.0,
+            strategy_revision="analytics-strategy-v1",
+            economic_context_id="analytics-cash-rake-v1",
+            identity_status="verified",
+            pot=4.0,
+        )
+    )
+    window.history.record(
+        TrainingAnswer(
+            hero="BB",
+            line=[("SB", "Raise75")],
+            hand=REFERENCE_HAND,
+            chosen="Call",
+            best="Raise2.5bb",
+            ev_loss=8.0,
+            verdict="Mistake",
+            simulation=str(analytics.tree_source()["folder"]),
+            simulation_id="analytics-table",
+            game="PLO",
+            stack_bb=100.0,
+            table_size=2,
+            ante_bb=0.0,
+            identity_status="unverified",
             pot=4.0,
         )
     )
@@ -2277,6 +2322,14 @@ def test_the_training_section_reads_the_history(analytics):
             ev_loss=0.40,
             verdict="Mistake",
             simulation=str(analytics.tree_source()["folder"]),
+            simulation_id="analytics-table",
+            game="PLO",
+            stack_bb=100.0,
+            table_size=2,
+            ante_bb=0.0,
+            strategy_revision="analytics-strategy-v1",
+            economic_context_id="analytics-cash-rake-v1",
+            identity_status="verified",
             pot=4.0,
         )
     )
@@ -2308,6 +2361,7 @@ def test_the_training_section_can_be_read_for_one_simulation(analytics):
                 pot=1.5,
             )
         )
+    analytics.include_unverified.setChecked(True)
     analytics.refresh_performance()
 
     analytics.simulation_choice.setCurrentIndex(analytics.simulation_choice.findData("one-tree"))

@@ -33,6 +33,7 @@ from .errors import PreflopAdvisorError
 from .history import HistoryFilter, TrainingAnswer, TrainingHistory
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
+from .scoring import SCORING_VERSION
 from .settings import ConfigSource, get
 from .sizings import Sizing
 from .strategy import StrategyProvider, StrategyResult, node_for, provider_for
@@ -88,6 +89,9 @@ class TrainerPanel(QWidget):
         #: the tree being drilled, so an answer is filed under what it was answered on.
         self.simulation = ""
         self.simulation_id = ""
+        self.strategy_revision: str | None = None
+        self.economic_context_id: str | None = None
+        self.identity_status = "unverified"
         #: One decision to drill, when the Explorer asked for it. Set instead of the
         #: catalogue, and dropped as soon as the user picks a situation for themselves.
         self.pinned_spot: Spot | None = None
@@ -505,7 +509,18 @@ class TrainerPanel(QWidget):
         query at all. ``None`` when there is no history, which the modes that weigh it
         read as "nothing known" and sample at random.
         """
-        filters = HistoryFilter(simulation_id=self.simulation_id) if self.simulation_id else None
+        filters = HistoryFilter(
+            simulation_id=self.simulation_id or None,
+            game=self.game or None,
+            stack_bb=self.stack,
+            table_size=len(self.seats) or None,
+            ante_bb=self.ante,
+            grading_version=SCORING_VERSION,
+            exercise_mode="source-retraining" if self.source else "node-practice",
+            strategy_revision=self.strategy_revision,
+            economic_context_id=self.economic_context_id,
+            identity_status="verified",
+        )
         return sampler.TrackRecord.of(self.history, filters=filters)
 
     def candidate(self, provider: StrategyProvider, spot: Spot, cards: int) -> Question | None:
@@ -684,6 +699,18 @@ class TrainerPanel(QWidget):
         """
         self.simulation = str(tree.get("folder") or tree.get("name") or "")
         self.simulation_id = str(tree.get("table_key") or self.simulation)
+        revision = tree.get("strategy_revision") or tree.get("policy_id")
+        economic_context = tree.get("economic_context_id") or tree.get("context_id")
+        self.strategy_revision = str(revision) if revision else None
+        self.economic_context_id = str(economic_context) if economic_context else None
+        declared_status = str(tree.get("identity_status", "")).lower()
+        self.identity_status = (
+            "verified"
+            if self.strategy_revision
+            and self.economic_context_id
+            and declared_status in {"verified", "complete_references_verified"}
+            else "unverified"
+        )
 
     def remember(self, question: Question, verdict: Verdict) -> None:
         """Write an answer down, when the application has a history to write it in.
@@ -724,6 +751,9 @@ class TrainerPanel(QWidget):
                     table_size=len(self.seats),
                     ante_bb=self.ante,
                     exercise_mode="source-retraining" if self.source else "node-practice",
+                    strategy_revision=self.strategy_revision,
+                    economic_context_id=self.economic_context_id,
+                    identity_status=self.identity_status,
                 )
             )
         except (sqlite3.Error, ValueError) as error:
