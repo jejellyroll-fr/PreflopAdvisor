@@ -989,7 +989,7 @@ def _boolean(value: Any, label: str) -> bool:
 def _tournament_context(value: Any, label: str) -> bool:
     """FPDB sends tournament metadata as an object, or ``None`` for a cash hand."""
     if isinstance(value, Mapping):
-        return bool(value)
+        return True
     if value is None:
         return False
     return _boolean(value, label)
@@ -1041,6 +1041,14 @@ def _optional_float(value: Any) -> float | None:
     return number
 
 
+def _action_amount(raw: Mapping[str, Any], field_name: str) -> float | None:
+    """An optional action amount that cannot represent a negative contribution."""
+    amount = _optional_float(raw.get(field_name))
+    if amount is not None and amount < 0:
+        raise ValueError(f"{field_name} must be nonnegative")
+    return amount
+
+
 def _optional_index(value: Any) -> int | None:
     """A nonnegative source action index, where zero is a valid selection."""
     if value is None:
@@ -1058,16 +1066,15 @@ def _real_action(raw: Mapping[str, Any]) -> RealAction:
     action = str(raw.get("action") or "").strip()
     if not seat or not action:
         raise ValueError("an action with no seat or no move")
-    amount = raw.get("to_bb")
     all_in = _boolean(raw.get("all_in", False), "all-in flag") or kind_of_action(action) == "AllIn"
     return RealAction(
         seat=seat,
         action=action,
-        to_bb=_optional_float(amount),
-        added_bb=_optional_float(raw.get("amount_bb")),
-        pot_before_bb=_optional_float(raw.get("pot_before_bb")),
-        effective_stack_bb=_optional_float(raw.get("effective_stack_bb")),
-        to_call_bb=_optional_float(raw.get("to_call_bb")),
+        to_bb=_action_amount(raw, "to_bb"),
+        added_bb=_action_amount(raw, "amount_bb"),
+        pot_before_bb=_action_amount(raw, "pot_before_bb"),
+        effective_stack_bb=_action_amount(raw, "effective_stack_bb"),
+        to_call_bb=_action_amount(raw, "to_call_bb"),
         all_in=all_in,
         source_index=_optional_index(raw.get("index")),
         seat_no=_optional_index(raw.get("seat_no")),

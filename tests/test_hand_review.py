@@ -270,6 +270,13 @@ def test_fpdb_tournament_metadata_is_context_not_a_boolean_flag():
     assert hands[0].decisions()[0].reconstructed_effective_stack_bb == 39.0
 
 
+def test_an_empty_tournament_metadata_object_still_means_tournament():
+    hands, report = parse_document(payload(raw_hand(tournament={})))
+
+    assert report.problems == ()
+    assert hands[0].tournament_context is True
+
+
 def test_remaining_stack_mismatch_blocks_simulation_scoring():
     hands, _ = parse_document(
         payload(
@@ -591,6 +598,11 @@ def test_missing_game_facts_remain_marked_unknown_instead_of_becoming_assumption
     assert hand.table_size_stated is False
     assert hand.stack_stated is False
     assert hand.ante_stated is False
+    description = SimulationQuery.from_hand(hand).describe()
+    assert "unknown game" in description
+    assert "unknown table size" in description
+    assert "unknown stack" in description
+    assert "100bb" not in description
 
 
 def test_blank_effective_stack_uses_a_stated_stack_fallback():
@@ -609,6 +621,8 @@ def test_blank_effective_stack_uses_a_stated_stack_fallback():
         ({"seats": ["SB", "SB"]}, "distinct"),
         ({"table_size": 3, "players": [{"position": "SB"}, {"position": "BB"}]}, "player list"),
         ({"actions": [{"seat": "SB", "action": "Raise", "all_in": "false"}]}, "all-in flag"),
+        ({"actions": [{"seat": "SB", "action": "Raise", "to_bb": -1.0}]}, "to_bb must be nonnegative"),
+        ({"actions": [{"seat": "SB", "action": "Call", "amount_bb": -0.5}]}, "amount_bb must be nonnegative"),
         ({"players": [{"position": "SB", "stack_bb": -1.0}]}, "positive"),
         ({"payout_model": "chip EV plus optimism"}, "chip_ev or icm"),
     ],

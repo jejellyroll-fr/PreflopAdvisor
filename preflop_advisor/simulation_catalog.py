@@ -537,8 +537,10 @@ class SimulationQuery:
 
     def describe(self) -> str:
         """The query in one line, as a report shows it."""
-        parts = [f"{self.game} {table_label(self.players)} {self.effective_stack_bb:g}bb"]
-        if self.ante_bb:
+        parts = [self.game if self.game_stated else "unknown game"]
+        parts.append(table_label(self.players) if self.players_stated else "unknown table size")
+        parts.append(f"{self.effective_stack_bb:g}bb" if self.stack_stated else "unknown stack")
+        if self.ante_stated and self.ante_bb:
             parts.append(f"ante {self.ante_bb:g}")
         if self.alias_labels():
             parts.append(self.alias_labels()[0])
