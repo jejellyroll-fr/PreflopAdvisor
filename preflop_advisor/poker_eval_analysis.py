@@ -177,6 +177,7 @@ class _InspectionState:
     hand_card_count: int | None = None
     context_status: str | None = None
     context_verified: bool = False
+    hand_mapping_sha: str | None = None
     weight_kind: str | None = None
     weight_semantics: str | None = None
     source_sha: str | None = None
@@ -206,6 +207,7 @@ class _InspectionState:
         self.hand_card_count = metadata["hand_card_count"]
         self.context_status = metadata["context_identity_status"]
         self.context_verified = metadata["context_artifacts_verified"]
+        self.hand_mapping_sha = metadata["hand_mapping_sha256"]
         self.weight_kind = metadata["weight_kind"]
         self.weight_semantics = metadata["weight_semantics_status"]
         self.source_sha = metadata["source_sha256"]
@@ -217,16 +219,20 @@ class _InspectionState:
             (descriptors == self.descriptors, "ordered action descriptors"),
             (row.hand_mapping == self.hand_mapping, "hand mapping"),
             (metadata["hand_card_count"] == self.hand_card_count, "hand card count"),
+            (metadata["hand_mapping_sha256"] == self.hand_mapping_sha, "hand mapping identity"),
             (metadata["context_identity_status"] == self.context_status, "context identity status"),
             (metadata["context_artifacts_verified"] == self.context_verified, "context artifact identity"),
             (metadata["weight_kind"] == self.weight_kind, "weight kind"),
             (metadata["weight_semantics_status"] == self.weight_semantics, "weight semantics"),
             (metadata["source_sha256"] == self.source_sha, "source identity"),
-            (row.conditional_ev_units == self.ev_units, "conditional-EV units"),
         )
         for matches, label in checks:
             if not matches:
                 raise AnalysisImportError(f"mixed {label} in a single-context stream", line)
+        if row.conditional_ev_units is not None:
+            if self.ev_units is not None and row.conditional_ev_units != self.ev_units:
+                raise AnalysisImportError("mixed conditional-EV units in a single-context stream", line)
+            self.ev_units = row.conditional_ev_units
 
 
 def _validate_analysis_snapshot(snapshot: bytes) -> _InspectionState:
@@ -302,6 +308,7 @@ def _parse_row(item: Any, line_number: int, expected_ordinal: int) -> tuple[Anal
         "weight_kind": weight_kind,
         "weight_semantics_status": weight_semantics,
         "source_sha256": item["source_sha256"],
+        "hand_mapping_sha256": item["hand_mapping_sha256"],
     }
 
 

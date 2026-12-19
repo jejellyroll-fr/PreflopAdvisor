@@ -149,6 +149,35 @@ def test_conditional_ev_units_must_be_uniform_for_one_context(tmp_path):
         inspect_analysis_jsonl(write_rows(tmp_path, [first, second]))
 
 
+def test_optional_ev_rows_can_share_a_context_with_ev_rows(tmp_path):
+    with_ev = row(
+        1,
+        conditional_action_ev_available=True,
+        conditional_action_ev_status="bound_to_source_context_and_actions",
+        conditional_action_ev_provenance_sha256=digest(40),
+        conditional_action_ev_units="bb",
+        ev_source_digest_verified=True,
+        action_probabilities=[
+            {"action": "fold", "probability": 0.1, "conditional_action_ev": 3.0},
+            {"action": "call", "probability": 0.2, "conditional_action_ev": 3.0},
+            {"action": "raise_to:2bb", "probability": 0.7, "conditional_action_ev": 3.0},
+        ],
+    )
+    with_ev["hand_id"] = "0x0000000000000002"
+
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0), with_ev]))
+
+    assert inspection.conditional_ev_units == "bb"
+    assert [item.conditional_ev_units for item in inspection.iter_rows()] == [None, "bb"]
+
+
+def test_hand_mapping_digest_must_be_uniform_for_one_context(tmp_path):
+    second = row(1, hand_mapping_sha256=digest(99), hand_id="0x0000000000000002")
+
+    with pytest.raises(AnalysisImportError, match="hand mapping identity"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [row(0), second]))
+
+
 @pytest.mark.parametrize(
     "mutate, message",
     [
