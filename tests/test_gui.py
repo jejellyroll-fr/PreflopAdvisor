@@ -2048,6 +2048,50 @@ def test_train_my_mistakes_starts_one_session_over_the_worst_decisions(review):
     assert trainer.question is not None
     assert trainer.question.spot.hero == "SB", "the 1.7bb mistake is asked before the 0.1bb one"
     assert trainer.question.spot.line == [], "and it is the root node, not the real hand"
+    assert trainer.question_source == "reviewed"
+    assert trainer.question_source_decision_id
+
+
+def test_retraining_a_batch_keeps_each_source_decision_without_storing_the_file_path(review):
+    review.train_mistakes()
+    trainer = review.window().trainer
+    assert trainer.question is not None
+    first_source_id = trainer.question_source_decision_id
+    assert first_source_id
+
+    trainer.answer(trainer.buttons[0].text())
+
+    stored = trainer.history.answers()[-1]
+    assert stored.source == "reviewed"
+    assert stored.exercise_mode == "source-retraining"
+    assert stored.source_decision_id == first_source_id
+    assert str(review.review.path) not in (stored.source or "")
+
+
+def test_a_multi_spot_session_rotates_each_source_id_with_its_exercise(review):
+    trainer = review.window().trainer
+    trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    spot = entry.decision.spot(entry.match.node)
+    trainer.train_spots([spot, spot], source_decision_ids=["source-one", "source-two"])
+
+    assert trainer.question is not None
+    assert trainer.question_source_decision_id == "source-one"
+    trainer.answer(trainer.question.actions()[0])
+    trainer.next_hand()
+
+    assert trainer.question is not None
+    assert trainer.question_source_decision_id == "source-two"
+    trainer.answer(trainer.question.actions()[0])
+    assert {answer.source_decision_id for answer in trainer.history.answers()[-2:]} == {"source-one", "source-two"}
+
+
+def test_source_decision_identity_does_not_depend_on_the_review_file_location(review):
+    decision = review.shown()[0].decision
+    moved = replace(decision, hand=replace(decision.hand, source="/another/location/renamed.json"))
+
+    assert moved.source_decision_id == decision.source_decision_id
+    assert replace(decision, index=decision.index + 1).source_decision_id != decision.source_decision_id
 
 
 def test_drilling_a_reviewed_decision_moves_the_window_to_the_simulation_it_matched(review):
@@ -2245,7 +2289,7 @@ def test_choosing_a_situation_ends_a_review_session(main_window):
 
 
 def test_an_answer_drilled_for_a_reviewed_hand_keeps_the_link(review):
-    """The reviewed hand stays attached to what it produced, which is the traceability part."""
+    """The answer keeps an opaque source ID without persisting the hand ID or file path."""
     window = review.window()
     review.table.selectRow(0)
     review.train_selected()
@@ -2253,8 +2297,11 @@ def test_an_answer_drilled_for_a_reviewed_hand_keeps_the_link(review):
     question = window.trainer.question
     window.trainer.answer(question.actions()[0])
 
-    stored = window.history.answers()
-    assert stored[-1].source == "folded", "the hand the session was started from"
+    stored = window.history.answers()[-1]
+    assert stored.source == "reviewed"
+    assert stored.source_decision_id == review.selected()[0].decision.source_decision_id
+    assert stored.source != review.selected()[0].decision.hand.hand_id
+    assert str(review.review.path) not in stored.source
 
 
 def test_a_review_with_nothing_worth_retraining_says_so(review):

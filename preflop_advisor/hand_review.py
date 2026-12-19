@@ -99,6 +99,7 @@ problem beside the hands that did read: one unreadable hand does not refuse the 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -359,6 +360,32 @@ class RealDecision:
         reported = self.taken.effective_stack_bb
         rebuilt = self.reconstructed_effective_stack_bb
         return reported - rebuilt if reported is not None and rebuilt is not None else None
+
+    @property
+    def source_decision_id(self) -> str:
+        """An opaque, relocation-stable identity for this source decision.
+
+        File paths are deliberately excluded: moving or renaming an imported hand file must
+        not change its history identity, and the identifier must not disclose a local path.
+        The hand's own ID and decision facts distinguish separate hero turns.
+        """
+        hand = self.hand
+        facts = (
+            hand.site,
+            hand.stake_label,
+            hand.table,
+            hand.played_at,
+            hand.hand_id,
+            hand.hero,
+            hand.hero_cards.replace(" ", ""),
+            str(self.index),
+            repr(self.line),
+            self.taken.seat,
+            self.taken.kind,
+            repr(self.taken.to_bb),
+            repr(self.taken.added_bb),
+        )
+        return hashlib.sha256("\0".join(facts).encode("utf-8")).hexdigest()
 
     @property
     def hero(self) -> str:

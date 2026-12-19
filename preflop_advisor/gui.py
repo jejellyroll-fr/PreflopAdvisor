@@ -360,15 +360,14 @@ class MainWindow(QMainWindow):
         """Slot for the component signals, which each carry a payload we do not need."""
         self.update_output_frame()
 
-    def train_node(self, spot: object, source: str = "") -> None:
+    def train_node(self, spot: object, _source: object = None) -> None:
         """Drill one decision the Explorer or the hand review asked for.
 
-        :param source: The reviewed hand it came from, kept with the answers the session
-            produces, so a real mistake and what was drilled for it stay linked.
+        Explorer drills do not carry source-hand provenance.
         """
         if not isinstance(spot, Spot):  # pragma: no cover - the signal only ever carries one
             return
-        self.trainer.train_spot(spot, source=source)
+        self.trainer.train_spot(spot)
         self.tabs.setCurrentWidget(self.trainer)
 
     def open_review(self, path: str) -> None:
@@ -395,7 +394,7 @@ class MainWindow(QMainWindow):
         if not self.explorer.reveal(node):
             self.report_error(f"The selected tree holds no decision at {node_identity(node)}.")
 
-    def train_spots(self, spots: object, simulation: str = "", source: str = "") -> None:
+    def train_spots(self, spots: object, simulation: str = "", provenance: object = None) -> None:
         """Drill one decision the review asked for, or several in turn.
 
         One spot is pinned to its node -- the session then says which decision it is drilling
@@ -417,10 +416,12 @@ class MainWindow(QMainWindow):
             )
             self.tabs.setCurrentWidget(self.trainer)
             return
+        source_ids = provenance if isinstance(provenance, list) else []
         if len(spots) == 1:
-            self.trainer.train_spot(spots[0], source=source)
+            source_id = source_ids[0] if source_ids and isinstance(source_ids[0], str) else None
+            self.trainer.train_spot(spots[0], source_decision_id=source_id)
         else:
-            self.trainer.train_spots(spots, source=source)
+            self.trainer.train_spots(spots, source_decision_ids=source_ids)
         self.tabs.setCurrentWidget(self.trainer)
 
     def replay_exact_decision(self, reviewed: ReviewedDecision, simulation: str = "") -> None:

@@ -133,7 +133,7 @@ class HandReviewPanel(QWidget):
     #: asked, and the panel does not choose between them. The simulation is carried because
     #: the window has to move to it: a node resolved against the tree that happens to be on
     #: screen is a strategy nobody played when the decision matched another one.
-    trainRequested = Signal(list, str, str)
+    trainRequested = Signal(list, str, object)
     #: Replay the selected source decision with its original cards and pre-action context.
     replayRequested = Signal(object, str)
 
@@ -785,17 +785,15 @@ class HandReviewPanel(QWidget):
         return [entry for entry in shown if (entry.decision.hand.hand_id, entry.decision.index) in selected_ids]
 
     def train_selected(self) -> None:
-        """Drill the nodes of the selected decisions, keeping the hands they came from."""
+        """Drill selected nodes and keep an opaque source identity for each exercise."""
         chosen, simulation, left_out = one_simulation(self.selected())
         if not chosen:
             self.problems.setText("Select matched decisions to drill: an unmatched one names no node.")
             return
         spots = [entry.decision.spot(entry.match.node) for entry in chosen]
-        # One decision names the hand it was taken with; several name the review they came
-        # from, since a session of them answers for no single hand.
-        source = chosen[0].decision.hand.hand_id if len(spots) == 1 else (self.review.path if self.review else "")
+        source_ids = [entry.decision.source_decision_id for entry in chosen]
         self.note_left_out(left_out)
-        self.trainRequested.emit(spots, simulation, source)
+        self.trainRequested.emit(spots, simulation, source_ids)
 
     def replay_selected(self) -> None:
         """Replay exactly one selected, fully matched decision, with no silent fallback."""
@@ -888,8 +886,20 @@ class HandReviewPanel(QWidget):
         spots = session_spots(worst, MISTAKE_LIMIT)
         if not spots:
             return
+        source_ids = self.source_ids_for_spots(worst, spots)
         self.note_left_out(left_out)
-        self.trainRequested.emit(spots, simulation, self.review.path)
+        self.trainRequested.emit(spots, simulation, source_ids)
+
+    @staticmethod
+    def source_ids_for_spots(entries: Sequence[ReviewedDecision], spots: Sequence[Spot]) -> list[str | None]:
+        """Keep the source decision paired with each deduplicated mistake node."""
+        by_spot: dict[tuple[str, tuple[tuple[str, str], ...]], str] = {}
+        for entry in entries:
+            if entry.match.node is not None:
+                by_spot.setdefault(
+                    (entry.decision.hand.hero, tuple(entry.match.node.path)), entry.decision.source_decision_id
+                )
+        return [by_spot.get((spot.hero, tuple(spot.line))) for spot in spots]
 
 
 def combo(entries: Sequence[tuple[object, str]], width: int) -> QComboBox:
