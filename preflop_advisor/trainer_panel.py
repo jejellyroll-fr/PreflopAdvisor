@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from . import sampler, theme
 from .errors import PreflopAdvisorError
+from .hand_review import Match, RealDecision, ReviewedDecision
 from .history import HistoryFilter, TrainingAnswer, TrainingHistory
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
@@ -434,12 +435,12 @@ class TrainerPanel(QWidget):
         self.show_answers(question)
         self.next_button.setText("Deal a hand")
 
-    def replay_decision(self, reviewed: object) -> bool:
+    def replay_decision(self, reviewed: ReviewedDecision) -> bool:
         """Ask one matched decision with its original cards and pre-action context."""
         self.clear_answer()
         self.question = None
-        decision = getattr(reviewed, "decision", None)
-        match = getattr(reviewed, "match", None)
+        decision = reviewed.decision
+        match = reviewed.match
         reason = self.exact_replay_context_error(decision, match)
         if reason:
             return self.exact_replay_unavailable(reason)
@@ -455,6 +456,9 @@ class TrainerPanel(QWidget):
             return self.exact_replay_unavailable(str(error))
         if reason:
             return self.exact_replay_unavailable(reason)
+        assert question is not None and spot is not None
+        assert question.table is not None
+        assert decision.pot_bb is not None and decision.taken.to_call_bb is not None
         question = replace(
             question,
             table=replace(
@@ -478,7 +482,7 @@ class TrainerPanel(QWidget):
         return True
 
     @staticmethod
-    def exact_replay_context_error(decision: object, match: object) -> str:
+    def exact_replay_context_error(decision: RealDecision | None, match: Match | None) -> str:
         """Validate the source facts that must be known before a provider is read."""
         if decision is None or match is None or getattr(match, "status", "") != "exact":
             return "the selected source decision is not an exact match"
@@ -499,7 +503,7 @@ class TrainerPanel(QWidget):
         return False
 
     def build_exact_replay_question(
-        self, reviewed: object, decision: object, match: object, hand: str, tree: dict[str, Any]
+        self, reviewed: ReviewedDecision, decision: RealDecision, match: Match, hand: str, tree: dict[str, Any]
     ) -> tuple[Question | None, Spot | None, str]:
         """Read the selected provider and validate a replay against its current strategy."""
         provider = provider_for(tree, self.tree_reader_configs)
@@ -521,6 +525,7 @@ class TrainerPanel(QWidget):
             return None, None, "the source effective stack is unknown for this action"
         if not stack_reconstructed and abs(decision.hand.stack_bb - metadata.stack_bb) > 1e-6:
             return None, None, "the source starting stack does not match the selected simulation"
+        assert match.node is not None
         spot = decision.spot(match.node)
         node = provider.resolve(node_for(spot.hero, spot.line))
         if node is None or node_identity(node) != node_identity(match.node):
@@ -529,7 +534,7 @@ class TrainerPanel(QWidget):
         results = provider.strategy(node, hand)
         if not gradable(results, self.chips_per_bb, legal_actions):
             return None, None, "the selected simulation has no complete priced action set for these cards"
-        reviewed_results = tuple(getattr(reviewed, "mix", ()))
+        reviewed_results = reviewed.mix
         if not reviewed_results or results != reviewed_results:
             return None, None, "the selected strategy changed since this hand was reviewed"
         question = self.question_for(provider, spot, hand, results, legal_actions)
@@ -538,7 +543,7 @@ class TrainerPanel(QWidget):
 
     @staticmethod
     def replay_stack_mismatch(
-        question: Question, decision: object, source_stack: float, stack_reconstructed: bool
+        question: Question, decision: RealDecision, source_stack: float, stack_reconstructed: bool
     ) -> str:
         """Refuse replay if the source effective stack cannot be reproduced by the tree."""
         if question.table is None:

@@ -29,6 +29,7 @@ from .card_selector import CardSelector
 from .config_store import LayeredConfig, user_config_path
 from .config_tab import ConfigTab
 from .errors import PreflopAdvisorError
+from .hand_review import ReviewedDecision
 from .hand_review_panel import HandReviewPanel
 from .history import TrainingHistory, default_path
 from .import_dialog import ImportWizard
@@ -422,7 +423,7 @@ class MainWindow(QMainWindow):
             self.trainer.train_spots(spots, source=source)
         self.tabs.setCurrentWidget(self.trainer)
 
-    def replay_exact_decision(self, reviewed: object, simulation: str = "") -> None:
+    def replay_exact_decision(self, reviewed: ReviewedDecision, simulation: str = "") -> None:
         """Send one reviewed source decision to the trainer without resampling it."""
         if simulation and not self.tree_selector.select(simulation):
             self.trainer.spot_label.setText(
