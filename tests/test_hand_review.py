@@ -296,6 +296,19 @@ def test_a_raise_of_the_size_the_tree_holds_is_an_exact_match(csv_simulation):
     assert match.node.hero == "SB"
 
 
+def test_a_decisions_reference_does_not_depend_on_its_action_or_later_actions():
+    folded = hand_of(act("SB", "Raise", 3.0), act("BB", "Fold"), hero="SB").decisions()[0]
+    called = hand_of(act("SB", "Raise", 3.0), act("BB", "Call", 3.0), hero="SB").decisions()[0]
+    matcher = matcher_over(FakeSimulation())
+
+    fold_match = matcher.match(folded)
+    call_match = matcher.match(called)
+
+    assert fold_match.comparison.simulation_id == call_match.comparison.simulation_id
+    assert fold_match.comparison.of("sizings") == call_match.comparison.of("sizings")
+    assert fold_match.comparison.of("sizings").status == "note"
+
+
 def test_a_raise_within_the_tolerance_is_matched_as_sized():
     """The real world rounds the amount; the export does not round its buttons."""
     decisions = hand_of(act("SB", "Raise", 2.6)).decisions()

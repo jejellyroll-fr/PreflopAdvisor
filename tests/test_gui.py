@@ -2513,9 +2513,11 @@ def test_the_review_shows_the_compatibility_it_judged_each_row_with(review):
     )
 
     assert review.table.horizontalHeaderItem(column).text() == "Compatible"
-    assert review.table.item(unsized, column).text() == "incompatible"
-    assert "this simulation opens 2.5bb" in review.table.item(unsized, column).toolTip()
-    assert "EV comparison: disabled" in review.table.item(unsized, column).toolTip()
+    # The selected decision is made before any action in this hand, so neither the
+    # selected raise nor its later continuation may filter the reference simulation.
+    assert review.table.item(unsized, column).text() == "exact"
+    assert "the hand holds no raise to compare" in review.table.item(unsized, column).toolTip()
+    assert "EV comparison: enabled" in review.table.item(unsized, column).toolTip()
 
 
 def test_an_approximate_simulation_is_walked_and_never_priced(review, tmp_path):
@@ -2537,7 +2539,7 @@ def test_a_row_the_catalog_would_not_price_says_which_dimension_stopped_it(revie
     assert unsized.ev_loss_bb is None
     assert unsized.match.comparable is False
     assert unsized.match.comparison is not None
-    assert unsized.match.comparison.of("sizings").status == "incompatible"
+    assert unsized.match.comparison.of("sizings").status == "note"
 
 
 def test_pinning_a_simulation_re_reads_the_document_under_it(review, tmp_path):

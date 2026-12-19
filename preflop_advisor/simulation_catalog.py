@@ -183,6 +183,33 @@ def kind_of_action(action: str) -> str:
     return "Raise"
 
 
+def _action_kind_of(action: Any) -> str:
+    """The known kind of a history action, without treating unknown labels as raises."""
+    name = str(getattr(action, "action", "") or "").strip().lower().replace("_", "").replace("-", "")
+    if name:
+        if name.startswith(("raise", "bet", "open")) or name in ("pot", "3xopen"):
+            return "Raise"
+        action_kind = kind_of_action(name)
+        return action_kind if action_kind in ("Fold", "Call", "Check", "AllIn") else "Unknown"
+    stored_kind = getattr(action, "kind", None)
+    return str(stored_kind) if stored_kind else "Unknown"
+
+
+def _observed_sizings(actions: Sequence[Any], before_action: int | None) -> tuple[float, ...]:
+    """Known aggressive sizes in the public prefix before the selected decision."""
+    prefix = tuple(actions)
+    if before_action is not None:
+        prefix = prefix[: max(0, int(before_action))]
+    sizes: set[float] = set()
+    for action in prefix:
+        if _action_kind_of(action) not in ("Raise", "AllIn"):
+            continue
+        amount = _amount_of(action)
+        if amount is not None:
+            sizes.add(amount)
+    return tuple(sorted(sizes))
+
+
 # --------------------------------------------------------------------------------------
 # Rake
 
@@ -426,17 +453,15 @@ class SimulationQuery:
     blinds_stated: bool = False
 
     @classmethod
-    def from_hand(cls, hand: Any) -> SimulationQuery:
+    def from_hand(cls, hand: Any, *, before_action: int | None = None) -> SimulationQuery:
         """The query one real hand asks, read off the hand as a mapping of facts.
 
         Read by attribute rather than by type: the hand-review document, a converter's own
         object and a test's stand-in all describe the same facts, and none of them should
         have to be this application's class to be asked about.
         """
-        actions = tuple(getattr(hand, "actions", ()) or ())
-        sizings = tuple(
-            sorted({float(amount) for amount in (_amount_of(action) for action in actions) if amount is not None})
-        )
+        # A strategy reference can depend only on public actions before this decision.
+        sizings = _observed_sizings(tuple(getattr(hand, "actions", ()) or ()), before_action)
         rake = Rake(
             percent=_to_float(getattr(hand, "rake_percent", None)),
             cap=_to_float(getattr(hand, "rake_cap", None)),
