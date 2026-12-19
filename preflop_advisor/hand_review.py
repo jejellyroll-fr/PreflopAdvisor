@@ -580,6 +580,13 @@ def _reopening_step(
     if action.kind not in RAISE_KINDS:
         last_acted[action.seat] = level
         return "", level, last_full_raise
+    return _reopening_raise_step(action, level, last_full_raise, last_acted)
+
+
+def _reopening_raise_step(
+    action: RealAction, level: float, last_full_raise: float, last_acted: dict[str, float]
+) -> tuple[str, float | None, float]:
+    """Validate one raise, including rights restored by cumulative short all-ins."""
     if action.to_bb is None:
         return "", None, last_full_raise
     if action.to_bb <= level:
@@ -608,14 +615,31 @@ def _remaining_effective_stack(hand: RealHand, before_action: int) -> float | No
     for seat, amount in street_committed.items():
         remaining[seat] -= amount
     active = set(hand.seats)
+    if _account_action_prefix(hand.actions[:before_action], street_committed, remaining, active) is None:
+        return None
+    return _effective_remaining(hand.hero, remaining, active)
+
+
+def _account_action_prefix(
+    actions: Sequence[RealAction],
+    street_committed: dict[str, float],
+    remaining: dict[str, float],
+    active: set[str],
+) -> float | None:
+    """Rebuild each stack and the current level through the actions before a decision."""
     level = BIG_BLIND
-    for action in hand.actions[:before_action]:
+    for action in actions:
         next_level = _account_remaining_action(action, street_committed, remaining, active, level)
         if next_level is None:
             return None
         level = next_level
-    actor = remaining.get(hand.hero)
-    opponents = [remaining[seat] for seat in active if seat != hand.hero]
+    return level
+
+
+def _effective_remaining(hero: str, remaining: Mapping[str, float], active: set[str]) -> float | None:
+    """The actor's stack capped by the deepest active opponent's remaining stack."""
+    actor = remaining.get(hero)
+    opponents = [remaining[seat] for seat in active if seat != hero]
     if actor is None:
         return None
     return min(actor, max(opponents)) if opponents else actor
