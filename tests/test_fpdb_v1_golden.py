@@ -19,7 +19,9 @@ FIXTURE_DIR = Path(__file__).parent / "fixtures" / "fpdb-v1"
 def test_golden_document_matches_its_producer_manifest():
     manifest = json.loads((FIXTURE_DIR / "manifest.json").read_text(encoding="utf-8"))
     fixture = FIXTURE_DIR / manifest["fixture"]
-    contents = fixture.read_bytes()
+    # Git may check JSON fixtures out with CRLF on Windows. The producer emits
+    # UTF-8 JSON with LF line endings, so compare the canonical byte stream.
+    contents = fixture.read_bytes().replace(b"\r\n", b"\n")
 
     assert manifest["producer"] == "jejellyroll-fr/fpdb-3"
     assert manifest["producer_revision"] == "65845ecb697d0a90d6ff25aeb0be84490436fdf8"
