@@ -34,7 +34,7 @@ from preflop_advisor.hand_review import (
     review_hands,
     session_spots,
 )
-from preflop_advisor.simulation_catalog import SimulationQuery
+from preflop_advisor.simulation_catalog import INCOMPATIBLE, SimulationQuery
 from preflop_advisor.sizings import Sizing
 from preflop_advisor.strategy import Node, SimulationMetadata, StrategyResult
 
@@ -299,6 +299,19 @@ def test_nonstandard_posts_block_scoring_even_with_a_manual_simulation(facts):
 
     assert match.status == "unsupported"
     assert "non-standard posts or dead money are not modeled" in match.note
+
+
+def test_a_manual_simulation_cannot_override_a_different_game():
+    hands, _ = parse_document(payload(raw_hand(game="NL", hero_cards="AsKd")))
+    simulation = FakeSimulation(game="PLO")
+    matcher = NodeMatcher([Candidate(name="sim0", provider=simulation)], manual="sim0")
+
+    match = matcher.match(hands[0].decisions()[0])
+
+    assert match.status == "unsupported"
+    assert "incompatible game" in match.note
+    assert match.comparison is not None
+    assert match.comparison.of("game").status == INCOMPATIBLE
 
 
 def test_a_short_all_in_does_not_reopen_action_for_a_seat_that_already_acted():

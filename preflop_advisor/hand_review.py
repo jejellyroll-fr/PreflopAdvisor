@@ -111,6 +111,7 @@ from typing import Any
 from .hand_classes import ranks_of
 from .hand_convert_helper import RANKS, SUITS, hand_key_of, looks_like_cards
 from .simulation_catalog import (
+    INCOMPATIBLE,
     RAISE_KINDS,
     Candidate,
     Compatibility,
@@ -1206,6 +1207,15 @@ class NodeMatcher:
         chosen = report.chosen
         if chosen is None:
             return Match("no simulation", note=report.reason)
+        game = chosen.of("game")
+        if game is not None and game.status == INCOMPATIBLE:
+            return Match(
+                "unsupported",
+                simulation=chosen.simulation_id,
+                note=f"the selected simulation uses an incompatible game: {game.detail}",
+                comparison=chosen,
+                overridden=self.manual is not None,
+            )
 
         # One simulation is walked: the one the catalog chose, which is the deepest-closest of
         # those this hand is compatible with. Walking every placeable one and taking the first
