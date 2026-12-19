@@ -2110,6 +2110,18 @@ def test_exact_replay_requires_one_exactly_matched_decision(review):
     assert "effective stack is unknown" in review.window().trainer.spot_label.text()
 
 
+def test_exact_replay_refuses_a_source_stack_different_from_the_simulation(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    changed_hand = replace(entry.decision.hand, stack_bb=99.0, stack_stated=True)
+    changed_decision = replace(entry.decision, hand=changed_hand)
+    changed_entry = replace(entry, decision=changed_decision)
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "starting stack does not match" in window.trainer.spot_label.text()
+
+
 def test_a_matched_simulation_that_is_gone_is_reported_rather_than_drilled(review):
     """A tree the document matched and the configuration no longer offers has nothing to drill.
 

@@ -395,6 +395,8 @@ class TrainerPanel(QWidget):
         # Nothing is being drilled *for* any more: the session is the user's own choice, and
         # a reviewed hand left attached would claim the answers came from it.
         self.source = ""
+        self.exercise_mode = "node-practice"
+        self.source_decision_id = None
         self.filter = replace(self.filter, exact_line=())
         self.show_filter()
 
@@ -470,7 +472,9 @@ class TrainerPanel(QWidget):
             self.game = metadata.game
             self.ante = metadata.ante_bb
             self.seats = list(metadata.seats)
+            self.sizings = provider.sizings()
             source_stack = decision.reconstructed_effective_stack_bb
+            stack_reconstructed = source_stack is not None
             if source_stack is None and decision.hand.stack_stated:
                 # The declared effective stack is the exact starting stack when only folds
                 # precede this action; blind and ante commitments are already replayed by
@@ -497,6 +501,20 @@ class TrainerPanel(QWidget):
 
         if question.table is None:
             return unavailable("the source table state cannot be displayed")
+        if stack_reconstructed:
+            hero_seat = question.table.seat(decision.hand.hero)
+            opponents = [
+                seat.stack
+                for seat in question.table.seats
+                if not seat.hero and not seat.folded and seat.stack is not None
+            ]
+            if hero_seat is None or hero_seat.stack is None or not opponents:
+                return unavailable("the selected simulation cannot establish the effective stack")
+            effective_stack = min(hero_seat.stack, max(opponents))
+            if abs(effective_stack - source_stack) > 1e-6:
+                return unavailable("the source effective stack does not match the selected simulation")
+        elif abs(decision.hand.stack_bb - metadata.stack_bb) > 1e-6:
+            return unavailable("the source starting stack does not match the selected simulation")
         question = replace(
             question,
             table=replace(
