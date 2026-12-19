@@ -213,7 +213,9 @@ class _InspectionState:
         self.source_sha = metadata["source_sha256"]
         self.ev_units = row.conditional_ev_units
 
-    def _check_consistency(self, row: AnalysisRow, metadata: dict[str, Any], descriptors: tuple[str, ...], line: int) -> None:
+    def _check_consistency(
+        self, row: AnalysisRow, metadata: dict[str, Any], descriptors: tuple[str, ...], line: int
+    ) -> None:
         checks = (
             (metadata["context"] == self.context, "decision context"),
             (descriptors == self.descriptors, "ordered action descriptors"),
@@ -326,9 +328,7 @@ def _parse_ordinal(item: dict[str, Any], expected: int, line: int) -> int:
     return ordinal
 
 
-def _parse_hand_identity(
-    item: dict[str, Any], context: dict[str, Any], line: int
-) -> tuple[str, int | None, str]:
+def _parse_hand_identity(item: dict[str, Any], context: dict[str, Any], line: int) -> tuple[str, int | None, str]:
     mapping = item.get("hand_mapping")
     if mapping not in ("concrete_mask", "abstraction_key"):
         raise AnalysisImportError("unsupported hand mapping", line)
@@ -471,7 +471,16 @@ def _validate_context(context: dict[str, Any], line: int) -> None:
 
 
 def _validate_context_dimensions(context: dict[str, Any], line: int) -> None:
-    fields = ("game_id", "variant_id", "deck_card_count", "street_id", "acting_seat", "seat_count", "board_card_count", "legal_action_count")
+    fields = (
+        "game_id",
+        "variant_id",
+        "deck_card_count",
+        "street_id",
+        "acting_seat",
+        "seat_count",
+        "board_card_count",
+        "legal_action_count",
+    )
     for key in fields:
         _integer(context.get(key), key, line, minimum=0)
     deck_count = context["deck_card_count"]
