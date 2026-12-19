@@ -109,6 +109,9 @@ class FakeSimulation:
             return ()
         return tuple(StrategyResult(action, frequency, ev) for action, (frequency, ev) in self._strategy.items())
 
+    def legal_actions(self, node: Node) -> tuple[str, ...]:
+        return self.actions if node.hero in self.seats else ()
+
     def hands_at(self, node: Node) -> list[str]:
         return [REFERENCE_HAND]
 
@@ -1223,7 +1226,7 @@ def test_an_unmatched_decision_is_given_no_strategy_and_no_loss():
 
 
 def test_a_tree_that_reports_no_ev_gives_no_loss():
-    simulation = FakeSimulation(strategy={"Raise75": (0.6, None), "Call": (0.4, None)})
+    simulation = FakeSimulation(strategy={"Raise75": (0.6, None), "Call": (0.4, None), "Fold": (0.0, None)})
     decisions = hand_of(act("SB", "Call")).decisions()
 
     entry = review(decisions, matcher_over(simulation))[0]
@@ -1235,16 +1238,29 @@ def test_a_tree_that_reports_no_ev_gives_no_loss():
 
 
 def test_a_partial_ev_vector_keeps_frequencies_but_abstains_from_best_move_and_loss():
-    simulation = FakeSimulation(strategy={"Raise75": (0.6, 1.2), "Call": (0.4, None)})
+    simulation = FakeSimulation(strategy={"Raise75": (0.6, 1.2), "Call": (0.4, None), "Fold": (0.0, 0.0)})
     decisions = hand_of(act("SB", "Call")).decisions()
 
     entry = review(decisions, matcher_over(simulation))[0]
 
-    assert [result.frequency for result in entry.mix] == [0.6, 0.4]
+    assert [result.frequency for result in entry.mix] == [0.6, 0.4, 0.0]
     assert entry.score is not None
     assert entry.score.reason == "incomplete_or_nonfinite_ev"
     assert entry.best_action is None
     assert entry.taken_ev is None
+    assert entry.ev_loss_bb is None
+
+
+def test_a_hand_missing_from_one_legal_action_is_not_scored_as_a_complete_node():
+    simulation = FakeSimulation(strategy={"Call": (1.0, 0.0)})
+    decisions = hand_of(act("SB", "Call")).decisions()
+
+    entry = review(decisions, matcher_over(simulation))[0]
+
+    assert entry.mix[0].frequency == 1.0
+    assert entry.score is not None
+    assert entry.score.reason == "incomplete_legal_actions"
+    assert entry.best_action is None
     assert entry.ev_loss_bb is None
 
 

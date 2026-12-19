@@ -1485,7 +1485,12 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
                 mix = provider.strategy(match.node, decision.hand.hero_cards)
                 chips = provider.metadata().chips_per_bb
                 if match.taken_action is not None:
-                    score = score_choice(mix, match.taken_action, chips)
+                    score = score_choice(
+                        mix,
+                        match.taken_action,
+                        chips,
+                        legal_actions=provider.legal_actions(match.node),
+                    )
                     taken_ev = score.chosen_ev_bb
                     best_ev = score.best_ev_bb
         reviewed.append(

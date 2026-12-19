@@ -525,9 +525,10 @@ class TrainerPanel(QWidget):
             return None
 
         hand = deal(cards, self.rng)
+        legal_actions = provider.legal_actions(node)
         results = provider.strategy(node, hand)
-        if self.asks(results, hand):
-            return self.question_for(provider, spot, hand, results)
+        if self.asks(results, hand, legal_actions):
+            return self.question_for(provider, spot, hand, results, legal_actions)
 
         keys = provider.hands_at(node)
         if not keys:
@@ -543,13 +544,17 @@ class TrainerPanel(QWidget):
             if held is None or not self.filter.allows_hand(held):
                 continue
             results = provider.strategy(node, held)
-            if self.asks(results, held):
-                return self.question_for(provider, spot, held, results)
+            if self.asks(results, held, legal_actions):
+                return self.question_for(provider, spot, held, results, legal_actions)
         return None
 
-    def asks(self, results: tuple[StrategyResult, ...], hand: str) -> bool:
+    def asks(self, results: tuple[StrategyResult, ...], hand: str, legal_actions: Sequence[str] = ()) -> bool:
         """Whether this node's answer to this hand is gradable and within the filter."""
-        return self.gradable(results) and self.filter.allows_strategy(results) and self.filter.allows_hand(hand)
+        return (
+            self.gradable(results, legal_actions)
+            and self.filter.allows_strategy(results)
+            and self.filter.allows_hand(hand)
+        )
 
     def question_for(
         self,
@@ -557,6 +562,7 @@ class TrainerPanel(QWidget):
         spot: Spot,
         hand: str,
         results: tuple[StrategyResult, ...],
+        legal_actions: Sequence[str] = (),
     ) -> Question:
         """A question, with the table the line of play left."""
         # The provider fills the line in through the hero -- the folds that had to happen
@@ -574,14 +580,14 @@ class TrainerPanel(QWidget):
             game=self.game,
             ante=self.ante,
         )
-        return Question(spot, hand, results, state, node)
+        return Question(spot, hand, results, state, node, tuple(legal_actions))
 
     #: The trainer's own reading of "this node can be graded", which the node explorer
     #: gates its Train button on. Kept as an attribute of the panel as well because a
     #: spot is passed over here like one that answered nothing.
-    def gradable(self, results: Sequence[StrategyResult]) -> bool:
+    def gradable(self, results: Sequence[StrategyResult], legal_actions: Sequence[str] | None = None) -> bool:
         """Whether the answer is priceable in this simulation's declared EV unit."""
-        return gradable(results, self.chips_per_bb)
+        return gradable(results, self.chips_per_bb, legal_actions)
 
     def offer_spots(self, seats: list[str]) -> None:
         """Fill the chooser with the situations a table of these seats has.
@@ -731,7 +737,12 @@ class TrainerPanel(QWidget):
         if question is None:  # pragma: no cover - the buttons only exist with a question
             return
 
-        verdict = grade(question.results, action, self.chips_per_bb)
+        verdict = grade(
+            question.results,
+            action,
+            self.chips_per_bb,
+            legal_actions=question.legal_actions,
+        )
         # The real pot, now that the line of play can be costed. It used to be guessed
         # from how many actions preceded, which made "EV lost / pot" a ratio of a real
         # number to an invented one.

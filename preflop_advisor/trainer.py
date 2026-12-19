@@ -67,6 +67,8 @@ class Question:
     #: line would key the same decision two ways depending on which screen asked for it,
     #: splitting one leak into two rows or merging two nodes that only look alike.
     node: Node | None = None
+    #: The source's complete legal choices, independent of this hand's exported range rows.
+    legal_actions: tuple[str, ...] = ()
 
     def actions(self) -> list[str]:
         """The actions this node offers, which are the only answers to allow."""
@@ -229,7 +231,11 @@ def holdem_hand_for_key(key: str, source: random.Random) -> str | None:
     return hand if convert_hand(hand) == key else None
 
 
-def gradable(results: Sequence[StrategyResult], chips_per_bb: float | None = None) -> bool:
+def gradable(
+    results: Sequence[StrategyResult],
+    chips_per_bb: float | None = None,
+    legal_actions: Sequence[str] | None = None,
+) -> bool:
     """Whether a node's entries can be scored against one another.
 
     Monker omits the EV for a hand the board makes impossible -- for the hand, so across
@@ -241,10 +247,16 @@ def gradable(results: Sequence[StrategyResult], chips_per_bb: float | None = Non
     a decision only where this holds. A button that drills a node the trainer will not
     ask about is a button that reports there was nothing to answer.
     """
-    return not strategy_issue(results, chips_per_bb=chips_per_bb)
+    return not strategy_issue(results, legal_actions, chips_per_bb)
 
 
-def grade(results: Sequence[StrategyResult], chosen: str, chips_per_bb: float) -> Verdict:
+def grade(
+    results: Sequence[StrategyResult],
+    chosen: str,
+    chips_per_bb: float,
+    *,
+    legal_actions: Sequence[str] | None = None,
+) -> Verdict:
     """Score an answer by what it gives up against the best action of the node.
 
     :param results: The node, as the provider answered it; an entry whose EV the source
@@ -255,7 +267,7 @@ def grade(results: Sequence[StrategyResult], chosen: str, chips_per_bb: float) -
     :raises ValueError: if the node holds nothing this can score -- every entry's EV is
         absent, or the answered action's is. Callers skip such a node before asking.
     """
-    score = score_choice(results, chosen, chips_per_bb)
+    score = score_choice(results, chosen, chips_per_bb, legal_actions=legal_actions)
     if not score.eligible:
         raise ValueError(score.reason)
     assert score.loss_bb is not None and score.best_action is not None
