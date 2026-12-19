@@ -142,20 +142,24 @@ def test_a_concrete_holdem_hand_is_still_converted():
 
 
 @pytest.mark.parametrize(
-    "line,expected",
+    "line,hero,expected",
     [
-        ([], "open"),
-        ([("UTG", "Fold"), ("HJ", "Fold"), ("CO", "Fold")], "open"),
-        ([("SB", "Call")], "limp"),
-        ([("SB", "Raise")], "defend"),
-        ([("SB", "Raise"), ("BB", "Raise")], "vs 3bet"),
-        ([("SB", "Raise"), ("BB", "Raise"), ("SB", "Raise")], "vs 4bet"),
-        ([("UTG", "Raise"), ("CO", "Call"), ("BU", "Raise")], "squeeze"),
-        ([("SB", "All_In")], "defend"),
+        ([], "BB", "unopened"),
+        ([("UTG", "Fold"), ("HJ", "Fold"), ("CO", "Fold")], "BU", "unopened"),
+        ([("SB", "Call")], "BB", "bb option"),
+        ([("SB", "Call")], "BU", "vs limpers"),
+        ([("SB", "Raise")], "BB", "vs open"),
+        ([("UTG", "Call"), ("CO", "Raise")], "BB", "vs iso-raise"),
+        ([("UTG", "Raise"), ("CO", "Call")], "BU", "squeeze opportunity"),
+        ([("UTG", "Raise"), ("CO", "Call"), ("BU", "Raise")], "SB", "vs squeeze"),
+        ([("SB", "Raise"), ("BB", "Raise")], "SB", "vs 3bet"),
+        ([("SB", "Raise"), ("BB", "Raise"), ("SB", "Raise")], "BB", "vs 4bet"),
+        ([("SB", "Raise"), ("BB", "Raise"), ("SB", "Raise"), ("BB", "Raise")], "SB", "vs 5bet"),
+        ([("SB", "All_In")], "BB", "vs open"),
     ],
 )
-def test_a_family_is_read_off_the_shape_of_the_line(line, expected):
-    assert family_of(line, "BB") == expected
+def test_a_family_is_read_before_the_hero_responds(line, hero, expected):
+    assert family_of(line, hero) == expected
 
 
 def test_every_family_of_the_catalogue_is_one_of_the_named_ones():
@@ -165,10 +169,10 @@ def test_every_family_of_the_catalogue_is_one_of_the_named_ones():
 def test_the_heads_up_catalogue_is_family_by_family():
     families = spot_families(["SB", "BB"])
 
-    assert families["SB first in"] == "open"
-    assert families["BB vs SB open"] == "defend"
+    assert families["SB first in"] == "unopened"
+    assert families["BB vs SB open"] == "vs open"
     assert families["SB vs BB 3bet"] == "vs 3bet"
-    assert families["BB vs SB limp"] == "limp"
+    assert families["BB vs SB limp"] == "bb option"
 
 
 def test_the_villain_is_whoever_last_raised():
@@ -201,12 +205,12 @@ def test_a_filter_keeps_only_the_seat_asked_for():
 
 
 def test_a_filter_keeps_only_the_line_asked_for():
-    filters = TrainerFilter(family="defend")
+    filters = TrainerFilter(family="vs open")
 
     spots = filtered_spots(SIX_MAX, filters)
 
     assert spots
-    assert {family_of(spot.line, spot.hero) for spot in spots} == {"defend"}
+    assert {family_of(spot.line, spot.hero) for spot in spots} == {"vs open"}
 
 
 def test_a_filter_can_keep_only_the_spots_against_one_opponent():
@@ -223,20 +227,20 @@ def test_a_filter_can_keep_one_exact_line():
 
 def test_a_combination_that_matches_nothing_is_empty_rather_than_an_error():
     """UTG opens: it never faces an open of its own, so that combination has no spot."""
-    filters = TrainerFilter(hero="UTG", family="defend")
+    filters = TrainerFilter(hero="UTG", family="vs open")
 
     assert filtered_spots(SIX_MAX, filters) == []
     assert filters.active() is True
 
 
 def test_the_filter_says_what_it_is_in_words():
-    filters = TrainerFilter(hero="BB", villain="BU", family="defend", hand_class="double-suited", mixed_only=True)
+    filters = TrainerFilter(hero="BB", villain="BU", family="vs open", hand_class="double-suited", mixed_only=True)
 
     described = filters.describe()
 
     assert "hero BB" in described
     assert "against BU" in described
-    assert "defend spots" in described
+    assert "vs open spots" in described
     assert "double-suited hands" in described
     assert "mixed strategies" in described
 
@@ -277,7 +281,7 @@ def test_the_options_offered_follow_the_table_and_the_game():
     options = FilterOptions.of(["SB", "BB"], "NL")
 
     assert options.seats == ("SB", "BB")
-    assert options.families == ("open", "defend", "vs 3bet", "limp"), "in the vocabulary's order"
+    assert options.families == ("unopened", "bb option", "vs open", "vs 3bet"), "in the vocabulary's order"
     assert "suited" in options.classes
     assert "double-suited" not in options.classes
 
@@ -300,7 +304,7 @@ def test_every_family_offered_can_be_matched(seats):
 def test_a_spot_is_matched_by_the_filter_the_trainer_would_apply():
     spot = Spot("BB vs SB open", "BB", [("SB", "Raise")])
 
-    assert TrainerFilter(hero="BB", family="defend").allows_spot(spot)
+    assert TrainerFilter(hero="BB", family="vs open").allows_spot(spot)
     assert TrainerFilter(hero="SB").allows_spot(spot) is False
     assert TrainerFilter(villain="SB").allows_spot(spot)
-    assert TrainerFilter(family="open").allows_spot(spot) is False
+    assert TrainerFilter(family="unopened").allows_spot(spot) is False

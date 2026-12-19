@@ -580,10 +580,11 @@ default view. Then:
 
 Deal a hand, answer, see what it cost.
 
-- **Which situation.** The chooser offers the situations the selected tree's table size has:
-  opening first in, defending an open, and facing the 3bet back. Left on *any situation* the
-  whole catalogue is drilled. The big blind is never offered "first in" — everyone folding to
-  it ends the hand — so what it gets is the small blind's limp.
+- **Which situation.** Families describe the opportunity before you act: unopened, vs limpers,
+  the big blind option, vs an open or iso-raise, a squeeze opportunity, vs a squeeze, and vs
+  3bet/4bet/5bet. Your actual response (fold, call/check, raise or all-in) is recorded separately.
+  The chooser offers only families in the selected tree; the big blind is never offered an
+  unopened pot because everyone folding to it ends the hand.
 - **Filters.** Narrow the pool by seat, opponent, line, hand, whether the node is mixed, and
   a minimum frequency.
 - **Sampling.** How the next question is chosen: at random, or weighted towards the closest,
@@ -676,7 +677,8 @@ Three sub-tabs, in the order a study session reads them:
   selected node opens in the Explorer, and any number of them start one training session.
 - **Training performance** — the training record: what was answered, how accurately, and
   where the EV is still being lost. Solver frequency is never read as a score; the grade is
-  the EV, and the frequencies are evidence about the spot.
+  the EV, and the frequencies are evidence about the spot. Older saved family labels appear
+  under `Legacy family:` and stay separate from the current family version.
 
 ### Simulations
 

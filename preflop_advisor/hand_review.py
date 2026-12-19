@@ -364,8 +364,13 @@ class RealDecision:
 
     @property
     def family(self) -> str:
-        """The line family this decision belongs to, from the hero's side of it."""
+        """The opportunity before this decision, independent of the action taken."""
         return family_of(list(self.line), self.hand.hero)
+
+    @property
+    def response_kind(self) -> str:
+        """The hero's actual response, kept separate from the opportunity family."""
+        return self.taken.kind
 
     def spot(self, node: Node | None = None) -> Spot:
         """The drillable spot this decision is, as the trainer names spots.

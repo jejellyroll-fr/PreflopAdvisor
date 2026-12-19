@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from preflop_advisor.history import (
+    MIGRATIONS,
     SCHEMA_VERSION,
     TODAY,
     HistoryFilter,
@@ -71,7 +72,9 @@ def test_an_answer_names_its_node_by_its_line_of_play():
 
     assert recorded.node_id == "BB:SB Raise;BB Call"
     assert recorded.line_text == "SB Raise BB Call"
-    assert recorded.family == "defend"
+    assert recorded.family == "vs open"
+    assert recorded.family_version == 2
+    assert recorded.response == "Call"
 
 
 def test_the_hand_is_stored_concretely_and_canonically():
@@ -148,11 +151,39 @@ def test_a_database_of_an_older_schema_is_migrated_in_place(tmp_path):
     """The rows are the user's history and cannot be regenerated, so nothing is rebuilt."""
     path = default_path(tmp_path)
     conn = sqlite3.connect(path)
-    conn.execute("PRAGMA user_version = 0")
+    conn.executescript(MIGRATIONS[0])
+    conn.executescript(MIGRATIONS[1])
+    conn.execute("PRAGMA user_version = 2")
+    conn.execute(
+        """INSERT INTO answers(
+            answered_at, session_id, simulation, node_id, line, hero, family, hand,
+            hand_key, chosen, best, ev_loss, verdict, chips_per_bb
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            "2026-01-01T00:00:00+00:00",
+            "old-session",
+            "HU-100bb",
+            "BB:SB Raise",
+            "SB Raise",
+            "BB",
+            "defend",
+            "AhKs4h3s",
+            "(3K)(4A)",
+            "Call",
+            "Raise",
+            0.30,
+            "Mistake",
+            100.0,
+        ),
+    )
+    conn.commit()
     conn.close()
 
     with TrainingHistory(path) as history:
-        history.record(answer())
+        stored = history.answers()[0]
+        assert stored.family == "defend"
+        assert stored.family_version == 1
+        assert history.weaknesses("family")[0].key == "Legacy family: defend"
 
     conn = sqlite3.connect(path)
     try:
@@ -252,8 +283,20 @@ def test_the_breakdowns_read_positions_families_and_hand_classes(history):
     history.record(answer(hero="SB", line=[], ev_loss=0.00, verdict="Correct", hand="2c2d7h8s"))
 
     assert history.weaknesses("position")[0].key == "BB"
-    assert history.weaknesses("family")[0].key == "defend"
+    assert history.weaknesses("family")[0].key == "vs open"
     assert history.weaknesses("hand_class")[0].key == "double-suited"
+
+
+def test_legacy_family_rows_are_labeled_and_not_mixed_with_new_rows(history):
+    history.record(answer())
+    history.connection.execute("UPDATE answers SET family_version = 1")
+    history.record(answer())
+
+    tally = history.tally("family")
+
+    assert set(tally) == {"Legacy family: vs open", "vs open"}
+    assert history.answers()[0].family_version == 2
+    assert history.answers()[1].family_version == 1
 
 
 def test_a_grouping_that_does_not_exist_is_refused(history):
@@ -431,7 +474,8 @@ def test_an_answer_can_be_read_back_whole(history):
 
     assert stored.hero == "BB"
     assert stored.line == "SB Raise"
-    assert stored.family == "defend"
+    assert stored.family == "vs open"
+    assert stored.family_version == 2
     assert stored.hand_key == "(3K)(4A)"
     assert stored.best == "Raise"
     assert stored.best_ev == 610.0

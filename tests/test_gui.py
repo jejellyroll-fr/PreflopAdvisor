@@ -1324,7 +1324,7 @@ def test_a_filter_that_matches_nothing_says_so(main_window):
     trainer = main_window.trainer
     trainer.next_hand()
     trainer.hero_filter.setCurrentIndex(trainer.hero_filter.findData("SB"))
-    trainer.family_filter.setCurrentIndex(trainer.family_filter.findData("defend"))
+    trainer.family_filter.setCurrentIndex(trainer.family_filter.findData("vs open"))
 
     trainer.next_hand()
 
@@ -1854,7 +1854,7 @@ def test_the_review_offers_the_lines_and_simulations_it_holds(review):
     families = [review.family_choice.itemText(index) for index in range(review.family_choice.count())]
 
     assert "Any line" in families
-    assert "open" in families, "the root decision is an open, from the hero's side of it"
+    assert "unopened" in families, "the root decision is an unopened opportunity"
     assert review.simulation_choice.count() == 2, "any simulation, and the one that matched"
 
 

@@ -870,7 +870,8 @@ def test_a_decision_names_the_family_of_line_it_belongs_to():
 
     decisions = hand.decisions()
 
-    assert decisions[0].family == "defend"
+    assert decisions[0].family == "vs open"
+    assert decisions[0].response_kind == "Call"
     assert decisions[0].hero == "BB"
 
 

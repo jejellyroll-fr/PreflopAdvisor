@@ -39,13 +39,13 @@ from .hand_classes import classify
 from .hand_convert_helper import convert_hand, normalize_monker_hand
 from .strategy import node_for, node_identity
 from .trainer import VERDICTS
-from .trainer_filters import family_of
+from .trainer_filters import FAMILY_VERSION, family_of
 from .types import ActionSequence
 
 logger = logging.getLogger(__name__)
 
 #: Bumped for every migration below. Stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 #: One entry per version, applied in order to a database that is behind. Append-only:
 #: an existing file is upgraded in place, never dropped and rebuilt, because the rows in
@@ -100,6 +100,12 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE answers ADD COLUMN source TEXT;
     CREATE INDEX idx_answers_source ON answers(source);
     """,
+    # -- 3 ------------------------------------------------------------------------
+    # Existing rows keep their old label version; new answers explicitly use version 2.
+    """
+    ALTER TABLE answers ADD COLUMN family_version INTEGER NOT NULL DEFAULT 1;
+    CREATE INDEX idx_answers_family_version ON answers(family_version, family);
+    """,
 )
 
 #: What the table of groupings is called in SQL, so ``weaknesses(by=...)`` can only name
@@ -107,7 +113,7 @@ MIGRATIONS: tuple[str, ...] = (
 GROUPINGS: dict[str, str] = {
     "node": "a.node_id",
     "position": "a.hero",
-    "family": "a.family",
+    "family": "CASE WHEN a.family_version = 1 THEN 'Legacy family: ' || a.family ELSE a.family END",
     "hand": "a.hand_key",
     "simulation": "a.simulation",
     "hand_class": "c.name",
@@ -172,8 +178,18 @@ class TrainingAnswer:
 
     @property
     def family(self) -> str:
-        """The line family the answer belongs to, read off the shape of the line."""
+        """The opportunity before the hero acts, independent of the chosen response."""
         return family_of(list(self.line), self.hero)
+
+    @property
+    def family_version(self) -> int:
+        """The classifier version that defines :attr:`family`."""
+        return FAMILY_VERSION
+
+    @property
+    def response(self) -> str:
+        """The action the user chose, kept separate from the opportunity family."""
+        return self.chosen
 
     @property
     def hand_key(self) -> str:
@@ -310,6 +326,7 @@ class StoredAnswer:
     line: str
     hero: str
     family: str | None
+    family_version: int
     hand: str
     hand_key: str
     chosen: str
@@ -417,9 +434,9 @@ class TrainingHistory:
                 """
                 INSERT INTO answers(
                     answered_at, session_id, simulation, simulation_id, node_id, line, hero,
-                    family, hand, hand_key, chosen, best, chosen_ev, best_ev, ev_loss, pot,
-                    verdict, chips_per_bb, source
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    family, family_version, hand, hand_key, chosen, best, chosen_ev, best_ev,
+                    ev_loss, pot, verdict, chips_per_bb, source
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     answer.answered_at or now(),
@@ -430,6 +447,7 @@ class TrainingHistory:
                     answer.line_text,
                     answer.hero,
                     answer.family,
+                    answer.family_version,
                     answer.hand,
                     answer.hand_key,
                     answer.chosen,
@@ -632,6 +650,7 @@ class TrainingHistory:
                 line=row["line"],
                 hero=row["hero"],
                 family=row["family"],
+                family_version=row["family_version"],
                 hand=row["hand"],
                 hand_key=row["hand_key"],
                 chosen=row["chosen"],
