@@ -2105,6 +2105,7 @@ def test_exact_replay_asks_the_original_cards_and_records_source_decision(qtbot,
     assert question.table.to_call == pytest.approx(original.taken.to_call_bb)
     assert not hasattr(question, "taken"), "the source action is withheld until the answer is submitted"
     assert window.trainer.tiles == []
+    assert window.trainer.spot_choice.currentText() == question.spot.label
 
     qtbot.mouseClick(window.trainer.buttons[0], Qt.MouseButton.LeftButton)
 
@@ -2114,6 +2115,8 @@ def test_exact_replay_asks_the_original_cards_and_records_source_decision(qtbot,
     assert stored.hand.replace(" ", "") == original.hand.hero_cards.replace(" ", "")
     assert stored.source is None, "no path or raw hand ID is copied into training history"
 
+    window.trainer.spot_choice.setCurrentText("Any situation")
+    assert window.trainer.pinned_spot is None
     qtbot.mouseClick(window.trainer.next_button, Qt.MouseButton.LeftButton)
     assert window.trainer.exercise_mode == "node-practice"
     assert window.trainer.source_decision_id is None

@@ -479,6 +479,8 @@ class TrainerPanel(QWidget):
         self.exercise_mode = "exact-replay"
         self.pinned_spot = spot
         self.session_spots = []
+        self.extra_spots[spot.label] = spot
+        self.offer_spots(self.seats)
         self.filter = replace(self.filter, exact_line=tuple(spot.line))
         self.question = question
         self.spot_label.setText(f"Exact replay — {spot.label}")
