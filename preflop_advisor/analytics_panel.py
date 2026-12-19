@@ -283,9 +283,7 @@ class AnalyticsPanel(QWidget):
         self.simulation_choice.currentIndexChanged.connect(self.refresh_performance)
         controls.addWidget(self.simulation_choice)
         self.include_unverified = QCheckBox("Include older or unverified history")
-        self.include_unverified.setToolTip(
-            "Combine history whose strategy or economic context could not be verified."
-        )
+        self.include_unverified.setToolTip("Combine history whose strategy or economic context could not be verified.")
         self.include_unverified.toggled.connect(self.refresh_history_views)
         controls.addWidget(self.include_unverified)
         layout.addLayout(controls)
@@ -328,9 +326,7 @@ class AnalyticsPanel(QWidget):
         elif str(tree.get("folder", "")) != self._surveyed:
             self.survey_tree()
         elif self.survey is not None:
-            self.survey = self.survey.with_record(
-                TrackRecord.of(self.history, "node", self.active_context_filters())
-            )
+            self.survey = self.survey.with_record(TrackRecord.of(self.history, "node", self.active_context_filters()))
             self.refill()
         self.refresh_performance()
 
@@ -354,9 +350,7 @@ class AnalyticsPanel(QWidget):
         declared_status = str(tree.get("identity_status", "")).lower()
         identity_status = (
             "verified"
-            if revision
-            and economic_context
-            and declared_status in {"verified", "complete_references_verified"}
+            if revision and economic_context and declared_status in {"verified", "complete_references_verified"}
             else "partial"
         )
         self._history_context_filters = HistoryFilter(
@@ -586,9 +580,7 @@ class AnalyticsPanel(QWidget):
         current_labels = set()
         if tree is not None:
             current_labels = {
-                str(value)
-                for value in (tree.get("folder"), tree.get("name"), tree.get("table_key"))
-                if value
+                str(value) for value in (tree.get("folder"), tree.get("name"), tree.get("table_key")) if value
             }
         if simulation is None or simulation in current_labels:
             return self._history_context_filters or HistoryFilter(identity_status="verified")
@@ -601,9 +593,7 @@ class AnalyticsPanel(QWidget):
     def refresh_history_views(self) -> None:
         """Reapply the same explicit legacy choice to rankings and progress."""
         if self.survey is not None:
-            self.survey = self.survey.with_record(
-                TrackRecord.of(self.history, "node", self.active_context_filters())
-            )
+            self.survey = self.survey.with_record(TrackRecord.of(self.history, "node", self.active_context_filters()))
             self.refill()
         self.refresh_performance()
 
