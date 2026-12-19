@@ -373,7 +373,7 @@ def test_a_record_weighs_a_candidate_under_the_grouping_it_was_read_with(history
 
     assert by_position is not None and by_family is not None
     assert by_position.key_of(candidate) == "BB"
-    assert by_family.key_of(candidate) == "defend"
+    assert by_family.key_of(candidate) == "vs open"
     assert weight_of("weakness", candidate, CHIPS_PER_BB, by_position) == pytest.approx(1.60)
 
 

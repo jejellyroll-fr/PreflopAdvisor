@@ -34,30 +34,44 @@ from .simulation_catalog import kind_of_action
 from .trainer import Spot, spots_for
 from .types import ActionSequence
 
-#: The line families, from nothing before the hero to a five-bet, plus the limped line.
-FAMILIES = ("open", "defend", "vs 3bet", "vs 4bet", "squeeze", "limp")
+#: Version of the opportunity labels written to training history.
+FAMILY_VERSION = 2
+#: Opportunity families. The action the hero took is stored separately from this context.
+FAMILIES = (
+    "unopened",
+    "vs limpers",
+    "bb option",
+    "vs open",
+    "vs iso-raise",
+    "squeeze opportunity",
+    "vs squeeze",
+    "vs 3bet",
+    "vs 4bet",
+    "vs 5bet",
+)
 #: What "mixed" means by default: an action played at least this often is really played.
 MIXED_THRESHOLD = 0.10
 
 
 def family_of(line: ActionSequence, hero: str) -> str:
-    """The family a line of play belongs to, from the hero's side of it.
-
-    Read off the shape of the line: the raises that came before the hero, and whether the
-    hand was limped into. Nothing before them is an open; one raise is defending it; two
-    is facing a three-bet, and so on. A call between the raises is a squeeze: somebody
-    came along before the last raise, which is what makes it one.
-    """
+    """Classify the opportunity before the hero acts, independent of their response."""
     kinds = [kind_of_action(action) for _, action in line]
     raises = [index for index, kind in enumerate(kinds) if kind in ("Raise", "AllIn")]
     if not raises:
-        # Folds alone describe an unopened pot. A limp requires an actual call.
-        return "limp" if "Call" in kinds else "open"
+        if "Call" not in kinds:
+            return "unopened"
+        return "bb option" if hero == "BB" else "vs limpers"
     if len(raises) == 1:
-        return "defend"
+        first_raise = raises[0]
+        hero_already_acted = any(seat == hero for seat, _ in line)
+        if "Call" in kinds[first_raise + 1 :] and not hero_already_acted:
+            return "squeeze opportunity"
+        if "Call" in kinds[:first_raise]:
+            return "vs iso-raise"
+        return "vs open"
     between = line[raises[-2] + 1 : raises[-1]]
     if any(kind_of_action(action) == "Call" for _, action in between):
-        return "squeeze"
+        return "vs squeeze"
     return {2: "vs 3bet", 3: "vs 4bet"}.get(len(raises), "vs 5bet")
 
 

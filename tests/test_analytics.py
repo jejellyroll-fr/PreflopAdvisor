@@ -171,7 +171,7 @@ def test_the_walk_is_bounded_and_says_when_it_stopped_short(explorer):
 
 def test_the_coverage_is_counted_per_seat_and_per_line_of_play(survey):
     assert survey.positions == {"SB": 2, "BB": 2}
-    assert survey.families == {"open": 1, "defend": 2, "limp": 1}
+    assert survey.families == {"unopened": 1, "vs open": 2, "bb option": 1}
 
 
 def test_each_decision_carries_what_the_solver_does_there(survey):
@@ -193,7 +193,7 @@ def test_the_spot_a_reading_names_is_the_node_it_measured(survey):
 
     assert deep.line == "SB raise 75%; BB Call"
     assert deep.hero == "SB"
-    assert deep.family == "defend"
+    assert deep.family == "vs open"
     assert deep.depth == 2
     assert deep.spot.line == [("SB", "Raise75"), ("BB", "Call")]
 
@@ -256,7 +256,7 @@ def test_the_sizings_are_reported_with_what_they_cost(survey):
 
 def test_the_filters_narrow_by_seat_and_by_line_of_play(survey):
     assert [reading.identity for reading in select(survey.readings, NodeFilter(hero="BB"))] == [DEFEND, AFTER_CALL]
-    assert [reading.identity for reading in select(survey.readings, NodeFilter(family="defend"))] == [
+    assert [reading.identity for reading in select(survey.readings, NodeFilter(family="vs open"))] == [
         DEFEND,
         AFTER_RAISE,
     ]
@@ -406,7 +406,7 @@ def test_the_filter_options_are_read_off_the_survey(survey):
     seats, families = filter_options(survey.readings)
 
     assert seats == ("SB", "BB"), "in the order the walk met them"
-    assert families == ("open", "defend", "limp")
+    assert families == ("unopened", "vs open", "bb option")
 
 
 def test_a_survey_of_a_tree_with_no_root_is_empty_not_broken():
@@ -446,7 +446,7 @@ def test_the_record_is_read_through_the_history_own_aggregates(history):
     assert [leak.key for leak in trained.positions] == ["BB", "SB"], "the seat that costs most per hand leads"
     assert trained.positions[0].hands == 2
     assert trained.positions[0].per_hand == pytest.approx(1.00)
-    assert [leak.key for leak in trained.families] == ["defend", "open"]
+    assert [leak.key for leak in trained.families] == ["vs open", "unopened"]
     assert trained.nodes and trained.nodes[0].key.startswith("BB:")
     assert "double-suited" in [leak.key for leak in trained.classes], "the hand classes come through the history's join"
     assert len(trained.trend) == 1
