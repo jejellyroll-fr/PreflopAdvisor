@@ -2686,6 +2686,14 @@ def test_analytics_native_filter_requires_a_concrete_example_and_available_engin
     analytics.fill_filters(replace(survey, readings=(concrete, *survey.readings[1:])))
 
     assert analytics.native_feature_choice.isEnabled()
+    analytics.native_feature_choice.setCurrentIndex(analytics.native_feature_choice.findData("paired:one"))
+    assert analytics.filters().native_feature == "paired:one"
+
+    abstract_readings = tuple(replace(reading, example_hand="(3K)(4A)") for reading in survey.readings)
+    analytics.fill_filters(replace(survey, readings=abstract_readings))
+
+    assert not analytics.native_feature_choice.isEnabled()
+    assert analytics.filters().native_feature is None
 
 
 def test_trainer_native_filter_is_disabled_when_the_optional_engine_is_unavailable(monkeypatch, main_window):
@@ -2703,6 +2711,28 @@ def test_trainer_native_filter_is_disabled_when_the_optional_engine_is_unavailab
 
     assert not trainer.native_feature_filter.isEnabled()
     assert "not installed" in trainer.native_feature_status.text()
+
+
+def test_trainer_clears_native_filter_when_switching_to_an_unsupported_game(monkeypatch, main_window):
+    from preflop_advisor import trainer_panel
+    from preflop_advisor.hand_features import HandFeatureStatus
+
+    monkeypatch.setattr(
+        trainer_panel,
+        "hand_features_status",
+        lambda: HandFeatureStatus(True, "available", api_version=1),
+    )
+    trainer = main_window.trainer
+    trainer._filter_options = None
+    trainer.update_filter_options(["SB", "BB"], "PLO")
+    trainer.native_feature_filter.setCurrentIndex(trainer.native_feature_filter.findData("paired:one"))
+    assert trainer.filter.native_feature == "paired:one"
+
+    trainer.update_filter_options(["SB", "BB"], "NL")
+
+    assert not trainer.native_feature_filter.isEnabled()
+    assert trainer.native_feature_filter.currentData() is None
+    assert trainer.filter.native_feature is None
 
 
 def test_closing_and_reopening_analytics_cancels_then_restarts_the_survey(monkeypatch, qtbot, analytics):

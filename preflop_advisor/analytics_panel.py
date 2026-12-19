@@ -572,6 +572,8 @@ class AnalyticsPanel(QWidget):
             self.native_feature_status.setText(f"Native features {feature_status.state}: {feature_status.reason}")
         self._filling = True
         try:
+            if not can_filter_features and value_of(self.native_feature_choice) is not None:
+                self.native_feature_choice.setCurrentIndex(0)
             for choice, values, any_label in (
                 (self.seat_choice, seats, ANY_SEAT),
                 (self.family_choice, families, ANY_FAMILY),

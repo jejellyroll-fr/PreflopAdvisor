@@ -406,7 +406,8 @@ class TrainerPanel(QWidget):
             self._filling_filters = False
         is_plo4 = game.upper() == "PLO"
         status = hand_features_status()
-        self.native_feature_filter.setEnabled(is_plo4 and status.available)
+        native_filter_enabled = is_plo4 and status.available
+        self.native_feature_filter.setEnabled(native_filter_enabled)
         self.native_feature_status.setText(
             ""
             if not is_plo4
@@ -416,6 +417,12 @@ class TrainerPanel(QWidget):
                 else f"Native features {status.state}: {status.reason}"
             )
         )
+        if not native_filter_enabled and self.native_feature_filter.currentData() is not None:
+            self._filling_filters = True
+            try:
+                self.native_feature_filter.setCurrentIndex(0)
+            finally:
+                self._filling_filters = False
         # The bar just changed under the filter: a selection this table or this game does
         # not offer has been reset to "any", and suppressing the change signal left the
         # filter holding the value the bar no longer shows -- a PLO hand class applied to
