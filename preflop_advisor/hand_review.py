@@ -177,6 +177,7 @@ class RealAction:
     seat_no: int | None = None
     source_action: str = ""
     street: str = "PREFLOP"
+    is_hero: bool | None = None
 
     @property
     def kind(self) -> str:
@@ -557,6 +558,8 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
     seats = _seats(raw.get("seats"))
     if seats and any(action.seat not in seats for action in actions):
         raise ValueError("an action names a seat outside the table order")
+    raw_players = raw.get("players")
+    player_seat_numbers: dict[str, int] = {}
     raw_blinds = raw.get("blinds") or {}
     if not isinstance(raw_blinds, Mapping):
         raise TypeError("blinds must be an object")
@@ -572,15 +575,24 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
     elif big_blind_bb is None:
         big_blind_bb = 1.0
     blinds_stated = small_blind_bb is not None and big_blind_bb is not None
-    raw_players = raw.get("players")
     if isinstance(raw_players, Sequence) and not isinstance(raw_players, (str, bytes)):
         seat_stacks: list[tuple[str, float | None]] = []
+        hero_flags: list[tuple[str, bool]] = []
         for player in raw_players:
             if not isinstance(player, Mapping):
                 raise TypeError("a player stack must be an object")
             position = str(player.get("position") or "").strip()
             if not position:
                 raise ValueError("a player stack has no position")
+            if seats and position not in seats:
+                raise ValueError("a player position is outside the table order")
+            seat_no = _optional_index(player.get("seat_no"))
+            if seat_no is not None:
+                if seat_no in player_seat_numbers.values():
+                    raise ValueError("player seat numbers must be distinct")
+                player_seat_numbers[position] = seat_no
+            if "is_hero" in player:
+                hero_flags.append((position, _boolean(player["is_hero"], "player hero flag")))
             stack = _optional_float(player.get("stack_bb"))
             if stack is not None and stack <= 0:
                 raise ValueError("player stacks must be positive")
@@ -588,8 +600,26 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         positions = [position for position, _ in seat_stacks]
         if len(set(positions)) != len(positions):
             raise ValueError("player positions must be distinct")
+        if hero_flags and (
+            len([position for position, is_hero in hero_flags if is_hero]) != 1
+            or not any(position == hero and is_hero for position, is_hero in hero_flags)
+        ):
+            raise ValueError("player hero flags must identify the hand's hero exactly once")
     else:
         seat_stacks = []
+    for action in actions:
+        expected_seat_no = player_seat_numbers.get(action.seat)
+        if action.seat_no is not None and expected_seat_no is not None and action.seat_no != expected_seat_no:
+            raise ValueError("an action seat number does not match its player position")
+        if action.is_hero is not None and action.is_hero != (action.seat == hero):
+            raise ValueError("an action hero flag does not match its player position")
+        if (
+            action.seat == hero
+            and action.seat_no is not None
+            and raw.get("hero_seat_no") is not None
+            and action.seat_no != _optional_index(raw.get("hero_seat_no"))
+        ):
+            raise ValueError("the hero action seat number does not match the hero seat number")
     tournament_context = (
         _tournament_context(raw.get("tournament"), "tournament context") if "tournament" in raw else None
     )
@@ -794,6 +824,7 @@ def _real_action(raw: Mapping[str, Any]) -> RealAction:
         seat_no=_optional_index(raw.get("seat_no")),
         source_action=str(raw.get("fpdb_action") or raw.get("action") or ""),
         street=str(raw.get("street") or "PREFLOP").upper(),
+        is_hero=_boolean(raw["is_hero"], "action hero flag") if "is_hero" in raw else None,
     )
 
 

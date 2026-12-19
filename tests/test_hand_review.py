@@ -284,6 +284,23 @@ def test_interleaved_omaha5_suit_groups_remain_valid():
     assert hand.hand_key is not None
 
 
+def test_action_seat_identity_must_match_player_and_hero_facts():
+    hands, report = parse_document(
+        payload(
+            raw_hand(
+                players=[
+                    {"position": "SB", "seat_no": 1, "stack_bb": 40.0, "is_hero": True},
+                    {"position": "BB", "seat_no": 2, "stack_bb": 40.0, "is_hero": False},
+                ],
+                actions=[{"seat": "SB", "seat_no": 2, "is_hero": False, "action": "Raise", "index": 0}],
+            )
+        )
+    )
+
+    assert hands == []
+    assert "seat number does not match" in report.problems[0]
+
+
 def test_a_selected_decision_must_name_a_hero_action():
     hands, report = parse_document(
         payload(raw_hand(selected_decision=1, actions=[{"seat": "SB", "action": "Raise", "to_bb": 2.5}]))
