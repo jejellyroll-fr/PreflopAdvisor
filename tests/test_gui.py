@@ -1562,6 +1562,59 @@ def test_a_weakness_session_reads_only_the_selected_simulation(main_window):
     assert record.losses[node_id] == pytest.approx(1.0)
 
 
+def test_a_weakness_session_keeps_each_solved_context_dimension_separate(main_window):
+    trainer = main_window.trainer
+    assert trainer.history is not None
+    line = [("SB", "Raise")]
+    trainer.simulation_id = "selected-table"
+    trainer.game = "PLO"
+    trainer.stack = 40.0
+    trainer.seats = ["UTG", "MP", "CO", "BU", "SB", "BB"]
+    trainer.ante = 0.0
+    trainer.strategy_revision = "strategy-revision-1"
+    trainer.economic_context_id = "cash-rake-5"
+    trainer.identity_status = "verified"
+    context = {
+        "simulation_id": trainer.simulation_id,
+        "game": trainer.game,
+        "stack_bb": trainer.stack,
+        "table_size": len(trainer.seats),
+        "ante_bb": trainer.ante,
+        "strategy_revision": trainer.strategy_revision,
+        "economic_context_id": trainer.economic_context_id,
+        "identity_status": trainer.identity_status,
+    }
+    mismatches = (
+        {"stack_bb": 100.0},
+        {"game": "PLO8"},
+        {"table_size": 9},
+        {"ante_bb": 0.1},
+        {"strategy_revision": "strategy-revision-2"},
+        {"economic_context_id": "cash-rake-10"},
+    )
+    for loss, changes in enumerate(({}, *mismatches), start=0):
+        trainer.history.record(
+            TrainingAnswer(
+                hero="BB",
+                line=line,
+                hand="AhKs4h3s",
+                chosen="Call",
+                best="Raise",
+                ev_loss=float(loss),
+                verdict="Mistake",
+                simulation="HU",
+                **{**context, **changes},
+            )
+        )
+
+    record = trainer.track_record()
+    node_id = node_identity(node_for("BB", line))
+
+    assert record is not None
+    assert record.hands == {node_id: 1}
+    assert record.losses[node_id] == pytest.approx(0.0)
+
+
 def test_the_chooser_itself_shows_the_pinned_node(main_window):
     """A pin the chooser does not show cannot be let go of.
 
