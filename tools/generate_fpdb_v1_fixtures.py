@@ -34,7 +34,7 @@ class FixtureHand:
     hand_id: str
     players: int
     hero: str
-    preflop: list[tuple]
+    preflop: list[tuple[Any, ...]]
     stacks: dict[str, str] = field(default_factory=dict)
     selected_decision: int | None = None
     game: str = "omahahi"
@@ -42,7 +42,14 @@ class FixtureHand:
     small_blind: str = "0.5"
 
 
-def _action(seat: str, kind: str, *, amount: str = "0", to: str | None = None, all_in: bool = False) -> tuple:
+def _action(
+    seat: str,
+    kind: str,
+    *,
+    amount: str = "0",
+    to: str | None = None,
+    all_in: bool = False,
+) -> tuple[Any, ...]:
     if kind == "raises":
         return (seat, kind, Decimal(amount), Decimal(to or amount), Decimal(0), all_in)
     if kind in ("calls", "bets"):
@@ -233,7 +240,11 @@ def _hands() -> list[Any]:
 
 
 def _render_document() -> tuple[bytes, dict[str, Any]]:
-    from fpdb_3_legacy.hand_review_payload import HandReviewError, build_hand_review, review_document
+    from fpdb_3_legacy.hand_review_payload import (  # type: ignore[import-not-found]
+        HandReviewError,
+        build_hand_review,
+        review_document,
+    )
 
     reviews = []
     skipped = []
