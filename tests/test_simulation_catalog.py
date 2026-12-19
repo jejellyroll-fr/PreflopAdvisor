@@ -247,6 +247,7 @@ def test_the_same_game_at_the_same_depth_and_rake_is_an_exact_match():
         "everything that was actually judged came back exact; the rest is what nobody stated"
     )
     assert result.warnings() == (
+        "context: unknown (cash or tournament context is unstated)",
         "blinds: unknown (the hand does not state its blinds)",
         "room: unknown (the hand names no room or stake)",
     )
@@ -643,6 +644,33 @@ def test_a_query_without_a_room_has_no_alias_to_match_on():
 
     assert query.alias_labels() == ()
     assert judged(catalog_over(FakeSimulation()), query).matches[0].of("room").status == UNKNOWN
+
+
+def test_tournament_hands_are_not_matched_to_a_cash_strategy():
+    hand = hand_of(act("SB", "Fold"), hero="SB", tournament_context=True)
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "cash"}])
+
+    report = catalog.rank(SimulationQuery.from_hand(hand))
+
+    assert report.chosen is None
+    assert report.matches[0].of("context").status == INCOMPATIBLE
+
+
+def test_unstated_variant_table_size_and_stack_are_reported_as_unknown():
+    hand = hand_of(
+        act("SB", "Fold"),
+        hero="SB",
+        game_stated=False,
+        table_size_stated=False,
+        stack_stated=False,
+        ante_stated=False,
+    )
+    report = catalog_over(FakeSimulation()).rank(SimulationQuery.from_hand(hand))
+
+    assert report.matches[0].of("game").status == UNKNOWN
+    assert report.matches[0].of("players").status == UNKNOWN
+    assert report.matches[0].of("stack").status == UNKNOWN
+    assert report.matches[0].of("ante").status == UNKNOWN
 
 
 def test_the_same_hand_against_a_table_and_against_a_standin_is_judged_the_same(tmp_path):
