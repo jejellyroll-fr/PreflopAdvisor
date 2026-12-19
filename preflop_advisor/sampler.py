@@ -60,6 +60,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .scoring import strategy_issue
 from .strategy import StrategyResult, node_for, node_identity
 from .trainer import Question
 
@@ -109,9 +110,9 @@ DEFAULT_POOL = 12
 class Difficulty:
     """What makes a decision hard, read off the node's own strategy."""
 
-    #: Best action over second best, in big blinds, or ``None`` when fewer than two
-    #: actions carry a value. A forced move has no gap, and defaulting it to zero would
-    #: make it indistinguishable from a real tie.
+    #: Best action over second best, in big blinds, or ``None`` when the complete finite
+    #: EV vector cannot be scored. A forced move has no gap, and defaulting it to zero
+    #: would make it indistinguishable from a real tie.
     gap: float | None
     viable: int
     spread: float
@@ -123,21 +124,26 @@ def difficulty(results: Sequence[StrategyResult], chips_per_bb: float = 1.0) -> 
     """Measure one node's strategy for one hand.
 
     :param results: The provider's entries for the hand: an action, how often it is taken,
-        and what it is worth. Entries without an EV are left out of the EV reading and
-        still counted for the frequency one, since a source that omits an EV is saying it
-        cannot value that hand, not that nothing happens.
+        and what it is worth. Frequencies are retained when the EV vector is incomplete;
+        gap and viable-action readings are withheld because a missing EV could change them.
     :param chips_per_bb: What the EVs are counted in, so the gap comes out in big blinds --
         the same unit the trainer grades in.
     """
-    evs = sorted((result.ev / chips_per_bb for result in results if result.ev is not None), reverse=True)
+    gradeable = not strategy_issue(results, chips_per_bb=chips_per_bb)
+    evs = (
+        sorted((result.ev / chips_per_bb for result in results if result.ev is not None), reverse=True)
+        if gradeable
+        else []
+    )
     # A gap is the distance between two actions. One action carrying a value is one
     # action to compare against, so there is no distance to report -- and writing zero
-    # here would say the solver is indifferent when it simply had no alternative.
+    # here would say the solver is indifferent when it simply had no alternative. The
+    # shared policy also withholds these readings for an incomplete or invalid EV vector.
     gap = evs[0] - evs[1] if len(evs) > 1 else None
     frequencies = sorted((result.frequency for result in results), reverse=True)
     spread = 1.0 - frequencies[0] if frequencies else 0.0
     played = len([share for share in frequencies if share >= MATERIAL_SHARE])
-    viable = len([value for value in evs if evs[0] - value <= VIABLE_GAP_BB])
+    viable = len([value for value in evs if evs[0] - value <= VIABLE_GAP_BB]) if evs else 0
     return Difficulty(gap=gap, viable=viable, spread=spread, played=played, entropy=entropy_of(frequencies))
 
 

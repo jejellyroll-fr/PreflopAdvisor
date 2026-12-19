@@ -103,7 +103,7 @@ def test_the_gap_comes_out_in_big_blinds_whatever_the_export_counts_in():
 
 
 def test_an_action_without_an_ev_is_counted_for_its_frequency_and_not_its_value():
-    """A hand the source cannot value is still a hand somebody plays; it is not a zero."""
+    """Keep the mix, while refusing an EV gap when one action is unpriced."""
     results = (
         StrategyResult("Raise", 0.7, 130.0),
         StrategyResult("Call", 0.2, None),
@@ -112,8 +112,8 @@ def test_an_action_without_an_ev_is_counted_for_its_frequency_and_not_its_value(
 
     measured = difficulty(results, CHIPS_PER_BB)
 
-    assert measured.gap == pytest.approx(0.01)
-    assert measured.viable == 2
+    assert measured.gap is None
+    assert measured.viable == 0
     assert measured.played == 3
 
 
@@ -152,6 +152,19 @@ def test_an_action_the_source_cannot_value_leaves_no_gap_to_measure():
     )
 
     assert measured.gap is None
+    assert measured.viable == 0
+    assert measured.spread == pytest.approx(0.4)
+
+
+@pytest.mark.parametrize("chips_per_bb", [0.0, -1.0, float("inf"), float("nan")])
+def test_invalid_ev_units_leave_difficulty_unpriced(chips_per_bb):
+    measured = difficulty(
+        (StrategyResult("Raise", 0.6, 130.0), StrategyResult("Call", 0.4, 120.0)),
+        chips_per_bb,
+    )
+
+    assert measured.gap is None
+    assert measured.viable == 0
     assert measured.spread == pytest.approx(0.4)
 
 
