@@ -2,7 +2,7 @@
 
 PreflopAdvisor keeps its local `hand_classes` taxonomy available on Python 3.10 and
 without native dependencies. On Python 3.11 or newer, install the pinned optional native
-binding with `uv sync --extra poker-eval` (or `pip install .[poker-eval]`). This builds
+binding with `uv sync --extra poker-eval` (or `pip install '.[poker-eval]'`). This builds
 `pypoker-eval` 1.3.6 from its source tag and requires a C compiler and CMake. Normal
 installations and standalone bundles do not include it.
 
