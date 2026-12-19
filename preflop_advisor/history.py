@@ -213,7 +213,7 @@ class TrainingAnswer:
     strategy_revision: str | None = None
     economic_context_id: str | None = None
     source_decision_id: str | None = None
-    identity_status: str = "partial"
+    identity_status: str = "unverified"
 
     # ------------------------------------------------------------------
     # What follows from the above

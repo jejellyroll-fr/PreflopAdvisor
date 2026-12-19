@@ -253,7 +253,7 @@ def test_answers_keep_the_known_training_context_and_unverified_identity(history
     assert stored.strategy_revision is None
     assert stored.economic_context_id is None
     assert stored.source_decision_id is None
-    assert stored.identity_status == "partial"
+    assert stored.identity_status == "unverified"
 
 
 def test_context_filters_isolate_game_depth_and_economic_identity(history):

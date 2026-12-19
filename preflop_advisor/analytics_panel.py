@@ -351,7 +351,7 @@ class AnalyticsPanel(QWidget):
         identity_status = (
             "verified"
             if revision and economic_context and declared_status in {"verified", "complete_references_verified"}
-            else "partial"
+            else "unverified"
         )
         self._history_context_filters = HistoryFilter(
             simulation_id=str(tree.get("table_key") or tree.get("folder") or tree.get("name") or "") or None,

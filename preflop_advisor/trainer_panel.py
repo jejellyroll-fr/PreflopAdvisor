@@ -519,7 +519,7 @@ class TrainerPanel(QWidget):
             exercise_mode="source-retraining" if self.source else "node-practice",
             strategy_revision=self.strategy_revision,
             economic_context_id=self.economic_context_id,
-            identity_status=self.identity_status,
+            identity_status="verified",
         )
         return sampler.TrackRecord.of(self.history, filters=filters)
 
@@ -709,7 +709,7 @@ class TrainerPanel(QWidget):
             if self.strategy_revision
             and self.economic_context_id
             and declared_status in {"verified", "complete_references_verified"}
-            else "partial"
+            else "unverified"
         )
 
     def remember(self, question: Question, verdict: Verdict) -> None:
