@@ -195,6 +195,21 @@ def _action_kind_of(action: Any) -> str:
     return str(stored_kind) if stored_kind else "Unknown"
 
 
+def _observed_sizings(actions: Sequence[Any], before_action: int | None) -> tuple[float, ...]:
+    """Known aggressive sizes in the public prefix before the selected decision."""
+    prefix = tuple(actions)
+    if before_action is not None:
+        prefix = prefix[: max(0, int(before_action))]
+    sizes: set[float] = set()
+    for action in prefix:
+        if _action_kind_of(action) not in ("Raise", "AllIn"):
+            continue
+        amount = _amount_of(action)
+        if amount is not None:
+            sizes.add(amount)
+    return tuple(sorted(sizes))
+
+
 # --------------------------------------------------------------------------------------
 # Rake
 
@@ -445,23 +460,8 @@ class SimulationQuery:
         object and a test's stand-in all describe the same facts, and none of them should
         have to be this application's class to be asked about.
         """
-        actions = tuple(getattr(hand, "actions", ()) or ())
-        if before_action is not None:
-            # A strategy reference for a decision can only depend on facts that were public
-            # before that decision. Neither the hero's chosen action nor a later fold/call
-            # may decide which simulation is used to score it.
-            actions = actions[: max(0, int(before_action))]
-        sizings = tuple(
-            sorted(
-                {
-                    float(amount)
-                    for action in actions
-                    if _action_kind_of(action) in ("Raise", "AllIn")
-                    for amount in (_amount_of(action),)
-                    if amount is not None
-                }
-            )
-        )
+        # A strategy reference can depend only on public actions before this decision.
+        sizings = _observed_sizings(tuple(getattr(hand, "actions", ()) or ()), before_action)
         rake = Rake(
             percent=_to_float(getattr(hand, "rake_percent", None)),
             cap=_to_float(getattr(hand, "rake_cap", None)),
