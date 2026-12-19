@@ -115,6 +115,9 @@ class TrainerPanel(QWidget):
         self.source = ""
         self.exercise_mode = "node-practice"
         self.source_decision_id: str | None = None
+        self.question_source = ""
+        self.question_exercise_mode = "node-practice"
+        self.question_source_decision_id: str | None = None
         #: The decisions a session made of several nodes works through, in order. Empty for
         #: every ordinary session, where the spots come from the catalogue and the filter.
         self.session_spots: list[Spot] = []
@@ -431,6 +434,9 @@ class TrainerPanel(QWidget):
             return
 
         self.question = question
+        self.question_source = self.source
+        self.question_exercise_mode = self.exercise_mode
+        self.question_source_decision_id = self.source_decision_id
         self.spot_label.setText(question.spot.label)
         self.table.show_state(question.table, question.hand)
         self.show_answers(question)
@@ -486,6 +492,9 @@ class TrainerPanel(QWidget):
         self.offer_spots(self.seats)
         self.filter = replace(self.filter, exact_line=tuple(spot.line))
         self.question = question
+        self.question_source = ""
+        self.question_exercise_mode = "exact-replay"
+        self.question_source_decision_id = self.source_decision_id
         self.spot_label.setText(f"Exact replay — {spot.label}")
         self.table.show_state(question.table, question.hand)
         self.show_answers(question)
@@ -985,14 +994,14 @@ class TrainerPanel(QWidget):
                     pot=question.table.pot if question.table else None,
                     game=self.game,
                     chips_per_bb=self.chips_per_bb,
-                    source=self.source,
+                    source=self.question_source,
                     stack_bb=self.stack,
                     table_size=len(self.seats),
                     ante_bb=self.ante,
-                    exercise_mode=self.exercise_mode,
+                    exercise_mode=self.question_exercise_mode,
                     strategy_revision=self.strategy_revision,
                     economic_context_id=self.economic_context_id,
-                    source_decision_id=self.source_decision_id,
+                    source_decision_id=self.question_source_decision_id,
                     identity_status=self.identity_status,
                 )
             )

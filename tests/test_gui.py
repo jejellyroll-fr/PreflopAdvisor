@@ -2107,6 +2107,11 @@ def test_exact_replay_asks_the_original_cards_and_records_source_decision(qtbot,
     assert window.trainer.tiles == []
     assert window.trainer.spot_choice.currentText() == question.spot.label
 
+    window.trainer.spot_choice.setCurrentText("Any situation")
+    assert window.trainer.pinned_spot is None
+    assert window.trainer.exercise_mode == "node-practice"
+    assert window.trainer.source_decision_id is None
+
     qtbot.mouseClick(window.trainer.buttons[0], Qt.MouseButton.LeftButton)
 
     stored = window.history.answers()[0]
@@ -2115,8 +2120,6 @@ def test_exact_replay_asks_the_original_cards_and_records_source_decision(qtbot,
     assert stored.hand.replace(" ", "") == original.hand.hero_cards.replace(" ", "")
     assert stored.source is None, "no path or raw hand ID is copied into training history"
 
-    window.trainer.spot_choice.setCurrentText("Any situation")
-    assert window.trainer.pinned_spot is None
     qtbot.mouseClick(window.trainer.next_button, Qt.MouseButton.LeftButton)
     assert window.trainer.exercise_mode == "node-practice"
     assert window.trainer.source_decision_id is None
