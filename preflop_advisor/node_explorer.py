@@ -201,7 +201,7 @@ class NodeExplorer:
             notes.append("No hand of this node could be dealt back out, so there is nothing to drill.")
         if hand and not strategy:
             notes.append(f"This node does not hold {hand}.")
-        if strategy and not gradable(strategy):
+        if strategy and not gradable(strategy, self.metadata.chips_per_bb):
             unpriced = [result.action for result in strategy if result.ev is None]
             notes.append(
                 "The source reports no EV for "
@@ -229,7 +229,7 @@ class NodeExplorer:
             seat_stacks=stacks,
             notes=tuple(notes),
             table=table,
-            gradable=gradable(strategy),
+            gradable=gradable(strategy, self.metadata.chips_per_bb),
         )
 
     def spot_for(self, node: Node) -> Spot:

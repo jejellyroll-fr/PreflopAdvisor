@@ -579,7 +579,9 @@ class TrainerPanel(QWidget):
     #: The trainer's own reading of "this node can be graded", which the node explorer
     #: gates its Train button on. Kept as an attribute of the panel as well because a
     #: spot is passed over here like one that answered nothing.
-    gradable = staticmethod(gradable)
+    def gradable(self, results: Sequence[StrategyResult]) -> bool:
+        """Whether the answer is priceable in this simulation's declared EV unit."""
+        return gradable(results, self.chips_per_bb)
 
     def offer_spots(self, seats: list[str]) -> None:
         """Fill the chooser with the situations a table of these seats has.

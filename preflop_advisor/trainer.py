@@ -229,7 +229,7 @@ def holdem_hand_for_key(key: str, source: random.Random) -> str | None:
     return hand if convert_hand(hand) == key else None
 
 
-def gradable(results: Sequence[StrategyResult]) -> bool:
+def gradable(results: Sequence[StrategyResult], chips_per_bb: float | None = None) -> bool:
     """Whether a node's entries can be scored against one another.
 
     Monker omits the EV for a hand the board makes impossible -- for the hand, so across
@@ -241,7 +241,7 @@ def gradable(results: Sequence[StrategyResult]) -> bool:
     a decision only where this holds. A button that drills a node the trainer will not
     ask about is a button that reports there was nothing to answer.
     """
-    return not strategy_issue(results)
+    return not strategy_issue(results, chips_per_bb=chips_per_bb)
 
 
 def grade(results: Sequence[StrategyResult], chosen: str, chips_per_bb: float) -> Verdict:
