@@ -120,6 +120,15 @@ def test_large_import_can_be_cancelled_between_decision_batches(tmp_path) -> Non
         load_opportunities(path, NodeMatcher([]), cancelled=lambda: True)
 
 
+def test_import_progress_uses_one_denominator_for_validation_and_matching(tmp_path) -> None:
+    path = write_export(tmp_path, export_payload())
+    progress: list[tuple[int, int]] = []
+
+    load_opportunities(path, NodeMatcher([]), progress=lambda done, total: progress.append((done, total)))
+
+    assert progress == [(1, 2), (2, 2)]
+
+
 def test_export_refuses_hand_metadata_outside_declared_selection_scope(tmp_path) -> None:
     document = export_payload()
     row = document["decisions"][0]  # type: ignore[index]

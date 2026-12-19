@@ -289,7 +289,7 @@ def _validate_rows(
             raise ValueError(f"decision {row_number} spot does not match its observed action line")
         cleaned.append({"spot": str(spot), "decision": decision})
         if progress is not None and (row_number % 100 == 0 or row_number == len(rows)):
-            progress(row_number, max(1, len(rows)))
+            progress(row_number, max(1, len(rows) * 2))
     return tuple(cleaned)
 
 
