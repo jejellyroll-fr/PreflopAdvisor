@@ -378,7 +378,7 @@ def test_a_record_reads_the_history_by_the_grouping_it_was_asked_for(history):
 
 def test_a_record_can_be_scoped_to_the_selected_simulation(history):
     asked = question(line=SINGLE_RAISE)
-    for simulation_id, loss in (("table-40bb", 0.0), ("table-100bb", 1.0)):
+    for stack_bb, loss in ((40.0, 0.0), (100.0, 1.0)):
         history.record(
             TrainingAnswer(
                 hero=asked.spot.hero,
@@ -389,15 +389,43 @@ def test_a_record_can_be_scoped_to_the_selected_simulation(history):
                 ev_loss=loss,
                 verdict="Mistake",
                 simulation="HU",
-                simulation_id=simulation_id,
+                simulation_id="Table1",
+                game="PLO",
+                stack_bb=stack_bb,
+                strategy_revision=f"strategy-{stack_bb:g}bb",
+                economic_context_id="cash-rake-5",
+                identity_status="verified",
             )
         )
 
-    selected = TrackRecord.of(history, filters=HistoryFilter(simulation_id="table-100bb"))
+    selected = TrackRecord.of(
+        history,
+        filters=HistoryFilter(
+            simulation_id="Table1",
+            game="PLO",
+            stack_bb=100.0,
+            strategy_revision="strategy-100bb",
+            economic_context_id="cash-rake-5",
+            identity_status="verified",
+        ),
+    )
+    shallow = TrackRecord.of(
+        history,
+        filters=HistoryFilter(
+            simulation_id="Table1",
+            game="PLO",
+            stack_bb=40.0,
+            strategy_revision="strategy-40bb",
+            economic_context_id="cash-rake-5",
+            identity_status="verified",
+        ),
+    )
 
-    assert selected is not None
+    assert selected is not None and shallow is not None
     assert selected.hands == {identity_of(asked): 1}
     assert selected.losses[identity_of(asked)] == pytest.approx(1.0)
+    assert shallow.hands == {identity_of(asked): 1}
+    assert shallow.losses[identity_of(asked)] == pytest.approx(0.0)
 
 
 def test_a_record_weighs_a_candidate_under_the_grouping_it_was_read_with(history):
