@@ -178,6 +178,7 @@ class RealAction:
     source_action: str = ""
     street: str = "PREFLOP"
     is_hero: bool | None = None
+    source_to_bb: float | None = None
 
     @property
     def kind(self) -> str:
@@ -270,7 +271,12 @@ class RealHand:
         level = BIG_BLIND
         for index, action in enumerate(self.actions):
             effective_action = action
-            if action.kind in RAISE_KINDS and action.to_bb is None and action.added_bb is not None:
+            if (
+                action.kind in RAISE_KINDS
+                and action.to_bb is None
+                and action.added_bb is not None
+                and action.seat in contributed
+            ):
                 effective_action = replace(
                     action,
                     to_bb=contributed.get(action.seat, 0.0) + action.added_bb,
@@ -471,6 +477,40 @@ def _after(
     return (None if pot is None else pot + added), level
 
 
+def _normalize_action_commitments(
+    actions: tuple[RealAction, ...], seats: tuple[str, ...], small_blind_bb: float, big_blind_bb: float
+) -> tuple[RealAction, ...]:
+    """Resolve incremental raises only when the actor's prior commitment is known."""
+    contributed = {seats[-2]: small_blind_bb, seats[-1]: big_blind_bb} if len(seats) >= 2 else {}
+    level = BIG_BLIND
+    normalized: list[RealAction] = []
+    for action in actions:
+        effective = action
+        if (
+            action.kind in RAISE_KINDS
+            and action.to_bb is None
+            and action.added_bb is not None
+            and action.seat in contributed
+        ):
+            effective = replace(action, to_bb=contributed[action.seat] + action.added_bb)
+        normalized.append(effective)
+        if action.kind in ("Fold", "Check"):
+            continue
+        if action.kind in RAISE_KINDS:
+            if effective.to_bb is None:
+                contributed.pop(action.seat, None)
+            else:
+                contributed[action.seat] = effective.to_bb
+                level = max(level, effective.to_bb)
+        elif effective.to_bb is not None:
+            contributed[action.seat] = min(level, effective.to_bb)
+        elif effective.added_bb is not None and action.seat in contributed:
+            contributed[action.seat] += effective.added_bb
+        elif action.seat in contributed:
+            contributed[action.seat] = level
+    return tuple(normalized)
+
+
 # --------------------------------------------------------------------------------------
 # Reading a document
 
@@ -574,6 +614,12 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
                 big_blind_bb = 1.0
     elif big_blind_bb is None:
         big_blind_bb = 1.0
+    actions = _normalize_action_commitments(
+        actions,
+        seats,
+        small_blind_bb if small_blind_bb is not None else 0.5,
+        big_blind_bb if big_blind_bb is not None else 1.0,
+    )
     blinds_stated = small_blind_bb is not None and big_blind_bb is not None
     if isinstance(raw_players, Sequence) and not isinstance(raw_players, (str, bytes)):
         seat_stacks: list[tuple[str, float | None]] = []
@@ -825,6 +871,7 @@ def _real_action(raw: Mapping[str, Any]) -> RealAction:
         source_action=str(raw.get("fpdb_action") or raw.get("action") or ""),
         street=str(raw.get("street") or "PREFLOP").upper(),
         is_hero=_boolean(raw["is_hero"], "action hero flag") if "is_hero" in raw else None,
+        source_to_bb=_optional_float(raw.get("to_bb")),
     )
 
 
@@ -1103,6 +1150,8 @@ class NodeMatcher:
         if not candidates:
             return None, "unsupported", f"the tree holds no raise for {action.seat} here"
         if action.to_bb is None:
+            if action.added_bb is not None:
+                return None, "unsupported", "the raise amount is known but its prior commitment is unknown"
             if len(candidates) == 1:
                 # The amount is not in the history, and the tree leaves no doubt about which
                 # raise this was, so the node is settled even though the size was not compared.

@@ -273,8 +273,59 @@ def test_incremental_raise_chips_resolve_the_raise_to_for_matching():
     hands, _ = parse_document(payload(raw_hand(actions=[{"seat": "SB", "action": "Raise", "amount_bb": 1.5}])))
     hand = hands[0]
 
-    assert hand.actions[0].to_bb is None
+    assert hand.actions[0].source_to_bb is None
+    assert hand.actions[0].to_bb == 2.0
     assert hand.decisions()[0].taken.to_bb == 2.0
+
+
+def test_incremental_raise_is_normalized_in_the_line_before_a_later_decision():
+    hands, _ = parse_document(
+        payload(
+            raw_hand(
+                hero="BB",
+                actions=[
+                    {"seat": "SB", "action": "Raise", "amount_bb": 1.5},
+                    {"seat": "BB", "action": "Call", "amount_bb": 1.0},
+                ],
+            )
+        )
+    )
+
+    assert hands[0].actions[0].to_bb == 2.0
+    assert hands[0].decisions()[0].line == (("SB", "Raise"),)
+
+
+def test_incremental_raise_prefix_does_not_match_the_tree_s_wrong_raise_size():
+    hands, _ = parse_document(
+        payload(
+            raw_hand(
+                hero="BB",
+                actions=[
+                    {"seat": "SB", "action": "Raise", "amount_bb": 1.5},
+                    {"seat": "BB", "action": "Call", "amount_bb": 1.0},
+                ],
+            )
+        )
+    )
+
+    match = matcher_over(FakeSimulation()).match(hands[0].decisions()[0])
+
+    assert match.status == "unsupported"
+    assert "holds no raise to 2bb" in match.note
+
+
+def test_incremental_raise_stays_unsized_when_blind_contribution_is_unknown():
+    hands, _ = parse_document(
+        payload(raw_hand(seats=[], actions=[{"seat": "SB", "action": "Raise", "amount_bb": 2.5}]))
+    )
+
+    assert hands[0].actions[0].to_bb is None
+    assert hands[0].decisions()[0].taken.to_bb is None
+
+    match = matcher_over(FakeSimulation()).match(hands[0].decisions()[0])
+
+    assert match.status == "unsupported"
+    assert "prior commitment is unknown" in match.note
 
 
 def test_interleaved_omaha5_suit_groups_remain_valid():
