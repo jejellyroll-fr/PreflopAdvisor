@@ -1,0 +1,551 @@
+"""Fail-closed, read-only inspection of poker-eval strategy-analysis JSONL.
+
+This module deliberately does not implement :class:`StrategyProvider`: one analysis
+context is not enough to prove tree topology or to navigate to adjacent decisions.
+It also never grades a hand. Rows may expose valid action probabilities while their
+reach or conditional EV evidence remains explicitly diagnostic-only.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import math
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+ANALYSIS_SCHEMA = "pe-strategy-analysis-row/v1"
+CONTEXT_SCHEMA = "pe-strategy-context/v1"
+MAX_ANALYSIS_BYTES = 64 * 1024 * 1024
+MAX_ROW_BYTES = 1024 * 1024
+MAX_ANALYSIS_ROWS = 100_000
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_MASK = re.compile(r"^0x[0-9a-fA-F]{16}$")
+_SIZED_ACTION = re.compile(
+    r"^(?:(?:bet|raise_to|raise_by):([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:chips|chip|bb|pot|%pot)"
+    r"|all_in_(?:bet|raise_to|raise_by):([0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
+    r"(?:chips|chip|bb|pot|%pot):(reopens|no_reopen))$"
+)
+_CONTEXT_HASHES = (
+    "canonical_game",
+    "game_tree",
+    "frozen_policy",
+    "ordered_history",
+    "seat_state",
+    "pot_commitments_stacks",
+    "rules",
+    "payoff",
+    "rake",
+    "antes",
+    "legal_actions",
+    "range_provenance",
+    "chance_provenance",
+)
+_WEIGHT_KINDS = {
+    "range_prior",
+    "realization_reach",
+    "counterfactual_reach",
+    "unit_fallback_unverified",
+}
+_WEIGHT_SEMANTICS = {
+    "exact_traversal_for_supplied_game_and_context_artifacts_verified",
+    "synthetic_unverified_fallback",
+    "caller_declared_unverified",
+}
+
+
+class AnalysisImportError(ValueError):
+    """The JSONL document is malformed, ambiguous, or outside this reader's contract."""
+
+    def __init__(self, message: str, line: int | None = None):
+        self.line = line
+        prefix = f"line {line}: " if line is not None else ""
+        super().__init__(prefix + message)
+
+
+@dataclass(frozen=True)
+class AnalysisAction:
+    descriptor: str
+    probability: float
+    conditional_ev: float | None = None
+    standard_error: float | None = None
+
+
+@dataclass(frozen=True)
+class AnalysisRow:
+    ordinal: int
+    hand_mapping: str
+    hand_id: str
+    reach_weight: float
+    actions: tuple[AnalysisAction, ...]
+    conditional_ev_units: str | None
+    reach_usable: bool
+    ev_diagnostic_only: bool
+
+
+@dataclass(frozen=True)
+class AnalysisInspection:
+    """Validated metadata for a bounded-memory, two-pass inspection."""
+
+    path: Path
+    artifact_sha256: str
+    decision_context_hash: str
+    source_sha256: str
+    frozen_policy_hash: str
+    context_identity_status: str
+    context_artifacts_verified: bool
+    hand_mapping: str
+    hand_card_count: int | None
+    weight_kind: str
+    weight_semantics_status: str
+    action_descriptors: tuple[str, ...]
+    row_count: int
+    rows_with_ev: int
+    conditional_ev_units: str | None
+    trainer_compatible: bool = False
+    scoring_state: str = "diagnostic-only"
+    _snapshot: bytes = field(repr=False, compare=False, default=b"")
+
+    def iter_rows(self) -> Iterator[AnalysisRow]:
+        """Stream the immutable byte snapshot that was fully validated."""
+        source = io.BytesIO(self._snapshot)
+        read_line = iter(lambda: source.readline(MAX_ROW_BYTES + 1), b"")
+        for line_number, raw in enumerate(read_line, start=1):
+            if len(raw) > MAX_ROW_BYTES:
+                raise AnalysisImportError("row exceeds the 1 MiB limit", line_number)
+            if not raw.strip():
+                raise AnalysisImportError("blank lines are not allowed", line_number)
+            try:
+                item = _strict_json_loads(raw.decode("utf-8"))
+                row, _ = _parse_row(item, line_number, line_number - 1)
+            except (UnicodeError, json.JSONDecodeError, ValueError) as error:
+                if isinstance(error, AnalysisImportError):
+                    raise
+                raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line_number) from error
+            yield row
+
+
+def inspect_analysis_jsonl(path: str | Path) -> AnalysisInspection:
+    """Validate a size-bounded snapshot while retaining only one context and row IDs."""
+    source_path = Path(path).expanduser().resolve()
+    snapshot = _read_analysis_snapshot(source_path)
+    artifact_digest = hashlib.sha256(snapshot).hexdigest()
+    state = _validate_analysis_snapshot(snapshot)
+    if state.context is None or state.descriptors is None:
+        raise AnalysisImportError("document contains no analysis rows")
+    hashes = state.context["hashes"]
+    return AnalysisInspection(
+        path=source_path,
+        artifact_sha256=artifact_digest,
+        decision_context_hash=state.context["decision_context_hash"],
+        source_sha256=state.source_sha or "",
+        frozen_policy_hash=hashes["frozen_policy"],
+        context_identity_status=state.context_status or "",
+        context_artifacts_verified=state.context_verified,
+        hand_mapping=state.hand_mapping or "",
+        hand_card_count=state.hand_card_count,
+        weight_kind=state.weight_kind or "",
+        weight_semantics_status=state.weight_semantics or "",
+        action_descriptors=state.descriptors,
+        row_count=state.row_count,
+        rows_with_ev=state.rows_with_ev,
+        conditional_ev_units=state.ev_units,
+        _snapshot=snapshot,
+    )
+
+
+def _read_analysis_snapshot(path: Path) -> bytes:
+    try:
+        with path.open("rb") as source:
+            snapshot = source.read(MAX_ANALYSIS_BYTES + 1)
+    except OSError as error:
+        raise AnalysisImportError(f"cannot open source: {error}") from error
+    if len(snapshot) > MAX_ANALYSIS_BYTES:
+        raise AnalysisImportError("document exceeds the 64 MiB limit")
+    return snapshot
+
+
+@dataclass
+class _InspectionState:
+    context: dict[str, Any] | None = None
+    descriptors: tuple[str, ...] | None = None
+    hand_mapping: str | None = None
+    hand_card_count: int | None = None
+    context_status: str | None = None
+    context_verified: bool = False
+    hand_mapping_sha: str | None = None
+    weight_kind: str | None = None
+    weight_semantics: str | None = None
+    source_sha: str | None = None
+    ev_units: str | None = None
+    row_count: int = 0
+    rows_with_ev: int = 0
+    seen_hand_ids: set[str] = field(default_factory=set)
+
+    def accept(self, row: AnalysisRow, metadata: dict[str, Any], line: int) -> None:
+        descriptors = tuple(action.descriptor for action in row.actions)
+        if self.context is None:
+            self._remember_first(row, metadata, descriptors)
+        else:
+            self._check_consistency(row, metadata, descriptors, line)
+        if row.hand_id in self.seen_hand_ids:
+            raise AnalysisImportError("duplicate hand ID makes the mapping ambiguous", line)
+        self.seen_hand_ids.add(row.hand_id)
+        self.row_count += 1
+        if self.row_count > MAX_ANALYSIS_ROWS:
+            raise AnalysisImportError("document exceeds the 100,000 row limit", line)
+        self.rows_with_ev += int(row.actions[0].conditional_ev is not None)
+
+    def _remember_first(self, row: AnalysisRow, metadata: dict[str, Any], descriptors: tuple[str, ...]) -> None:
+        self.context = metadata["context"]
+        self.descriptors = descriptors
+        self.hand_mapping = row.hand_mapping
+        self.hand_card_count = metadata["hand_card_count"]
+        self.context_status = metadata["context_identity_status"]
+        self.context_verified = metadata["context_artifacts_verified"]
+        self.hand_mapping_sha = metadata["hand_mapping_sha256"]
+        self.weight_kind = metadata["weight_kind"]
+        self.weight_semantics = metadata["weight_semantics_status"]
+        self.source_sha = metadata["source_sha256"]
+        self.ev_units = row.conditional_ev_units
+
+    def _check_consistency(
+        self, row: AnalysisRow, metadata: dict[str, Any], descriptors: tuple[str, ...], line: int
+    ) -> None:
+        checks = (
+            (metadata["context"] == self.context, "decision context"),
+            (descriptors == self.descriptors, "ordered action descriptors"),
+            (row.hand_mapping == self.hand_mapping, "hand mapping"),
+            (metadata["hand_card_count"] == self.hand_card_count, "hand card count"),
+            (metadata["hand_mapping_sha256"] == self.hand_mapping_sha, "hand mapping identity"),
+            (metadata["context_identity_status"] == self.context_status, "context identity status"),
+            (metadata["context_artifacts_verified"] == self.context_verified, "context artifact identity"),
+            (metadata["weight_kind"] == self.weight_kind, "weight kind"),
+            (metadata["weight_semantics_status"] == self.weight_semantics, "weight semantics"),
+            (metadata["source_sha256"] == self.source_sha, "source identity"),
+        )
+        for matches, label in checks:
+            if not matches:
+                raise AnalysisImportError(f"mixed {label} in a single-context stream", line)
+        if row.conditional_ev_units is not None:
+            if self.ev_units is not None and row.conditional_ev_units != self.ev_units:
+                raise AnalysisImportError("mixed conditional-EV units in a single-context stream", line)
+            self.ev_units = row.conditional_ev_units
+
+
+def _validate_analysis_snapshot(snapshot: bytes) -> _InspectionState:
+    state = _InspectionState()
+    stream = io.BytesIO(snapshot)
+    for line, raw in enumerate(iter(lambda: stream.readline(MAX_ROW_BYTES + 1), b""), start=1):
+        row = _parse_analysis_line(raw, line, state.row_count)
+        state.accept(*row, line)
+    return state
+
+
+def _parse_analysis_line(raw: bytes, line: int, expected_ordinal: int) -> tuple[AnalysisRow, dict[str, Any]]:
+    if len(raw) > MAX_ROW_BYTES:
+        raise AnalysisImportError("row exceeds the 1 MiB limit", line)
+    if not raw.strip():
+        raise AnalysisImportError("blank lines are not allowed", line)
+    try:
+        return _parse_row(_strict_json_loads(raw.decode("utf-8")), line, expected_ordinal)
+    except (UnicodeError, json.JSONDecodeError, ValueError) as error:
+        if isinstance(error, AnalysisImportError):
+            raise
+        raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line) from error
+
+
+def _strict_json_loads(value: str) -> Any:
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, item in items:
+            if key in result:
+                raise ValueError(f"duplicate JSON key {key!r}")
+            result[key] = item
+        return result
+
+    def reject_constant(value: str) -> None:
+        raise ValueError(f"non-standard numeric constant {value}")
+
+    return json.loads(value, object_pairs_hook=pairs, parse_constant=reject_constant)
+
+
+def _parse_row(item: Any, line_number: int, expected_ordinal: int) -> tuple[AnalysisRow, dict[str, Any]]:
+    if not isinstance(item, dict):
+        raise AnalysisImportError("row must be a JSON object", line_number)
+    if item.get("schema") != ANALYSIS_SCHEMA:
+        raise AnalysisImportError("unsupported or missing row schema", line_number)
+    context = item.get("decision_context")
+    if not isinstance(context, dict) or context.get("schema") != CONTEXT_SCHEMA:
+        raise AnalysisImportError("unsupported or missing decision context", line_number)
+    _validate_context(context, line_number)
+    _validate_row_hashes(item, context, line_number)
+    ordinal = _parse_ordinal(item, expected_ordinal, line_number)
+    hand_mapping, hand_card_count, hand_id = _parse_hand_identity(item, context, line_number)
+    weight_kind, weight_semantics, context_status, context_verified, reach_weight = _parse_weight(item, line_number)
+    actions, ev_units, ev_available = _parse_actions(item, context, line_number)
+    row = AnalysisRow(
+        ordinal=ordinal,
+        hand_mapping=hand_mapping,
+        hand_id=hand_id.lower(),
+        reach_weight=reach_weight,
+        actions=tuple(actions),
+        conditional_ev_units=ev_units,
+        reach_usable=(
+            weight_semantics == "exact_traversal_for_supplied_game_and_context_artifacts_verified"
+            and weight_kind == "realization_reach"
+            and context_verified
+        ),
+        ev_diagnostic_only=ev_available,
+    )
+    return row, {
+        "context": context,
+        "hand_card_count": hand_card_count,
+        "context_identity_status": context_status,
+        "context_artifacts_verified": context_verified,
+        "weight_kind": weight_kind,
+        "weight_semantics_status": weight_semantics,
+        "source_sha256": item["source_sha256"],
+        "hand_mapping_sha256": item["hand_mapping_sha256"],
+    }
+
+
+def _validate_row_hashes(item: dict[str, Any], context: dict[str, Any], line: int) -> None:
+    for name in ("source_sha256", "hand_mapping_sha256", "weight_provenance_sha256"):
+        _require_hash(item.get(name), name, line)
+    if item.get("decision_context_hash") not in (None, context["decision_context_hash"]):
+        raise AnalysisImportError("row and nested decision-context hashes disagree", line)
+
+
+def _parse_ordinal(item: dict[str, Any], expected: int, line: int) -> int:
+    ordinal = _integer(item.get("ordinal"), "ordinal", line, minimum=0)
+    if ordinal != expected:
+        raise AnalysisImportError(f"expected sequential ordinal {expected}, got {ordinal}", line)
+    return ordinal
+
+
+def _parse_hand_identity(item: dict[str, Any], context: dict[str, Any], line: int) -> tuple[str, int | None, str]:
+    mapping = item.get("hand_mapping")
+    if mapping not in ("concrete_mask", "abstraction_key"):
+        raise AnalysisImportError("unsupported hand mapping", line)
+    card_count = _hand_card_count(item, mapping, line)
+    hand_id = item.get("hand_id")
+    if not isinstance(hand_id, str) or not _MASK.fullmatch(hand_id):
+        raise AnalysisImportError("hand_id must be a 64-bit hexadecimal identifier", line)
+    _validate_concrete_hand(int(hand_id, 16), card_count, context, mapping, line)
+    return mapping, card_count, hand_id
+
+
+def _hand_card_count(item: dict[str, Any], mapping: str, line: int) -> int | None:
+    if mapping == "concrete_mask":
+        return _integer(item.get("hand_card_count"), "hand_card_count", line, 2, 6)
+    if "hand_card_count" in item:
+        raise AnalysisImportError("abstraction keys cannot claim a concrete card count", line)
+    return None
+
+
+def _validate_concrete_hand(
+    mask: int, card_count: int | None, context: dict[str, Any], mapping: str, line: int
+) -> None:
+    if mapping != "concrete_mask":
+        return
+    board_mask = int(context["board_mask"], 16)
+    deck_count = context["deck_card_count"]
+    if mask.bit_count() != card_count:
+        raise AnalysisImportError("concrete hand mask has the wrong number of cards", line)
+    if mask & board_mask:
+        raise AnalysisImportError("concrete hand mask overlaps the board", line)
+    if (mask | board_mask) >> deck_count:
+        raise AnalysisImportError("concrete hand mask exceeds the declared deck", line)
+
+
+def _parse_weight(item: dict[str, Any], line: int) -> tuple[str, str, str, bool, float]:
+    weight_kind = item.get("weight_kind")
+    semantics = item.get("weight_semantics_status")
+    context_status = item.get("context_identity_status")
+    if weight_kind not in _WEIGHT_KINDS:
+        raise AnalysisImportError("unknown reach-weight semantics", line)
+    if semantics not in _WEIGHT_SEMANTICS:
+        raise AnalysisImportError("unknown reach-weight verification status", line)
+    verified = context_status == "component_artifacts_verified"
+    if context_status not in ("component_artifacts_verified", "complete_references_unverified"):
+        raise AnalysisImportError("unknown context identity status", line)
+    _validate_weight_manifest(item, verified, line)
+    _validate_weight_semantics(weight_kind, semantics, verified, line)
+    reach_weight = _finite_number(item.get("reach_weight"), "reach_weight", line)
+    if reach_weight < 0:
+        raise AnalysisImportError("reach_weight cannot be negative", line)
+    return weight_kind, semantics, context_status, verified, reach_weight
+
+
+def _validate_weight_manifest(item: dict[str, Any], verified: bool, line: int) -> None:
+    manifest = item.get("context_artifact_manifest_sha256")
+    if verified:
+        _require_hash(manifest, "context_artifact_manifest_sha256", line)
+    elif manifest is not None:
+        raise AnalysisImportError("unverified context cannot include a verified manifest digest", line)
+
+
+def _validate_weight_semantics(weight_kind: str, semantics: str, verified: bool, line: int) -> None:
+    exact = "exact_traversal_for_supplied_game_and_context_artifacts_verified"
+    synthetic = "synthetic_unverified_fallback"
+    if semantics == exact and (not verified or weight_kind != "realization_reach"):
+        raise AnalysisImportError("exact reach requires verified context artifacts and realization weights", line)
+    if weight_kind == "unit_fallback_unverified" and semantics != synthetic:
+        raise AnalysisImportError("unit fallback must be labeled synthetic and unverified", line)
+    if semantics == synthetic and weight_kind != "unit_fallback_unverified":
+        raise AnalysisImportError("synthetic fallback label requires unit-fallback weights", line)
+
+
+def _parse_actions(
+    item: dict[str, Any], context: dict[str, Any], line: int
+) -> tuple[list[AnalysisAction], str | None, bool]:
+    action_rows = item.get("action_probabilities")
+    if not isinstance(action_rows, list) or len(action_rows) != context["legal_action_count"]:
+        raise AnalysisImportError("action probability count disagrees with legal actions", line)
+    ev_available, ev_units = _parse_ev_declaration(item, line)
+    actions = [_parse_action(row, ev_available, line) for row in action_rows]
+    if len({action.descriptor for action in actions}) != len(actions):
+        raise AnalysisImportError("action descriptors must be unique", line)
+    if not math.isclose(sum(action.probability for action in actions), 1.0, rel_tol=0.0, abs_tol=1e-9):
+        raise AnalysisImportError("action probabilities do not sum to one", line)
+    return actions, ev_units, ev_available
+
+
+def _parse_ev_declaration(item: dict[str, Any], line: int) -> tuple[bool, str | None]:
+    available = item.get("conditional_action_ev_available")
+    status = item.get("conditional_action_ev_status")
+    if not isinstance(available, bool):
+        raise AnalysisImportError("conditional_action_ev_available must be boolean", line)
+    if not available:
+        if status != "not_provided_for_row":
+            raise AnalysisImportError("missing conditional EV must be labeled explicitly", line)
+        return False, None
+    if status not in ("bound_to_source_context_and_actions", "bound_to_solution_context_and_actions"):
+        raise AnalysisImportError("conditional EV evidence is not explicitly bound to this context", line)
+    _require_hash(item.get("conditional_action_ev_provenance_sha256"), "conditional_action_ev_provenance_sha256", line)
+    units = item.get("conditional_action_ev_units")
+    if not isinstance(units, str) or not units.strip():
+        raise AnalysisImportError("conditional EV units are missing", line)
+    if not isinstance(item.get("ev_source_digest_verified"), bool):
+        raise AnalysisImportError("EV source digest status must be explicit", line)
+    return True, units
+
+
+def _parse_action(item: Any, ev_available: bool, line: int) -> AnalysisAction:
+    if not isinstance(item, dict):
+        raise AnalysisImportError("action entry must be an object", line)
+    descriptor = item.get("action")
+    if not isinstance(descriptor, str) or not _valid_action_descriptor(descriptor):
+        raise AnalysisImportError("action descriptor is malformed or has an invalid size", line)
+    probability = _finite_number(item.get("probability"), "action probability", line)
+    if probability < 0 or probability > 1:
+        raise AnalysisImportError("action probability must be between zero and one", line)
+    conditional_ev, standard_error = _parse_action_ev(item, ev_available, line)
+    return AnalysisAction(descriptor, probability, conditional_ev, standard_error)
+
+
+def _parse_action_ev(item: dict[str, Any], available: bool, line: int) -> tuple[float | None, float | None]:
+    if not available:
+        if "conditional_action_ev" in item or "standard_error" in item:
+            raise AnalysisImportError("row contains unannounced EV evidence", line)
+        return None, None
+    ev = _finite_number(item.get("conditional_action_ev"), "conditional action EV", line)
+    if "standard_error" not in item:
+        return ev, None
+    error = _finite_number(item["standard_error"], "EV standard error", line)
+    if error < 0:
+        raise AnalysisImportError("EV standard error cannot be negative", line)
+    return ev, error
+
+
+def _validate_context(context: dict[str, Any], line: int) -> None:
+    _require_hash(context.get("decision_context_hash"), "decision_context_hash", line)
+    _validate_context_dimensions(context, line)
+    _validate_board(context, line)
+    _validate_context_hashes(context, line)
+
+
+def _validate_context_dimensions(context: dict[str, Any], line: int) -> None:
+    fields = (
+        "game_id",
+        "variant_id",
+        "deck_card_count",
+        "street_id",
+        "acting_seat",
+        "seat_count",
+        "board_card_count",
+        "legal_action_count",
+    )
+    for key in fields:
+        _integer(context.get(key), key, line, minimum=0)
+    deck_count = context["deck_card_count"]
+    seat_count = context["seat_count"]
+    if not 2 <= deck_count <= 64 or not 2 <= seat_count <= 10:
+        raise AnalysisImportError("unsupported deck or seat count", line)
+    if context["acting_seat"] >= seat_count or context["legal_action_count"] < 1:
+        raise AnalysisImportError("acting seat or legal action count is invalid", line)
+    if context["board_card_count"] > deck_count:
+        raise AnalysisImportError("board card count exceeds the deck", line)
+
+
+def _validate_board(context: dict[str, Any], line: int) -> None:
+    board_mask = context.get("board_mask")
+    if not isinstance(board_mask, str) or not _MASK.fullmatch(board_mask):
+        raise AnalysisImportError("board_mask must be a 64-bit hexadecimal mask", line)
+    board = int(board_mask, 16)
+    if board.bit_count() != context["board_card_count"] or board >> context["deck_card_count"]:
+        raise AnalysisImportError("board mask does not match the declared board and deck", line)
+
+
+def _validate_context_hashes(context: dict[str, Any], line: int) -> None:
+    hashes = context.get("hashes")
+    if not isinstance(hashes, dict):
+        raise AnalysisImportError("context hashes are missing", line)
+    for key in _CONTEXT_HASHES:
+        _require_hash(hashes.get(key), f"context hashes.{key}", line)
+
+
+def _require_hash(value: Any, label: str, line: int) -> None:
+    if not isinstance(value, str) or not _SHA256.fullmatch(value):
+        raise AnalysisImportError(f"{label} must be a lowercase SHA-256 digest", line)
+
+
+def _integer(value: Any, label: str, line: int, minimum: int, maximum: int | None = None) -> int:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < minimum
+        or (maximum is not None and value > maximum)
+    ):
+        raise AnalysisImportError(f"{label} must be an integer in the supported range", line)
+    return value
+
+
+def _finite_number(value: Any, label: str, line: int) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise AnalysisImportError(f"{label} must be finite", line)
+    try:
+        number = float(value)
+    except OverflowError as error:
+        raise AnalysisImportError(f"{label} must be finite", line) from error
+    if not math.isfinite(number):
+        raise AnalysisImportError(f"{label} must be finite", line)
+    return number
+
+
+def _valid_action_descriptor(value: str) -> bool:
+    if value in {"fold", "check", "call", "all_in_call"}:
+        return True
+    match = _SIZED_ACTION.fullmatch(value)
+    if match is None:
+        return False
+    try:
+        amount = match.group(1) or match.group(2)
+        return math.isfinite(float(amount)) and float(amount) > 0
+    except (OverflowError, ValueError):
+        return False
