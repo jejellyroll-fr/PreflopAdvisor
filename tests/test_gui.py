@@ -6,6 +6,7 @@ exactly where the interesting regressions live. These tests click real buttons w
 """
 
 import json
+from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import Qt
@@ -2554,6 +2555,20 @@ def test_a_row_the_catalog_would_not_price_says_which_dimension_stopped_it(revie
     assert unsized.match.comparable is False
     assert unsized.match.comparison is not None
     assert unsized.match.comparison.of("sizings").status == "note"
+
+
+def test_review_explains_a_disagreement_between_producer_and_reconstructed_pots(review):
+    entry = review.shown()[0]
+    decision = replace(
+        entry.decision,
+        pot_bb=6.25,
+        reconstructed_pot_bb=6.5,
+        pot_discrepancy_bb=-0.25,
+    )
+
+    reason = review.why_text(replace(entry, decision=decision))
+
+    assert "pot reconciliation: source 6.25bb, reconstructed 6.5bb (-0.25bb)" in reason
 
 
 def test_pinning_a_simulation_re_reads_the_document_under_it(review, tmp_path):
