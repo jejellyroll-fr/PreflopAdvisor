@@ -243,6 +243,26 @@ def test_missing_game_facts_remain_marked_unknown_instead_of_becoming_assumption
     assert hand.ante_stated is False
 
 
+def test_a_player_list_makes_its_derived_table_size_a_stated_fact():
+    hands, _ = parse_document(
+        {
+            "version": PAYLOAD_VERSION,
+            "hands": [
+                {
+                    "hero": "BB",
+                    "hero_cards": "AhKs4h3s",
+                    "players": [{"position": "SB"}, {"position": "BB"}],
+                    "seats": ["SB", "BB"],
+                    "actions": [{"seat": "SB", "action": "Call"}, {"seat": "BB", "action": "Check"}],
+                }
+            ],
+        }
+    )
+
+    assert hands[0].table_size == 2
+    assert hands[0].table_size_stated is True
+
+
 def test_the_hero_s_hand_may_be_the_export_s_own_key():
     hands, _ = parse_document(payload(raw_hand(hero_cards="(3K)(4A)")))
 
