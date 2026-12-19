@@ -213,6 +213,17 @@ class MonkerRangeProvider:
             )
         return tuple(results)
 
+    def legal_actions(self, node: Node) -> tuple[str, ...]:
+        """Every stored action at this decision, including actions absent for one hand."""
+        resolved = self.resolve(node)
+        if resolved is None:
+            return ()
+        return tuple(
+            sequence[-1][1]
+            for sequence in self.processor.action_sequences_at(list(resolved.path), resolved.hero)
+            if sequence
+        )
+
     def hands_at(self, node: Node) -> list[str]:
         """The hands the node holds, as the storage's own keys.
 
