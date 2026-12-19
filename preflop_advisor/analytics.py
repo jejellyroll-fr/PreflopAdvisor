@@ -346,7 +346,12 @@ class StrategySurvey:
         #: training columns empty rather than pretending the nodes were answered well.
         self.record = record
 
-    def run(self) -> Survey:
+    def run(
+        self,
+        *,
+        cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> Survey:
         """Walk the tree breadth-first until the budget is spent, and summarise what it read.
 
         Breadth-first rather than deep-first: the head of a solver tree is the opening
@@ -360,6 +365,8 @@ class StrategySurvey:
         seen: set[str] = set()
         queue: deque[Node] = deque([root] if root is not None else [])
         while queue and len(readings) < self.budget:
+            if cancelled is not None and cancelled():
+                break
             node = queue.popleft()
             identity = node_identity(node)
             if identity in seen:
@@ -367,6 +374,8 @@ class StrategySurvey:
             seen.add(identity)
             readings.append(self.read(node))
             queue.extend(self.explorer.children(node))
+            if progress is not None and len(readings) % 25 == 0:
+                progress(len(readings), self.budget)
         complete = not queue
         return summarize(
             readings,

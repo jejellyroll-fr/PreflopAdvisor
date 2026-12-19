@@ -1905,10 +1905,11 @@ def test_source_selected_actions_in_multiple_hands_remain_selected(review):
     assert review.table.currentRow() == 0
 
 
-def test_producer_selected_hero_turn_stays_focused_in_the_review(review):
+def test_producer_selected_hero_turn_stays_focused_in_the_review(qtbot, review):
     fixture = Path(__file__).parent / "fixtures" / "fpdb-v1" / "golden.json"
 
     review.load(str(fixture))
+    qtbot.waitUntil(lambda: review.review is not None and review.review.path == str(fixture), timeout=5000)
 
     current_row = review.table.currentRow()
     selected_rows = {index.row() for index in review.table.selectionModel().selectedRows()}
@@ -1917,6 +1918,45 @@ def test_producer_selected_hero_turn_stays_focused_in_the_review(review):
     selected_ids = {review.table.item(row, 0).text() for row in selected_rows}
     assert any("selected-second-hero-turn" in hand_id for hand_id in selected_ids)
     assert "Selected action 2 for Synthetic#selected-second-hero-turn is unavailable" in review.problems.text()
+
+
+def test_large_hand_review_streams_results_and_pages_without_losing_source_identity(qtbot, review, tmp_path):
+    source = json.loads(Path(review.path).read_text(encoding="utf-8"))
+    hand = source["hands"][0]
+    source["hands"] = [{**hand, "hand_id": f"batch-{index}"} for index in range(600)]
+    path = tmp_path / "large-review.json"
+    path.write_text(json.dumps(source), encoding="utf-8")
+
+    review.load(str(path))
+
+    assert review._review_job is not None
+    qtbot.waitUntil(lambda: review.review is not None and len(review.review.decisions) == 600, timeout=10000)
+    assert review.table.rowCount() == 500
+    assert not review.more_button.isHidden()
+    first_identity = review.table.item(0, 0).data(Qt.ItemDataRole.UserRole)
+
+    qtbot.mouseClick(review.more_button, Qt.LeftButton)
+
+    assert review.table.rowCount() == 600
+    assert first_identity == (review.table.item(0, 0).text(), 0)
+
+
+def test_newer_small_document_wins_over_a_stale_large_review(qtbot, review, tmp_path):
+    source = json.loads(Path(review.path).read_text(encoding="utf-8"))
+    source["hands"] = [{**source["hands"][0], "hand_id": f"stale-{index}"} for index in range(5000)]
+    stale = tmp_path / "stale-review.json"
+    stale.write_text(json.dumps(source), encoding="utf-8")
+    current = tmp_path / "current-review.json"
+    current.write_text(Path(review.path).read_text(encoding="utf-8"), encoding="utf-8")
+
+    review.load(str(stale))
+    review.load(str(current))
+    qtbot.waitUntil(lambda: review.review is not None and review.review.path == str(current), timeout=5000)
+    if review._review_job is not None:
+        qtbot.waitUntil(lambda: not review._review_job.isRunning(), timeout=10000)
+
+    assert review.review is not None
+    assert review.review.path == str(current)
 
 
 def test_an_invalid_source_selected_action_is_reported_without_substitution(review):
@@ -2133,7 +2173,7 @@ def analytics_tree(folder):
 
 
 @pytest.fixture
-def analytics(main_window, tmp_path):
+def analytics(qtbot, main_window, tmp_path):
     """The window's Analytics tab, over a simulation of this test's own.
 
     The tree source of the tab *and* of the Explorer is replaced: the dashboard hands a
@@ -2146,6 +2186,7 @@ def analytics(main_window, tmp_path):
     panel.tree_source = lambda: tree
     main_window.explorer.tree_source = lambda: tree
     panel.survey_tree()
+    qtbot.waitUntil(lambda: panel.survey is not None, timeout=5000)
     return panel
 
 
@@ -2164,7 +2205,8 @@ def test_the_dashboard_reads_as_three_sub_tabs(analytics):
     assert analytics.action_table.maximumHeight() > 150, "no longer capped to leave room for the others"
 
 
-def test_the_dashboard_surveys_the_selected_simulation(analytics):
+def test_the_dashboard_surveys_the_selected_simulation(qtbot, analytics):
+    qtbot.waitUntil(lambda: "PLO 2-max 100bb" in analytics.heading.text(), timeout=5000)
     assert "PLO 2-max 100bb" in analytics.heading.text()
     assert analytics.survey is not None
     assert [reading.identity for reading in analytics.survey.readings] == [ANALYTICS_OPEN, ANALYTICS_DEFEND]
@@ -2382,11 +2424,12 @@ def test_the_dashboard_says_so_when_there_is_nothing_to_study(main_window):
     assert panel.survey is None
 
 
-def test_the_dashboard_reports_a_tree_it_cannot_read(main_window):
+def test_the_dashboard_reports_a_tree_it_cannot_read(qtbot, main_window):
     panel = main_window.analytics
     panel.tree_source = lambda: {"plrs": 2, "bb": 100, "game": "PLO", "folder": "no/such/tree"}
 
     panel.survey_tree()
+    qtbot.waitUntil(lambda: "not found" in panel.heading.text(), timeout=5000)
 
     assert "not found" in panel.heading.text()
     assert panel.table.rowCount() == 0

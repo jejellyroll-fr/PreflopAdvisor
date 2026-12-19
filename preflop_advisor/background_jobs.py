@@ -1,0 +1,130 @@
+"""Cancellable, thread-owned readers for large offline review jobs."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from copy import deepcopy
+from time import perf_counter
+from typing import Any
+
+from PySide6.QtCore import QThread, Signal
+
+from .analytics import StrategySurvey
+from .hand_review import NodeMatcher, Review, load_document, ranked_by_loss, review_hands
+from .node_explorer import NodeExplorer
+from .sampler import TrackRecord
+from .settings import ConfigSource
+from .simulation_catalog import Rake, candidates_of, catalog_of
+from .strategy import provider_for
+
+
+class HandReviewJob(QThread):
+    """Read and review a document with providers owned by this worker thread."""
+
+    progress = Signal(int, int)
+    batch = Signal(int, object, object, object)
+    stage = Signal(int, str, float)
+    completed = Signal(int, object, object)
+    failed = Signal(int, str)
+    cancelled = Signal(int)
+
+    def __init__(
+        self,
+        request_id: int,
+        path: str,
+        trees: Sequence[Mapping[str, Any]],
+        configs: ConfigSource,
+        profiles: Mapping[str, Rake],
+        manual: str | None,
+        chunk_size: int = 100,
+    ) -> None:
+        super().__init__()
+        self.request_id = request_id
+        self.path = path
+        self.trees = deepcopy(list(trees))
+        self.configs = deepcopy(configs)
+        self.profiles = dict(profiles)
+        self.manual = manual
+        self.chunk_size = max(1, chunk_size)
+
+    def run(self) -> None:
+        try:
+            started = perf_counter()
+            hands, report = load_document(self.path)
+            self.stage.emit(self.request_id, "file_read_and_parse", perf_counter() - started)
+            catalog_started = perf_counter()
+            candidates = candidates_of(self.trees, self.configs)
+            catalog = catalog_of(candidates, profiles=self.profiles)
+            matcher = NodeMatcher(candidates, catalog=catalog, manual=self.manual)
+            self.stage.emit(self.request_id, "catalog_setup", perf_counter() - catalog_started)
+            reviewed = []
+            pending = []
+            candidate_labels = [(candidate.name, candidate.title) for candidate in candidates]
+            total = len(hands)
+            matching_started = perf_counter()
+            if not total:
+                self.progress.emit(0, 0)
+            for start in range(0, total, self.chunk_size):
+                if self.isInterruptionRequested():
+                    self.cancelled.emit(self.request_id)
+                    return
+                chunk = review_hands(hands[start : start + self.chunk_size], matcher)
+                reviewed.extend(chunk)
+                pending.extend(chunk)
+                while len(pending) >= 100:
+                    self.batch.emit(self.request_id, pending[:100], report, candidate_labels)
+                    del pending[:100]
+                self.progress.emit(min(start + self.chunk_size, total), total)
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+                return
+            if pending:
+                self.batch.emit(self.request_id, pending, report, candidate_labels)
+            self.stage.emit(self.request_id, "matching", perf_counter() - matching_started)
+            self.completed.emit(
+                self.request_id,
+                Review(decisions=ranked_by_loss(reviewed), report=report, path=self.path),
+                candidate_labels,
+            )
+        except Exception as error:  # noqa: BLE001 - delivered to the owning panel
+            self.failed.emit(self.request_id, str(error))
+
+
+class StrategySurveyJob(QThread):
+    """Build a provider and survey its tree away from the GUI thread."""
+
+    progress = Signal(int, int)
+    completed = Signal(int, object)
+    failed = Signal(int, str)
+    cancelled = Signal(int)
+
+    def __init__(
+        self,
+        request_id: int,
+        tree: Mapping[str, Any],
+        configs: ConfigSource,
+        record: TrackRecord | None,
+    ) -> None:
+        super().__init__()
+        self.request_id = request_id
+        self.tree = deepcopy(dict(tree))
+        self.configs = deepcopy(configs)
+        self.record = record
+
+    def run(self) -> None:
+        try:
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+                return
+            provider = provider_for(self.tree, self.configs)
+            explorer = NodeExplorer(provider)
+            survey = StrategySurvey(explorer, record=self.record).run(
+                cancelled=self.isInterruptionRequested,
+                progress=self.progress.emit,
+            )
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+                return
+            self.completed.emit(self.request_id, survey)
+        except Exception as error:  # noqa: BLE001 - delivered to the owning panel
+            self.failed.emit(self.request_id, str(error))

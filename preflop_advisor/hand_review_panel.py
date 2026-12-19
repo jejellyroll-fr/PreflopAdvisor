@@ -28,10 +28,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QItemSelectionModel, Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QCloseEvent, QFont
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
@@ -39,6 +40,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QProgressDialog,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -47,6 +49,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import theme
+from .background_jobs import HandReviewJob
 from .hand_review import (
     MIN_LOSS_BB,
     NodeMatcher,
@@ -89,6 +92,8 @@ LOSS_COLUMN = COLUMNS.index("EV loss (bb)")
 #: the "why" column: the number and its qualification are the same story.
 COMPATIBILITY_COLUMN = COLUMNS.index("Compatible")
 WHY_COLUMN = COLUMNS.index("Why")
+PAGE_SIZE = 500
+BACKGROUND_DOCUMENT_BYTES = 24_000
 #: The statuses, as the filter offers them, with what "any" means spelled out.
 STATUS_FILTERS = (
     ("any", "Every decision"),
@@ -155,6 +160,12 @@ class HandReviewPanel(QWidget):
         #: True while the filters are being rebuilt from a freshly read document, so their
         #: own repopulation does not look like the user changing one.
         self._filling = False
+        self._load_request_id = 0
+        self._review_job: HandReviewJob | None = None
+        self._review_jobs: list[HandReviewJob] = []
+        self._load_progress: QProgressDialog | None = None
+        self._partial_review = False
+        self._rendered_limit = PAGE_SIZE
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
@@ -247,6 +258,10 @@ class HandReviewPanel(QWidget):
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         layout.addWidget(self.table)
+        self.more_button = QPushButton("Show next 500 decisions")
+        self.more_button.setVisible(False)
+        self.more_button.clicked.connect(self.show_next_page)
+        layout.addWidget(self.more_button)
 
     # ------------------------------------------------------------------
     # Reading a document
@@ -260,6 +275,54 @@ class HandReviewPanel(QWidget):
     def load(self, path: str) -> None:
         """Review one document, and say what could not be read."""
         self.path = path
+        self._load_request_id += 1
+        request_id = self._load_request_id
+        self._rendered_limit = PAGE_SIZE
+        self._partial_review = False
+        if self._load_progress is not None:
+            self._load_progress.close()
+            self._load_progress = None
+        if self._review_job is not None and self._review_job.isRunning():
+            self._review_job.requestInterruption()
+        # Tiny documents keep the immediate feedback existing callers expect; larger files
+        # move provider construction, SQLite reads and matching into a worker-owned thread.
+        try:
+            large_document = Path(path).stat().st_size >= BACKGROUND_DOCUMENT_BYTES
+        except OSError:
+            large_document = False
+        if large_document:
+            self.heading.setText(f"Reviewing {path}…")
+            trees = list(self.trees_source() or [])
+            profiles = dict(self.profiles_source())
+            self._load_progress = QProgressDialog("Reading and matching hands…", "Cancel", 0, 0, self)
+            self._load_progress.setWindowTitle("Review hands")
+            self._load_progress.setWindowModality(Qt.WindowModality.NonModal)
+            self._load_progress.canceled.connect(self.cancel_load)
+            job = HandReviewJob(
+                request_id,
+                path,
+                trees,
+                self.tree_reader_configs,
+                profiles,
+                self.override(),
+            )
+            job.progress.connect(self.update_load_progress)
+            job.batch.connect(self.receive_review_batch)
+            job.completed.connect(self.finish_load)
+            job.failed.connect(self.fail_load)
+            job.cancelled.connect(self.finish_cancelled_load)
+            self._review_job = job
+            self._review_jobs.append(job)
+            job.finished.connect(lambda job=job: self._review_jobs.remove(job) if job in self._review_jobs else None)
+            self.load_button.setEnabled(False)
+            self._load_progress.show()
+            job.start()
+            return
+
+        self._load_document_now(path, request_id)
+
+    def _load_document_now(self, path: str, request_id: int) -> None:
+        """Load a small document on the caller thread."""
         candidates = candidates_of(self.trees_source() or [], self.tree_reader_configs)
         self.catalog = catalog_of(candidates, profiles=self.profiles_source())
         self.matcher = NodeMatcher(candidates, catalog=self.catalog, manual=self.override())
@@ -268,13 +331,132 @@ class HandReviewPanel(QWidget):
         try:
             self.review = review_document(path, self.matcher)
         except (OSError, TypeError, ValueError) as error:
+            if request_id != self._load_request_id:
+                return
             self.review = None
             self.heading.setText(f"{path} could not be read: {error}")
             self.problems.setText("")
             self.table.setRowCount(0)
             return
+        if request_id != self._load_request_id:
+            return
         self.fill_filters()
         self.refill()
+
+    def update_load_progress(self, done: int, total: int) -> None:
+        """Keep a bounded progress indicator responsive while the worker matches chunks."""
+        if self._load_progress is None:
+            return
+        if self._load_progress.maximum() != total:
+            self._load_progress.setRange(0, total)
+        self._load_progress.setValue(done)
+
+    def receive_review_batch(
+        self,
+        request_id: int,
+        decisions: list[ReviewedDecision],
+        report: Any,
+        candidates: list[tuple[str, str]],
+    ) -> None:
+        """Display bounded results as they arrive, while final ordering remains global."""
+        if request_id != self._load_request_id:
+            return
+        if self.review is None or self.review.path != self.path:
+            self.review = Review(decisions=[], report=report, path=self.path or "")
+        self.review.decisions.extend(decisions)
+        self._partial_review = True
+        self.fill_filters_from_review(candidates)
+        self.heading.setText(f"Partial review — {self.review.summary()}\n{self.review.path}")
+
+    def cancel_load(self) -> None:
+        """Ask the active review worker to stop at the next bounded batch boundary."""
+        if self._review_job is not None and self._review_job.isRunning():
+            self._review_job.requestInterruption()
+
+    def stop_background_job(self) -> None:
+        """Stop and join an active reader before its owning widget is destroyed."""
+        for job in list(self._review_jobs):
+            if job.isRunning():
+                job.requestInterruption()
+                job.wait()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Join the file reader before Qt releases this panel and its worker children."""
+        self.stop_background_job()
+        super().closeEvent(event)
+
+    def finish_load(self, request_id: int, review: Review, candidates: list[tuple[str, str]]) -> None:
+        """Show a completed review only if it still belongs to the newest request."""
+        if request_id != self._load_request_id:
+            return
+        self.review = review
+        self._partial_review = False
+        self.matcher = None
+        self.catalog = None
+        self.load_button.setEnabled(True)
+        if self._load_progress is not None:
+            self._load_progress.close()
+            self._load_progress = None
+        self.fill_filters_from_review(candidates)
+
+    def fill_filters_from_review(self, candidates: list[tuple[str, str]]) -> None:
+        """Fill the simulation controls for worker-built review data."""
+        if self.review is None:
+            return
+        # Worker candidates are deliberately not handed back: their file readers belong to
+        # the worker thread. The loaded review contains all data needed for display and drill.
+        self._filling = True
+        try:
+            seats = sorted({entry.decision.hand.hero for entry in self.review.decisions})
+            families = sorted({entry.decision.family for entry in self.review.decisions})
+            simulations = sorted({entry.match.simulation for entry in self.review.decisions if entry.match.simulation})
+            for widget, entries, any_label in (
+                (self.seat_choice, seats, ANY_SEAT),
+                (self.family_choice, families, ANY_FAMILY),
+                (self.simulation_choice, simulations, ANY_SIMULATION),
+            ):
+                chosen = widget.currentData()
+                widget.clear()
+                widget.addItem(any_label, None)
+                for name in entries:
+                    widget.addItem(name, name)
+                widget.setCurrentIndex(max(widget.findData(chosen), 0))
+            pinned = self.override()
+            self.override_choice.clear()
+            self.override_choice.addItem(AUTO_SIMULATION, None)
+            for name, title in candidates:
+                self.override_choice.addItem(title, name)
+            self.override_choice.setCurrentIndex(max(self.override_choice.findData(pinned), 0))
+        finally:
+            self._filling = False
+        self.show_override()
+        self.refill()
+
+    def fail_load(self, request_id: int, message: str) -> None:
+        """Report a worker error without letting an old document overwrite the current one."""
+        if request_id != self._load_request_id:
+            return
+        self.load_button.setEnabled(True)
+        if self._load_progress is not None:
+            self._load_progress.close()
+            self._load_progress = None
+        self.review = None
+        self.heading.setText(f"{self.path} could not be read: {message}")
+        self.problems.setText("")
+        self.table.setRowCount(0)
+
+    def finish_cancelled_load(self, request_id: int) -> None:
+        """Dismiss only the progress belonging to this canceled request."""
+        if request_id != self._load_request_id:
+            return
+        self.load_button.setEnabled(True)
+        if self._load_progress is not None:
+            self._load_progress.close()
+            self._load_progress = None
+        if self.review is not None:
+            self.refill()
+            if self._partial_review:
+                self.heading.setText(f"Review canceled. Partial results: {self.review.summary()}\n{self.review.path}")
 
     def fill_filters(self) -> None:
         """Offer the seats, lines and simulations the document actually holds.
@@ -316,8 +498,14 @@ class HandReviewPanel(QWidget):
         """Draw the decisions the controls leave, in the order they asked for."""
         if self.review is None or self._filling:
             return
+        selected_ids = {
+            self.table.item(index.row(), 0).data(Qt.ItemDataRole.UserRole)
+            for index in self.table.selectedIndexes()
+            if self.table.item(index.row(), 0) is not None
+        }
         shown = self.shown()
-        self.heading.setText(f"{self.review.summary()}\n{self.review.path}")
+        prefix = "Partial review — " if self._partial_review else ""
+        self.heading.setText(f"{prefix}{self.review.summary()}\n{self.review.path}")
         notes: list[str] = []
         if self.review.report is not None and self.review.report.problems:
             notes.extend(f"• {problem}" for problem in self.review.report.problems[:5])
@@ -329,10 +517,20 @@ class HandReviewPanel(QWidget):
                 notes.append(f"{comparison.name}: {comparison.status}{mark} — {comparison.reason()}")
         self.show_override()
         self.table.setRowCount(0)
-        for entry in shown:
+        for entry in shown[: self._rendered_limit]:
             self.append(entry)
+        self.more_button.setVisible(len(shown) > self._rendered_limit)
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) in selected_ids:
+                self.table.selectRow(row)
         self.focus_source_decisions(shown, notes)
         self.problems.setText("\n".join(notes))
+
+    def show_next_page(self) -> None:
+        """Reveal the next globally ranked page without changing row identity or ordering."""
+        self._rendered_limit += PAGE_SIZE
+        self.refill()
 
     def focus_source_decisions(self, shown: Sequence[ReviewedDecision], notes: list[str]) -> None:
         """Keep producer-selected hero turns focused after sorting or filtering the rows."""
@@ -507,6 +705,8 @@ class HandReviewPanel(QWidget):
         ]
         for column, text in enumerate(cells):
             item = QTableWidgetItem(str(text))
+            if column == 0:
+                item.setData(Qt.ItemDataRole.UserRole, (hand.hand_id, decision.index))
             if column == LOSS_COLUMN and entry.ev_loss_bb is not None:
                 item.setForeground(Qt.GlobalColor.red if entry.ev_loss_bb > 0 else Qt.GlobalColor.darkGreen)
             self.table.setItem(row, column, item)
@@ -567,8 +767,12 @@ class HandReviewPanel(QWidget):
     def selected(self) -> list[ReviewedDecision]:
         """The decisions the selected rows are, worst first, or nothing when none are."""
         shown = self.shown()
-        rows = sorted({index.row() for index in self.table.selectedIndexes()})
-        return [shown[row] for row in rows if row < len(shown)]
+        selected_ids = {
+            self.table.item(index.row(), 0).data(Qt.ItemDataRole.UserRole)
+            for index in self.table.selectedIndexes()
+            if self.table.item(index.row(), 0) is not None
+        }
+        return [entry for entry in shown if (entry.decision.hand.hand_id, entry.decision.index) in selected_ids]
 
     def train_selected(self) -> None:
         """Drill the nodes of the selected decisions, keeping the hands they came from."""
