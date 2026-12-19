@@ -247,6 +247,7 @@ def test_the_same_game_at_the_same_depth_and_rake_is_an_exact_match():
         "everything that was actually judged came back exact; the rest is what nobody stated"
     )
     assert result.warnings() == (
+        "context: unknown (cash or tournament context is unstated)",
         "blinds: unknown (the hand does not state its blinds)",
         "room: unknown (the hand names no room or stake)",
     )
@@ -273,6 +274,45 @@ def test_a_distant_stack_is_not_this_game_at_all():
     assert report.matches[0].placeable is False
     assert "no compatible simulation" in report.reason.lower()
     assert "37bb vs 100bb (-63bb)" in report.reason
+
+
+def test_unequal_initial_seat_stacks_are_not_treated_as_an_equal_stack_simulation():
+    report = judged(
+        catalog_over(FakeSimulation()),
+        query_of(seat_stacks_bb=(("BU", 100.0), ("SB", 2.0), ("BB", 100.0))),
+    )
+
+    assert report.chosen is None
+    assert report.matches[0].of("stack").status == INCOMPATIBLE
+    assert "initial per-seat stacks are unequal" in report.reason
+
+
+def test_tournament_chip_ev_and_icm_require_the_same_stated_payout_model():
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "tournament", "payout_model": "chip_ev"}])
+
+    report = judged(catalog, query_of(context="tournament", payout_model="icm"))
+
+    assert report.chosen is None
+    assert report.matches[0].of("payout model").status == INCOMPATIBLE
+
+
+def test_tournament_decisions_are_not_priced_when_payout_model_is_missing():
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "tournament"}])
+
+    report = judged(catalog, query_of(context="tournament"))
+
+    assert report.chosen is not None
+    assert report.chosen.comparable is False
+    assert report.chosen.of("payout model").status == UNKNOWN
+
+
+def test_cash_context_identifies_chip_ev_as_the_payout_model():
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "cash"}])
+
+    result = judged(catalog, query_of(context="cash")).chosen
+
+    assert result is not None
+    assert result.of("payout model").detail == "cash chip EV"
 
 
 def test_a_stack_between_the_bands_is_approximate_and_is_not_priced():
@@ -643,6 +683,33 @@ def test_a_query_without_a_room_has_no_alias_to_match_on():
 
     assert query.alias_labels() == ()
     assert judged(catalog_over(FakeSimulation()), query).matches[0].of("room").status == UNKNOWN
+
+
+def test_tournament_hands_are_not_matched_to_a_cash_strategy():
+    hand = hand_of(act("SB", "Fold"), hero="SB", tournament_context=True)
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "cash"}])
+
+    report = catalog.rank(SimulationQuery.from_hand(hand))
+
+    assert report.chosen is None
+    assert report.matches[0].of("context").status == INCOMPATIBLE
+
+
+def test_unstated_variant_table_size_and_stack_are_reported_as_unknown():
+    hand = hand_of(
+        act("SB", "Fold"),
+        hero="SB",
+        game_stated=False,
+        table_size_stated=False,
+        stack_stated=False,
+        ante_stated=False,
+    )
+    report = catalog_over(FakeSimulation()).rank(SimulationQuery.from_hand(hand))
+
+    assert report.matches[0].of("game").status == UNKNOWN
+    assert report.matches[0].of("players").status == UNKNOWN
+    assert report.matches[0].of("stack").status == UNKNOWN
+    assert report.matches[0].of("ante").status == UNKNOWN
 
 
 def test_the_same_hand_against_a_table_and_against_a_standin_is_judged_the_same(tmp_path):

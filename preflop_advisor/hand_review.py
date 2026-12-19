@@ -101,13 +101,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from .hand_classes import ranks_of
-from .hand_convert_helper import hand_key_of
+from .hand_convert_helper import RANKS, SUITS, hand_key_of
 from .simulation_catalog import (
     RAISE_KINDS,
     Candidate,
@@ -164,6 +165,12 @@ class RealAction:
     #: cannot be compared to anything the solver holds, and the decision behind it is not
     #: matched on sizing.
     to_bb: float | None = None
+    #: Chips added by this action, distinct from the total commitment ``to_bb``.
+    added_bb: float | None = None
+    pot_before_bb: float | None = None
+    effective_stack_bb: float | None = None
+    to_call_bb: float | None = None
+    all_in: bool = False
 
     @property
     def kind(self) -> str:
@@ -210,6 +217,17 @@ class RealHand:
     rake_percent: float | None = None
     rake_cap: float | None = None
     rake_cap_unit: str = ""
+    small_blind_bb: float = 0.5
+    big_blind_bb: float = 1.0
+    blinds_stated: bool = False
+    seat_stacks_bb: tuple[tuple[str, float | None], ...] = ()
+    game_type: str = ""
+    tournament_context: bool | None = None
+    game_stated: bool = True
+    table_size_stated: bool = True
+    stack_stated: bool = True
+    ante_stated: bool = True
+    payout_model: str = ""
 
     @property
     def hand_key(self) -> str | None:
@@ -238,11 +256,25 @@ class RealHand:
         line: ActionSequence = []
         posted = self.posted()
         contributed: dict[str, float] = dict(posted)
-        pot: float | None = _blinds_pot(self.ante_bb, self.table_size) if posted else None
+        pot: float | None = (
+            _blinds_pot(self.ante_bb, self.table_size, self.small_blind_bb, self.big_blind_bb) if posted else None
+        )
         level = BIG_BLIND
         for index, action in enumerate(self.actions):
             if action.seat == self.hero:
-                decisions.append(RealDecision(hand=self, index=index, line=tuple(line), taken=action, pot_bb=pot))
+                decisions.append(
+                    RealDecision(
+                        hand=self,
+                        index=index,
+                        line=tuple(line),
+                        taken=action,
+                        pot_bb=action.pot_before_bb if action.pot_before_bb is not None else pot,
+                        reconstructed_pot_bb=pot,
+                        pot_discrepancy_bb=(
+                            action.pot_before_bb - pot if action.pot_before_bb is not None and pot is not None else None
+                        ),
+                    )
+                )
             line.append((action.seat, action.kind))
             pot, level = _after(pot, level, contributed, action)
         return decisions
@@ -257,7 +289,7 @@ class RealHand:
         """
         if len(self.seats) < 2:
             return {}
-        return {self.seats[-2]: SMALL_BLIND, self.seats[-1]: BIG_BLIND}
+        return {self.seats[-2]: self.small_blind_bb, self.seats[-1]: self.big_blind_bb}
 
 
 @dataclass(frozen=True)
@@ -272,6 +304,9 @@ class RealDecision:
     #: came without an amount: the pot after an unsized raise is not knowable, and a number
     #: that quietly treated the raise as a call would be smaller than the real one.
     pot_bb: float | None = None
+    #: The independently reconstructed pot and the producer's delta, when both are known.
+    reconstructed_pot_bb: float | None = None
+    pot_discrepancy_bb: float | None = None
 
     @property
     def hero(self) -> str:
@@ -375,9 +410,11 @@ class ReviewedDecision:
         return max(0.0, self.best_ev - self.taken_ev)
 
 
-def _blinds_pot(ante_bb: float, players: int) -> float:
+def _blinds_pot(
+    ante_bb: float, players: int, small_blind_bb: float = SMALL_BLIND, big_blind_bb: float = BIG_BLIND
+) -> float:
     """The pot the blinds and antes make before anyone acts, in big blinds."""
-    return SMALL_BLIND + BIG_BLIND + ante_bb * max(players, 0)
+    return small_blind_bb + big_blind_bb + ante_bb * max(players, 0)
 
 
 def _after(
@@ -404,11 +441,19 @@ def _after(
     if action.kind in ("Raise", "AllIn"):
         if action.to_bb is None:
             return None, level
-        added = max(0.0, action.to_bb - already)
+        added = max(0.0, action.added_bb if action.added_bb is not None else action.to_bb - already)
         contributed[seat] = action.to_bb
         return (None if pot is None else pot + added), max(level, action.to_bb)
-    added = max(0.0, level - already)
-    contributed[seat] = level
+    if action.to_bb is not None:
+        committed = min(level, action.to_bb)
+        added = max(0.0, committed - already)
+    elif action.added_bb is not None:
+        added = max(0.0, action.added_bb)
+        committed = already + added
+    else:
+        committed = level
+        added = max(0.0, committed - already)
+    contributed[seat] = committed
     return (None if pot is None else pot + added), level
 
 
@@ -483,9 +528,73 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
     cards = str(raw.get("hero_cards") or raw.get("cards") or "").strip()
     if not cards:
         raise ValueError("no hero cards")
+    _validate_hero_cards(cards, raw.get("game"))
     actions = tuple(_real_action(entry) for entry in raw.get("actions") or ())
     if not any(action.seat == hero for action in actions):
         raise ValueError(f"the hero {hero} has no action in this hand")
+    seats = _seats(raw.get("seats"))
+    if seats and any(action.seat not in seats for action in actions):
+        raise ValueError("an action names a seat outside the table order")
+    raw_blinds = raw.get("blinds") or {}
+    if not isinstance(raw_blinds, Mapping):
+        raise TypeError("blinds must be an object")
+    small_blind_bb = _optional_float(raw.get("small_blind_bb", raw_blinds.get("sb_bb")))
+    big_blind_bb = _optional_float(raw.get("big_blind_bb", raw_blinds.get("bb_bb")))
+    if small_blind_bb is None:
+        small_amount = _optional_float(raw_blinds.get("sb"))
+        big_amount = _optional_float(raw_blinds.get("bb"))
+        if small_amount is not None and big_amount:
+            small_blind_bb = small_amount / big_amount
+            if big_blind_bb is None:
+                big_blind_bb = 1.0
+    elif big_blind_bb is None:
+        big_blind_bb = 1.0
+    blinds_stated = small_blind_bb is not None and big_blind_bb is not None
+    raw_players = raw.get("players")
+    if isinstance(raw_players, Sequence) and not isinstance(raw_players, (str, bytes)):
+        seat_stacks: list[tuple[str, float | None]] = []
+        for player in raw_players:
+            if not isinstance(player, Mapping):
+                raise TypeError("a player stack must be an object")
+            position = str(player.get("position") or "").strip()
+            if not position:
+                raise ValueError("a player stack has no position")
+            stack = _optional_float(player.get("stack_bb"))
+            if stack is not None and stack <= 0:
+                raise ValueError("player stacks must be positive")
+            seat_stacks.append((position, stack))
+        positions = [position for position, _ in seat_stacks]
+        if len(set(positions)) != len(positions):
+            raise ValueError("player positions must be distinct")
+    else:
+        seat_stacks = []
+    tournament_context = _boolean(raw.get("tournament"), "tournament context") if "tournament" in raw else None
+    raw_table_size = raw.get("table_size")
+    if raw_table_size is None:
+        raw_table_size = raw.get("players")
+    if isinstance(raw_table_size, Sequence) and not isinstance(raw_table_size, (str, bytes)):
+        table_size = len(raw_table_size)
+    elif raw_table_size is None:
+        table_size = 6
+    else:
+        table_size = int(raw_table_size)
+    if (
+        isinstance(raw_players, Sequence)
+        and not isinstance(raw_players, (str, bytes))
+        and raw.get("table_size") is not None
+        and table_size != len(raw_players)
+    ):
+        raise ValueError("table size does not match the player list")
+    if table_size <= 0:
+        raise ValueError("table size must be positive")
+    stack_bb = _optional_float(raw.get("effective_stack_bb"))
+    if stack_bb is None:
+        stack_bb = _optional_float(raw.get("stack_bb"))
+    if stack_bb is None:
+        stack_bb = 100.0
+    elif stack_bb <= 0:
+        raise ValueError("effective stack must be positive")
+    ante_bb = _optional_float(raw.get("ante_bb"))
     return RealHand(
         hand_id=str(raw.get("hand_id") or raw.get("id") or ""),
         hero=hero,
@@ -493,10 +602,10 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         actions=actions,
         played_at=str(raw.get("played_at") or ""),
         game=str(raw.get("game") or "PLO").upper(),
-        table_size=int(raw.get("table_size") or raw.get("players") or 6),
-        stack_bb=float(raw.get("effective_stack_bb") or raw.get("stack_bb") or 100.0),
-        ante_bb=float(raw.get("ante_bb") or 0.0),
-        seats=tuple(str(seat).strip() for seat in (raw.get("seats") or ()) if str(seat).strip()),
+        table_size=table_size,
+        stack_bb=stack_bb,
+        ante_bb=ante_bb if ante_bb is not None else 0.0,
+        seats=seats,
         table=str(raw.get("table") or ""),
         source=path,
         site=str(raw.get("site") or raw.get("room") or ""),
@@ -505,7 +614,67 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         rake_percent=_optional_float(raw.get("rake_percent")),
         rake_cap=_optional_float(raw.get("rake_cap")),
         rake_cap_unit=str(raw.get("rake_cap_unit") or ""),
+        small_blind_bb=small_blind_bb if small_blind_bb is not None else 0.5,
+        big_blind_bb=big_blind_bb if big_blind_bb is not None else 1.0,
+        blinds_stated=blinds_stated,
+        seat_stacks_bb=tuple(seat_stacks),
+        game_type=str(raw.get("game_type") or ""),
+        tournament_context=tournament_context,
+        payout_model=_payout_model(raw.get("payout_model")),
+        game_stated=bool(raw.get("game")),
+        table_size_stated=raw.get("table_size") is not None
+        or isinstance(raw.get("players"), int)
+        or (isinstance(raw.get("players"), Sequence) and not isinstance(raw.get("players"), (str, bytes))),
+        stack_stated=raw.get("effective_stack_bb") is not None or raw.get("stack_bb") is not None,
+        ante_stated=raw.get("ante_bb") is not None,
     )
+
+
+def _validate_hero_cards(cards: str, game: Any) -> None:
+    """Reject malformed concrete cards while preserving solver-owned abstract hand keys."""
+    compact = cards.replace(" ", "")
+    if compact.startswith("(") and compact.endswith(")"):
+        return
+    card_count = len(compact) // 2
+    expected = {"PLO": 4, "PLO8": 4, "PLO5": 5, "NL": 2}.get(str(game or "").upper())
+    if len(compact) % 2 or not 2 <= card_count <= 6 or (expected is not None and card_count != expected):
+        raise ValueError("hero cards do not match the declared game")
+    concrete = [compact[index : index + 2] for index in range(0, len(compact), 2)]
+    if any(card[0] not in RANKS or card[1] not in SUITS for card in concrete):
+        raise ValueError("hero cards contain an invalid rank or suit")
+    if len(set(concrete)) != len(concrete):
+        raise ValueError("hero cards contain a duplicate card")
+
+
+def _seats(value: Any) -> tuple[str, ...]:
+    """The known acting order, without blank or duplicated seats."""
+    if value is None:
+        return ()
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        raise TypeError("seats must be a list")
+    seats = tuple(str(seat).strip() for seat in value)
+    if any(not seat for seat in seats):
+        raise ValueError("seats cannot contain blanks")
+    if len(set(seats)) != len(seats):
+        raise ValueError("seats must be distinct")
+    return seats
+
+
+def _boolean(value: Any, label: str) -> bool:
+    """A declared boolean fact, rejecting truthy strings such as ``\"false\"``."""
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise TypeError(f"{label} must be a boolean")
+    return value
+
+
+def _payout_model(value: Any) -> str:
+    """The tournament utility model, if declared in an extended v1 payload."""
+    model = str(value or "").strip().lower().replace(" ", "_")
+    if model and model not in {"chip_ev", "icm"}:
+        raise ValueError("payout model must be chip_ev or icm")
+    return model
 
 
 def _optional_float(value: Any) -> float | None:
@@ -513,9 +682,12 @@ def _optional_float(value: Any) -> float | None:
     if value is None or str(value).strip() == "":
         return None
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         raise ValueError(f"{value!r} is not a number") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{value!r} is not a finite number")
+    return number
 
 
 def _real_action(raw: Mapping[str, Any]) -> RealAction:
@@ -526,8 +698,17 @@ def _real_action(raw: Mapping[str, Any]) -> RealAction:
     action = str(raw.get("action") or "").strip()
     if not seat or not action:
         raise ValueError("an action with no seat or no move")
-    amount = raw.get("to_bb", raw.get("amount_bb"))
-    return RealAction(seat=seat, action=action, to_bb=None if amount is None else float(amount))
+    amount = raw.get("to_bb")
+    return RealAction(
+        seat=seat,
+        action=action,
+        to_bb=_optional_float(amount),
+        added_bb=_optional_float(raw.get("amount_bb")),
+        pot_before_bb=_optional_float(raw.get("pot_before_bb")),
+        effective_stack_bb=_optional_float(raw.get("effective_stack_bb")),
+        to_call_bb=_optional_float(raw.get("to_call_bb")),
+        all_in=_boolean(raw.get("all_in", False), "all-in flag"),
+    )
 
 
 # --------------------------------------------------------------------------------------

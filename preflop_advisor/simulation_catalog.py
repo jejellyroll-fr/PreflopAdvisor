@@ -120,6 +120,7 @@ META_KEYS = (
     "rake_cap_unit",
     "rake_profile",
     "context",
+    "payout_model",
     "solver",
     "version",
     "sb_bb",
@@ -144,6 +145,7 @@ _WRITTEN_ONLY_WHEN_DECLARED = (
     "sb_bb",
     "bb_bb",
     "context",
+    "payout_model",
     "version",
     "rake_percent",
     "rake_cap",
@@ -155,6 +157,7 @@ _DEFAULTED = (
     "sb_bb",
     "bb_bb",
     "context",
+    "payout_model",
     "version",
     "rake_percent",
     "rake_cap",
@@ -345,6 +348,8 @@ class SimulationMeta:
     enabled: bool = True
     detected: tuple[str, ...] = ()
     assumed: tuple[str, ...] = ()
+    #: ``chip_ev`` or ``icm`` when a tournament's payout objective is known.
+    payout_model: str = ""
 
     def origin(self, name: str) -> str:
         """Where one fact came from: ``detected``, ``assumed`` or ``declared``."""
@@ -375,6 +380,8 @@ class SimulationMeta:
             parts.append(f"cap {self.rake.cap:g}{self.rake.cap_unit}")
         if self.rake.profile:
             parts.append(f"profile {self.rake.profile}")
+        if self.payout_model:
+            parts.append(f"payout {self.payout_model}")
         if self.open_sizings:
             parts.append("open " + "/".join(f"{size:g}" for size in self.open_sizings))
         return " | ".join(parts)
@@ -402,6 +409,8 @@ class SimulationMeta:
             gaps.append("rake")
         if not self.context:
             gaps.append("cash or tournament")
+        if self.context.lower() == "tournament" and not self.payout_model:
+            gaps.append("tournament payout model")
         if not self.version:
             gaps.append("solver version")
         if not self.bb_bb or self.origin("bb_bb") == "assumed":
@@ -451,6 +460,15 @@ class SimulationQuery:
     #: What each raise in the hand came to, in big blinds, smallest -- the open -- first.
     observed_sizings: tuple[float, ...] = ()
     blinds_stated: bool = False
+    #: ``cash`` or ``tournament`` when the hand source makes that distinction.
+    context: str = ""
+    game_stated: bool = True
+    players_stated: bool = True
+    stack_stated: bool = True
+    ante_stated: bool = True
+    #: Tournament utility identity, and initial stacks by seat when supplied.
+    payout_model: str = ""
+    seat_stacks_bb: tuple[tuple[str, float | None], ...] = ()
 
     @classmethod
     def from_hand(cls, hand: Any, *, before_action: int | None = None) -> SimulationQuery:
@@ -472,12 +490,28 @@ class SimulationQuery:
             game=str(getattr(hand, "game", "PLO") or "PLO").upper(),
             players=int(getattr(hand, "table_size", 6) or 6),
             effective_stack_bb=float(getattr(hand, "stack_bb", 100.0) or 0.0),
+            sb_bb=float(getattr(hand, "small_blind_bb", 0.5) or 0.0),
+            bb_bb=float(getattr(hand, "big_blind_bb", 1.0) or 0.0),
             ante_bb=_to_float(getattr(hand, "ante_bb", 0.0)),
             site=str(getattr(hand, "site", "") or ""),
             stake_label=str(getattr(hand, "stake_label", "") or ""),
             rake_profile=str(getattr(hand, "rake_profile", "") or ""),
             rake=rake,
             observed_sizings=sizings,
+            seat_stacks_bb=tuple(getattr(hand, "seat_stacks_bb", ()) or ()),
+            blinds_stated=bool(getattr(hand, "blinds_stated", False)),
+            context=(
+                "tournament"
+                if getattr(hand, "tournament_context", None) is True
+                else "cash"
+                if getattr(hand, "tournament_context", None) is False
+                else ""
+            ),
+            payout_model=str(getattr(hand, "payout_model", "") or "").lower(),
+            game_stated=bool(getattr(hand, "game_stated", True)),
+            players_stated=bool(getattr(hand, "table_size_stated", True)),
+            stack_stated=bool(getattr(hand, "stack_stated", True)),
+            ante_stated=bool(getattr(hand, "ante_stated", True)),
         )
 
     def alias_labels(self) -> tuple[str, ...]:
@@ -857,6 +891,8 @@ class SimulationCatalog:
             _game_of(meta, query),
             _players_of(meta, query),
             _stack_of(meta, query, policy),
+            _context_of(meta, query),
+            _payout_model_of(meta, query),
             _ante_of(meta, query, policy),
             _blinds_of(meta, query),
             _rake_of(meta, query, policy, self.profiles),
@@ -865,12 +901,17 @@ class SimulationCatalog:
         )
         worst = max((_SEVERITY[dimension.status] for dimension in dimensions if dimension.judged), default=0)
         status = _STATUS_BY_SEVERITY[worst]
+        payout = next(dimension for dimension in dimensions if dimension.name == "payout model")
+        tournament_involved = "tournament" in {query.context.lower(), meta.context.lower()}
+        payout_known = not tournament_involved or (
+            query.context.lower() == meta.context.lower() == "tournament" and payout.status == EXACT
+        )
         return Compatibility(
             simulation_id=entry.simulation_id,
             name=meta.label,
             status=status,
             dimensions=dimensions,
-            comparable=_comparable(status, policy),
+            comparable=_comparable(status, policy) and payout_known,
             identity=meta.identity(),
             fingerprint=meta.fingerprint(),
             distance=abs(query.effective_stack_bb - meta.stack_bb),
@@ -908,13 +949,44 @@ def _comparable(status: str, policy: Policy) -> bool:
 
 def _game_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
     """The variant. The one thing nothing can bridge."""
+    if not query.game_stated:
+        return Dimension("game", UNKNOWN, "variant is unstated")
     if str(meta.game).upper() == str(query.game).upper():
         return Dimension("game", EXACT, str(meta.game).upper())
     return Dimension("game", INCOMPATIBLE, f"{meta.game} vs {query.game}")
 
 
+def _context_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
+    """Keep chip EV and tournament utility from being treated as one game context."""
+    if not query.context or not meta.context:
+        return Dimension("context", UNKNOWN, "cash or tournament context is unstated")
+    if query.context.lower() == meta.context.lower():
+        return Dimension("context", EXACT, query.context)
+    return Dimension("context", INCOMPATIBLE, f"{query.context} vs {meta.context}")
+
+
+def _payout_model_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
+    """Tournament chip EV and ICM are different objectives, even at equal stack depth."""
+    if query.context.lower() == "cash" and meta.context.lower() == "cash":
+        return Dimension("payout model", EXACT, "cash chip EV")
+    tournament_involved = "tournament" in {query.context.lower(), meta.context.lower()}
+    if not tournament_involved:
+        return Dimension("payout model", EXACT, "no matched tournament utility")
+    if query.context.lower() != "tournament" or meta.context.lower() != "tournament":
+        return Dimension("payout model", UNKNOWN, "cash or tournament context is incomplete")
+    if not query.payout_model or not meta.payout_model:
+        return Dimension("payout model", UNKNOWN, "chip EV or ICM is unstated")
+    if query.payout_model not in {"chip_ev", "icm"} or meta.payout_model not in {"chip_ev", "icm"}:
+        return Dimension("payout model", UNKNOWN, "the declared tournament payout model is unsupported")
+    if query.payout_model == meta.payout_model:
+        return Dimension("payout model", EXACT, query.payout_model)
+    return Dimension("payout model", INCOMPATIBLE, f"{query.payout_model} vs {meta.payout_model}")
+
+
 def _players_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
     """How many are seated. A six-handed hand is not the heads-up tree."""
+    if not query.players_stated:
+        return Dimension("players", UNKNOWN, "table size is unstated")
     if int(meta.players) == int(query.players):
         return Dimension("players", EXACT, table_label(meta.players))
     return Dimension("players", INCOMPATIBLE, f"{table_label(meta.players)} vs {table_label(query.players)}")
@@ -922,6 +994,11 @@ def _players_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
 
 def _stack_of(meta: SimulationMeta, query: SimulationQuery, policy: Policy) -> Dimension:
     """Effective depth, as the distance between the two numbers rather than a verdict only."""
+    known_stacks = [stack for _, stack in query.seat_stacks_bb if stack is not None]
+    if len(known_stacks) > 1 and max(known_stacks) - min(known_stacks) > 1e-6:
+        return Dimension("stack", INCOMPATIBLE, "initial per-seat stacks are unequal")
+    if not query.stack_stated:
+        return Dimension("stack", UNKNOWN, "effective stack is unstated")
     delta = float(query.effective_stack_bb) - float(meta.stack_bb)
     detail = f"{query.effective_stack_bb:g}bb vs {meta.stack_bb:g}bb ({delta:+g}bb)"
     distance = abs(delta)
@@ -936,6 +1013,8 @@ def _stack_of(meta: SimulationMeta, query: SimulationQuery, policy: Policy) -> D
 
 def _ante_of(meta: SimulationMeta, query: SimulationQuery, policy: Policy) -> Dimension:
     """The ante, in big blinds. Unknown on either side is reported, not guessed."""
+    if not query.ante_stated:
+        return Dimension("ante", UNKNOWN, "the hand does not state its ante")
     if meta.ante_bb is None:
         return Dimension("ante", UNKNOWN, "this simulation has an ante it does not size")
     if query.ante_bb is None:
@@ -1275,6 +1354,7 @@ def meta_from(
         sb_bb=float(_to_float(values.get("sb_bb"), 0.5) or 0.5),
         bb_bb=float(_to_float(values.get("bb_bb"), 1.0) or 1.0),
         context=str(values.get("context") or ""),
+        payout_model=str(values.get("payout_model") or "").strip().lower().replace(" ", "_"),
         rake=rake,
         solver=str(values.get("solver") or kind),
         version=str(values.get("version") or ""),
@@ -1460,6 +1540,7 @@ def write_meta(config: MetaStore, table: str, meta: SimulationMeta, section: str
         "rake_cap_unit": meta.rake.cap_unit,
         "rake_profile": meta.rake.profile,
         "context": meta.context,
+        "payout_model": meta.payout_model,
         "solver": meta.solver,
         "version": meta.version,
         "sb_bb": f"{meta.sb_bb:g}",

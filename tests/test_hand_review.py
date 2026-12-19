@@ -33,6 +33,7 @@ from preflop_advisor.hand_review import (
     review_hands,
     session_spots,
 )
+from preflop_advisor.simulation_catalog import SimulationQuery
 from preflop_advisor.sizings import Sizing
 from preflop_advisor.strategy import Node, SimulationMetadata, StrategyResult
 
@@ -225,6 +226,70 @@ def test_a_document_that_is_not_json_is_refused(tmp_path):
         load_document(path)
 
 
+def test_missing_game_facts_remain_marked_unknown_instead_of_becoming_assumptions():
+    hands, _ = parse_document(
+        {
+            "version": PAYLOAD_VERSION,
+            "hands": [{"hero": "SB", "hero_cards": "AhKs4h3s", "actions": [{"seat": "SB", "action": "Fold"}]}],
+        }
+    )
+
+    hand = hands[0]
+
+    assert hand.game == "PLO"  # Kept for the legacy display path.
+    assert hand.game_stated is False
+    assert hand.table_size_stated is False
+    assert hand.stack_stated is False
+    assert hand.ante_stated is False
+
+
+def test_blank_effective_stack_uses_a_stated_stack_fallback():
+    hands, _ = parse_document(payload(raw_hand(effective_stack_bb="", stack_bb=40.0)))
+
+    assert hands[0].stack_bb == 40.0
+    assert hands[0].stack_stated is True
+
+
+@pytest.mark.parametrize(
+    ("fields", "problem"),
+    [
+        ({"hero_cards": "AhAh4h3s"}, "duplicate card"),
+        ({"game": "PLO5", "hero_cards": "AhKs4h3s"}, "declared game"),
+        ({"tournament": "false"}, "boolean"),
+        ({"seats": ["SB", "SB"]}, "distinct"),
+        ({"table_size": 3, "players": [{"position": "SB"}, {"position": "BB"}]}, "player list"),
+        ({"actions": [{"seat": "SB", "action": "Raise", "all_in": "false"}]}, "all-in flag"),
+        ({"players": [{"position": "SB", "stack_bb": -1.0}]}, "positive"),
+        ({"payout_model": "chip EV plus optimism"}, "chip_ev or icm"),
+    ],
+)
+def test_invalid_game_facts_are_reported_instead_of_trusted(fields, problem):
+    hands, report = parse_document(payload(raw_hand(**fields)))
+
+    assert hands == []
+    assert problem in report.problems[0]
+
+
+def test_a_player_list_makes_its_derived_table_size_a_stated_fact():
+    hands, _ = parse_document(
+        {
+            "version": PAYLOAD_VERSION,
+            "hands": [
+                {
+                    "hero": "BB",
+                    "hero_cards": "AhKs4h3s",
+                    "players": [{"position": "SB"}, {"position": "BB"}],
+                    "seats": ["SB", "BB"],
+                    "actions": [{"seat": "SB", "action": "Call"}, {"seat": "BB", "action": "Check"}],
+                }
+            ],
+        }
+    )
+
+    assert hands[0].table_size == 2
+    assert hands[0].table_size_stated is True
+
+
 def test_the_hero_s_hand_may_be_the_export_s_own_key():
     hands, _ = parse_document(payload(raw_hand(hero_cards="(3K)(4A)")))
 
@@ -269,6 +334,92 @@ def test_a_raise_with_no_amount_takes_the_pot_with_it():
 
     assert first.pot_bb == pytest.approx(1.5)
     assert second.pot_bb is None
+
+
+def test_v1_blind_ratio_sets_the_factual_opening_pot():
+    hands, _ = parse_document(
+        {
+            "version": PAYLOAD_VERSION,
+            "hands": [
+                {
+                    "hero": "SB",
+                    "hero_cards": "AhKs4h3s",
+                    "game": "PLO",
+                    "table_size": 2,
+                    "seats": ["SB", "BB"],
+                    "blinds": {"sb": 0.4, "bb": 1.0, "sb_bb": 0.4},
+                    "actions": [{"seat": "SB", "action": "Fold"}],
+                }
+            ],
+        }
+    )
+
+    decision = hands[0].decisions()[0]
+    query = SimulationQuery.from_hand(hands[0])
+
+    assert decision.pot_bb == pytest.approx(1.4)
+    assert query.sb_bb == pytest.approx(0.4)
+    assert query.blinds_stated is True
+
+
+def test_short_all_in_call_uses_the_real_total_contribution_and_pot_facts():
+    hands, _ = parse_document(
+        {
+            "version": PAYLOAD_VERSION,
+            "hands": [
+                {
+                    "hero": "BB",
+                    "hero_cards": "AhKs4h3s",
+                    "game": "PLO",
+                    "table_size": 3,
+                    "seats": ["BU", "SB", "BB"],
+                    "players": [
+                        {"position": "BU", "stack_bb": 100.0},
+                        {"position": "SB", "stack_bb": 2.0},
+                        {"position": "BB", "stack_bb": 100.0},
+                    ],
+                    "game_type": "ring",
+                    "tournament": None,
+                    "blinds": {"sb": 0.5, "bb": 1.0, "sb_bb": 0.5},
+                    "actions": [
+                        {"seat": "BU", "action": "Raise", "to_bb": 3.5, "amount_bb": 3.5},
+                        {"seat": "SB", "action": "Call", "to_bb": 2.0, "amount_bb": 1.5, "all_in": True},
+                        {"seat": "BB", "action": "Fold", "pot_before_bb": 6.5, "to_call_bb": 2.5},
+                    ],
+                }
+            ],
+        }
+    )
+
+    decision = hands[0].decisions()[0]
+
+    assert decision.pot_bb == pytest.approx(6.5)
+    assert decision.reconstructed_pot_bb == pytest.approx(6.5)
+    assert decision.pot_discrepancy_bb == pytest.approx(0.0)
+    assert decision.taken.to_call_bb == pytest.approx(2.5)
+    assert hands[0].actions[1].added_bb == pytest.approx(1.5)
+    assert hands[0].actions[1].to_bb == pytest.approx(2.0)
+    assert hands[0].actions[1].all_in is True
+    assert hands[0].seat_stacks_bb == (("BU", 100.0), ("SB", 2.0), ("BB", 100.0))
+    assert hands[0].game_type == "ring"
+    assert hands[0].tournament_context is False
+
+
+def test_a_producer_pot_disagreement_is_retained_beside_the_reconstruction():
+    hand = hand_of(
+        act("BU", "Raise", 3.5),
+        act("SB", "Call", 2.0),
+        RealAction(seat="BB", action="Fold", pot_before_bb=6.25),
+        hero="BB",
+        table_size=3,
+        seats=("BU", "SB", "BB"),
+    )
+
+    decision = hand.decisions()[0]
+
+    assert decision.pot_bb == pytest.approx(6.25)
+    assert decision.reconstructed_pot_bb == pytest.approx(6.5)
+    assert decision.pot_discrepancy_bb == pytest.approx(-0.25)
 
 
 def test_a_decision_names_the_family_of_line_it_belongs_to():
