@@ -84,6 +84,33 @@ def write_rows(tmp_path, rows) -> str:
     return str(path)
 
 
+def exact_reach_row(ordinal: int, hand_id: str, reach_weight: float, probabilities: list[float], *, with_ev=False):
+    result = row(
+        ordinal,
+        context_identity_status="component_artifacts_verified",
+        context_artifact_manifest_sha256=digest(33),
+        hand_mapping="concrete_mask",
+        hand_card_count=4,
+        hand_id=hand_id,
+        weight_kind="realization_reach",
+        weight_semantics_status="exact_traversal_for_supplied_game_and_context_artifacts_verified",
+        reach_weight=reach_weight,
+        conditional_action_ev_available=with_ev,
+        conditional_action_ev_status=("bound_to_source_context_and_actions" if with_ev else "not_provided_for_row"),
+        action_probabilities=[
+            {"action": action, "probability": probability}
+            for action, probability in zip(("fold", "call", "raise_to:2bb"), probabilities)
+        ],
+    )
+    if with_ev:
+        result["conditional_action_ev_provenance_sha256"] = digest(40)
+        result["conditional_action_ev_units"] = "bb"
+        result["ev_source_digest_verified"] = True
+        for action_row, value in zip(result["action_probabilities"], (1.0, 2.0, 3.0)):
+            action_row["conditional_action_ev"] = value
+    return result
+
+
 def test_streams_one_context_and_keeps_unverified_unit_weights_diagnostic(tmp_path):
     inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0), row(1)]))
 
@@ -98,6 +125,70 @@ def test_streams_one_context_and_keeps_unverified_unit_weights_diagnostic(tmp_pa
     assert streamed[0].reach_usable is False
     assert streamed[0].ev_diagnostic_only is False
     assert streamed[0].conditional_ev_units is None
+
+
+def test_weighted_summary_uses_only_verified_exact_reach_and_reports_ev_coverage(tmp_path):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 1.0, [1.0, 0.0, 0.0]),
+        exact_reach_row(1, "0x000000000000001e", 3.0, [0.0, 1.0, 0.0], with_ev=True),
+    ]
+
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+
+    assert summary.weighted_status == "verified_exact_reach_over_supplied_rows"
+    assert summary.coverage_scope == "supplied_rows_only"
+    assert summary.weight_kind == "realization_reach"
+    assert summary.positive_reach_rows == 2
+    assert summary.zero_reach_rows == 0
+    assert summary.row_mean_action_probabilities == (("fold", 0.5), ("call", 0.5), ("raise_to:2bb", 0.0))
+    assert summary.weighted_action_probabilities == (("fold", 0.25), ("call", 0.75), ("raise_to:2bb", 0.0))
+    assert summary.weighted_ev_coverage == 0.75
+    assert summary.weighted_conditional_action_evs == (("fold", 1.0), ("call", 2.0), ("raise_to:2bb", 3.0))
+    assert summary.conditional_ev_status == "diagnostic-only"
+
+
+def test_weighted_summary_does_not_promote_unverified_unit_fallback(tmp_path):
+    rows = [row(0), row(1, hand_id="0x0000000000000002")]
+
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+
+    assert summary.weighted_status == "unavailable_unverified_reach"
+    assert summary.weighted_action_probabilities is None
+    assert summary.weighted_ev_coverage is None
+    assert summary.row_mean_action_probabilities == (("fold", 0.1), ("call", 0.2), ("raise_to:2bb", 0.7))
+
+
+def test_weighted_summary_reports_zero_reach_mass_without_dividing_by_zero(tmp_path):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 0.0, [1.0, 0.0, 0.0]),
+        exact_reach_row(1, "0x000000000000001e", 0.0, [0.0, 1.0, 0.0]),
+    ]
+
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+
+    assert summary.weighted_status == "zero_reach_mass"
+    assert summary.positive_reach_rows == 0
+    assert summary.zero_reach_rows == 2
+    assert summary.weighted_action_probabilities is None
+    assert summary.weighted_ev_coverage is None
+
+
+def test_weighted_conditional_ev_mean_stays_finite_for_large_finite_rows(tmp_path):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 1.0, [1.0, 0.0, 0.0], with_ev=True),
+        exact_reach_row(1, "0x000000000000001e", 1.0, [0.0, 1.0, 0.0], with_ev=True),
+    ]
+    for item in rows:
+        for action in item["action_probabilities"]:
+            action["conditional_action_ev"] = 1e308
+
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+
+    assert summary.weighted_conditional_action_evs == (
+        ("fold", 1e308),
+        ("call", 1e308),
+        ("raise_to:2bb", 1e308),
+    )
 
 
 def test_bound_conditional_ev_is_preserved_but_never_becomes_a_grade(tmp_path):

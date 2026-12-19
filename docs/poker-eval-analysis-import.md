@@ -31,6 +31,11 @@ print(inspection.decision_context_hash, inspection.action_descriptors)
 for row in inspection.iter_rows():
     # Display these frequencies only with the row's hand mapping and status.
     print(row.hand_mapping, row.hand_id, [a.probability for a in row.actions])
+
+summary = inspection.weighted_summary()
+print(summary.row_mean_action_probabilities)  # equally averages rows in this artifact
+if summary.weighted_action_probabilities is not None:
+    print(summary.weighted_action_probabilities, summary.weighted_ev_coverage)
 ```
 
 Validation first captures a capped immutable snapshot of at most 64 MiB, then
@@ -46,3 +51,14 @@ treated as observed reach. Conditional EV values and their declared units, when 
 provenance, are preserved for display but remain diagnostic-only. This reader
 does not grade, rank, or claim trainer compatibility. Those capabilities require
 the complete source identity and navigation guarantees in issue #60.
+
+`weighted_summary()` reports the unweighted row mean separately from a weighted
+aggregate. It computes the latter only when every row has verified exact realization
+reach, and returns the source, weight kind, zero/positive reach row counts, weighted
+action probabilities, and the share of supplied reach mass with a complete conditional
+EV vector. Conditional action EV means remain diagnostic-only. Its `coverage_scope` is
+always `supplied_rows_only`: the reader does not establish that an artifact contains the
+whole range or a population. Abstract rows remain abstract keys; their weights are not
+converted into physical-combination counts. When verified reach is absent, the weighted
+fields are `None` and the unweighted row mean remains explicitly separate. Zero total
+reach mass is reported without division by zero.
