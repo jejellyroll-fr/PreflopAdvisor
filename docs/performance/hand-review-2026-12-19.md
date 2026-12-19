@@ -17,18 +17,22 @@ the same demo tree so the run measures catalog setup and multi-candidate matchin
 requiring private solver exports. The first run and later runs share the OS file cache; each
 still constructs fresh providers.
 
-| Decisions | First useful batch, first/later run | Total, first/later run | Matching, first/later run | Peak process RSS |
-| ---: | ---: | ---: | ---: | ---: |
-| 100 | 70 / 49 ms | 70 / 49 ms | 21 / 13 ms | 127 MB |
-| 1,000 | 72 / 66 ms | 191 / 185 ms | 133 / 133 ms | 138 MB |
-| 10,000 | 302 / 259 ms | 1.66 / 1.60 s | 1.37 / 1.35 s | 202 MB |
+| Decisions | First useful batch, first/later run | Worker total, first/later run | Synchronous reference, first/later run | Matching, first/later run | Peak process RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 61 / 61 ms | 61 / 64 ms | 43 / 43 ms | 19 / 21 ms | 130 MB |
+| 1,000 | 62 / 105 ms | 171 / 284 ms | 174 / 173 ms | 122 / 202 ms | 143 MB |
+| 10,000 | 232 / 392 ms | 1.46 / 2.14 s | 1.55 / 1.65 s | 1.24 / 1.76 s | 251 MB |
 
-At 10,000 decisions the file read and parse stage took 254 ms on the first run and 211 ms on
-the later run; three-provider catalog setup took 34 ms. The Qt heartbeat fired 165 and 159
-times, showing that the GUI event loop remained schedulable during matching. Rendering the
-first 500 rows took 26 ms. Cancellation requested after the first delivered 100-decision
-batch was acknowledged in 15 ms. The first 100-decision page is therefore available well
-before the full analysis finishes.
+The script recomputes each case synchronously from the same document and candidates, then
+asserts equality of the ordered decision identities, statuses, selected simulations, EV
+losses, and action mixes. The six cases matched. At 10,000 decisions the worker file-read
+and parse stage took 190 ms on the first run and 309 ms later; three-provider catalog setup
+took 29 ms and 63 ms. The Qt heartbeat fired 145 and 210 times, showing that the GUI event
+loop remained schedulable during matching. Rendering the first 500 rows took 25 ms and 28
+ms. Cancellation requested after the first delivered 100-decision batch was acknowledged
+in 20 ms. The first 100-decision page is therefore available well before the full analysis
+finishes. The later 10,000-decision run was slower on this sample, so use repeated runs on
+the same machine before drawing performance conclusions.
 
 Use the same machine and tree when comparing changes. Treat a repeated 2x increase in the
 10,000-decision first-result time, first-page rendering time or cancellation latency as a

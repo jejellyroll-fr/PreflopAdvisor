@@ -14,6 +14,7 @@ import platform
 import random
 import tempfile
 from configparser import ConfigParser
+from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 from typing import cast
@@ -22,8 +23,9 @@ from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
 from preflop_advisor.background_jobs import HandReviewJob
-from preflop_advisor.hand_review import Review
+from preflop_advisor.hand_review import NodeMatcher, Review, load_document, ranked_by_loss, review_hands
 from preflop_advisor.hand_review_panel import HandReviewPanel
+from preflop_advisor.simulation_catalog import candidates_of, catalog_of
 
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_TREE = REPO / "ranges" / "HU-100bb-with-limp"
@@ -102,67 +104,129 @@ def tree_reader_config() -> dict[str, str]:
     return dict(config.items("TreeReader"))
 
 
+def review_signature(review: Review) -> tuple[tuple[object, ...], ...]:
+    """Stable decision-level values used to compare both execution paths."""
+    return tuple(
+        (
+            item.decision.hand.hand_id,
+            item.decision.index,
+            item.node_identity,
+            item.status,
+            item.simulation,
+            item.ev_loss_bb,
+            tuple((action.action, action.frequency, action.ev) for action in item.mix),
+        )
+        for item in review.decisions
+    )
+
+
+def verify_synchronous_reference(
+    worker_review: Review, document: Path, folders: list[Path], tree_reader: dict[str, str]
+) -> float:
+    """Compare a worker result with the original synchronous path on the same input."""
+    started = perf_counter()
+    hands, report = load_document(str(document))
+    candidates = candidates_of(trees_for(folders), tree_reader)
+    matcher = NodeMatcher(candidates, catalog=catalog_of(candidates))
+    synchronous = Review(
+        decisions=ranked_by_loss(review_hands(hands, matcher)),
+        report=report,
+        path=str(document),
+    )
+    if review_signature(worker_review) != review_signature(synchronous):
+        raise RuntimeError("background review differs from the synchronous reference")
+    return perf_counter() - started
+
+
+@dataclass
+class WorkerRun:
+    review: Review | None
+    labels: list[tuple[str, str]]
+    stages: dict[str, float]
+    first_result: float | None
+    elapsed: float
+    heartbeats: int
+
+
+def run_worker(app: QApplication, document: Path, folders: list[Path], tree_reader: dict[str, str]) -> WorkerRun:
+    loop = QEventLoop()
+    heartbeat = QTimer()
+    heartbeat.setInterval(10)
+    heartbeats = 0
+    first_result: float | None = None
+    stages: dict[str, float] = {}
+    completed: Review | None = None
+    candidate_labels: list[tuple[str, str]] = []
+    started = perf_counter()
+
+    def beat() -> None:
+        nonlocal heartbeats
+        heartbeats += 1
+
+    def received_batch(_request_id: int, _rows: object, _report: object, _names: object) -> None:
+        nonlocal first_result
+        if first_result is None:
+            first_result = perf_counter() - started
+
+    def received_stage(_request_id: int, name: str, duration: float) -> None:
+        stages[name] = duration
+
+    def received_review(_request_id: int, review: Review, labels: list[tuple[str, str]]) -> None:
+        nonlocal completed, candidate_labels
+        completed = review
+        candidate_labels = labels
+
+    job = HandReviewJob(1, str(document), trees_for(folders), tree_reader, {}, None)
+    job.batch.connect(received_batch)
+    job.stage.connect(received_stage)
+    job.completed.connect(received_review)
+    job.finished.connect(loop.quit)
+    heartbeat.timeout.connect(beat)
+    heartbeat.start()
+    job.start()
+    loop.exec()
+    heartbeat.stop()
+    app.processEvents()
+    return WorkerRun(completed, candidate_labels, stages, first_result, perf_counter() - started, heartbeats)
+
+
+def render_first_page(
+    review: Review | None, labels: list[tuple[str, str]], tree_reader: dict[str, str]
+) -> tuple[float, int]:
+    started = perf_counter()
+    panel = HandReviewPanel(list, tree_reader)
+    if review is not None:
+        panel.review = review
+        panel.fill_filters_from_review(labels)
+    rows = min(500, len(review.decisions)) if review is not None else 0
+    rendering = perf_counter() - started
+    panel.close()
+    return rendering, rows
+
+
 def run_case(app: QApplication, count: int, folders: list[Path], warm: bool) -> dict[str, object]:
     tree_reader = tree_reader_config()
     with tempfile.TemporaryDirectory(prefix="preflop-review-bench-") as temporary:
         document = Path(temporary) / "hands.json"
         write_document(document, count)
-        loop = QEventLoop()
-        heartbeat = QTimer()
-        heartbeat.setInterval(10)
-        heartbeats = 0
-        first_result: float | None = None
-        stages: dict[str, float] = {}
-        completed: Review | None = None
-        candidate_labels: list[tuple[str, str]] = []
-        started = perf_counter()
-
-        def beat() -> None:
-            nonlocal heartbeats
-            heartbeats += 1
-
-        def received_batch(_request_id: int, _rows: object, _report: object, _names: object) -> None:
-            nonlocal first_result
-            if first_result is None:
-                first_result = perf_counter() - started
-
-        def received_stage(_request_id: int, name: str, duration: float) -> None:
-            stages[name] = duration
-
-        def received_review(_request_id: int, review: Review, labels: list[tuple[str, str]]) -> None:
-            nonlocal completed, candidate_labels
-            completed = review
-            candidate_labels = labels
-
-        job = HandReviewJob(1, str(document), trees_for(folders), tree_reader, {}, None)
-        job.batch.connect(received_batch)
-        job.stage.connect(received_stage)
-        job.completed.connect(received_review)
-        job.finished.connect(loop.quit)
-        heartbeat.timeout.connect(beat)
-        heartbeat.start()
-        job.start()
-        loop.exec()
-        heartbeat.stop()
-        elapsed = perf_counter() - started
-        app.processEvents()
-        render_started = perf_counter()
-        panel = HandReviewPanel(list, tree_reader)
-        if completed is not None:
-            panel.review = completed
-            panel.fill_filters_from_review(candidate_labels)
-        rendering = perf_counter() - render_started
-        panel.close()
+        worker = run_worker(app, document, folders, tree_reader)
+        synchronous_reference = (
+            verify_synchronous_reference(worker.review, document, folders, tree_reader)
+            if worker.review is not None
+            else None
+        )
+        rendering, rendered_rows = render_first_page(worker.review, worker.labels, tree_reader)
         return {
             "batch_size": count,
             "run_order": "subsequent run in process" if warm else "first run in process",
-            "elapsed_s": round(elapsed, 4),
-            "first_useful_result_s": None if first_result is None else round(first_result, 4),
-            "decisions_per_s": round(count / elapsed, 1) if elapsed else 0,
-            "gui_heartbeat_ticks": heartbeats,
-            "stages_s": {name: round(duration, 4) for name, duration in stages.items()},
+            "elapsed_s": round(worker.elapsed, 4),
+            "synchronous_reference_s": None if synchronous_reference is None else round(synchronous_reference, 4),
+            "first_useful_result_s": None if worker.first_result is None else round(worker.first_result, 4),
+            "decisions_per_s": round(count / worker.elapsed, 1) if worker.elapsed else 0,
+            "gui_heartbeat_ticks": worker.heartbeats,
+            "stages_s": {name: round(duration, 4) for name, duration in worker.stages.items()},
             "first_page_render_s": round(rendering, 4),
-            "rendered_rows": min(500, len(completed.decisions)) if completed is not None else 0,
+            "rendered_rows": rendered_rows,
             "peak_process_rss_mb": None if peak_rss_mb() is None else round(peak_rss_mb() or 0, 1),
         }
 
