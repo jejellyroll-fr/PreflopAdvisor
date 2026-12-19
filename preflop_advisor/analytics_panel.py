@@ -30,11 +30,14 @@ from PySide6.QtGui import QCloseEvent, QFont, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
     QDoubleSpinBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
     QProgressDialog,
     QPushButton,
     QScrollArea,
@@ -62,8 +65,10 @@ from .analytics import (
 from .background_jobs import StrategySurveyJob
 from .hand_convert_helper import looks_like_cards
 from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_status
+from .hand_review import NodeMatcher
 from .history import HistoryFilter, TrainingHistory
 from .node_explorer import NodeExplorer
+from .observed_opportunities import OpportunityReport, load_opportunities
 from .sampler import VIABLE_GAP_BB, TrackRecord
 from .trainer import Spot
 
@@ -126,6 +131,7 @@ class AnalyticsPanel(QWidget):
         tree_reader_configs: Any,
         history: TrainingHistory | None = None,
         parent: QWidget | None = None,
+        matcher_source: Callable[[], NodeMatcher] | None = None,
     ) -> None:
         super().__init__(parent)
         self.tree_source = tree_source
@@ -133,6 +139,8 @@ class AnalyticsPanel(QWidget):
         #: The training history, or ``None`` when there is none. Read through the panel's own
         #: section rather than written to: nothing here answers anything.
         self.history = history
+        self.matcher_source = matcher_source
+        self.opportunity_report: OpportunityReport | None = None
         self.explorer: NodeExplorer | None = None
         self.survey: Survey | None = None
         self._history_context_filters: HistoryFilter | None = None
@@ -167,6 +175,13 @@ class AnalyticsPanel(QWidget):
         )
         self.survey_button.clicked.connect(self.survey_tree)
         heading.addWidget(self.survey_button)
+        self.opportunities_button = QPushButton("Import observed opportunities…")
+        self.opportunities_button.setToolTip(
+            "Verify an FPDB opportunities export and compare only its observed decisions with configured simulations."
+        )
+        self.opportunities_button.clicked.connect(self.choose_opportunities)
+        self.opportunities_button.setEnabled(matcher_source is not None)
+        heading.addWidget(self.opportunities_button)
         layout.addLayout(heading)
 
         self.sections = QTabWidget()
@@ -178,6 +193,86 @@ class AnalyticsPanel(QWidget):
         ):
             self.sections.addTab(scrolled(section), title)
         layout.addWidget(self.sections, stretch=1)
+
+    def choose_opportunities(self) -> None:
+        """Load a verified FPDB export and show only its contributing decisions."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import FPDB opportunities", "", "FPDB opportunities (opportunities.json);;JSON files (*.json)"
+        )
+        if not path or self.matcher_source is None:
+            return
+        try:
+            report = load_opportunities(path, self.matcher_source())
+        except (OSError, TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Import failed", str(error))
+            return
+        self.opportunity_report = report
+        self.show_opportunities(report)
+
+    def show_opportunities(self, report: OpportunityReport) -> None:
+        """Show selection coverage and the exact rows that contributed to its comparison."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Observed FPDB opportunities")
+        dialog.resize(1050, 620)
+        layout = QVBoxLayout(dialog)
+
+        def percent(value: float | None) -> str:
+            return "—" if value is None else f"{value:.1%}"
+
+        lines = [
+            (
+                f"FPDB selection: {report.candidate_hands:,} candidate hands; {report.eligible_hands:,} eligible hands; "
+                f"{report.eligible_decisions:,} eligible decisions; {report.exported_decisions:,} exported decisions."
+            ),
+            (
+                f"Matched: {report.matched:,} ({percent(report.match_rate)}). EV priced: {report.priced:,} "
+                f"({percent(report.ev_coverage)}). Errors among priced: {report.errors:,} ({percent(report.error_rate)})."
+            ),
+            "Counts describe this export only; they do not estimate the population's true opportunity rate.",
+        ]
+        if report.unavailable or report.exclusions:
+            exclusions = ", ".join(f"{name}: {count:,}" for name, count in report.exclusions) or "none"
+            lines.append(f"FPDB unavailable hands: {report.unavailable:,}. Exclusions: {exclusions}.")
+        summary = QLabel("\n".join(lines))
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
+        spots = QTableWidget(len(report.by_spot), 6)
+        spots.setHorizontalHeaderLabels(["Spot", "Exported", "Matched", "Match rate", "EV priced", "Errors / priced"])
+        spots.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        for row, outcome in enumerate(report.by_spot):
+            values = (
+                outcome.spot,
+                str(outcome.exported),
+                str(outcome.matched),
+                percent(outcome.match_rate),
+                str(outcome.priced),
+                "—"
+                if outcome.error_rate is None
+                else f"{outcome.errors} / {outcome.priced} ({percent(outcome.error_rate)})",
+            )
+            for column, value in enumerate(values):
+                spots.setItem(row, column, QTableWidgetItem(value))
+        layout.addWidget(spots)
+        rows = QTableWidget(len(report.decisions), 6)
+        rows.setHorizontalHeaderLabels(["Hand", "Spot", "Position", "Action", "Match", "EV loss (bb)"])
+        rows.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        rows.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        for row, (entry, spot) in enumerate(zip(report.decisions, report.decision_spots)):
+            values = (
+                entry.decision.hand.hand_id,
+                spot,
+                entry.decision.hand.hero,
+                entry.decision.taken.action,
+                entry.status,
+                "—" if entry.ev_loss_bb is None else f"{entry.ev_loss_bb:.3f}",
+            )
+            for column, value in enumerate(values):
+                rows.setItem(row, column, QTableWidgetItem(str(value)))
+        layout.addWidget(rows, stretch=1)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
 
     # ------------------------------------------------------------------
     # The three sections, one sub-tab each

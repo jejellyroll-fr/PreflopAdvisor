@@ -29,7 +29,7 @@ from .card_selector import CardSelector
 from .config_store import LayeredConfig, user_config_path
 from .config_tab import ConfigTab
 from .errors import PreflopAdvisorError
-from .hand_review import ReviewedDecision
+from .hand_review import NodeMatcher, ReviewedDecision
 from .hand_review_panel import HandReviewPanel
 from .history import TrainingHistory, default_path
 from .import_dialog import ImportWizard
@@ -39,7 +39,7 @@ from .paths import package_file
 from .position_selector import PositionSelector
 from .randomizer import RandomButton
 from .settings import ConfigSource, Settings, normalize
-from .simulation_catalog import read_profiles
+from .simulation_catalog import candidates_of, catalog_of, read_profiles
 from .simulation_catalog_panel import CatalogPanel
 from .strategy import Node, node_identity
 from .trainer import Spot
@@ -240,6 +240,7 @@ class MainWindow(QMainWindow):
             self.tree_selector.get_tree_infos,
             tree_reader_settings,
             history=self.history,
+            matcher_source=self.opportunity_matcher,
         )
         self.analytics.trainRequested.connect(self.train_spots)
         self.analytics.openRequested.connect(self.open_node)
@@ -279,6 +280,15 @@ class MainWindow(QMainWindow):
         self._ready = True
         self.simulations.refresh()
         self.update_output_frame()
+
+    def opportunity_matcher(self) -> NodeMatcher:
+        """Build the same catalog-backed matcher the Review Hands tab uses."""
+        candidates = candidates_of(self.tree_selector.trees, self._get_section_config("TreeReader"))
+        catalog = catalog_of(
+            candidates,
+            profiles=read_profiles(self.configs.section("RakeProfiles")),
+        )
+        return NodeMatcher(candidates, catalog=catalog)
 
     def open_history(self, path: str | None = None) -> TrainingHistory | None:
         """Open the training history, or run without one.

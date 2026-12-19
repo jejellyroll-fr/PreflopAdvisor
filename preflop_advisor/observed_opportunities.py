@@ -1,0 +1,275 @@
+"""Verified import and row-level scoring for FPDB observed preflop opportunities."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .hand_review import NodeMatcher, RealDecision, ReviewedDecision, parse_document, review
+
+SCHEMA = "fpdb-3.preflop-opportunities"
+KIND = "observed_preflop_opportunities"
+VERSION = 1
+SUPPORTED_SPOTS = frozenset({"bu_unopened", "bu_facing_limpers", "bb_vs_bu_open"})
+MAX_EXPORT_BYTES = 64 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class SpotOutcome:
+    """Observed and comparable decision counts for one exported spot."""
+
+    spot: str
+    exported: int
+    matched: int
+    priced: int
+    errors: int
+
+    @property
+    def match_rate(self) -> float | None:
+        return self.matched / self.exported if self.exported else None
+
+    @property
+    def ev_coverage(self) -> float | None:
+        return self.priced / self.exported if self.exported else None
+
+    @property
+    def error_rate(self) -> float | None:
+        return self.errors / self.priced if self.priced else None
+
+
+@dataclass(frozen=True)
+class OpportunityReport:
+    """FPDB's selection coverage alongside this installation's matching results."""
+
+    candidate_hands: int
+    eligible_hands: int
+    eligible_decisions: int
+    exported_decisions: int
+    unavailable: int
+    exclusions: tuple[tuple[str, int], ...]
+    decisions: tuple[ReviewedDecision, ...]
+    decision_spots: tuple[str, ...]
+    by_spot: tuple[SpotOutcome, ...]
+
+    @property
+    def matched(self) -> int:
+        return sum(entry.match.matched for entry in self.decisions)
+
+    @property
+    def priced(self) -> int:
+        return sum(entry.ev_loss_bb is not None for entry in self.decisions)
+
+    @property
+    def errors(self) -> int:
+        return sum(entry.ev_loss_bb is not None and entry.ev_loss_bb > 1e-9 for entry in self.decisions)
+
+    @property
+    def match_rate(self) -> float | None:
+        return self.matched / self.exported_decisions if self.exported_decisions else None
+
+    @property
+    def ev_coverage(self) -> float | None:
+        return self.priced / self.exported_decisions if self.exported_decisions else None
+
+    @property
+    def error_rate(self) -> float | None:
+        return self.errors / self.priced if self.priced else None
+
+
+def _reject_constant(value: str) -> None:
+    raise ValueError(f"non-finite JSON number {value!r} is not allowed")
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON object key {key!r}")
+        result[key] = value
+    return result
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    if path.stat().st_size > MAX_EXPORT_BYTES:
+        raise ValueError(f"{path.name} exceeds the {MAX_EXPORT_BYTES // (1024 * 1024)} MiB import limit")
+    try:
+        value = json.loads(
+            path.read_text(encoding="utf-8"),
+            parse_constant=_reject_constant,
+            object_pairs_hook=_unique_object,
+        )
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"{path.name} is not valid UTF-8 JSON: {error}") from error
+    if not isinstance(value, dict):
+        raise TypeError(f"{path.name} must contain a JSON object")
+    return value
+
+
+def _nonnegative_int(value: Any, name: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"coverage.{name} must be a non-negative integer")
+    return value
+
+
+def _spot_of(decision: RealDecision) -> str | None:
+    """Recheck FPDB's three v1 predicates against the pinned review payload."""
+    line = decision.line
+    hero = decision.hand.hero
+    raises = [(seat, kind) for seat, kind in line if kind == "Raise"]
+    if hero == "BU":
+        if not raises and not any(kind == "Call" for _, kind in line):
+            return "bu_unopened"
+        if not raises and any(kind == "Call" for _, kind in line):
+            return "bu_facing_limpers"
+    if hero == "BB" and len(raises) == 1 and raises[0][0] == "BU":
+        return "bb_vs_bu_open"
+    return None
+
+
+def _validate(document: Mapping[str, Any], manifest: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
+    if document.get("schema") != SCHEMA or document.get("kind") != KIND or document.get("schema_version") != VERSION:
+        raise ValueError("unsupported FPDB opportunity export schema, kind or version")
+    selection = document.get("selection")
+    if not isinstance(selection, Mapping) or selection.get("method") != "all_eligible":
+        raise ValueError("only the all_eligible observed-opportunity selection is supported")
+    spots = selection.get("spots")
+    if not isinstance(spots, list) or not spots or any(spot not in SUPPORTED_SPOTS for spot in spots):
+        raise ValueError("the export contains no supported spots or names an unsupported spot")
+    if len(set(spots)) != len(spots):
+        raise ValueError("selection.spots must not contain duplicates")
+    scope = selection.get("scope")
+    if scope != {"game": "PLO", "table_size": 6, "game_type": "ring"}:
+        raise ValueError("only the PLO4 cash 6-max opportunity scope is supported")
+    coverage = document.get("coverage")
+    if not isinstance(coverage, Mapping):
+        raise TypeError("coverage must be an object")
+    counts = {
+        name: _nonnegative_int(coverage.get(name), name)
+        for name in ("candidate_hands", "eligible_hands", "eligible_decisions", "exported_decisions", "unavailable")
+    }
+    if counts["eligible_hands"] > counts["candidate_hands"]:
+        raise ValueError("eligible_hands cannot exceed candidate_hands")
+    if counts["exported_decisions"] > counts["eligible_decisions"]:
+        raise ValueError("exported_decisions cannot exceed eligible_decisions")
+    exclusions = coverage.get("exclusions")
+    if not isinstance(exclusions, Mapping) or any(
+        not isinstance(key, str) or _nonnegative_int(value, f"exclusions.{key}") < 0
+        for key, value in exclusions.items()
+    ):
+        raise ValueError("coverage.exclusions must map reason names to non-negative counts")
+    rows = document.get("decisions")
+    if not isinstance(rows, list) or len(rows) != counts["exported_decisions"]:
+        raise ValueError("decisions length must equal coverage.exported_decisions")
+    manifest_hash = manifest.get("content_hash")
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
+    expected_hash = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if manifest_hash != expected_hash:
+        raise ValueError("manifest content_hash does not match opportunities.json")
+    if (
+        manifest.get("schema") != SCHEMA
+        or manifest.get("schema_version") != VERSION
+        or manifest.get("kind") != KIND
+        or manifest.get("generator") != document.get("generator")
+        or manifest.get("selection") != selection
+        or manifest.get("coverage") != coverage
+        or manifest.get("config") != document.get("disclosure")
+        or manifest.get("redactions") != document.get("redactions")
+    ):
+        raise ValueError("manifest metadata does not match the opportunity export")
+    manifest_counts = manifest.get("counts")
+    if not isinstance(manifest_counts, Mapping):
+        raise TypeError("manifest.counts must be an object")
+    if manifest_counts.get("decisions") != counts["exported_decisions"]:
+        raise ValueError("manifest decision count does not match the exported rows")
+    cleaned: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+    hand_signatures: dict[str, str] = {}
+    for row_number, raw in enumerate(rows, start=1):
+        if not isinstance(raw, Mapping):
+            raise TypeError(f"decision {row_number} must be an object")
+        hand_id, action_index, spot, payload = (
+            raw.get("hand_id"),
+            raw.get("action_index"),
+            raw.get("spot"),
+            raw.get("review"),
+        )
+        if not isinstance(hand_id, str) or not hand_id:
+            raise ValueError(f"decision {row_number} has no hand_id")
+        if not isinstance(action_index, int) or isinstance(action_index, bool) or action_index < 0:
+            raise ValueError(f"decision {row_number} has an invalid action_index")
+        if spot not in spots:
+            raise ValueError(f"decision {row_number} uses a spot not selected by the export")
+        key = (hand_id, action_index)
+        if key in seen:
+            raise ValueError(f"duplicate observed decision id {hand_id!r}/{action_index}")
+        seen.add(key)
+        if not isinstance(payload, Mapping):
+            raise TypeError(f"decision {row_number} has no hand-review payload")
+        hands, report = parse_document(payload, path=f"decision {row_number}")
+        if report.problems or len(hands) != 1:
+            raise ValueError(f"decision {row_number} must contain exactly one valid hand-review payload")
+        hand = hands[0]
+        if hand.hand_id != hand_id or hand.selected_decision != action_index:
+            raise ValueError(f"decision {row_number} identifiers disagree with its hand-review payload")
+        decision = next((entry for entry in hand.decisions() if entry.index == action_index), None)
+        if decision is None:
+            raise ValueError(f"decision {row_number} does not identify a hero action")
+        if _spot_of(decision) != spot:
+            raise ValueError(f"decision {row_number} spot does not match its observed action line")
+        normalized = dict(payload)
+        payload_hands = [dict(item) for item in payload["hands"]]
+        payload_hands[0]["selected_decision"] = None
+        normalized["hands"] = payload_hands
+        signature = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
+        prior = hand_signatures.setdefault(hand_id, signature)
+        if prior != signature:
+            raise ValueError(f"hand {hand_id!r} has inconsistent payloads across its decisions")
+        cleaned.append({"spot": str(spot), "decision": decision})
+    if manifest_counts.get("hands") != counts["eligible_hands"]:
+        raise ValueError("manifest hand count does not match the selection coverage")
+    return tuple(cleaned)
+
+
+def load_opportunities(path: str | Path, matcher: NodeMatcher) -> OpportunityReport:
+    """Verify the paired FPDB files, then match and price only their exact observed rows."""
+    document_path = Path(path)
+    manifest_path = document_path.with_name("manifest.json")
+    if document_path.name != "opportunities.json":
+        raise ValueError("choose the FPDB opportunities.json file; manifest.json must be beside it")
+    document = _read_json(document_path)
+    manifest = _read_json(manifest_path)
+    rows = _validate(document, manifest)
+    reviewed: list[ReviewedDecision] = []
+    spots: list[str] = []
+    for row in rows:
+        spots.append(row["spot"])
+        reviewed.extend(review([row["decision"]], matcher))
+    outcomes: list[SpotOutcome] = []
+    for spot in document["selection"]["spots"]:
+        entries = [entry for entry, name in zip(reviewed, spots) if name == spot]
+        priced = [entry for entry in entries if entry.ev_loss_bb is not None]
+        outcomes.append(
+            SpotOutcome(
+                spot=spot,
+                exported=len(entries),
+                matched=sum(entry.match.matched for entry in entries),
+                priced=len(priced),
+                errors=sum(entry.ev_loss_bb is not None and entry.ev_loss_bb > 1e-9 for entry in priced),
+            )
+        )
+    coverage = document["coverage"]
+    return OpportunityReport(
+        candidate_hands=coverage["candidate_hands"],
+        eligible_hands=coverage["eligible_hands"],
+        eligible_decisions=coverage["eligible_decisions"],
+        exported_decisions=coverage["exported_decisions"],
+        unavailable=coverage["unavailable"],
+        exclusions=tuple(sorted((str(key), value) for key, value in coverage["exclusions"].items())),
+        decisions=tuple(reviewed),
+        decision_spots=tuple(spots),
+        by_spot=tuple(outcomes),
+    )

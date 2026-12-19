@@ -1,0 +1,112 @@
+"""The FPDB opportunity export stays separate from example and range analytics."""
+
+import hashlib
+import json
+
+import pytest
+
+from preflop_advisor.hand_review import NodeMatcher
+from preflop_advisor.observed_opportunities import load_opportunities
+
+
+def export_payload() -> dict[str, object]:
+    review = {
+        "version": 1,
+        "schema": "fpdb-3/preflop-hand-review",
+        "hands": [
+            {
+                "hand_id": "synthetic-hand-1",
+                "hero": "BU",
+                "hero_cards": "AhKs4h3s",
+                "game": "PLO",
+                "table_size": 6,
+                "actions": [{"seat": "BU", "action": "Fold"}],
+                "selected_decision": 0,
+            }
+        ],
+    }
+    return {
+        "schema": "fpdb-3.preflop-opportunities",
+        "schema_version": 1,
+        "kind": "observed_preflop_opportunities",
+        "generator": {},
+        "selection": {
+            "method": "all_eligible",
+            "spots": ["bu_unopened"],
+            "scope": {"game": "PLO", "table_size": 6, "game_type": "ring"},
+            "filters": {},
+            "hero": "<redacted>",
+        },
+        "coverage": {
+            "candidate_hands": 1,
+            "eligible_hands": 1,
+            "eligible_decisions": 1,
+            "exported_decisions": 1,
+            "exclusions": {},
+            "unavailable": 0,
+        },
+        "decisions": [{"hand_id": "synthetic-hand-1", "action_index": 0, "spot": "bu_unopened", "review": review}],
+        "redactions": [],
+        "limitations": [],
+        "disclosure": {},
+    }
+
+
+def write_export(tmp_path, document: dict[str, object]) -> str:
+    path = tmp_path / "opportunities.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
+    digest = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    manifest = {
+        "schema": document["schema"],
+        "schema_version": document["schema_version"],
+        "kind": document["kind"],
+        "generator": document["generator"],
+        "selection": document["selection"],
+        "coverage": document["coverage"],
+        "config": document["disclosure"],
+        "redactions": document["redactions"],
+        "counts": {
+            "decisions": len(document["decisions"]),  # type: ignore[arg-type]
+            "hands": document["coverage"]["eligible_hands"],  # type: ignore[index]
+        },
+        "content_hash": digest,
+    }
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return str(path)
+
+
+def test_verified_export_keeps_selection_and_matching_coverage_separate(tmp_path) -> None:
+    path = write_export(tmp_path, export_payload())
+
+    report = load_opportunities(path, NodeMatcher([]))
+
+    assert report.candidate_hands == report.eligible_hands == 1
+    assert report.eligible_decisions == report.exported_decisions == 1
+    assert report.matched == report.priced == 0
+    assert report.match_rate == 0
+    assert report.ev_coverage == 0
+    assert report.error_rate is None
+    assert report.decision_spots == ("bu_unopened",)
+    assert report.by_spot[0].exported == 1
+
+
+def test_export_refuses_a_document_that_does_not_match_the_manifest(tmp_path) -> None:
+    document = export_payload()
+    path = write_export(tmp_path, document)
+    document["coverage"]["candidate_hands"] = 2  # type: ignore[index]
+    (tmp_path / "opportunities.json").write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="content_hash"):
+        load_opportunities(path, NodeMatcher([]))
+
+
+def test_export_refuses_duplicate_scoped_decision_ids(tmp_path) -> None:
+    document = export_payload()
+    document["decisions"].append(dict(document["decisions"][0]))  # type: ignore[index]
+    document["coverage"]["eligible_decisions"] = 2  # type: ignore[index]
+    document["coverage"]["exported_decisions"] = 2  # type: ignore[index]
+    path = write_export(tmp_path, document)
+
+    with pytest.raises(ValueError, match="duplicate observed decision id"):
+        load_opportunities(path, NodeMatcher([]))
