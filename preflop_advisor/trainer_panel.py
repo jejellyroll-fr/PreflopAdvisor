@@ -720,6 +720,10 @@ class TrainerPanel(QWidget):
                     game=self.game,
                     chips_per_bb=self.chips_per_bb,
                     source=self.source,
+                    stack_bb=self.stack,
+                    table_size=len(self.seats),
+                    ante_bb=self.ante,
+                    exercise_mode="source-retraining" if self.source else "node-practice",
                 )
             )
         except (sqlite3.Error, ValueError) as error:
