@@ -7,8 +7,11 @@ of this test's own -- so every number the dashboard shows is asserted on the lay
 computes it rather than through a widget.
 """
 
+from dataclasses import replace
+
 import pytest
 
+from preflop_advisor import analytics
 from preflop_advisor.analytics import (
     DEFAULT_BUDGET,
     NodeFilter,
@@ -261,6 +264,25 @@ def test_the_filters_narrow_by_seat_and_by_line_of_play(survey):
         AFTER_RAISE,
     ]
     assert len(select(survey.readings, NodeFilter(min_hands=2))) == 0, "every node of this table holds one hand"
+
+
+def test_native_feature_filter_uses_only_a_concrete_example_hand(monkeypatch, survey):
+    reading = replace(reading_of(survey, OPEN), example_hand="AsAhKsKh")
+    calls = []
+
+    def matches(cards, criterion):
+        calls.append((cards, criterion))
+        return criterion == "suit:double"
+
+    monkeypatch.setattr(analytics, "matches_plo4_filter", matches)
+    selected = NodeFilter(native_feature="suit:double")
+
+    assert selected.allows(reading) is True
+    assert calls == [(("As", "Ah", "Ks", "Kh"), "suit:double")]
+    assert "example hand" in selected.describe()
+
+    abstract = replace(reading_of(survey, OPEN), example_hand="(3K)(4A)")
+    assert selected.allows(abstract) is False, "an abstract range key has no verified concrete suits"
 
 
 def test_a_filter_can_ask_for_the_decisions_that_are_genuinely_close(survey):

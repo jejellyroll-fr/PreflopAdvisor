@@ -30,6 +30,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .hand_classes import classes_for, classify
+from .hand_features import PLO4_FILTERS, matches_plo4_filter
 from .simulation_catalog import kind_of_action
 from .trainer import Spot, spots_for
 from .types import ActionSequence
@@ -100,6 +101,7 @@ class TrainerFilter:
     villain: str | None = None
     family: str | None = None
     hand_class: str | None = None
+    native_feature: str | None = None
     mixed_only: bool = False
     min_frequency: float = 0.0
     #: One exact decision, as the node model spells it. Set by the Explorer's node.
@@ -116,6 +118,7 @@ class TrainerFilter:
                 self.villain,
                 self.family,
                 self.hand_class,
+                self.native_feature,
                 self.exact_line,
                 self.mixed_only,
                 self.min_frequency > 0,
@@ -133,6 +136,9 @@ class TrainerFilter:
             parts.append(f"{self.family} spots")
         if self.hand_class:
             parts.append(f"{self.hand_class} hands")
+        if self.native_feature:
+            label = dict(PLO4_FILTERS).get(self.native_feature, self.native_feature)
+            parts.append(f"PLO4 {label.lower()}")
         if self.mixed_only:
             parts.append(f"mixed strategies (two actions at {self.threshold:.0%} or more)")
         if self.min_frequency:
@@ -158,9 +164,21 @@ class TrainerFilter:
 
     def allows_hand(self, hand: str) -> bool:
         """Whether a hand is of the class asked for."""
-        if not self.hand_class:
+        if self.hand_class and self.hand_class not in classify(hand, self.game):
+            return False
+        if not self.native_feature:
             return True
-        return self.hand_class in classify(hand, self.game)
+        if self.game.upper() != "PLO":
+            return False
+        cards_text = hand.replace(" ", "")
+        if len(cards_text) != 8:
+            return False
+        try:
+            return matches_plo4_filter(
+                tuple(cards_text[index : index + 2] for index in range(0, 8, 2)), self.native_feature
+            )
+        except (RuntimeError, ValueError):
+            return False
 
     def allows_strategy(self, results: tuple[object, ...]) -> bool:
         """Whether a node's answer is the kind of decision asked for.

@@ -10,7 +10,9 @@ import pytest
 from preflop_advisor import hand_features
 from preflop_advisor.hand_features import (
     HAND_FEATURES_TAXONOMY,
+    PLO4_FILTERS,
     hand_features_status,
+    matches_plo4_filter,
     plo4_hand_features_batch,
 )
 
@@ -40,6 +42,13 @@ class FakePokerEval:
         return self.rows
 
 
+@pytest.fixture(autouse=True)
+def clear_feature_caches():
+    hand_features.clear_hand_feature_cache()
+    yield
+    hand_features.clear_hand_feature_cache()
+
+
 def install_engine(monkeypatch, evaluator):
     # The adapter is unavailable on Python 3.10, but its API contract can still be
     # tested there by controlling only the module's interpreter-version view.
@@ -59,6 +68,27 @@ def test_concrete_plo4_hands_use_empty_board_batch_and_keep_taxonomy_separate(mo
     assert result[0].suit_shape == (2, 2, 0, 0)
     assert result[0].connectivity_name == "rundown"
     assert result[0].taxonomy == HAND_FEATURES_TAXONOMY
+
+
+def test_native_filters_use_the_versioned_paired_rank_and_suit_shape_fields(monkeypatch):
+    evaluator = FakePokerEval()
+    install_engine(monkeypatch, evaluator)
+    cards = ("As", "Ah", "Ks", "Kh")
+
+    assert matches_plo4_filter(cards, "paired:multiple") is True
+    assert matches_plo4_filter(cards, "suit:double") is True
+    assert matches_plo4_filter(cards, "suit:rainbow") is False
+    assert {value for value, _ in PLO4_FILTERS} >= {"paired:none", "suit:double", "trips:yes"}
+
+
+def test_native_filter_refuses_an_abstract_range_key(monkeypatch):
+    evaluator = FakePokerEval()
+    install_engine(monkeypatch, evaluator)
+
+    with pytest.raises(ValueError, match="concrete"):
+        matches_plo4_filter(("AKs", "Ah", "Ks", "Kh"), "suit:double")
+
+    assert evaluator.call is None
 
 
 def test_missing_optional_engine_has_an_explicit_status(monkeypatch):

@@ -7,6 +7,7 @@ session asked for one kind of decision is never answered with another.
 
 import pytest
 
+from preflop_advisor import trainer_filters
 from preflop_advisor.hand_classes import (
     CLASSES,
     classes_for,
@@ -263,6 +264,31 @@ def test_a_hand_is_allowed_by_its_class():
     assert allowed.allows_hand("AhKs4h3s")
     assert refused.allows_hand("AhKs4h3s") is False
     assert TrainerFilter().allows_hand("AhKs4h3s"), "no class asked for, nothing refused"
+
+
+def test_native_plo4_feature_filter_requires_the_named_taxonomy(monkeypatch):
+    calls = []
+
+    def matches(cards, criterion):
+        calls.append((cards, criterion))
+        return criterion == "suit:double"
+
+    monkeypatch.setattr(trainer_filters, "matches_plo4_filter", matches)
+    filters = TrainerFilter(native_feature="suit:double", game="PLO")
+
+    assert filters.allows_hand("AsAhKsKh") is True
+    assert calls == [(("As", "Ah", "Ks", "Kh"), "suit:double")]
+    assert "double suited" in filters.describe()
+    assert TrainerFilter(native_feature="suit:double", game="PLO5").allows_hand("AsAhKsKh") is False
+
+
+def test_unavailable_native_engine_leaves_a_feature_filtered_hand_unasked(monkeypatch):
+    def unavailable(_cards, _criterion):
+        raise RuntimeError("poker-eval hand features are unavailable")
+
+    monkeypatch.setattr(trainer_filters, "matches_plo4_filter", unavailable)
+
+    assert TrainerFilter(native_feature="paired:none", game="PLO").allows_hand("AsAhKsKh") is False
 
 
 def test_a_mixed_node_is_one_the_solver_really_plays_two_ways():

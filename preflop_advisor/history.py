@@ -46,7 +46,7 @@ from .types import ActionSequence
 logger = logging.getLogger(__name__)
 
 #: Bumped for every migration below. Stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 #: One entry per version, applied in order to a database that is behind. Append-only:
 #: an existing file is upgraded in place, never dropped and rebuilt, because the rows in
@@ -140,6 +140,13 @@ MIGRATIONS: tuple[str, ...] = (
         strategy_revision, economic_context_id, node_id
     );
     """,
+    # -- 7 ------------------------------------------------------------------------
+    # Answers made while a versioned native feature filter is active carry that taxonomy.
+    # Earlier rows stay NULL and are never assigned a classification they did not store.
+    """
+    ALTER TABLE answers ADD COLUMN hand_feature_taxonomy TEXT;
+    CREATE INDEX idx_answers_hand_feature_taxonomy ON answers(hand_feature_taxonomy, node_id);
+    """,
 )
 
 #: What the table of groupings is called in SQL, so ``weaknesses(by=...)`` can only name
@@ -214,6 +221,7 @@ class TrainingAnswer:
     economic_context_id: str | None = None
     source_decision_id: str | None = None
     identity_status: str = "unverified"
+    hand_feature_taxonomy: str | None = None
 
     # ------------------------------------------------------------------
     # What follows from the above
@@ -286,6 +294,7 @@ class HistoryFilter:
     economic_context_id: str | None = None
     source_decision_id: str | None = None
     identity_status: str | None = None
+    hand_feature_taxonomy: str | None = None
 
     def where(self) -> tuple[str, list[object]]:
         """The SQL predicate and its parameters, which is also where injection cannot happen."""
@@ -323,6 +332,7 @@ class HistoryFilter:
             "economic_context_id",
             "source_decision_id",
             "identity_status",
+            "hand_feature_taxonomy",
         ):
             value = getattr(self, column)
             if value is not None:
@@ -426,6 +436,7 @@ class StoredAnswer:
     economic_context_id: str | None = None
     source_decision_id: str | None = None
     identity_status: str = "unverified"
+    hand_feature_taxonomy: str | None = None
 
 
 def default_path(directory: str | os.PathLike[str]) -> str:
@@ -525,8 +536,8 @@ class TrainingHistory:
                     family, family_version, hand, hand_key, chosen, best, chosen_ev, best_ev,
                     ev_loss, pot, verdict, chips_per_bb, source, game, stack_bb, table_size,
                     ante_bb, grading_version, exercise_mode, strategy_revision,
-                    economic_context_id, source_decision_id, identity_status
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    economic_context_id, source_decision_id, identity_status, hand_feature_taxonomy
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     answer.answered_at or now(),
@@ -559,6 +570,7 @@ class TrainingHistory:
                     answer.economic_context_id,
                     answer.source_decision_id,
                     answer.identity_status,
+                    answer.hand_feature_taxonomy,
                 ),
             )
             rowid = int(cursor.lastrowid or 0)
@@ -771,6 +783,7 @@ class TrainingHistory:
                 economic_context_id=row["economic_context_id"],
                 source_decision_id=row["source_decision_id"],
                 identity_status=row["identity_status"],
+                hand_feature_taxonomy=row["hand_feature_taxonomy"],
             )
             for row in rows
         ]

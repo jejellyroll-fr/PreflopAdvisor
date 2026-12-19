@@ -14,6 +14,17 @@ suits from an abstract key or replace local hand classes. Missing and incompatib
 have explicit status values. The native integration smoke test checks the real binding
 when installed and is skipped in the normal dependency-free test environment.
 
-The adapter and native smoke test are available from the command line and development
-environment. Trainer and Analytics filters, persisted taxonomy versioning, and integration
-with the application’s history remain follow-up work for issue #59.
+The Trainer offers optional PLO4 filters for paired ranks, trips and suit shape. They are
+applied only to the concrete holding dealt for that exercise; unavailable engines leave the
+native filter disabled while the local hand-class filters remain available.
+
+Analytics can filter by the deterministic example holding attached to each surveyed node,
+when that example is a concrete four-card hand and the native engine is available. It does
+not estimate a node's full range or conditional reach. Abstract keys never have suits
+invented, and the Analytics filter stays disabled when there are no concrete examples.
+
+Answers taken with a native filter store `poker-eval-hand-features/v1` in training history.
+Rows without that filter retain no native taxonomy. The adapter caches native results by
+taxonomy and concrete cards; clearing the cache also clears engine capability state for
+tests or a changed runtime. Wider games, board-dependent features and range-conditional
+features are unsupported.

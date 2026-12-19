@@ -10,10 +10,22 @@ import importlib
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 HAND_FEATURES_API_VERSION = 1
 HAND_FEATURES_TAXONOMY = "poker-eval-hand-features/v1"
+PLO4_FILTERS = (
+    ("paired:none", "No paired ranks"),
+    ("paired:one", "One paired rank"),
+    ("paired:multiple", "Two or more paired ranks"),
+    ("trips:yes", "Trips"),
+    ("suit:rainbow", "Rainbow"),
+    ("suit:single", "Single suited"),
+    ("suit:double", "Double suited"),
+    ("suit:triple", "Three cards of one suit"),
+    ("suit:monotone", "Four cards of one suit"),
+)
 _RANKS = frozenset("23456789TJQKA")
 _SUITS = frozenset("hdcs")
 
@@ -43,6 +55,7 @@ class Plo4HandFeatures:
     taxonomy: str = HAND_FEATURES_TAXONOMY
 
 
+@lru_cache(maxsize=1)
 def _engine() -> tuple[Any | None, HandFeatureStatus]:
     """Load only the optional module, and check its versioned batch API before use."""
     if sys.version_info < (3, 11):
@@ -74,6 +87,44 @@ def _engine() -> tuple[Any | None, HandFeatureStatus]:
 def hand_features_status() -> HandFeatureStatus:
     """Return the optional engine's state without making it a core dependency."""
     return _engine()[1]
+
+
+def clear_hand_feature_cache() -> None:
+    """Clear the optional engine and feature caches, mainly for test isolation."""
+    _engine.cache_clear()
+    _cached_features.cache_clear()
+
+
+def matches_plo4_filter(cards: Sequence[str], criterion: str) -> bool:
+    """Match one concrete PLO4 holding against a named, versioned structural filter."""
+    features = _cached_features(HAND_FEATURES_TAXONOMY, tuple(cards))
+    if criterion == "paired:none":
+        return features.paired_ranks == 0
+    if criterion == "paired:one":
+        return features.paired_ranks == 1
+    if criterion == "paired:multiple":
+        return features.paired_ranks >= 2
+    if criterion == "trips:yes":
+        return features.trips_ranks > 0
+    shape = tuple(sorted((count for count in features.suit_shape if count), reverse=True))
+    shapes = {
+        "suit:rainbow": (1, 1, 1, 1),
+        "suit:single": (2, 1, 1),
+        "suit:double": (2, 2),
+        "suit:triple": (3, 1),
+        "suit:monotone": (4,),
+    }
+    if criterion not in shapes:
+        raise ValueError(f"unknown PLO4 hand-feature filter {criterion!r}")
+    return shape == shapes[criterion]
+
+
+@lru_cache(maxsize=16384)
+def _cached_features(taxonomy: str, cards: tuple[str, ...]) -> Plo4HandFeatures:
+    """Keep repeated UI filtering cheap without changing taxonomy semantics."""
+    if taxonomy != HAND_FEATURES_TAXONOMY:
+        raise ValueError(f"unsupported PLO4 hand-features taxonomy {taxonomy!r}")
+    return plo4_hand_features_batch((cards,))[0]
 
 
 def plo4_hand_features_batch(hands: Sequence[Sequence[str]]) -> tuple[Plo4HandFeatures, ...]:
