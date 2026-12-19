@@ -290,6 +290,17 @@ def test_remaining_stack_mismatch_blocks_simulation_scoring():
     assert "remaining effective stack differs" in match.note
 
 
+@pytest.mark.parametrize("facts", [{"straddle_bb": 2.0}, {"dead_money_bb": 0.5}, {"posts": [{"type": "button"}]}])
+def test_nonstandard_posts_block_scoring_even_with_a_manual_simulation(facts):
+    hands, _ = parse_document(payload(raw_hand(**facts)))
+    simulation = FakeSimulation()
+    matcher = NodeMatcher([Candidate(name="sim0", provider=simulation)], manual="sim0")
+    match = matcher.match(hands[0].decisions()[0])
+
+    assert match.status == "unsupported"
+    assert "non-standard posts or dead money are not modeled" in match.note
+
+
 def test_incremental_raise_chips_resolve_the_raise_to_for_matching():
     hands, _ = parse_document(payload(raw_hand(actions=[{"seat": "SB", "action": "Raise", "amount_bb": 1.5}])))
     hand = hands[0]

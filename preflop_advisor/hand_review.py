@@ -238,6 +238,7 @@ class RealHand:
     ante_stated: bool = True
     payout_model: str = ""
     selected_decision: int | None = None
+    unsupported_betting_context: str = ""
 
     @property
     def hand_key(self) -> str | None:
@@ -786,6 +787,7 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         tournament_context=tournament_context,
         payout_model=_payout_model(raw.get("payout_model")),
         selected_decision=selected_decision,
+        unsupported_betting_context=_unsupported_betting_context(raw, raw_blinds),
         game_stated=bool(raw.get("game")),
         table_size_stated=raw.get("table_size") is not None
         or isinstance(raw.get("players"), int)
@@ -878,6 +880,21 @@ def _payout_model(value: Any) -> str:
     if model and model not in {"chip_ev", "icm"}:
         raise ValueError("payout model must be chip_ev or icm")
     return model
+
+
+def _unsupported_betting_context(raw: Mapping[str, Any], blinds: Mapping[str, Any]) -> str:
+    """Name posted money the preflop model cannot represent without guessing."""
+    unsupported = ("straddle_bb", "dead_money_bb", "dead_blind_bb", "button_blind_bb")
+    if any((_optional_float(raw.get(name)) or 0.0) > 0 for name in unsupported):
+        return "non-standard posts or dead money are not modeled"
+    if raw.get("posts") or raw.get("additional_posts"):
+        return "non-standard posts or dead money are not modeled"
+    if any(blinds.get(name) not in (None, 0, 0.0, "", False) for name in ("straddle", "dead", "button")):
+        return "non-standard posts or dead money are not modeled"
+    structure = str(raw.get("ante_structure") or "").strip().lower()
+    if structure and structure not in {"per_player", "each_player", "table"}:
+        return "this ante structure is not modeled"
+    return ""
 
 
 def _optional_float(value: Any) -> float | None:
@@ -1038,6 +1055,8 @@ class NodeMatcher:
         hand = decision.hand
         if hand.hand_key is None:
             return Match("unsupported", note=f"{hand.hero_cards} cannot be read as a hand of {hand.game}")
+        if hand.unsupported_betting_context:
+            return Match("unsupported", note=hand.unsupported_betting_context)
         stack_delta = decision.effective_stack_discrepancy_bb
         if stack_delta is not None and abs(stack_delta) > ACTION_STACK_TOLERANCE_BB:
             return Match(
