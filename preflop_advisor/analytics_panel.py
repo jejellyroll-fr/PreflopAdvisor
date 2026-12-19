@@ -438,7 +438,12 @@ class AnalyticsPanel(QWidget):
         evs = {} if summary.weighted_conditional_action_evs is None else dict(summary.weighted_conditional_action_evs)
         table = QTableWidget(len(inspection.action_descriptors), 4)
         table.setHorizontalHeaderLabels(
-            ["Action descriptor", "Row mean", "Verified weighted frequency", "Weighted EV (diagnostic-only)"]
+            [
+                "Action descriptor",
+                "Row mean",
+                "Verified weighted frequency",
+                "EV average over EV-covered reach (diagnostic-only)",
+            ]
         )
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
