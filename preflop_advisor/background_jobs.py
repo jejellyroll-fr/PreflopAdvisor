@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
+from itertools import islice
 from time import perf_counter
 from typing import Any
 
@@ -13,6 +14,7 @@ from .analytics import StrategySurvey
 from .hand_review import NodeMatcher, Review, load_document, ranked_by_loss, review_hands
 from .node_explorer import NodeExplorer
 from .observed_opportunities import load_opportunities
+from .poker_eval_analysis import inspect_analysis_jsonl
 from .sampler import TrackRecord
 from .settings import ConfigSource
 from .simulation_catalog import Rake, candidates_of, catalog_of
@@ -121,6 +123,42 @@ class OpportunityImportJob(QThread):
                 self.cancelled.emit(self.request_id)
                 return
             self.completed.emit(self.request_id, report)
+        except InterruptedError:
+            self.cancelled.emit(self.request_id)
+        except Exception as error:  # noqa: BLE001 - delivered to the owning panel
+            self.failed.emit(self.request_id, str(error))
+
+
+class StrategyAnalysisImportJob(QThread):
+    """Validate and summarize a poker-eval JSONL artifact without blocking Qt."""
+
+    stage = Signal(int, str)
+    completed = Signal(int, object, object, object)
+    failed = Signal(int, str)
+    cancelled = Signal(int)
+
+    def __init__(self, request_id: int, path: str) -> None:
+        super().__init__()
+        self.request_id = request_id
+        self.path = path
+
+    def run(self) -> None:
+        try:
+            self.stage.emit(self.request_id, "Reading and validating strategy rows…")
+            inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+                return
+            self.stage.emit(self.request_id, "Summarizing supplied rows…")
+            summary = inspection.weighted_summary(cancelled=self.isInterruptionRequested)
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+                return
+            preview = tuple(islice(inspection.iter_rows(cancelled=self.isInterruptionRequested), 100))
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+                return
+            self.completed.emit(self.request_id, inspection, summary, preview)
         except InterruptedError:
             self.cancelled.emit(self.request_id)
         except Exception as error:  # noqa: BLE001 - delivered to the owning panel

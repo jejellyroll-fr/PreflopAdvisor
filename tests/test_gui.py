@@ -2459,6 +2459,62 @@ def test_the_dashboard_reads_as_three_sub_tabs(analytics):
     assert analytics.action_table.maximumHeight() > 150, "no longer capped to leave room for the others"
 
 
+def test_poker_eval_analysis_view_labels_rows_and_ev_as_diagnostic(analytics):
+    from pathlib import Path
+
+    from preflop_advisor.analytics_panel import AnalyticsPanel
+    from preflop_advisor.poker_eval_analysis import AnalysisInspection, WeightedAnalysisSummary
+
+    digest = "a" * 64
+    inspection = AnalysisInspection(
+        path=Path("analysis.jsonl"),
+        artifact_sha256=digest,
+        decision_context_hash=digest,
+        source_sha256=digest,
+        frozen_policy_hash=digest,
+        context_identity_status="complete_references_unverified",
+        context_artifacts_verified=False,
+        hand_mapping="abstraction_key",
+        hand_card_count=None,
+        weight_kind="unit_fallback_unverified",
+        weight_semantics_status="synthetic_unverified_fallback",
+        action_descriptors=("fold", "call"),
+        row_count=2,
+        rows_with_ev=0,
+        conditional_ev_units=None,
+    )
+    summary = WeightedAnalysisSummary(
+        source_sha256=digest,
+        weight_kind="unit_fallback_unverified",
+        weight_semantics_status="synthetic_unverified_fallback",
+        context_identity_status="complete_references_unverified",
+        row_count=2,
+        coverage_scope="supplied_rows_only",
+        positive_reach_rows=2,
+        zero_reach_rows=0,
+        row_mean_action_probabilities=(("fold", 0.25), ("call", 0.75)),
+        weighted_action_probabilities=None,
+        weighted_ev_coverage=None,
+        weighted_conditional_action_evs=None,
+        weighted_status="unavailable_unverified_reach",
+    )
+
+    lines = AnalyticsPanel.strategy_analysis_metadata_lines(inspection, summary)
+    table = AnalyticsPanel.strategy_analysis_action_table(inspection, summary)
+    rows, caption = AnalyticsPanel.strategy_analysis_row_table(inspection, ())
+
+    assert any("diagnostic-only" in line for line in lines)
+    assert any("supplied rows only" in line for line in lines)
+    assert any("Conditional EV: — verified reach-mass coverage" in line for line in lines)
+    assert table.horizontalHeaderItem(2).text() == "Verified weighted frequency"
+    assert table.horizontalHeaderItem(3).text() == "EV average over EV-covered reach (diagnostic-only)"
+    assert table.item(0, 1).text() == "25.00%"
+    assert table.item(0, 2).text() == "—"
+    assert table.item(0, 3).text() == "—"
+    assert rows.rowCount() == 0
+    assert "0 of 2 rows" in caption.text()
+
+
 def test_the_dashboard_surveys_the_selected_simulation(qtbot, analytics):
     qtbot.waitUntil(lambda: "PLO 2-max 100bb" in analytics.heading.text(), timeout=5000)
     assert "PLO 2-max 100bb" in analytics.heading.text()
