@@ -1750,6 +1750,8 @@ def reviewed_hand(**fields):
         "game": "PLO",
         "table_size": 2,
         "effective_stack_bb": 100.0,
+        "ante_bb": 0.0,
+        "blinds": {"sb_bb": 0.5, "bb_bb": 1.0},
         "seats": ["SB", "BB"],
         "actions": [{"seat": "SB", "action": "Fold"}],
     }
