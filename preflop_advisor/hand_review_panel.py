@@ -359,48 +359,6 @@ class HandReviewPanel(QWidget):
             selection.select(self.table.model().index(row, 0), select_rows)
         if rows:
             self.table.setCurrentCell(rows[0], 0, QItemSelectionModel.SelectionFlag.NoUpdate)
-
-    def source_selections(self) -> dict[str, int]:
-        """Return the selected producer action for each imported hand."""
-        if self.review is None:
-            return {}
-        return {
-            entry.decision.hand.hand_id: entry.decision.hand.selected_decision
-            for entry in self.review.decisions
-            if entry.decision.hand.selected_decision is not None
-        }
-
-    def source_decision_row(
-        self,
-        hand_id: str,
-        source_index: int,
-        shown: Sequence[ReviewedDecision],
-        by_source: dict[tuple[str, int], ReviewedDecision],
-        notes: list[str],
-    ) -> int | None:
-        """Find a selected source action in the visible rows and explain failures."""
-        source_entry = by_source.get((hand_id, source_index))
-        if source_entry is None:
-            notes.append(
-                f"Selected action {source_index} for {hand_id} is not a hero decision; no decision was substituted."
-            )
-            return None
-        row = next(
-            (
-                index
-                for index, shown_entry in enumerate(shown)
-                if shown_entry.decision.hand.hand_id == hand_id and self.source_index(shown_entry) == source_index
-            ),
-            None,
-        )
-        if row is None:
-            notes.append(f"Selected action {source_index} for {hand_id} is hidden by the current filters.")
-            return None
-        if source_entry.match.status not in {"exact", "sized"}:
-            reason = source_entry.match.note or source_entry.match.status
-            notes.append(f"Selected action {source_index} for {hand_id} is unavailable: {reason}.")
-        return row
-
     def source_selections(self) -> dict[str, int]:
         """Return the selected producer action for each imported hand."""
         if self.review is None:
