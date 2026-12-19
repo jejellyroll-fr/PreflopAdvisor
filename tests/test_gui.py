@@ -2137,6 +2137,9 @@ def test_the_dashboard_surveys_the_selected_simulation(analytics):
     assert analytics.survey is not None
     assert [reading.identity for reading in analytics.survey.readings] == [ANALYTICS_OPEN, ANALYTICS_DEFEND]
     assert "2 decisions" in analytics.overview.text()
+    assert "Example-hand survey" in analytics.overview.text()
+    assert "not physical-combination coverage or conditional reach" in analytics.overview.text()
+    assert "Source-provided hand entries" in analytics.overview.text()
     assert "mixed" in analytics.overview.text().lower()
     assert analytics.action_table.rowCount() == 4, "the open's three, the big blind's raise, and the shared call"
     assert analytics.action_table.item(0, 0).text() == "Call", "the most offered action leads the table"

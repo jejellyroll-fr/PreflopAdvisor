@@ -197,7 +197,11 @@ class Survey:
 
     @property
     def hands(self) -> int:
-        """How many hands the surveyed decisions hold between them, as the sources count them."""
+        """The total source hand entries attached to surveyed decisions.
+
+        Providers use different range representations, so this is not a count of physical
+        combinations or conditional reach.
+        """
         return sum(reading.hands for reading in self.readings)
 
     def with_record(self, record: TrackRecord | None) -> Survey:
