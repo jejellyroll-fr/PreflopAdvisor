@@ -531,6 +531,9 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
     actions = tuple(_real_action(entry) for entry in raw.get("actions") or ())
     if not any(action.seat == hero for action in actions):
         raise ValueError(f"the hero {hero} has no action in this hand")
+    seats = _seats(raw.get("seats"))
+    if seats and any(action.seat not in seats for action in actions):
+        raise ValueError("an action names a seat outside the table order")
     raw_blinds = raw.get("blinds") or {}
     if not isinstance(raw_blinds, Mapping):
         raise TypeError("blinds must be an object")
@@ -555,16 +558,16 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
             position = str(player.get("position") or "").strip()
             if not position:
                 raise ValueError("a player stack has no position")
-            seat_stacks.append((position, _optional_float(player.get("stack_bb"))))
+            stack = _optional_float(player.get("stack_bb"))
+            if stack is not None and stack <= 0:
+                raise ValueError("player stacks must be positive")
+            seat_stacks.append((position, stack))
         positions = [position for position, _ in seat_stacks]
         if len(set(positions)) != len(positions):
             raise ValueError("player positions must be distinct")
     else:
         seat_stacks = []
-    raw_tournament = raw.get("tournament")
-    if raw_tournament is not None and not isinstance(raw_tournament, bool):
-        raise ValueError("tournament context must be a boolean")
-    tournament_context = bool(raw_tournament) if "tournament" in raw else None
+    tournament_context = _boolean(raw.get("tournament"), "tournament context") if "tournament" in raw else None
     raw_table_size = raw.get("table_size")
     if raw_table_size is None:
         raw_table_size = raw.get("players")
@@ -601,7 +604,7 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         table_size=table_size,
         stack_bb=stack_bb,
         ante_bb=ante_bb if ante_bb is not None else 0.0,
-        seats=_seats(raw.get("seats")),
+        seats=seats,
         table=str(raw.get("table") or ""),
         source=path,
         site=str(raw.get("site") or raw.get("room") or ""),
@@ -655,6 +658,15 @@ def _seats(value: Any) -> tuple[str, ...]:
     return seats
 
 
+def _boolean(value: Any, label: str) -> bool:
+    """A declared boolean fact, rejecting truthy strings such as ``\"false\"``."""
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise TypeError(f"{label} must be a boolean")
+    return value
+
+
 def _optional_float(value: Any) -> float | None:
     """A number a hand-history payload may or may not carry."""
     if value is None or str(value).strip() == "":
@@ -685,7 +697,7 @@ def _real_action(raw: Mapping[str, Any]) -> RealAction:
         pot_before_bb=_optional_float(raw.get("pot_before_bb")),
         effective_stack_bb=_optional_float(raw.get("effective_stack_bb")),
         to_call_bb=_optional_float(raw.get("to_call_bb")),
-        all_in=bool(raw.get("all_in", False)),
+        all_in=_boolean(raw.get("all_in", False), "all-in flag"),
     )
 
 
