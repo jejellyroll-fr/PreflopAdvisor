@@ -460,6 +460,19 @@ class HandReviewPanel(QWidget):
             source = "unknown" if decision.pot_bb is None else f"{decision.pot_bb:g}bb"
             rebuilt = "unknown" if decision.reconstructed_pot_bb is None else f"{decision.reconstructed_pot_bb:g}bb"
             parts.append(f"pot reconciliation: source {source}, reconstructed {rebuilt} ({delta:+g}bb)")
+        stack_delta = decision.effective_stack_discrepancy_bb
+        if (
+            stack_delta is not None
+            and abs(stack_delta) > 1e-6
+            and decision.taken.effective_stack_bb is not None
+            and decision.reconstructed_effective_stack_bb is not None
+        ):
+            source_stack = decision.taken.effective_stack_bb
+            rebuilt_stack = decision.reconstructed_effective_stack_bb
+            parts.append(
+                f"stack reconciliation: source {source_stack:g}bb, reconstructed {rebuilt_stack:g}bb "
+                f"({stack_delta:+g}bb)"
+            )
         comparison = entry.match.comparison
         if comparison is not None and entry.match.matched and not comparison.comparable:
             parts.append(f"not priced: {comparison.status} ({comparison.reason()})")

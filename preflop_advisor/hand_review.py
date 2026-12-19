@@ -149,6 +149,7 @@ SIZING_TOLERANCE_BLINDS = 0.15
 #: How much deeper or shallower a configured simulation may be than the real table before it
 #: stops being the same game. Ten big blinds of a hundred.
 STACK_TOLERANCE_BB = 10.0
+ACTION_STACK_TOLERANCE_BB = 0.1
 #: How many decisions a "train my mistakes" session takes from the top of the ranking. Small
 #: enough that every spot in it is one the user meant to work on.
 MISTAKE_LIMIT = 10
@@ -293,6 +294,7 @@ class RealHand:
                         pot_discrepancy_bb=(
                             action.pot_before_bb - pot if action.pot_before_bb is not None and pot is not None else None
                         ),
+                        reconstructed_effective_stack_bb=_remaining_effective_stack(self, index),
                     )
                 )
             line.append((action.seat, action.kind))
@@ -327,6 +329,14 @@ class RealDecision:
     #: The independently reconstructed pot and the producer's delta, when both are known.
     reconstructed_pot_bb: float | None = None
     pot_discrepancy_bb: float | None = None
+    reconstructed_effective_stack_bb: float | None = None
+
+    @property
+    def effective_stack_discrepancy_bb(self) -> float | None:
+        """The producer's remaining effective stack minus the independent reconstruction."""
+        reported = self.taken.effective_stack_bb
+        rebuilt = self.reconstructed_effective_stack_bb
+        return reported - rebuilt if reported is not None and rebuilt is not None else None
 
     @property
     def hero(self) -> str:
@@ -509,6 +519,45 @@ def _normalize_action_commitments(
         elif action.seat in contributed:
             contributed[action.seat] = level
     return tuple(normalized)
+
+
+def _remaining_effective_stack(hand: RealHand, before_action: int) -> float | None:
+    """Rebuild the actor's effective remaining stack from complete initial seat stacks."""
+    stacks = dict(hand.seat_stacks_bb)
+    if not hand.seats or set(hand.seats) - stacks.keys() or any(stacks[seat] is None for seat in hand.seats):
+        return None
+    remaining = {seat: float(stacks[seat] or 0.0) - hand.ante_bb for seat in hand.seats}
+    street_committed = hand.posted()
+    for seat, amount in street_committed.items():
+        remaining[seat] -= amount
+    active = set(hand.seats)
+    level = BIG_BLIND
+    for action in hand.actions[:before_action]:
+        if action.kind == "Fold":
+            active.discard(action.seat)
+            continue
+        if action.kind == "Check":
+            continue
+        prior = street_committed.get(action.seat, 0.0)
+        if action.kind in RAISE_KINDS:
+            if action.to_bb is None:
+                return None
+            committed = action.to_bb
+            level = max(level, committed)
+        elif action.to_bb is not None:
+            committed = min(level, action.to_bb)
+        elif action.added_bb is not None:
+            committed = min(level, prior + action.added_bb)
+        else:
+            return None
+        delta = max(0.0, committed - prior)
+        street_committed[action.seat] = committed
+        remaining[action.seat] -= delta
+    actor = remaining.get(hand.hero)
+    opponents = [remaining[seat] for seat in active if seat != hand.hero]
+    if actor is None:
+        return None
+    return min(actor, max(opponents)) if opponents else actor
 
 
 # --------------------------------------------------------------------------------------
@@ -984,6 +1033,15 @@ class NodeMatcher:
         hand = decision.hand
         if hand.hand_key is None:
             return Match("unsupported", note=f"{hand.hero_cards} cannot be read as a hand of {hand.game}")
+        stack_delta = decision.effective_stack_discrepancy_bb
+        if stack_delta is not None and abs(stack_delta) > ACTION_STACK_TOLERANCE_BB:
+            return Match(
+                "unsupported",
+                note=(
+                    "the producer's remaining effective stack differs from the reconstructed "
+                    f"stack by {stack_delta:+g}bb"
+                ),
+            )
 
         report = self.assess(hand, before_action=decision.index)
         if report.needs_choice:

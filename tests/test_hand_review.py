@@ -254,7 +254,7 @@ def test_fpdb_tournament_metadata_is_context_not_a_boolean_flag():
                 "amount_bb": 2.0,
                 "pot_before_bb": 1.5,
                 "to_call_bb": 1.0,
-                "effective_stack_bb": 40.0,
+                "effective_stack_bb": 39.0,
                 "street": "PREFLOP",
                 "all_in": False,
             }
@@ -267,6 +267,27 @@ def test_fpdb_tournament_metadata_is_context_not_a_boolean_flag():
     assert hands[0].tournament_context is True
     assert hands[0].stack_bb == 40.0
     assert hands[0].actions[0].source_action == "raises"
+    assert hands[0].decisions()[0].reconstructed_effective_stack_bb == 39.0
+
+
+def test_remaining_stack_mismatch_blocks_simulation_scoring():
+    hands, _ = parse_document(
+        payload(
+            raw_hand(
+                effective_stack_bb=40.0,
+                players=[
+                    {"position": "SB", "stack_bb": 40.0},
+                    {"position": "BB", "stack_bb": 40.0},
+                ],
+                actions=[{"seat": "SB", "action": "Raise", "effective_stack_bb": 38.5}],
+            )
+        )
+    )
+
+    match = matcher_over(FakeSimulation()).match(hands[0].decisions()[0])
+
+    assert match.status == "unsupported"
+    assert "remaining effective stack differs" in match.note
 
 
 def test_incremental_raise_chips_resolve_the_raise_to_for_matching():
