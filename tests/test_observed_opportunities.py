@@ -20,6 +20,7 @@ def export_payload() -> dict[str, object]:
                 "hero_cards": "AhKs4h3s",
                 "game": "PLO",
                 "table_size": 6,
+                "game_type": "ring",
                 "actions": [{"seat": "BU", "action": "Fold"}],
                 "selected_decision": 0,
             }
@@ -117,3 +118,14 @@ def test_large_import_can_be_cancelled_between_decision_batches(tmp_path) -> Non
 
     with pytest.raises(InterruptedError, match="cancelled"):
         load_opportunities(path, NodeMatcher([]), cancelled=lambda: True)
+
+
+def test_export_refuses_hand_metadata_outside_declared_selection_scope(tmp_path) -> None:
+    document = export_payload()
+    row = document["decisions"][0]  # type: ignore[index]
+    hand = row["review"]["hands"][0]  # type: ignore[index]
+    hand.update(game="NL", hero_cards="AhKs", table_size=2, game_type="tour", tournament=True)
+    path = write_export(tmp_path, document)
+
+    with pytest.raises(ValueError, match="conflicts with the PLO4 cash 6-max selection"):
+        load_opportunities(path, NodeMatcher([]))

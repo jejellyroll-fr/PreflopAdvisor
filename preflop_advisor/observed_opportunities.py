@@ -246,6 +246,14 @@ def _payload_decision(
     if report.problems or len(hands) != 1:
         raise ValueError(f"decision {row_number} must contain exactly one valid hand-review payload")
     hand = hands[0]
+    if (
+        hand.game.upper() != "PLO"
+        or hand.table_size != 6
+        or hand.game_type.lower() != "ring"
+        or hand.tournament_context is True
+        or not hand.table_size_stated
+    ):
+        raise ValueError(f"decision {row_number} hand metadata conflicts with the PLO4 cash 6-max selection")
     if hand.hand_id != hand_id or hand.selected_decision != action_index:
         raise ValueError(f"decision {row_number} identifiers disagree with its hand-review payload")
     decision = next((entry for entry in hand.decisions() if entry.index == action_index), None)
