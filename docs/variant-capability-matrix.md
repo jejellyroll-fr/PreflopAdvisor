@@ -12,6 +12,8 @@ rules, or EVs are safe to compare with another source.
   for the whole row.
 - **Import only**: the source can be read or retained, but this application does not claim
   strategy navigation or grading from it.
+- **Diagnostic only**: the reader validates and exposes source metadata, but does not
+  provide a strategy provider, hand review, or grade.
 - **Unavailable**: there is no supported path in this application.
 - **Unverified**: the repository does not establish a safe capability. Treat it as disabled.
 
@@ -25,7 +27,7 @@ rules, or EVs are safe to compare with another source.
 | PLO high, 4 | CSV strategy tables | Preflop | Verified | Verified | Verified | Verified when the table mapping and tree context are valid | Conditional on CSV EV units and scoring eligibility | Verified for supported catalogue spots | [CSV provider tests](../tests/test_csv_strategy.py) cover PLO keys and imported tables. |
 | PLO high, 5 | FPDB v1 hand history; selected converted exports | Preflop | Partial | Partial | Partial | Partial | Unverified until the exact five card tree and EV semantics are validated | Partial | [FPDB v1 fixtures](../tests/test_fpdb_v1_golden.py) and [five card conversion tests](../tests/test_hand_conversion.py) cover selected paths. This does not certify every producer export or strategy tree. |
 | PLO8, 4 | FPDB v1 hand history | Preflop | Partial | Unverified | Unverified | Unverified | Unverified | Unverified | [FPDB v1 fixtures](../tests/test_fpdb_v1_golden.py) identify imported hands. Split pot payout and low qualification are not established by that import alone. |
-| PLO high, 6 | poker-eval strategy analysis JSONL | One decision context | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | The [JSONL reader PR](https://github.com/jejellyroll-fr/PreflopAdvisor/pull/77) is pending and is not part of the current application. |
+| PLO high, 6 | poker-eval `pe-strategy-analysis-row/v1` JSONL | One decision context | Import only | Unavailable | Diagnostic only | Unavailable | Diagnostic only | Unavailable | The bounded [JSONL inspector](../preflop_advisor/poker_eval_analysis.py) validates a consistent context and hand identity. Conditional EV remains diagnostic; the reader is not a StrategyProvider or a grade. [Tests](../tests/test_poker_eval_analysis.py). |
 | PLO high, 4 | FPDB v1 known card records | Postflop panels | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | FPDB issue #1059 adds panels in the producer. This application does not currently import those panels or provide postflop strategy navigation. |
 | Any variant | FPDB v2 whole hand | All streets | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | Unavailable | No whole hand v2 adapter is implemented. Its preflop prefix and all in flags need a separate verified adapter. |
 | PLO high, 6 | Native Monker or CSV strategy | Preflop | Unverified | Unverified | Unverified | Unverified | Unverified | Unverified | No matching producer and provider fixture establishes this path. |
