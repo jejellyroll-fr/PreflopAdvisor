@@ -55,7 +55,7 @@ def catalog_over(*providers, declared=None, profiles=None, policy=None):
             name=f"sim{index}",
             provider=provider,
             label=f"sim{index}",
-            declared={"sb_bb": "0.5", "bb_bb": "1"} | (declared[index] if declared else {}),
+            declared={"sb_bb": "0.5", "bb_bb": "1", "context": "cash"} | (declared[index] if declared else {}),
         )
         for index, provider in enumerate(providers)
     ]
@@ -69,6 +69,7 @@ def query_of(**fields):
     fields.setdefault("effective_stack_bb", 100.0)
     fields.setdefault("observed_sizings", (2.5,))
     fields.setdefault("blinds_stated", True)
+    fields.setdefault("context", "cash")
     return SimulationQuery(**fields)
 
 
@@ -246,10 +247,10 @@ def test_profiles_are_written_and_the_ones_removed_are_dropped():
 def test_the_same_game_at_the_same_depth_and_rake_is_an_exact_match():
     catalog = catalog_over(FakeSimulation(), declared=[{"rake_percent": "4.5", "context": "cash"}])
 
-    result = judged(catalog, query_of(rake=Rake(percent=4.5))).chosen
+    result = judged(catalog, query_of(rake=Rake(percent=4.5), context="")).chosen
 
     assert result.status == EXACT
-    assert result.comparable is True
+    assert result.comparable is False
     assert result.of("stack").detail == "100bb vs 100bb (+0bb)"
     assert result.of("players").detail == "HU"
     assert [warning for warning in result.warnings() if ": unknown" not in warning] == [], (
@@ -321,6 +322,17 @@ def test_cash_context_identifies_chip_ev_as_the_payout_model():
 
     assert result is not None
     assert result.of("payout model").detail == "cash chip EV"
+
+
+@pytest.mark.parametrize(("query_context", "simulation_context"), (("", "cash"), ("cash", "")))
+def test_cash_ev_requires_known_context_on_both_sides(query_context, simulation_context):
+    result = judged(
+        catalog_over(FakeSimulation(), declared=[{"context": simulation_context}]),
+        query_of(context=query_context),
+    ).matches[0]
+
+    assert result.of("context").status == UNKNOWN
+    assert result.comparable is False
 
 
 def test_a_stack_between_the_bands_is_approximate_and_is_not_priced():

@@ -1752,6 +1752,7 @@ def reviewed_hand(**fields):
         "effective_stack_bb": 100.0,
         "ante_bb": 0.0,
         "blinds": {"sb_bb": 0.5, "bb_bb": 1.0},
+        "tournament": None,
         "seats": ["SB", "BB"],
         "actions": [{"seat": "SB", "action": "Fold"}],
     }
@@ -1808,7 +1809,7 @@ def review(main_window, tmp_path):
             "ante": 0.0,
             "kind": "csv",
             "columns": {},
-            "meta": {"sb_bb": "0.5", "bb_bb": "1"},
+            "meta": {"sb_bb": "0.5", "bb_bb": "1", "context": "cash"},
         }
     ]
     panel.load(str(path))
@@ -2268,7 +2269,7 @@ HU_SIMULATION = {
     "infos": "no Rake",
     "ante": 0.0,
     "kind": "monker",
-    "meta": {"sb_bb": "0.5", "bb_bb": "1"},
+    "meta": {"sb_bb": "0.5", "bb_bb": "1", "context": "cash"},
 }
 
 
@@ -2501,7 +2502,7 @@ RAKE_TABLES = (
         "infos": "low rake",
         "ante": 0.0,
         "kind": "csv",
-        "meta": {"rake_percent": "2", "sb_bb": "0.5", "bb_bb": "1"},
+        "meta": {"rake_percent": "2", "sb_bb": "0.5", "bb_bb": "1", "context": "cash"},
     },
     {
         "plrs": 2,
@@ -2512,7 +2513,7 @@ RAKE_TABLES = (
         "infos": "high rake",
         "ante": 0.0,
         "kind": "csv",
-        "meta": {"rake_percent": "8", "sb_bb": "0.5", "bb_bb": "1"},
+        "meta": {"rake_percent": "8", "sb_bb": "0.5", "bb_bb": "1", "context": "cash"},
     },
 )
 

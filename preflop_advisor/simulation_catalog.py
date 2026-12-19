@@ -904,10 +904,7 @@ class SimulationCatalog:
         worst = max((_SEVERITY[dimension.status] for dimension in dimensions if dimension.judged), default=0)
         status = _STATUS_BY_SEVERITY[worst]
         payout = next(dimension for dimension in dimensions if dimension.name == "payout model")
-        tournament_involved = "tournament" in {query.context.lower(), meta.context.lower()}
-        payout_known = not tournament_involved or (
-            query.context.lower() == meta.context.lower() == "tournament" and payout.status == EXACT
-        )
+        payout_known = _economic_context_known(query, meta, payout)
         return Compatibility(
             simulation_id=entry.simulation_id,
             name=meta.label,
@@ -955,6 +952,14 @@ def _structural_facts_known(query: SimulationQuery, dimensions: tuple[Dimension,
     required = ("game", "players", "stack", "ante", "blinds")
     judged = {dimension.name: dimension.judged for dimension in dimensions}
     return stated and all(judged.get(name, False) for name in required)
+
+
+def _economic_context_known(query: SimulationQuery, meta: SimulationMeta, payout: Dimension) -> bool:
+    """Only price within a positively matched cash or tournament context."""
+    context = query.context.lower()
+    if not context or context != meta.context.lower():
+        return False
+    return context == "cash" or (context == "tournament" and payout.status == EXACT)
 
 
 def _game_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:

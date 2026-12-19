@@ -119,7 +119,7 @@ def matcher_over(*providers: object, tolerance: Tolerance | None = None) -> Node
             Candidate(
                 name=f"sim{index}",
                 provider=provider,
-                declared={"sb_bb": "0.5", "bb_bb": "1"},
+                declared={"sb_bb": "0.5", "bb_bb": "1", "context": "cash"},
             )
             for index, provider in enumerate(providers)
         ],
@@ -141,6 +141,7 @@ def hand_of(*actions: RealAction, hero: str = "SB", cards: str = REFERENCE_HAND,
     fields.setdefault("stack_bb", 100.0)
     fields.setdefault("seats", ("SB", "BB"))
     fields.setdefault("blinds_stated", True)
+    fields.setdefault("tournament_context", False)
     return RealHand(
         hand_id=str(fields.pop("hand_id", "h1")),
         hero=hero,
@@ -167,6 +168,7 @@ def raw_hand(**fields: object) -> dict:
         "effective_stack_bb": 100.0,
         "ante_bb": 0.0,
         "blinds": {"sb_bb": 0.5, "bb_bb": 1.0},
+        "tournament": None,
         "seats": ["SB", "BB"],
         "actions": [
             {"seat": "SB", "action": "Raise", "to_bb": 2.5},

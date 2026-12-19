@@ -57,11 +57,12 @@ depth.
 
 Missing game, table size, stack depth, blinds, ante, rake and cash/tournament context remain
 unknown for compatibility decisions. Display placeholders are not used to make an EV claim.
-Tournament hands need a matching payout model (`chip_ev` or `icm`) before they can be priced;
-unknown rake is not treated as zero. A manually selected simulation still cannot bridge a
-variant mismatch. For multiway decisions, the selected provider must resolve the complete
-public action prefix; a missing node or unsupported line receives no score. Unsupported
-additional posts or dead money and an unmodeled ante structure are shown as unsupported.
+EV pricing requires a positively matched cash or tournament context; tournament hands also
+need a matching payout model (`chip_ev` or `icm`). Unknown rake is not treated as zero. A
+manually selected simulation still cannot bridge a variant mismatch. For multiway decisions,
+the selected provider must resolve the complete public action prefix; a missing node or
+unsupported line receives no score. Unsupported additional posts or dead money and an
+unmodeled ante structure are shown as unsupported.
 
 A malformed hand is reported with its hand index while other valid hands in the same `hands`
 array remain readable. A document without a hand array is refused. PreflopAdvisor does not
