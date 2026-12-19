@@ -803,28 +803,31 @@ class HandReviewPanel(QWidget):
             self.problems.setText("Select exactly one decision for exact replay.")
             return
         entry = chosen[0]
-        decision = entry.decision
-        if entry.match.status != "exact" or not entry.match.comparable:
-            reason = entry.match.note or entry.match.compatibility or entry.match.status
+        reason = self.exact_replay_unavailable_reason(entry)
+        if reason:
             self.problems.setText(f"Exact replay is unavailable: {reason}.")
-            return
-        if entry.match.node is None or decision.hand.hand_key is None:
-            self.problems.setText("Exact replay is unavailable: the source node or concrete cards are missing.")
-            return
-        if decision.pot_bb is None or decision.taken.to_call_bb is None:
-            self.problems.setText("Exact replay is unavailable: the source pot or amount owed is unknown.")
-            return
-        if decision.reconstructed_effective_stack_bb is None and not decision.hand.stack_stated:
-            self.problems.setText("Exact replay is unavailable: the effective stack is unknown.")
-            return
-        if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
-            self.problems.setText("Exact replay is unavailable: the recorded and reconstructed pots differ.")
-            return
-        if decision.effective_stack_discrepancy_bb is not None and abs(decision.effective_stack_discrepancy_bb) > 1e-6:
-            self.problems.setText("Exact replay is unavailable: the recorded and reconstructed stacks differ.")
             return
         self.problems.setText("")
         self.replayRequested.emit(entry, entry.match.simulation)
+
+    @staticmethod
+    def exact_replay_unavailable_reason(entry: ReviewedDecision) -> str:
+        """Explain why one selected source decision cannot be replayed as-is."""
+        decision = entry.decision
+        match = entry.match
+        if match.status != "exact" or not match.comparable:
+            return match.note or match.compatibility or match.status
+        if match.node is None or decision.hand.hand_key is None:
+            return "the source node or concrete cards are missing"
+        if decision.pot_bb is None or decision.taken.to_call_bb is None:
+            return "the source pot or amount owed is unknown"
+        if decision.reconstructed_effective_stack_bb is None and not decision.hand.stack_stated:
+            return "the effective stack is unknown"
+        if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
+            return "the recorded and reconstructed pots differ"
+        if decision.effective_stack_discrepancy_bb is not None and abs(decision.effective_stack_discrepancy_bb) > 1e-6:
+            return "the recorded and reconstructed stacks differ"
+        return ""
 
     def note_left_out(self, left_out: int) -> None:
         """Say how many decisions the session could not take, and what to do about them.

@@ -438,83 +438,23 @@ class TrainerPanel(QWidget):
         """Ask one matched decision with its original cards and pre-action context."""
         self.clear_answer()
         self.question = None
-
-        def unavailable(reason: str) -> bool:
-            self.spot_label.setText(f"Exact replay is unavailable: {reason}")
-            self.table.show_state(None)
-            return False
-
         decision = getattr(reviewed, "decision", None)
         match = getattr(reviewed, "match", None)
-        if decision is None or match is None or getattr(match, "status", "") != "exact":
-            return unavailable("the selected source decision is not an exact match")
-        if not getattr(match, "comparable", False) or getattr(match, "node", None) is None:
-            return unavailable("the matched strategy or node is unavailable")
-        if decision.pot_bb is None or decision.taken.to_call_bb is None:
-            return unavailable("the source pot, amount owed or effective stack is unknown")
-        if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
-            return unavailable("the source pot does not match the reconstructed pot")
-        if decision.effective_stack_discrepancy_bb is not None and abs(decision.effective_stack_discrepancy_bb) > 1e-6:
-            return unavailable("the source effective stack does not match the reconstructed stack")
-
+        reason = self.exact_replay_context_error(decision, match)
+        if reason:
+            return self.exact_replay_unavailable(reason)
         hand = str(decision.hand.hero_cards).replace(" ", "")
         if not decision.hand.hand_key:
-            return unavailable("the source cards are absent or invalid")
+            return self.exact_replay_unavailable("the source cards are absent or invalid")
         tree = self.tree_source()
         if tree is None:
-            return unavailable("no compatible simulation is selected")
+            return self.exact_replay_unavailable("no compatible simulation is selected")
         try:
-            provider = provider_for(tree, self.tree_reader_configs)
-            metadata = provider.metadata()
-            self.note_simulation(tree)
-            self.chips_per_bb = metadata.chips_per_bb
-            self.stack = metadata.stack_bb
-            self.game = metadata.game
-            self.ante = metadata.ante_bb
-            self.seats = list(metadata.seats)
-            self.sizings = provider.sizings()
-            source_stack = decision.reconstructed_effective_stack_bb
-            stack_reconstructed = source_stack is not None
-            if source_stack is None and decision.hand.stack_stated:
-                # The declared effective stack is the exact starting stack when only folds
-                # precede this action; blind and ante commitments are already replayed by
-                # the provider's table state. A prior call or raise needs per-seat stacks.
-                prior = decision.hand.actions[: decision.index]
-                if all(action.betting_kind == "Fold" for action in prior):
-                    source_stack = decision.hand.stack_bb
-            if source_stack is None:
-                return unavailable("the source effective stack is unknown for this action")
-            spot = decision.spot(match.node)
-            node = provider.resolve(node_for(spot.hero, spot.line))
-            if node is None or node_identity(node) != node_identity(match.node):
-                return unavailable("the selected simulation no longer holds the source decision")
-            legal_actions = provider.legal_actions(node)
-            results = provider.strategy(node, hand)
-            if not gradable(results, self.chips_per_bb, legal_actions):
-                return unavailable("the selected simulation has no complete priced action set for these cards")
-            reviewed_results = tuple(getattr(reviewed, "mix", ()))
-            if not reviewed_results or results != reviewed_results:
-                return unavailable("the selected strategy changed since this hand was reviewed")
-            question = self.question_for(provider, spot, hand, results, legal_actions)
+            question, spot, reason = self.build_exact_replay_question(reviewed, decision, match, hand, tree)
         except (PreflopAdvisorError, ValueError) as error:
-            return unavailable(str(error))
-
-        if question.table is None:
-            return unavailable("the source table state cannot be displayed")
-        if stack_reconstructed:
-            hero_seat = question.table.seat(decision.hand.hero)
-            opponents = [
-                seat.stack
-                for seat in question.table.seats
-                if not seat.hero and not seat.folded and seat.stack is not None
-            ]
-            if hero_seat is None or hero_seat.stack is None or not opponents:
-                return unavailable("the selected simulation cannot establish the effective stack")
-            effective_stack = min(hero_seat.stack, max(opponents))
-            if abs(effective_stack - source_stack) > 1e-6:
-                return unavailable("the source effective stack does not match the selected simulation")
-        elif abs(decision.hand.stack_bb - metadata.stack_bb) > 1e-6:
-            return unavailable("the source starting stack does not match the selected simulation")
+            return self.exact_replay_unavailable(str(error))
+        if reason:
+            return self.exact_replay_unavailable(reason)
         question = replace(
             question,
             table=replace(
@@ -536,6 +476,85 @@ class TrainerPanel(QWidget):
         self.show_answers(question)
         self.next_button.setText("Train another hand at this node")
         return True
+
+    @staticmethod
+    def exact_replay_context_error(decision: object, match: object) -> str:
+        """Validate the source facts that must be known before a provider is read."""
+        if decision is None or match is None or getattr(match, "status", "") != "exact":
+            return "the selected source decision is not an exact match"
+        if not getattr(match, "comparable", False) or getattr(match, "node", None) is None:
+            return "the matched strategy or node is unavailable"
+        if decision.pot_bb is None or decision.taken.to_call_bb is None:
+            return "the source pot, amount owed or effective stack is unknown"
+        if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
+            return "the source pot does not match the reconstructed pot"
+        if decision.effective_stack_discrepancy_bb is not None and abs(decision.effective_stack_discrepancy_bb) > 1e-6:
+            return "the source effective stack does not match the reconstructed stack"
+        return ""
+
+    def exact_replay_unavailable(self, reason: str) -> bool:
+        """Clear the stale answer and explain why exact replay cannot be shown."""
+        self.spot_label.setText(f"Exact replay is unavailable: {reason}")
+        self.table.show_state(None)
+        return False
+
+    def build_exact_replay_question(
+        self, reviewed: object, decision: object, match: object, hand: str, tree: dict[str, Any]
+    ) -> tuple[Question | None, Spot | None, str]:
+        """Read the selected provider and validate a replay against its current strategy."""
+        provider = provider_for(tree, self.tree_reader_configs)
+        metadata = provider.metadata()
+        self.note_simulation(tree)
+        self.chips_per_bb = metadata.chips_per_bb
+        self.stack = metadata.stack_bb
+        self.game = metadata.game
+        self.ante = metadata.ante_bb
+        self.seats = list(metadata.seats)
+        self.sizings = provider.sizings()
+        source_stack = decision.reconstructed_effective_stack_bb
+        stack_reconstructed = source_stack is not None
+        if source_stack is None and decision.hand.stack_stated:
+            prior = decision.hand.actions[: decision.index]
+            if all(action.betting_kind == "Fold" for action in prior):
+                source_stack = decision.hand.stack_bb
+        if source_stack is None:
+            return None, None, "the source effective stack is unknown for this action"
+        if not stack_reconstructed and abs(decision.hand.stack_bb - metadata.stack_bb) > 1e-6:
+            return None, None, "the source starting stack does not match the selected simulation"
+        spot = decision.spot(match.node)
+        node = provider.resolve(node_for(spot.hero, spot.line))
+        if node is None or node_identity(node) != node_identity(match.node):
+            return None, None, "the selected simulation no longer holds the source decision"
+        legal_actions = provider.legal_actions(node)
+        results = provider.strategy(node, hand)
+        if not gradable(results, self.chips_per_bb, legal_actions):
+            return None, None, "the selected simulation has no complete priced action set for these cards"
+        reviewed_results = tuple(getattr(reviewed, "mix", ()))
+        if not reviewed_results or results != reviewed_results:
+            return None, None, "the selected strategy changed since this hand was reviewed"
+        question = self.question_for(provider, spot, hand, results, legal_actions)
+        reason = self.replay_stack_mismatch(question, decision, source_stack, stack_reconstructed)
+        return (None, spot, reason) if reason else (question, spot, "")
+
+    @staticmethod
+    def replay_stack_mismatch(
+        question: Question, decision: object, source_stack: float, stack_reconstructed: bool
+    ) -> str:
+        """Refuse replay if the source effective stack cannot be reproduced by the tree."""
+        if question.table is None:
+            return "the source table state cannot be displayed"
+        if not stack_reconstructed:
+            return ""
+        hero_seat = question.table.seat(decision.hand.hero)
+        opponents = [
+            seat.stack for seat in question.table.seats if not seat.hero and not seat.folded and seat.stack is not None
+        ]
+        if hero_seat is None or hero_seat.stack is None or not opponents:
+            return "the selected simulation cannot establish the effective stack"
+        effective_stack = min(hero_seat.stack, max(opponents))
+        if abs(effective_stack - source_stack) > 1e-6:
+            return "the source effective stack does not match the selected simulation"
+        return ""
 
     def draw(self, tree: dict[str, Any]) -> Question | None:
         """Pick a spot and a hand the selected tree can answer.
