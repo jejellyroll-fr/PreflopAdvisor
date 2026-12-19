@@ -18,6 +18,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from .scoring import BLUNDER, DEFAULT_THRESHOLDS, score_choice, strategy_issue
 from .strategy import Node, StrategyResult
 from .table_state import TableState
 from .types import ActionSequence
@@ -33,10 +34,6 @@ HOLDEM_SUFFIXES = ("s", "o")
 #: thing rather than "a Random, or else the random module".
 _RANDOM = random.Random()
 
-#: How much EV a choice may give up and still count as each verdict, in big blinds.
-#: Anything under the first is the solver's own play, near enough to be indistinguishable.
-DEFAULT_THRESHOLDS = ((0.05, "Correct"), (0.25, "Inaccuracy"), (0.75, "Mistake"))
-BLUNDER = "Blunder"
 VERDICTS = ("Correct", "Inaccuracy", "Mistake", BLUNDER)
 
 
@@ -244,7 +241,7 @@ def gradable(results: Sequence[StrategyResult]) -> bool:
     a decision only where this holds. A button that drills a node the trainer will not
     ask about is a button that reports there was nothing to answer.
     """
-    return bool(results) and all(result.ev is not None for result in results)
+    return not strategy_issue(results)
 
 
 def grade(results: Sequence[StrategyResult], chosen: str, chips_per_bb: float) -> Verdict:
@@ -258,19 +255,15 @@ def grade(results: Sequence[StrategyResult], chosen: str, chips_per_bb: float) -
     :raises ValueError: if the node holds nothing this can score -- every entry's EV is
         absent, or the answered action's is. Callers skip such a node before asking.
     """
-    scored = [entry for entry in results if entry.ev is not None]
-    if not scored:
-        raise ValueError("No entry of this node carries an EV to grade against")
-    best = max(scored, key=_ev)
-    answered = next((entry for entry in scored if entry.action == chosen), None)
-    if answered is None:
-        raise ValueError(f"{chosen} is not an action of this node")
-
-    loss = (_ev(best) - _ev(answered)) / chips_per_bb
+    score = score_choice(results, chosen, chips_per_bb)
+    if not score.eligible:
+        raise ValueError(score.reason)
+    assert score.loss_bb is not None and score.best_action is not None
+    loss = score.loss_bb
     for limit, label in DEFAULT_THRESHOLDS:
         if loss <= limit:
-            return Verdict(label, loss, chosen, best.action)
-    return Verdict(BLUNDER, loss, chosen, best.action)
+            return Verdict(label, loss, chosen, score.best_action)
+    return Verdict(BLUNDER, loss, chosen, score.best_action)
 
 
 def _ev(result: StrategyResult) -> float:

@@ -109,6 +109,7 @@ from typing import Any
 
 from .hand_classes import ranks_of
 from .hand_convert_helper import hand_key_of
+from .scoring import MISTAKE_THRESHOLD_BB, PRACTICE_THRESHOLD_BB, Score, score_choice
 from .simulation_catalog import (
     RAISE_KINDS,
     Candidate,
@@ -152,7 +153,8 @@ STACK_TOLERANCE_BB = 10.0
 MISTAKE_LIMIT = 10
 #: How many of a node's own hands to try when the one asked about is not in it, which happens
 #: on a truncated export. Drawn from what the node holds, so the first realisable one answers.
-MIN_LOSS_BB = 0.02
+# Kept as the public close-decision threshold used by the review panel's practice queue.
+MIN_LOSS_BB = PRACTICE_THRESHOLD_BB
 
 
 @dataclass(frozen=True)
@@ -386,6 +388,7 @@ class ReviewedDecision:
     mix: tuple[StrategyResult, ...] = ()
     taken_ev: float | None = None
     best_ev: float | None = None
+    score: Score | None = None
 
     @property
     def status(self) -> str:
@@ -404,6 +407,8 @@ class ReviewedDecision:
     @property
     def best_action(self) -> str | None:
         """The solver's own choice, when there is a strategy to read one from."""
+        if self.score is not None:
+            return self.score.best_action
         scored = [result for result in self.mix if result.ev is not None]
         if not scored:
             return None
@@ -416,6 +421,8 @@ class ReviewedDecision:
         ``None`` rather than zero for every case where the comparison would be invented: an
         unmatched decision, a tree without EVs, an action the solver does not hold.
         """
+        if self.score is not None:
+            return self.score.loss_bb
         if not self.match.matched or self.taken_ev is None or self.best_ev is None:
             return None
         return max(0.0, self.best_ev - self.taken_ev)
@@ -999,6 +1006,7 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
         mix: tuple[StrategyResult, ...] = ()
         taken_ev: float | None = None
         best_ev: float | None = None
+        score = Score(None, None, None, None, "unmatched_or_incomparable")
         # Only a match the catalog judged close enough is priced. An approximate simulation is
         # still shown and drillable -- the frequencies are worth reading -- and an EV loss
         # computed across the gap it admits to would be exactly the number this layer exists
@@ -1008,12 +1016,20 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
             if provider is not None:
                 mix = provider.strategy(match.node, decision.hand.hero_cards)
                 chips = provider.metadata().chips_per_bb
-                evs = {result.action: result.ev for result in mix if result.ev is not None}
-                if match.taken_action in evs:
-                    taken_ev = evs[match.taken_action] / chips
-                if evs:
-                    best_ev = max(evs.values()) / chips
-        reviewed.append(ReviewedDecision(decision=decision, match=match, mix=mix, taken_ev=taken_ev, best_ev=best_ev))
+                if match.taken_action is not None:
+                    score = score_choice(mix, match.taken_action, chips)
+                    taken_ev = score.chosen_ev_bb
+                    best_ev = score.best_ev_bb
+        reviewed.append(
+            ReviewedDecision(
+                decision=decision,
+                match=match,
+                mix=mix,
+                taken_ev=taken_ev,
+                best_ev=best_ev,
+                score=score,
+            )
+        )
     return reviewed
 
 
@@ -1046,11 +1062,18 @@ def review_hands(hands: Iterable[RealHand], matcher: NodeMatcher) -> list[Review
     return review((decision for hand in hands for decision in hand.decisions()), matcher)
 
 
-def mistakes(reviewed: Iterable[ReviewedDecision], min_loss_bb: float = MIN_LOSS_BB) -> list[ReviewedDecision]:
-    """The decisions worth retraining: matched, priced, and worse than the floor."""
+def mistakes(
+    reviewed: Iterable[ReviewedDecision], min_loss_bb: float = PRACTICE_THRESHOLD_BB
+) -> list[ReviewedDecision]:
+    """Practice candidates above the close-decision floor, including small losses."""
     return [
         entry for entry in ranked_by_loss(reviewed) if entry.ev_loss_bb is not None and entry.ev_loss_bb >= min_loss_bb
     ]
+
+
+def economic_mistakes(reviewed: Iterable[ReviewedDecision]) -> list[ReviewedDecision]:
+    """Losses above the economic-mistake threshold, separate from practice candidates."""
+    return mistakes(reviewed, MISTAKE_THRESHOLD_BB)
 
 
 # --------------------------------------------------------------------------------------
