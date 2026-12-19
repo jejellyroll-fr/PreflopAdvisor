@@ -378,6 +378,13 @@ def test_short_all_in_call_uses_the_real_total_contribution_and_pot_facts():
     assert hands[0].tournament_context is False
 
 
+def test_actions_are_normalized_using_their_legal_betting_state():
+    assert RealAction("BB", "Call", to_call_bb=0.0).kind == "Check"
+    assert RealAction("SB", "AllIn", to_bb=2.0, to_call_bb=3.0, all_in=True).kind == "Call"
+    assert RealAction("SB", "AllIn", to_bb=20.0, to_call_bb=3.0, all_in=True).kind == "AllIn"
+    assert RealAction("SB", "mystery", to_bb=3.0).kind == "Unknown"
+
+
 def test_a_producer_pot_disagreement_is_retained_beside_the_reconstruction():
     hand = hand_of(
         act("BU", "Raise", 3.5),
@@ -694,6 +701,20 @@ def test_a_call_is_matched_by_kind(csv_simulation):
 
     assert match.status == "exact"
     assert match.taken_action == "Call"
+
+
+def test_a_zero_to_call_check_matches_a_passive_monker_call():
+    simulation = FakeSimulation(
+        actions=("Call", "Fold"),
+        strategy={"Call": (1.0, 0.0), "Fold": (0.0, -1.0)},
+    )
+    decision = hand_of(RealAction("SB", "Call", to_call_bb=0.0)).decisions()[0]
+
+    match = matcher_over(simulation).match(decision)
+
+    assert decision.taken.kind == "Check"
+    assert match.status == "exact"
+    assert match.taken_action == "Call", "the stored provider name remains available for lookup"
 
 
 # --------------------------------------------------------------------------------------
