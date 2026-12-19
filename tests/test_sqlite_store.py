@@ -346,8 +346,10 @@ def test_an_interrupted_build_leaves_no_database(small_tree, monkeypatch):
 # --------------------------------------------------------------------------------------
 
 
-def test_the_store_is_off_unless_the_configuration_asks_for_it(hu_tree, tree_configs):
-    processor = ActionProcessor(HU_POSITIONS, dict(hu_tree), dict(tree_configs))
+def test_the_store_is_off_unless_the_configuration_asks_for_it(hu_tree, tree_configs, tmp_path):
+    tree = dict(hu_tree)
+    tree["folder"] = str(tmp_path)
+    processor = ActionProcessor(HU_POSITIONS, tree, dict(tree_configs))
 
     assert processor.store is None
     assert not os.path.exists(database_of(processor.path))

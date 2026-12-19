@@ -187,24 +187,26 @@ class RealAction:
 
     @property
     def kind(self) -> str:
-        """Which of the model's kinds this action is in its legal betting state.
+        """The provider's action kind, preserving an explicit all-in label for display.
 
-        Read by the same reading the stored actions get, so a history that writes "raises"
-        and a tree that stores "Raise" are one action -- which is what a line of play and a
-        decision's own move are compared through. A passive provider ``Call`` with nothing
-        owed is a check, and a short all-in that cannot cover the amount owed is a call.
+        Use :attr:`betting_kind` when comparing opportunity families or legal actions. The
+        raw all-in label is useful to show the action the source actually recorded.
         """
         kind = kind_of_action(self.action)
         if kind == "Call" and self.to_call_bb is not None and self.to_call_bb <= 1e-9:
             return "Check"
-        if (
-            kind == "AllIn"
-            and self.all_in
-            and self.to_bb is not None
-            and self.to_call_bb is not None
-            and self.to_bb <= self.to_call_bb + 1e-9
-        ):
-            return "Call"
+        return kind
+
+    @property
+    def betting_kind(self) -> str:
+        """Resolve an all-in as a call or raise only when its legal amount is known."""
+        kind = kind_of_action(self.action)
+        if kind == "Call" and self.to_call_bb is not None and self.to_call_bb <= 1e-9:
+            return "Check"
+        if kind == "AllIn":
+            if not self.all_in or self.added_bb is None or self.to_call_bb is None:
+                return "Unknown"
+            return "Call" if self.added_bb <= self.to_call_bb + 1e-9 else "Raise"
         return kind
 
 
@@ -291,7 +293,7 @@ class RealHand:
         for index, action in enumerate(self.actions):
             effective_action = action
             if (
-                action.kind in RAISE_KINDS
+                action.betting_kind == "Raise"
                 and action.to_bb is None
                 and action.added_bb is not None
                 and action.seat in contributed
@@ -316,7 +318,7 @@ class RealHand:
                         reopening_issue=_action_reopening_issue(self.actions[: index + 1]),
                     )
                 )
-            line.append((action.seat, action.kind))
+            line.append((action.seat, action.betting_kind))
             pot, level = _after(pot, level, contributed, effective_action)
         return decisions
 
@@ -498,9 +500,9 @@ def _after(
     already = contributed.get(seat, 0.0)
     if level is None and action.to_call_bb is not None and seat in contributed:
         level = already + action.to_call_bb
-    if action.kind == "Fold" or action.kind == "Check":
+    if action.betting_kind in ("Fold", "Check", "Unknown"):
         return pot, level
-    if action.kind in ("Raise", "AllIn"):
+    if action.betting_kind == "Raise":
         if action.to_bb is None:
             contributed.pop(seat, None)
             return None, None
@@ -540,11 +542,19 @@ def _normalize_action_commitments(
     for action in actions:
         if level is None and action.to_call_bb is not None and action.seat in contributed:
             level = contributed[action.seat] + action.to_call_bb
-        effective = _resolve_action_commitment(action, contributed)
+        prior = contributed.get(action.seat)
+        to_call = action.to_call_bb
+        if to_call is None and level is not None and prior is not None:
+            to_call = max(level - prior, 0.0)
+        added = action.added_bb
+        if added is None and action.to_bb is not None and prior is not None:
+            added = max(action.to_bb - prior, 0.0)
+        contextual = replace(action, to_call_bb=to_call, added_bb=added)
+        effective = _resolve_action_commitment(contextual, contributed)
         normalized.append(effective)
-        if action.kind in ("Fold", "Check"):
+        if effective.betting_kind in ("Fold", "Check", "Unknown"):
             continue
-        if action.kind in RAISE_KINDS:
+        if effective.betting_kind == "Raise":
             level = _update_raised_commitment(effective, contributed, level)
         else:
             _update_called_commitment(effective, contributed, level)
@@ -553,7 +563,7 @@ def _normalize_action_commitments(
 
 def _resolve_action_commitment(action: RealAction, contributed: Mapping[str, float]) -> RealAction:
     """Use added chips to resolve a raise only when its prior contribution is known."""
-    if action.kind not in RAISE_KINDS or action.to_bb is not None or action.added_bb is None:
+    if action.betting_kind != "Raise" or action.to_bb is not None or action.added_bb is None:
         return action
     if action.seat not in contributed:
         return action
@@ -600,10 +610,10 @@ def _reopening_step(
     """Apply one action to the level and each seat's last acted-at level."""
     if level is None:
         return "the betting state is unknown after an unsized raise", level, last_full_raise
-    if action.kind in ("Fold", "Check"):
+    if action.betting_kind in ("Fold", "Check", "Unknown"):
         last_acted[action.seat] = level
         return "", level, last_full_raise
-    if action.kind not in RAISE_KINDS:
+    if action.betting_kind != "Raise":
         last_acted[action.seat] = level
         return "", level, last_full_raise
     return _reopening_raise_step(action, level, last_full_raise, last_acted)
@@ -687,10 +697,10 @@ def _account_remaining_action(
     level: float,
 ) -> float | None:
     """Apply one prior action to independently reconstructed stacks and betting state."""
-    if action.kind == "Fold":
+    if action.betting_kind == "Fold":
         active.discard(action.seat)
         return level
-    if action.kind == "Check":
+    if action.betting_kind in ("Check", "Unknown"):
         return level
     prior = street_committed.get(action.seat, 0.0)
     committed = _committed_action_total(action, prior, level)
@@ -698,12 +708,12 @@ def _account_remaining_action(
         return None
     street_committed[action.seat] = committed
     remaining[action.seat] -= max(0.0, committed - prior)
-    return max(level, committed) if action.kind in RAISE_KINDS else level
+    return max(level, committed) if action.betting_kind == "Raise" else level
 
 
 def _committed_action_total(action: RealAction, prior: float, level: float) -> float | None:
     """The known total put in by one raise or call, or ``None`` when it cannot be rebuilt."""
-    if action.kind in RAISE_KINDS:
+    if action.betting_kind == "Raise":
         return action.to_bb
     if action.to_bb is not None:
         return min(level, action.to_bb)
@@ -1330,13 +1340,13 @@ class NodeMatcher:
                     status="unsupported",
                     note=f"the line reaches {action.seat}, who is not seated at this table",
                 )
-            if action.kind == "Unknown":
+            if action.betting_kind == "Unknown":
                 return Reading(
                     line=tuple(line),
                     status="unsupported",
                     note=f"the history action {action.action!r} is not supported",
                 )
-            if action.kind in RAISE_KINDS:
+            if action.betting_kind == "Raise":
                 name, sizing_status, note = self._identify_sizing(
                     provider, list(line), action, hand.hero_cards, metadata, sizings
                 )
@@ -1345,7 +1355,7 @@ class NodeMatcher:
                 status = _weaker(status, sizing_status)
                 line.append((action.seat, name))
                 continue
-            line.append((action.seat, action.kind))
+            line.append((action.seat, action.betting_kind))
         node = provider.resolve(node_for(hand.hero, list(line)))
         if node is None:
             return Reading(line=tuple(line), status="no node", note="the tree holds no decision on this line")
@@ -1364,7 +1374,7 @@ class NodeMatcher:
             actions is the size that was played, which is a decision the tree does not hold
             rather than one it holds approximately.
         """
-        kind = decision.taken.kind
+        kind = decision.taken.betting_kind
         if kind == "Unknown":
             return None, "unsupported", f"the history action {decision.taken.action!r} is not supported"
         if kind in RAISE_KINDS:

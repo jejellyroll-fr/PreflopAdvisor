@@ -138,7 +138,12 @@ MIGRATIONS: tuple[str, ...] = (
 GROUPINGS: dict[str, str] = {
     "node": "a.node_id",
     "position": "a.hero",
-    "family": "CASE WHEN a.family_version = 1 THEN 'Legacy family: ' || a.family ELSE a.family END",
+    "family": (
+        "CASE WHEN a.family_version = "
+        f"{FAMILY_VERSION} THEN a.family "
+        "WHEN a.family_version = 1 THEN 'Legacy family: ' || a.family "
+        "ELSE 'Legacy family v' || a.family_version || ': ' || a.family END"
+    ),
     "hand": "a.hand_key",
     "simulation": "a.simulation",
     "hand_class": "c.name",

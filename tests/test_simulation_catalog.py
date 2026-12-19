@@ -698,6 +698,11 @@ def test_the_four_kinds_of_action_are_read_from_how_they_are_written():
     assert kind_of_action("checks") == "Check"
     assert kind_of_action("calls") == "Call"
     assert kind_of_action("mystery") == "Unknown"
+    assert kind_of_action("RaiseFutureAction") == "Unknown"
+    assert kind_of_action("AllInOrFold") == "Unknown"
+    assert kind_of_action("Raise2.5bb") == "Raise"
+    assert kind_of_action("Raise75Pot") == "Raise"
+    assert kind_of_action("RaisePot") == "Raise"
     assert kind_of_action("Pot") == "Raise"
     assert kind_of_action("3xOpen") == "Raise"
 
@@ -716,7 +721,15 @@ def test_a_hand_answers_a_query_with_what_it_knows():
 
 
 def test_a_known_all_in_raise_before_the_decision_is_sizing_evidence():
-    hand = hand_of(act("BU", "AllIn", 100.0), act("SB", "Call", 100.0), hero="SB")
+    from preflop_advisor.hand_review import RealAction
+
+    hand = hand_of(
+        RealAction("BU", "AllIn", to_bb=100.0, added_bb=100.0, to_call_bb=1.0, all_in=True),
+        act("SB", "Call", 100.0),
+        hero="SB",
+        seats=("BU", "SB", "BB"),
+        table_size=3,
+    )
 
     query = SimulationQuery.from_hand(hand, before_action=1)
 

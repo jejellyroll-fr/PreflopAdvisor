@@ -35,7 +35,7 @@ from .trainer import Spot, spots_for
 from .types import ActionSequence
 
 #: Version of the opportunity labels written to training history.
-FAMILY_VERSION = 2
+FAMILY_VERSION = 3
 #: Opportunity families. The action the hero took is stored separately from this context.
 FAMILIES = (
     "unopened",
@@ -48,6 +48,7 @@ FAMILIES = (
     "vs 3bet",
     "vs 4bet",
     "vs 5bet",
+    "unknown",
 )
 #: What "mixed" means by default: an action played at least this often is really played.
 MIXED_THRESHOLD = 0.10
@@ -56,7 +57,9 @@ MIXED_THRESHOLD = 0.10
 def family_of(line: ActionSequence, hero: str) -> str:
     """Classify the opportunity before the hero acts, independent of their response."""
     kinds = [kind_of_action(action) for _, action in line]
-    raises = [index for index, kind in enumerate(kinds) if kind in ("Raise", "AllIn")]
+    if any(kind in ("Unknown", "AllIn") for kind in kinds):
+        return "unknown"
+    raises = [index for index, kind in enumerate(kinds) if kind == "Raise"]
     if not raises:
         if "Call" not in kinds:
             return "unopened"
@@ -78,7 +81,10 @@ def family_of(line: ActionSequence, hero: str) -> str:
 def villain_of(line: ActionSequence) -> str | None:
     """The seat the hero is up against: whoever made the last aggressive action."""
     for seat, action in reversed(line):
-        if kind_of_action(action) in ("Raise", "AllIn"):
+        kind = kind_of_action(action)
+        if kind in ("Unknown", "AllIn"):
+            return None
+        if kind == "Raise":
             return seat
     for seat, action in reversed(line):
         if kind_of_action(action) == "Call":

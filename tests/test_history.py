@@ -74,7 +74,7 @@ def test_an_answer_names_its_node_by_its_line_of_play():
     assert recorded.node_id == "BB:SB Raise;BB Call"
     assert recorded.line_text == "SB Raise BB Call"
     assert recorded.family == "vs open"
-    assert recorded.family_version == 2
+    assert recorded.family_version == 3
     assert recorded.response == "Call"
 
 
@@ -255,6 +255,14 @@ def test_answers_keep_the_known_training_context_and_unverified_identity(history
     assert stored.identity_status == "partial"
 
 
+def test_prior_family_versions_are_kept_separate_from_current_labels(history, tmp_path):
+    history.record(answer())
+    with sqlite3.connect(tmp_path / "training.db") as conn:
+        conn.execute("UPDATE answers SET family_version = 2")
+
+    assert history.weaknesses("family")[0].key == "Legacy family v2: vs open"
+
+
 # --------------------------------------------------------------------------------------
 # What the history says
 
@@ -330,7 +338,7 @@ def test_legacy_family_rows_are_labeled_and_not_mixed_with_new_rows(history):
     tally = history.tally("family")
 
     assert set(tally) == {"Legacy family: vs open", "vs open"}
-    assert history.answers()[0].family_version == 2
+    assert history.answers()[0].family_version == 3
     assert history.answers()[1].family_version == 1
 
 
@@ -510,7 +518,7 @@ def test_an_answer_can_be_read_back_whole(history):
     assert stored.hero == "BB"
     assert stored.line == "SB Raise"
     assert stored.family == "vs open"
-    assert stored.family_version == 2
+    assert stored.family_version == 3
     assert stored.hand_key == "(3K)(4A)"
     assert stored.best == "Raise"
     assert stored.best_ev == 610.0
