@@ -527,6 +527,30 @@ def _normalize_action_commitments(
     return tuple(normalized)
 
 
+def _action_reopening_issue(actions: tuple[RealAction, ...]) -> str:
+    """Reject raise sequences that the betting state says were not reopened."""
+    level = BIG_BLIND
+    last_full_raise = BIG_BLIND
+    acted: set[str] = set()
+    for action in actions:
+        if action.kind not in RAISE_KINDS or action.to_bb is None or action.to_bb <= level:
+            if action.kind not in ("Fold", "Check"):
+                acted.add(action.seat)
+            continue
+        if action.seat in acted:
+            return f"the action was not reopened for {action.seat} after the prior raise"
+        increment = action.to_bb - level
+        full_raise = increment + 1e-6 >= last_full_raise
+        if not full_raise and not action.all_in:
+            return "a raise below the minimum is not marked all-in"
+        level = action.to_bb
+        if full_raise:
+            last_full_raise = increment
+            acted.clear()
+        acted.add(action.seat)
+    return ""
+
+
 def _remaining_effective_stack(hand: RealHand, before_action: int) -> float | None:
     """Rebuild the actor's effective remaining stack from complete initial seat stacks."""
     stacks = dict(hand.seat_stacks_bb)
@@ -787,7 +811,7 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         tournament_context=tournament_context,
         payout_model=_payout_model(raw.get("payout_model")),
         selected_decision=selected_decision,
-        unsupported_betting_context=_unsupported_betting_context(raw, raw_blinds),
+        unsupported_betting_context=_action_reopening_issue(actions) or _unsupported_betting_context(raw, raw_blinds),
         game_stated=bool(raw.get("game")),
         table_size_stated=raw.get("table_size") is not None
         or isinstance(raw.get("players"), int)
