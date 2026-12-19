@@ -190,7 +190,7 @@ def _action_kind_of(action: Any) -> str:
         if name.startswith(("raise", "bet")):
             return "Raise"
         action_kind = kind_of_action(name)
-        return action_kind if action_kind != "Raise" else "Unknown"
+        return action_kind if action_kind in ("Raise", "AllIn") else "Unknown"
     stored_kind = getattr(action, "kind", None)
     return str(stored_kind) if stored_kind else "Unknown"
 
@@ -456,7 +456,7 @@ class SimulationQuery:
                 {
                     float(amount)
                     for action in actions
-                    if _action_kind_of(action) == "Raise"
+                    if _action_kind_of(action) in ("Raise", "AllIn")
                     for amount in (_amount_of(action),)
                     if amount is not None
                 }
