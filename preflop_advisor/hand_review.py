@@ -270,9 +270,7 @@ class RealHand:
                         pot_bb=action.pot_before_bb if action.pot_before_bb is not None else pot,
                         reconstructed_pot_bb=pot,
                         pot_discrepancy_bb=(
-                            action.pot_before_bb - pot
-                            if action.pot_before_bb is not None and pot is not None
-                            else None
+                            action.pot_before_bb - pot if action.pot_before_bb is not None and pot is not None else None
                         ),
                     )
                 )
