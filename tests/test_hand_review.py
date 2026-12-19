@@ -290,6 +290,32 @@ def test_a_player_list_makes_its_derived_table_size_a_stated_fact():
     assert hands[0].table_size_stated is True
 
 
+@pytest.mark.parametrize("key", ["2AAA", "AA(2A)", "AKs", "AA"])
+def test_existing_abstract_hand_keys_remain_readable_without_concrete_suits(key):
+    game = "NL" if key in {"AKs", "AA"} else "PLO"
+    hands, report = parse_document(payload(raw_hand(hero_cards=key, game=game)))
+
+    assert report.problems == ()
+    assert hands[0].hand_key == key
+
+
+def test_equal_player_stacks_supply_known_root_depth_and_block_wrong_simulation():
+    hands, report = parse_document(
+        payload(
+            raw_hand(
+                effective_stack_bb="",
+                stack_bb="",
+                players=[{"position": "SB", "stack_bb": 40.0}, {"position": "BB", "stack_bb": 40.0}],
+            )
+        )
+    )
+
+    assert report.problems == ()
+    assert hands[0].stack_bb == 40.0
+    assert hands[0].stack_stated is True
+    assert matcher_over(FakeSimulation(stack_bb=100.0)).match(hands[0].decisions()[0]).status == "no simulation"
+
+
 def test_the_hero_s_hand_may_be_the_export_s_own_key():
     hands, _ = parse_document(payload(raw_hand(hero_cards="(3K)(4A)")))
 

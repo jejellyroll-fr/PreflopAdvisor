@@ -102,13 +102,14 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from .hand_classes import ranks_of
-from .hand_convert_helper import RANKS, SUITS, hand_key_of
+from .hand_convert_helper import RANKS, SUITS, hand_key_of, looks_like_cards
 from .simulation_catalog import (
     RAISE_KINDS,
     Candidate,
@@ -590,6 +591,16 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
     stack_bb = _optional_float(raw.get("effective_stack_bb"))
     if stack_bb is None:
         stack_bb = _optional_float(raw.get("stack_bb"))
+    stack_stated = stack_bb is not None
+    known_stacks = [stack for _, stack in seat_stacks if stack is not None]
+    if (
+        stack_bb is None
+        and len(seat_stacks) == table_size
+        and len(known_stacks) == table_size
+        and max(known_stacks) - min(known_stacks) <= 1e-6
+    ):
+        stack_bb = known_stacks[0]
+        stack_stated = True
     if stack_bb is None:
         stack_bb = 100.0
     elif stack_bb <= 0:
@@ -625,7 +636,7 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         table_size_stated=raw.get("table_size") is not None
         or isinstance(raw.get("players"), int)
         or (isinstance(raw.get("players"), Sequence) and not isinstance(raw.get("players"), (str, bytes))),
-        stack_stated=raw.get("effective_stack_bb") is not None or raw.get("stack_bb") is not None,
+        stack_stated=stack_stated,
         ante_stated=raw.get("ante_bb") is not None,
     )
 
@@ -633,17 +644,46 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
 def _validate_hero_cards(cards: str, game: Any) -> None:
     """Reject malformed concrete cards while preserving solver-owned abstract hand keys."""
     compact = cards.replace(" ", "")
-    if compact.startswith("(") and compact.endswith(")"):
-        return
-    card_count = len(compact) // 2
     expected = {"PLO": 4, "PLO8": 4, "PLO5": 5, "NL": 2}.get(str(game or "").upper())
-    if len(compact) % 2 or not 2 <= card_count <= 6 or (expected is not None and card_count != expected):
+    if looks_like_cards(compact):
+        _validate_concrete_cards(compact, expected)
+        return
+    if _valid_abstract_hand_key(compact, expected):
+        return
+    raise ValueError("hero cards do not match the declared game")
+
+
+def _validate_concrete_cards(cards: str, expected: int | None) -> None:
+    """Check concrete card count, rank, suit and physical uniqueness."""
+    card_count = len(cards) // 2
+    if expected is not None and card_count != expected:
         raise ValueError("hero cards do not match the declared game")
-    concrete = [compact[index : index + 2] for index in range(0, len(compact), 2)]
+    concrete = [cards[index : index + 2] for index in range(0, len(cards), 2)]
     if any(card[0] not in RANKS or card[1] not in SUITS for card in concrete):
         raise ValueError("hero cards contain an invalid rank or suit")
     if len(set(concrete)) != len(concrete):
         raise ValueError("hero cards contain a duplicate card")
+
+
+def _valid_abstract_hand_key(key: str, expected: int | None) -> bool:
+    """Recognize valid rank-only strategy keys separately from concrete card strings."""
+    if _valid_holdem_key(key, expected):
+        return True
+    if re.fullmatch(r"[AKQJT98765432]*(?:\([AKQJT98765432]{2,}\)){0,2}", key) is None:
+        return False
+    rank_count = sum(character in RANKS for character in key)
+    return 2 <= rank_count <= 6 and (expected is None or rank_count == expected)
+
+
+def _valid_holdem_key(key: str, expected: int | None) -> bool:
+    """The two-card abstraction keys use a suitedness suffix instead of suit groups."""
+    if expected not in (None, 2) or len(key) not in (2, 3):
+        return False
+    if any(rank not in RANKS for rank in key[:2]):
+        return False
+    if key[0] == key[1]:
+        return len(key) == 2
+    return len(key) == 3 and key[2] in "so"
 
 
 def _seats(value: Any) -> tuple[str, ...]:

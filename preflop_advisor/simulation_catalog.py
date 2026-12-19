@@ -967,13 +967,20 @@ def _context_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
 
 def _payout_model_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
     """Tournament chip EV and ICM are different objectives, even at equal stack depth."""
-    if query.context.lower() == "cash" and meta.context.lower() == "cash":
+    query_context = query.context.lower()
+    meta_context = meta.context.lower()
+    if query_context == meta_context == "cash":
         return Dimension("payout model", EXACT, "cash chip EV")
-    tournament_involved = "tournament" in {query.context.lower(), meta.context.lower()}
+    tournament_involved = "tournament" in {query_context, meta_context}
     if not tournament_involved:
         return Dimension("payout model", EXACT, "no matched tournament utility")
-    if query.context.lower() != "tournament" or meta.context.lower() != "tournament":
+    if query_context != meta_context:
         return Dimension("payout model", UNKNOWN, "cash or tournament context is incomplete")
+    return _matched_tournament_payout_model(meta, query)
+
+
+def _matched_tournament_payout_model(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
+    """Compare payout assumptions once both sides declare a tournament context."""
     if not query.payout_model or not meta.payout_model:
         return Dimension("payout model", UNKNOWN, "chip EV or ICM is unstated")
     if query.payout_model not in {"chip_ev", "icm"} or meta.payout_model not in {"chip_ev", "icm"}:
