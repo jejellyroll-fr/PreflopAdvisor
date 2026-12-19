@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 
 from . import sampler, theme
 from .errors import PreflopAdvisorError
-from .history import TrainingAnswer, TrainingHistory
+from .history import HistoryFilter, TrainingAnswer, TrainingHistory
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .settings import ConfigSource, get
@@ -505,7 +505,8 @@ class TrainerPanel(QWidget):
         query at all. ``None`` when there is no history, which the modes that weigh it
         read as "nothing known" and sample at random.
         """
-        return sampler.TrackRecord.of(self.history)
+        filters = HistoryFilter(simulation_id=self.simulation_id) if self.simulation_id else None
+        return sampler.TrackRecord.of(self.history, filters=filters)
 
     def candidate(self, provider: StrategyProvider, spot: Spot, cards: int) -> Question | None:
         """A question this spot can answer, or ``None`` when the filters leave it nothing.

@@ -1516,6 +1516,35 @@ def test_a_weakness_session_can_be_answered_before_it_has_a_history(main_window)
     assert trainer.question is not None
 
 
+def test_a_weakness_session_reads_only_the_selected_simulation(main_window):
+    trainer = main_window.trainer
+    assert trainer.history is not None
+    line = [("SB", "Raise")]
+    trainer.simulation_id = "selected-table"
+
+    for simulation_id, loss in (("other-table", 0.0), ("selected-table", 1.0)):
+        trainer.history.record(
+            TrainingAnswer(
+                hero="BB",
+                line=line,
+                hand="AhKs4h3s",
+                chosen="Call",
+                best="Raise",
+                ev_loss=loss,
+                verdict="Mistake",
+                simulation="HU",
+                simulation_id=simulation_id,
+            )
+        )
+
+    record = trainer.track_record()
+    node_id = node_identity(node_for("BB", line))
+
+    assert record is not None
+    assert record.hands == {node_id: 1}
+    assert record.losses[node_id] == pytest.approx(1.0)
+
+
 def test_the_chooser_itself_shows_the_pinned_node(main_window):
     """A pin the chooser does not show cannot be let go of.
 
