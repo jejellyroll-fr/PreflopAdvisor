@@ -97,6 +97,42 @@ jobs:
       - name: Test
         run: uv run pytest
 
+  optional-hand-features:
+    name: Optional poker-eval hand features
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon-x11-0 libdbus-1-3 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
+
+      - name: Install native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install the optional native extra
+        run: uv sync --extra test --extra poker-eval --python 3.11
+
+      - name: Require the native batch API
+        run: >-
+          uv run python -c "from preflop_advisor.hand_features import hand_features_status;
+          status = hand_features_status();
+          assert status.available, f'Native hand-features API unavailable: {status.state}: {status.reason}'"
+
+      - name: Exercise the real poker-eval binding
+        run: uv run pytest --no-cov tests/test_hand_features_native.py -q
+
   release:
     name: Draft the GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
