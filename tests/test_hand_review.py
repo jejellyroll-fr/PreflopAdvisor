@@ -886,6 +886,23 @@ def test_a_raise_of_the_size_the_tree_holds_is_an_exact_match(csv_simulation):
     assert match.node.hero == "SB"
 
 
+def test_a_provider_defined_raise_label_uses_its_declared_sizing():
+    simulation = FakeSimulation(
+        actions=("HouseSize", "Call", "Fold"),
+        sizings={
+            "housesize": Sizing("pot", 0.75),
+            "call": Sizing("call"),
+            "fold": Sizing("fold"),
+        },
+    )
+    decision = hand_of(act("SB", "Raise", 2.5), act("BB", "Fold")).decisions()[0]
+
+    match = matcher_over(simulation).match(decision)
+
+    assert match.status == "exact"
+    assert match.taken_action == "HouseSize"
+
+
 def test_a_decisions_reference_does_not_depend_on_its_action_or_later_actions():
     folded = hand_of(act("SB", "Raise", 3.0), act("BB", "Fold"), hero="SB").decisions()[0]
     called = hand_of(act("SB", "Raise", 3.0), act("BB", "Call", 3.0), hero="SB").decisions()[0]

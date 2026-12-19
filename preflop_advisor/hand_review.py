@@ -1402,7 +1402,16 @@ class NodeMatcher:
                 return None, "no node", f"the tree holds no decision for {action.seat} on this line"
             mix = action_set(provider, node, hand)
 
-        candidates = [result.action for result in mix if kind_of_action(result.action) in RAISE_KINDS]
+        candidates = [
+            result.action
+            for result in mix
+            if kind_of_action(result.action) in RAISE_KINDS
+            or (
+                kind_of_action(result.action) == "Unknown"
+                and result.action.lower() in sizings
+                and sizings[result.action.lower()].kind in {"pot", "blinds", "allin"}
+            )
+        ]
         if not candidates:
             return None, "unsupported", f"the tree holds no raise for {action.seat} here"
         if action.to_bb is None:
