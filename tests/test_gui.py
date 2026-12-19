@@ -1962,6 +1962,31 @@ def test_newer_small_document_wins_over_a_stale_large_review(qtbot, review, tmp_
     assert review.review.path == str(current)
 
 
+def test_canceling_a_large_review_restores_the_panel(qtbot, review, tmp_path):
+    prior_review = review.review
+    assert prior_review is not None
+    source = json.loads(Path(review.path).read_text(encoding="utf-8"))
+    hand = source["hands"][0]
+    source["hands"] = [{**hand, "hand_id": f"cancel-{index}"} for index in range(5000)]
+    path = tmp_path / "canceled-review.json"
+    path.write_text(json.dumps(source), encoding="utf-8")
+
+    review.load(str(path))
+    job = review._review_job
+    assert job is not None
+    review.cancel_load()
+
+    qtbot.waitUntil(lambda: not job.isRunning(), timeout=10000)
+    qtbot.waitUntil(lambda: review.load_button.isEnabled(), timeout=5000)
+    assert review._load_progress is None
+    assert review.review is not None
+    if review.review.path == str(path):
+        assert review.heading.text().startswith("Review canceled. Partial results:")
+    else:
+        assert review.review is prior_review
+        assert review.heading.text().endswith(prior_review.path)
+
+
 def test_an_invalid_source_selected_action_is_reported_without_substitution(review):
     path = review.path
     document = json.loads(Path(path).read_text(encoding="utf-8"))
