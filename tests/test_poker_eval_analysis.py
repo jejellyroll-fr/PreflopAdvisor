@@ -240,6 +240,63 @@ def test_conditional_ev_units_must_be_uniform_for_one_context(tmp_path):
         inspect_analysis_jsonl(write_rows(tmp_path, [first, second]))
 
 
+def test_analysis_inspection_can_be_cancelled_at_the_row_boundary(tmp_path):
+    path = write_rows(tmp_path, [row(0), row(1)])
+
+    with pytest.raises(InterruptedError, match="cancelled"):
+        inspect_analysis_jsonl(path, cancelled=lambda: True)
+
+
+def test_weighted_summary_can_be_cancelled_before_aggregating_rows(tmp_path):
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0), row(1)]))
+
+    with pytest.raises(InterruptedError, match="cancelled"):
+        inspection.weighted_summary(cancelled=lambda: True)
+
+
+def test_analysis_import_worker_returns_diagnostic_inspection(tmp_path, qtbot):
+    from preflop_advisor.background_jobs import StrategyAnalysisImportJob
+
+    path = write_rows(tmp_path, [row(0), row(1)])
+    job = StrategyAnalysisImportJob(7, path)
+    with qtbot.waitSignal(job.completed, timeout=5000) as result:
+        job.start()
+
+    request_id, inspection, summary, preview = result.args
+    assert request_id == 7
+    assert inspection.row_count == 2
+    assert summary.weighted_status == "unavailable_unverified_reach"
+    assert inspection.trainer_compatible is False
+    assert len(preview) == 2
+
+
+def test_analytics_renders_imported_analysis_as_diagnostic_rows(tmp_path, qtbot):
+    from PySide6.QtWidgets import QLabel, QTableWidget
+
+    from preflop_advisor.analytics_panel import AnalyticsPanel
+
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0), row(1)]))
+    summary = inspection.weighted_summary()
+    preview = tuple(inspection.iter_rows())
+    panel = AnalyticsPanel(lambda: None, {})
+    qtbot.addWidget(panel)
+    panel.show()
+    dialog = panel.show_strategy_analysis(inspection, summary, preview)
+    qtbot.addWidget(dialog)
+
+    tables = dialog.findChildren(QTableWidget)
+    text = "\n".join(label.text() for label in dialog.findChildren(QLabel))
+    assert dialog.isVisible()
+    assert len(tables) == 2
+    assert tables[0].rowCount() == 3
+    assert tables[1].rowCount() == 2
+    assert "diagnostic-only" in text
+    assert "No economic grade" in text
+
+    dialog.close()
+    panel.close()
+
+
 def test_optional_ev_rows_can_share_a_context_with_ev_rows(tmp_path):
     with_ev = row(
         1,

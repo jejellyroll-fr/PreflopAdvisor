@@ -62,13 +62,14 @@ from .analytics import (
     rank,
     select,
 )
-from .background_jobs import OpportunityImportJob, StrategySurveyJob
+from .background_jobs import OpportunityImportJob, StrategyAnalysisImportJob, StrategySurveyJob
 from .hand_convert_helper import looks_like_cards
 from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_status
 from .hand_review import NodeMatcher
 from .history import HistoryFilter, TrainingHistory
 from .node_explorer import NodeExplorer
 from .observed_opportunities import OpportunityReport, load_opportunities
+from .poker_eval_analysis import AnalysisInspection, AnalysisRow, WeightedAnalysisSummary
 from .sampler import VIABLE_GAP_BB, TrackRecord
 from .trainer import Spot
 
@@ -151,6 +152,11 @@ class AnalyticsPanel(QWidget):
         self._opportunity_job: OpportunityImportJob | None = None
         self._opportunity_jobs: list[OpportunityImportJob] = []
         self._opportunity_progress: QProgressDialog | None = None
+        self._analysis_request_id = 0
+        self._analysis_job: StrategyAnalysisImportJob | None = None
+        self._analysis_jobs: list[StrategyAnalysisImportJob] = []
+        self._analysis_progress: QProgressDialog | None = None
+        self._analysis_dialog: QDialog | None = None
         self.explorer: NodeExplorer | None = None
         self.survey: Survey | None = None
         self._history_context_filters: HistoryFilter | None = None
@@ -192,6 +198,12 @@ class AnalyticsPanel(QWidget):
         self.opportunities_button.clicked.connect(self.choose_opportunities)
         self.opportunities_button.setEnabled(matcher_source is not None)
         heading.addWidget(self.opportunities_button)
+        self.strategy_analysis_button = QPushButton("Inspect poker-eval analysis…")
+        self.strategy_analysis_button.setToolTip(
+            "Read a versioned analysis JSONL file for one context. Probabilities and EVs stay diagnostic; no grade is issued."
+        )
+        self.strategy_analysis_button.clicked.connect(self.choose_strategy_analysis)
+        heading.addWidget(self.strategy_analysis_button)
         layout.addLayout(heading)
 
         self.sections = QTabWidget()
@@ -290,6 +302,196 @@ class AnalyticsPanel(QWidget):
         if self._opportunity_progress is not None:
             self._opportunity_progress.close()
             self._opportunity_progress = None
+
+    def choose_strategy_analysis(self) -> None:
+        """Select a versioned poker-eval analysis stream for diagnostic inspection."""
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Inspect poker-eval strategy analysis",
+            "",
+            "Strategy analysis JSONL (*.jsonl);;All files (*)",
+        )
+        if path:
+            self.start_strategy_analysis_import(path)
+
+    def start_strategy_analysis_import(self, path: str) -> None:
+        """Validate and summarize the bounded artifact in a cancellable worker."""
+        self._analysis_request_id += 1
+        request_id = self._analysis_request_id
+        self._analysis_progress = QProgressDialog("Reading strategy analysis…", "Cancel", 0, 0, self)
+        self._analysis_progress.setWindowTitle("Inspect poker-eval analysis")
+        self._analysis_progress.setWindowModality(Qt.WindowModality.NonModal)
+        self._analysis_progress.setAutoClose(False)
+        self._analysis_progress.setAutoReset(False)
+        self._analysis_progress.canceled.connect(self.cancel_strategy_analysis_import)
+        job = StrategyAnalysisImportJob(request_id, path)
+        job.stage.connect(self.update_strategy_analysis_stage)
+        job.completed.connect(self.finish_strategy_analysis_import)
+        job.failed.connect(self.fail_strategy_analysis_import)
+        job.cancelled.connect(self.finish_cancelled_strategy_analysis_import)
+        self._analysis_job = job
+        self._analysis_jobs.append(job)
+        job.finished.connect(lambda job=job: self._analysis_jobs.remove(job) if job in self._analysis_jobs else None)
+        self.strategy_analysis_button.setEnabled(False)
+        self._analysis_progress.show()
+        job.start()
+
+    def update_strategy_analysis_stage(self, request_id: int, stage: str) -> None:
+        """Keep the active import's current bounded phase visible."""
+        if request_id == self._analysis_request_id and self._analysis_progress is not None:
+            self._analysis_progress.setLabelText(stage)
+
+    def cancel_strategy_analysis_import(self) -> None:
+        """Request cancellation at the next row boundary."""
+        if self._analysis_job is not None and self._analysis_job.isRunning():
+            self._analysis_job.requestInterruption()
+
+    def finish_strategy_analysis_import(
+        self,
+        request_id: int,
+        inspection: AnalysisInspection,
+        summary: WeightedAnalysisSummary,
+        preview: tuple[AnalysisRow, ...],
+    ) -> None:
+        """Show results only for the current import request."""
+        if request_id != self._analysis_request_id:
+            return
+        self._close_strategy_analysis_progress()
+        self.strategy_analysis_button.setEnabled(True)
+        self.show_strategy_analysis(inspection, summary, preview)
+
+    def fail_strategy_analysis_import(self, request_id: int, message: str) -> None:
+        """Report an invalid artifact without changing the active strategy or training record."""
+        if request_id != self._analysis_request_id:
+            return
+        self._close_strategy_analysis_progress()
+        self.strategy_analysis_button.setEnabled(True)
+        QMessageBox.warning(self, "Analysis import failed", message)
+
+    def finish_cancelled_strategy_analysis_import(self, request_id: int) -> None:
+        """Close the progress surface and discard partial diagnostic data."""
+        if request_id != self._analysis_request_id:
+            return
+        self._close_strategy_analysis_progress()
+        self.strategy_analysis_button.setEnabled(True)
+
+    def _close_strategy_analysis_progress(self) -> None:
+        if self._analysis_progress is not None:
+            self._analysis_progress.close()
+            self._analysis_progress = None
+
+    def show_strategy_analysis(
+        self, inspection: AnalysisInspection, summary: WeightedAnalysisSummary, preview: tuple[AnalysisRow, ...]
+    ) -> QDialog:
+        """Display one context's rows and summaries without grading or tree navigation."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Poker-eval strategy analysis (diagnostic)")
+        dialog.resize(1150, 720)
+        layout = QVBoxLayout(dialog)
+        metadata = QLabel("\n".join(self.strategy_analysis_metadata_lines(inspection, summary)))
+        metadata.setWordWrap(True)
+        layout.addWidget(metadata)
+        layout.addWidget(self.strategy_analysis_action_table(inspection, summary))
+        row_table, row_caption = self.strategy_analysis_row_table(inspection, preview)
+        layout.addWidget(row_caption)
+        layout.addWidget(row_table, stretch=1)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        self._analysis_dialog = dialog
+        dialog.finished.connect(self._clear_strategy_analysis_dialog)
+        dialog.open()
+        return dialog
+
+    @staticmethod
+    def strategy_analysis_metadata_lines(inspection: AnalysisInspection, summary: WeightedAnalysisSummary) -> list[str]:
+        """Make context, provenance, coverage and diagnostic-only limits explicit."""
+        mapping = inspection.hand_mapping
+        if inspection.hand_card_count is not None:
+            mapping += f" ({inspection.hand_card_count} cards)"
+        ev_units = inspection.conditional_ev_units or "not supplied"
+        return [
+            f"Context: {inspection.decision_context_hash} · {inspection.context_identity_status}",
+            f"Source: {inspection.source_sha256} · policy: {inspection.frozen_policy_hash}",
+            f"Artifact: {inspection.artifact_sha256} · {inspection.row_count:,} supplied rows · mapping: {mapping}",
+            (
+                f"Reach: {summary.weight_kind} / {summary.weight_semantics_status}; "
+                f"{summary.positive_reach_rows:,} positive and {summary.zero_reach_rows:,} zero rows; "
+                f"weighted summary: {summary.weighted_status}."
+            ),
+            (
+                f"Conditional EV: {inspection.rows_with_ev:,}/{inspection.row_count:,} rows, {ev_units}; "
+                f"{inspection.scoring_state}, trainer_compatible={inspection.trainer_compatible}. "
+                "No economic grade or adjacent-tree navigation is available."
+            ),
+            "All rates and weighted aggregates describe supplied rows only; they do not prove full-range or population coverage.",
+        ]
+
+    @staticmethod
+    def strategy_analysis_action_table(
+        inspection: AnalysisInspection, summary: WeightedAnalysisSummary
+    ) -> QTableWidget:
+        """Compare descriptive row means with any verified supplied-row reach aggregate."""
+        row_means = dict(summary.row_mean_action_probabilities)
+        weighted = {} if summary.weighted_action_probabilities is None else dict(summary.weighted_action_probabilities)
+        evs = {} if summary.weighted_conditional_action_evs is None else dict(summary.weighted_conditional_action_evs)
+        table = QTableWidget(len(inspection.action_descriptors), 4)
+        table.setHorizontalHeaderLabels(
+            ["Action descriptor", "Row mean", "Verified weighted frequency", "Weighted EV (diagnostic-only)"]
+        )
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        for row, descriptor in enumerate(inspection.action_descriptors):
+            values = (
+                descriptor,
+                f"{row_means[descriptor]:.2%}",
+                "—" if descriptor not in weighted else f"{weighted[descriptor]:.2%}",
+                "—" if descriptor not in evs or evs[descriptor] is None else f"{evs[descriptor]:.4f}",
+            )
+            for column, value in enumerate(values):
+                table.setItem(row, column, QTableWidgetItem(value))
+        return table
+
+    @staticmethod
+    def strategy_analysis_row_table(
+        inspection: AnalysisInspection, preview: tuple[AnalysisRow, ...]
+    ) -> tuple[QTableWidget, QLabel]:
+        """Show the worker's bounded source-row preview and label the displayed subset."""
+        rows = preview
+        table = QTableWidget(len(rows), 5)
+        table.setHorizontalHeaderLabels(
+            ["Ordinal", "Hand mapping / ID", "Reach weight", "Action probabilities", "Conditional action EVs"]
+        )
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        for index, row in enumerate(rows):
+            probabilities = "; ".join(f"{action.descriptor} {action.probability:.2%}" for action in row.actions)
+            conditional_evs = (
+                "; ".join(
+                    f"{action.descriptor} {action.conditional_ev:.4f}"
+                    for action in row.actions
+                    if action.conditional_ev is not None
+                )
+                or "—"
+            )
+            values = (
+                str(row.ordinal),
+                f"{row.hand_mapping}: {row.hand_id}",
+                f"{row.reach_weight:.6g}",
+                probabilities,
+                conditional_evs,
+            )
+            for column, value in enumerate(values):
+                display = value if len(value) <= 500 else value[:497] + "…"
+                table.setItem(index, column, QTableWidgetItem(display))
+        shown = len(rows)
+        caption = QLabel(
+            f"Showing up to {shown:,} of {inspection.row_count:,} rows. Conditional EV entries remain diagnostic-only."
+        )
+        return table, caption
+
+    def _clear_strategy_analysis_dialog(self) -> None:
+        self._analysis_dialog = None
 
     def show_opportunities(self, report: OpportunityReport) -> None:
         """Show selection coverage and the exact rows that contributed to its comparison."""
@@ -627,6 +829,10 @@ class AnalyticsPanel(QWidget):
             if opportunity_job.isRunning():
                 opportunity_job.requestInterruption()
                 opportunity_job.wait()
+        for analysis_job in list(self._analysis_jobs):
+            if analysis_job.isRunning():
+                analysis_job.requestInterruption()
+                analysis_job.wait()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Join the tree reader before Qt releases this panel and its worker children."""

@@ -13,7 +13,7 @@ import io
 import json
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -135,11 +135,13 @@ class AnalysisInspection:
     scoring_state: str = "diagnostic-only"
     _snapshot: bytes = field(repr=False, compare=False, default=b"")
 
-    def iter_rows(self) -> Iterator[AnalysisRow]:
+    def iter_rows(self, *, cancelled: Callable[[], bool] | None = None) -> Iterator[AnalysisRow]:
         """Stream the immutable byte snapshot that was fully validated."""
         source = io.BytesIO(self._snapshot)
         read_line = iter(lambda: source.readline(MAX_ROW_BYTES + 1), b"")
         for line_number, raw in enumerate(read_line, start=1):
+            if cancelled is not None and line_number % 100 == 1 and cancelled():
+                raise InterruptedError("strategy analysis import cancelled")
             if len(raw) > MAX_ROW_BYTES:
                 raise AnalysisImportError("row exceeds the 1 MiB limit", line_number)
             if not raw.strip():
@@ -153,17 +155,17 @@ class AnalysisInspection:
                 raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line_number) from error
             yield row
 
-    def weighted_summary(self) -> WeightedAnalysisSummary:
+    def weighted_summary(self, *, cancelled: Callable[[], bool] | None = None) -> WeightedAnalysisSummary:
         """Aggregate hand-row means and, when verified, realization-reach weights.
 
         Class or abstraction rows are never expanded into physical combinations. Unit
         fallback, prior and counterfactual weights are kept out of the verified weighted
         result. The ordinary row mean is labeled separately as a descriptive fallback.
         """
-        rows = _summarize_rows(self)
+        rows = _summarize_rows(self, cancelled)
         if not _has_verified_reach(self, rows):
             return _unweighted_summary(self, rows)
-        return _weighted_summary(self, rows)
+        return _weighted_summary(self, rows, cancelled)
 
 
 @dataclass(frozen=True)
@@ -175,12 +177,12 @@ class _RowSummary:
     all_rows_reach_usable: bool
 
 
-def _summarize_rows(inspection: AnalysisInspection) -> _RowSummary:
+def _summarize_rows(inspection: AnalysisInspection, cancelled: Callable[[], bool] | None) -> _RowSummary:
     sums = [0.0] * len(inspection.action_descriptors)
     positive = zero = 0
     max_weight = 0.0
     usable = True
-    for row in inspection.iter_rows():
+    for row in inspection.iter_rows(cancelled=cancelled):
         for index, action in enumerate(row.actions):
             sums[index] += action.probability
         if row.reach_weight == 0:
@@ -220,8 +222,10 @@ def _unweighted_summary(inspection: AnalysisInspection, rows: _RowSummary) -> We
     )
 
 
-def _weighted_summary(inspection: AnalysisInspection, rows: _RowSummary) -> WeightedAnalysisSummary:
-    mass, probabilities, ev_mass, ev_means = _accumulate_weighted_rows(inspection, rows.max_reach_weight)
+def _weighted_summary(
+    inspection: AnalysisInspection, rows: _RowSummary, cancelled: Callable[[], bool] | None
+) -> WeightedAnalysisSummary:
+    mass, probabilities, ev_mass, ev_means = _accumulate_weighted_rows(inspection, rows.max_reach_weight, cancelled)
     weighted_probabilities = _normalize(probabilities, mass, inspection.action_descriptors)
     weighted_evs = _label_evs(ev_means, ev_mass, inspection.action_descriptors) if mass else None
     status = "zero_reach_mass" if not mass else "verified_exact_reach_over_supplied_rows"
@@ -243,13 +247,13 @@ def _weighted_summary(inspection: AnalysisInspection, rows: _RowSummary) -> Weig
 
 
 def _accumulate_weighted_rows(
-    inspection: AnalysisInspection, max_weight: float
+    inspection: AnalysisInspection, max_weight: float, cancelled: Callable[[], bool] | None
 ) -> tuple[float, list[float], float, list[float]]:
     count = len(inspection.action_descriptors)
     mass = ev_mass = 0.0
     probabilities = [0.0] * count
     ev_means = [0.0] * count
-    for row in inspection.iter_rows():
+    for row in inspection.iter_rows(cancelled=cancelled):
         weight = row.reach_weight / max_weight if max_weight else 0.0
         mass += weight
         for index, action in enumerate(row.actions):
@@ -281,12 +285,14 @@ def _label_evs(
     return tuple((name, values[index] if mass else None) for index, name in enumerate(action_descriptors))
 
 
-def inspect_analysis_jsonl(path: str | Path) -> AnalysisInspection:
+def inspect_analysis_jsonl(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> AnalysisInspection:
     """Validate a size-bounded snapshot while retaining only one context and row IDs."""
+    _raise_if_cancelled(cancelled)
     source_path = Path(path).expanduser().resolve()
-    snapshot = _read_analysis_snapshot(source_path)
+    snapshot = _read_analysis_snapshot(source_path, cancelled)
+    _raise_if_cancelled(cancelled)
     artifact_digest = hashlib.sha256(snapshot).hexdigest()
-    state = _validate_analysis_snapshot(snapshot)
+    state = _validate_analysis_snapshot(snapshot, cancelled)
     if state.context is None or state.descriptors is None:
         raise AnalysisImportError("document contains no analysis rows")
     hashes = state.context["hashes"]
@@ -310,15 +316,26 @@ def inspect_analysis_jsonl(path: str | Path) -> AnalysisInspection:
     )
 
 
-def _read_analysis_snapshot(path: Path) -> bytes:
+def _raise_if_cancelled(cancelled: Callable[[], bool] | None) -> None:
+    if cancelled is not None and cancelled():
+        raise InterruptedError("strategy analysis import cancelled")
+
+
+def _read_analysis_snapshot(path: Path, cancelled: Callable[[], bool] | None = None) -> bytes:
     try:
         with path.open("rb") as source:
-            snapshot = source.read(MAX_ANALYSIS_BYTES + 1)
+            buffer = bytearray()
+            while len(buffer) <= MAX_ANALYSIS_BYTES:
+                _raise_if_cancelled(cancelled)
+                block = source.read(min(1024 * 1024, MAX_ANALYSIS_BYTES + 1 - len(buffer)))
+                if not block:
+                    break
+                buffer.extend(block)
     except OSError as error:
         raise AnalysisImportError(f"cannot open source: {error}") from error
-    if len(snapshot) > MAX_ANALYSIS_BYTES:
+    if len(buffer) > MAX_ANALYSIS_BYTES:
         raise AnalysisImportError("document exceeds the 64 MiB limit")
-    return snapshot
+    return bytes(buffer)
 
 
 @dataclass
@@ -389,10 +406,12 @@ class _InspectionState:
             self.ev_units = row.conditional_ev_units
 
 
-def _validate_analysis_snapshot(snapshot: bytes) -> _InspectionState:
+def _validate_analysis_snapshot(snapshot: bytes, cancelled: Callable[[], bool] | None = None) -> _InspectionState:
     state = _InspectionState()
     stream = io.BytesIO(snapshot)
     for line, raw in enumerate(iter(lambda: stream.readline(MAX_ROW_BYTES + 1), b""), start=1):
+        if cancelled is not None and line % 100 == 1 and cancelled():
+            raise InterruptedError("strategy analysis import cancelled")
         row = _parse_analysis_line(raw, line, state.row_count)
         state.accept(*row, line)
     return state
