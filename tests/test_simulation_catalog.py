@@ -68,6 +68,7 @@ def query_of(**fields):
     fields.setdefault("players", 2)
     fields.setdefault("effective_stack_bb", 100.0)
     fields.setdefault("observed_sizings", (2.5,))
+    fields.setdefault("blinds_stated", True)
     return SimulationQuery(**fields)
 
 
@@ -248,7 +249,6 @@ def test_the_same_game_at_the_same_depth_and_rake_is_an_exact_match():
     )
     assert result.warnings() == (
         "context: unknown (cash or tournament context is unstated)",
-        "blinds: unknown (the hand does not state its blinds)",
         "room: unknown (the hand names no room or stake)",
     )
 
@@ -521,7 +521,7 @@ def test_a_room_that_does_not_match_is_reported_and_never_refuses_anything():
 def test_blinds_are_only_compared_when_the_hand_states_them():
     catalog = catalog_over(FakeSimulation(), declared=[{"rake_percent": "4.5", "bb_bb": "2", "sb_bb": "1"}])
 
-    unknown = judged(catalog, query_of(rake=Rake(percent=4.5))).matches[0]
+    unknown = judged(catalog, query_of(rake=Rake(percent=4.5), blinds_stated=False)).matches[0]
     stated = judged(catalog, query_of(rake=Rake(percent=4.5), sb_bb=1.0, bb_bb=2.0, blinds_stated=True)).matches[0]
 
     assert unknown.of("blinds").status == UNKNOWN
@@ -710,6 +710,18 @@ def test_unstated_variant_table_size_and_stack_are_reported_as_unknown():
     assert report.matches[0].of("players").status == UNKNOWN
     assert report.matches[0].of("stack").status == UNKNOWN
     assert report.matches[0].of("ante").status == UNKNOWN
+    assert report.matches[0].comparable is False
+
+
+@pytest.mark.parametrize(
+    "fact",
+    ("game_stated", "players_stated", "stack_stated", "ante_stated", "blinds_stated"),
+)
+def test_each_unknown_structural_fact_disables_ev_pricing(fact):
+    result = judged(catalog_over(FakeSimulation()), query_of(**{fact: False})).matches[0]
+
+    assert result.status == EXACT
+    assert result.comparable is False
 
 
 def test_the_same_hand_against_a_table_and_against_a_standin_is_judged_the_same(tmp_path):

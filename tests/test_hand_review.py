@@ -133,6 +133,7 @@ def hand_of(*actions: RealAction, hero: str = "SB", cards: str = REFERENCE_HAND,
     fields.setdefault("table_size", 2)
     fields.setdefault("stack_bb", 100.0)
     fields.setdefault("seats", ("SB", "BB"))
+    fields.setdefault("blinds_stated", True)
     return RealHand(
         hand_id=str(fields.pop("hand_id", "h1")),
         hero=hero,
@@ -158,6 +159,7 @@ def raw_hand(**fields: object) -> dict:
         "table_size": 2,
         "effective_stack_bb": 100.0,
         "ante_bb": 0.0,
+        "blinds": {"sb_bb": 0.5, "bb_bb": 1.0},
         "seats": ["SB", "BB"],
         "actions": [
             {"seat": "SB", "action": "Raise", "to_bb": 2.5},
@@ -602,6 +604,22 @@ def test_missing_game_facts_remain_marked_unknown_instead_of_becoming_assumption
     assert "unknown table size" in description
     assert "unknown stack" in description
     assert "100bb" not in description
+
+
+def test_unknown_structural_facts_allow_a_match_but_never_an_ev_score():
+    hand = hand_of(
+        act("SB", "Raise", 2.5),
+        game_stated=False,
+        table_size_stated=False,
+        stack_stated=False,
+        ante_stated=False,
+    )
+
+    result = review(hand.decisions(), matcher_over(FakeSimulation()))[0]
+
+    assert result.match.matched
+    assert result.match.comparable is False
+    assert result.ev_loss_bb is None
 
 
 def test_blank_effective_stack_uses_a_stated_stack_fallback():

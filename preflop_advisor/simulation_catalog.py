@@ -913,7 +913,7 @@ class SimulationCatalog:
             name=meta.label,
             status=status,
             dimensions=dimensions,
-            comparable=_comparable(status, policy) and payout_known,
+            comparable=_comparable(status, policy) and payout_known and _structural_facts_known(query),
             identity=meta.identity(),
             fingerprint=meta.fingerprint(),
             distance=abs(query.effective_stack_bb - meta.stack_bb),
@@ -947,6 +947,19 @@ def _comparable(status: str, policy: Policy) -> bool:
     if status in (EXACT, CLOSE):
         return True
     return status == APPROXIMATE and policy.allow_approximate_for_ev
+
+
+def _structural_facts_known(query: SimulationQuery) -> bool:
+    """Whether the hand states enough of the game to price its decisions."""
+    return all(
+        (
+            query.game_stated,
+            query.players_stated,
+            query.stack_stated,
+            query.ante_stated,
+            query.blinds_stated,
+        )
+    )
 
 
 def _game_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
