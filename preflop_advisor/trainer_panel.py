@@ -456,6 +456,10 @@ class TrainerPanel(QWidget):
             return self.exact_replay_unavailable(str(error))
         if reason:
             return self.exact_replay_unavailable(reason)
+        return self.present_exact_replay(question, spot, decision)
+
+    def present_exact_replay(self, question: Question | None, spot: Spot | None, decision: RealDecision) -> bool:
+        """Display one validated replay and attach its provenance to the next answer."""
         if question is None or spot is None or question.table is None:
             return self.exact_replay_unavailable("the source table state cannot be displayed")
         if decision.pot_bb is None or decision.taken.to_call_bb is None:
