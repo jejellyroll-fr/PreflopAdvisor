@@ -2505,6 +2505,7 @@ def test_poker_eval_analysis_view_labels_rows_and_ev_as_diagnostic(analytics):
 
     assert any("diagnostic-only" in line for line in lines)
     assert any("supplied rows only" in line for line in lines)
+    assert any("Conditional EV: — verified reach-mass coverage" in line for line in lines)
     assert table.horizontalHeaderItem(2).text() == "Verified weighted frequency"
     assert table.item(0, 1).text() == "25.00%"
     assert table.item(0, 2).text() == "—"

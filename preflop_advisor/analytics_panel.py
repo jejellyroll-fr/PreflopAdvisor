@@ -420,7 +420,8 @@ class AnalyticsPanel(QWidget):
                 f"weighted summary: {summary.weighted_status}."
             ),
             (
-                f"Conditional EV: {inspection.rows_with_ev:,}/{inspection.row_count:,} rows, {ev_units}; "
+                f"Conditional EV: {_percent(summary.weighted_ev_coverage)} verified reach-mass coverage; "
+                f"{inspection.rows_with_ev:,}/{inspection.row_count:,} rows, {ev_units}; "
                 f"{inspection.scoring_state}, trainer_compatible={inspection.trainer_compatible}. "
                 "No economic grade or adjacent-tree navigation is available."
             ),
