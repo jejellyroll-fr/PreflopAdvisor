@@ -631,6 +631,22 @@ def test_unknown_structural_facts_allow_a_match_but_never_an_ev_score():
     assert result.ev_loss_bb is None
 
 
+def test_a_blank_ante_remains_unknown_and_cannot_enable_ev_pricing():
+    hands, report = parse_document(payload(raw_hand(ante_bb="")))
+    hand = hands[0]
+    query = SimulationQuery.from_hand(hand)
+
+    result = review(hand.decisions(), matcher_over(FakeSimulation()))[0]
+
+    assert report.problems == ()
+    assert hand.ante_bb == 0.0  # Display fallback only; provenance remains unknown.
+    assert hand.ante_stated is False
+    assert query.ante_stated is False
+    assert result.match.matched
+    assert result.match.comparable is False
+    assert result.ev_loss_bb is None
+
+
 def test_blank_effective_stack_uses_a_stated_stack_fallback():
     hands, _ = parse_document(payload(raw_hand(effective_stack_bb="", stack_bb=40.0)))
 

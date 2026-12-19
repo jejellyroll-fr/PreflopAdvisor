@@ -914,7 +914,7 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         or isinstance(raw.get("players"), int)
         or (isinstance(raw.get("players"), Sequence) and not isinstance(raw.get("players"), (str, bytes))),
         stack_stated=stack_stated,
-        ante_stated=raw.get("ante_bb") is not None,
+        ante_stated=ante_bb is not None,
     )
 
 
