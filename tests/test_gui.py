@@ -6,6 +6,9 @@ exactly where the interesting regressions live. These tests click real buttons w
 """
 
 import json
+import sys
+import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -2433,6 +2436,66 @@ def test_the_dashboard_reports_a_tree_it_cannot_read(qtbot, main_window):
 
     assert "not found" in panel.heading.text()
     assert panel.table.rowCount() == 0
+
+
+def test_background_survey_reports_a_failed_index_load(qtbot, analytics, tmp_path):
+    empty_tree = tmp_path / "empty-tree"
+    empty_tree.mkdir()
+    tree = analytics_tree(empty_tree)
+    tree["kind"] = "mkr"
+    analytics.tree_source = lambda: tree
+    analytics.survey = None
+    analytics._surveyed = None
+
+    analytics.survey_tree()
+    qtbot.waitUntil(lambda: "not found" in analytics.heading.text(), timeout=5000)
+
+    assert analytics.survey is None
+    assert analytics.survey_button.isEnabled()
+
+
+def test_background_survey_does_not_require_the_optional_poker_eval_engine(monkeypatch, qtbot, analytics):
+    monkeypatch.setitem(sys.modules, "pokereval", None)
+    analytics.survey = None
+    analytics._surveyed = None
+
+    analytics.survey_tree()
+    qtbot.waitUntil(lambda: analytics.survey is not None, timeout=5000)
+
+    assert analytics.survey is not None
+    assert analytics.survey.readings
+
+
+def test_closing_and_reopening_analytics_cancels_then_restarts_the_survey(monkeypatch, qtbot, analytics):
+    from preflop_advisor.analytics import StrategySurvey
+
+    started = threading.Event()
+    cancel_seen = threading.Event()
+    original_run = StrategySurvey.run
+
+    def wait_for_close(self, *, cancelled=None, progress=None):
+        if not started.is_set():
+            started.set()
+            while cancelled is not None and not cancelled():
+                time.sleep(0.001)
+            cancel_seen.set()
+        return original_run(self, cancelled=cancelled, progress=progress)
+
+    monkeypatch.setattr(StrategySurvey, "run", wait_for_close)
+    analytics.survey = None
+    analytics._surveyed = None
+
+    analytics.survey_tree()
+    job = analytics._survey_job
+    assert job is not None
+    qtbot.waitUntil(started.is_set, timeout=5000)
+    analytics.close()
+
+    assert not job.isRunning()
+    assert cancel_seen.is_set()
+    analytics.show()
+    analytics.survey_tree()
+    qtbot.waitUntil(lambda: analytics.survey is not None, timeout=5000)
 
 
 def test_a_saved_setting_makes_the_dashboard_survey_again(main_window):
