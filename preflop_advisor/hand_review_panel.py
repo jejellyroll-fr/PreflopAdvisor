@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
 
 from . import theme
 from .background_jobs import HandReviewJob
+from .hand_convert_helper import looks_like_cards
 from .hand_review import (
     MIN_LOSS_BB,
     NodeMatcher,
@@ -133,6 +134,8 @@ class HandReviewPanel(QWidget):
     #: the window has to move to it: a node resolved against the tree that happens to be on
     #: screen is a strategy nobody played when the decision matched another one.
     trainRequested = Signal(list, str, str)
+    #: Replay the selected source decision with its original cards and pre-action context.
+    replayRequested = Signal(object, str)
 
     def __init__(
         self,
@@ -190,6 +193,13 @@ class HandReviewPanel(QWidget):
         )
         self.train_selected_button.clicked.connect(self.train_selected)
         controls.addWidget(self.train_selected_button)
+        self.replay_selected_button = QPushButton("Replay exact decision")
+        self.replay_selected_button.setMinimumHeight(38)
+        self.replay_selected_button.setToolTip(
+            "Replay one matched decision with its original cards and pre-action context."
+        )
+        self.replay_selected_button.clicked.connect(self.replay_selected)
+        controls.addWidget(self.replay_selected_button)
         self.mistakes_button = QPushButton("Train my mistakes")
         self.mistakes_button.setMinimumHeight(38)
         self.mistakes_button.setToolTip(
@@ -786,6 +796,63 @@ class HandReviewPanel(QWidget):
         source = chosen[0].decision.hand.hand_id if len(spots) == 1 else (self.review.path if self.review else "")
         self.note_left_out(left_out)
         self.trainRequested.emit(spots, simulation, source)
+
+    def replay_selected(self) -> None:
+        """Replay exactly one selected, fully matched decision, with no silent fallback."""
+        chosen = self.selected()
+        if len(chosen) != 1:
+            self.problems.setText("Select exactly one decision for exact replay.")
+            return
+        entry = chosen[0]
+        reason = self.exact_replay_unavailable_reason(entry)
+        if reason:
+            self.problems.setText(f"Exact replay is unavailable: {reason}.")
+            return
+        self.problems.setText("")
+        self.replayRequested.emit(entry, entry.match.simulation)
+
+    @staticmethod
+    def exact_replay_unavailable_reason(entry: ReviewedDecision) -> str:
+        """Explain why one selected source decision cannot be replayed as-is."""
+        for reason in (
+            HandReviewPanel.exact_replay_match_error(entry),
+            HandReviewPanel.exact_replay_source_error(entry),
+            HandReviewPanel.exact_replay_reconstruction_error(entry),
+        ):
+            if reason:
+                return reason
+        return ""
+
+    @staticmethod
+    def exact_replay_match_error(entry: ReviewedDecision) -> str:
+        """Explain why the selected source node cannot be trusted for replay."""
+        decision = entry.decision
+        match = entry.match
+        if match.status != "exact" or not match.comparable:
+            return match.note or match.compatibility or match.status
+        if match.node is None or decision.hand.hand_key is None or not looks_like_cards(decision.hand.hero_cards):
+            return "the source node or concrete cards are missing"
+        return ""
+
+    @staticmethod
+    def exact_replay_source_error(entry: ReviewedDecision) -> str:
+        """Explain which source table facts exact replay cannot reconstruct."""
+        decision = entry.decision
+        if decision.pot_bb is None or decision.taken.to_call_bb is None:
+            return "the source pot or amount owed is unknown"
+        if decision.reconstructed_effective_stack_bb is None and not decision.hand.stack_stated:
+            return "the effective stack is unknown"
+        return ""
+
+    @staticmethod
+    def exact_replay_reconstruction_error(entry: ReviewedDecision) -> str:
+        """Report disagreements between producer facts and independent reconstruction."""
+        decision = entry.decision
+        if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
+            return "the recorded and reconstructed pots differ"
+        if decision.effective_stack_discrepancy_bb is not None and abs(decision.effective_stack_discrepancy_bb) > 1e-6:
+            return "the recorded and reconstructed stacks differ"
+        return ""
 
     def note_left_out(self, left_out: int) -> None:
         """Say how many decisions the session could not take, and what to do about them.

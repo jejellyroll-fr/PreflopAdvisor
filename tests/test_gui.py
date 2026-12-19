@@ -1962,6 +1962,31 @@ def test_newer_small_document_wins_over_a_stale_large_review(qtbot, review, tmp_
     assert review.review.path == str(current)
 
 
+def test_canceling_a_large_review_restores_the_panel(qtbot, review, tmp_path):
+    prior_review = review.review
+    assert prior_review is not None
+    source = json.loads(Path(review.path).read_text(encoding="utf-8"))
+    hand = source["hands"][0]
+    source["hands"] = [{**hand, "hand_id": f"cancel-{index}"} for index in range(5000)]
+    path = tmp_path / "canceled-review.json"
+    path.write_text(json.dumps(source), encoding="utf-8")
+
+    review.load(str(path))
+    job = review._review_job
+    assert job is not None
+    review.cancel_load()
+
+    qtbot.waitUntil(lambda: not job.isRunning(), timeout=10000)
+    qtbot.waitUntil(lambda: review.load_button.isEnabled(), timeout=5000)
+    assert review._load_progress is None
+    assert review.review is not None
+    if review.review.path == str(path):
+        assert review.heading.text().startswith("Review canceled. Partial results:")
+    else:
+        assert review.review is prior_review
+        assert review.heading.text().endswith(prior_review.path)
+
+
 def test_an_invalid_source_selected_action_is_reported_without_substitution(review):
     path = review.path
     document = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -2052,6 +2077,132 @@ def test_drilling_a_reviewed_decision_moves_the_window_to_the_simulation_it_matc
     assert selector.get_tree_infos()["table_key"] == matched
     assert window.trainer.pinned_spot is not None
     assert window.trainer.question is not None, "the session runs on the tree it matched"
+
+
+def test_exact_replay_asks_the_original_cards_and_records_source_decision(qtbot, review):
+    window = review.window()
+    # This fixture supplies a temporary tree directly to the review panel; make the trainer
+    # read that same configured simulation after the window switches to its matching key.
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    review.table.selectRow(0)
+    entry = review.selected()[0]
+    original = entry.decision
+
+    qtbot.mouseClick(review.replay_selected_button, Qt.MouseButton.LeftButton)
+
+    question = window.trainer.question
+    assert question is not None, (
+        window.trainer.spot_label.text(),
+        review.problems.text(),
+        entry.match.status,
+        entry.match.simulation,
+    )
+    assert window.trainer.exercise_mode == "exact-replay"
+    assert question.hand.replace(" ", "") == original.hand.hero_cards.replace(" ", "")
+    assert question.spot.line == list(entry.match.node.path)
+    assert question.table is not None
+    assert question.table.pot == pytest.approx(original.pot_bb)
+    assert question.table.to_call == pytest.approx(original.taken.to_call_bb)
+    assert not hasattr(question, "taken"), "the source action is withheld until the answer is submitted"
+    assert window.trainer.tiles == []
+    assert window.trainer.spot_choice.currentText() == question.spot.label
+
+    window.trainer.spot_choice.setCurrentText("Any situation")
+    assert window.trainer.pinned_spot is None
+    assert window.trainer.exercise_mode == "node-practice"
+    assert window.trainer.source_decision_id is None
+
+    qtbot.mouseClick(window.trainer.buttons[0], Qt.MouseButton.LeftButton)
+
+    stored = window.history.answers()[0]
+    assert stored.exercise_mode == "exact-replay"
+    assert stored.source_decision_id
+    assert stored.hand.replace(" ", "") == original.hand.hero_cards.replace(" ", "")
+    assert stored.source is None, "no path or raw hand ID is copied into training history"
+
+    qtbot.mouseClick(window.trainer.next_button, Qt.MouseButton.LeftButton)
+    assert window.trainer.exercise_mode == "node-practice"
+    assert window.trainer.source_decision_id is None
+
+
+def test_exact_replay_requires_one_exactly_matched_decision(review):
+    review.replay_selected()
+
+    assert "exactly one" in review.problems.text()
+
+    review.table.selectRow(2)
+    review.replay_selected()
+
+    assert "unavailable" in review.problems.text()
+
+    review.table.selectRow(1)
+    review.replay_selected()
+
+    assert "effective stack is unknown" in review.window().trainer.spot_label.text()
+
+
+def test_exact_replay_refuses_a_source_stack_different_from_the_simulation(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    changed_hand = replace(entry.decision.hand, stack_bb=99.0, stack_stated=True)
+    changed_decision = replace(entry.decision, hand=changed_hand)
+    changed_entry = replace(entry, decision=changed_decision)
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "starting stack does not match" in window.trainer.spot_label.text()
+
+
+def test_exact_replay_refuses_an_abstract_hand_class(review):
+    window = review.window()
+    entry = review.shown()[0]
+    changed_hand = replace(entry.decision.hand, hero_cards="(3K)(4A)")
+    changed_entry = replace(entry, decision=replace(entry.decision, hand=changed_hand))
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "cards are absent or invalid" in window.trainer.spot_label.text()
+
+
+def test_exact_replay_revalidates_current_ante_against_loaded_review(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    changed_hand = replace(entry.decision.hand, ante_bb=1.0, ante_stated=True)
+    changed_entry = replace(entry, decision=replace(entry.decision, hand=changed_hand))
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "ante does not match" in window.trainer.spot_label.text()
+
+
+def test_exact_replay_refuses_an_amount_owed_that_disagrees_with_the_table(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    changed_action = replace(entry.decision.taken, to_call_bb=7.0)
+    changed_entry = replace(entry, decision=replace(entry.decision, taken=changed_action))
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "amount owed does not match" in window.trainer.spot_label.text()
+
+
+def test_exact_replay_accepts_amounts_that_round_to_the_displayed_table_values(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+
+    assert window.trainer.replay_decision(entry)
+    question = window.trainer.question
+    assert question is not None
+    decision = entry.decision
+    # The provider table is displayed to two decimals. A source amount can retain
+    # additional precision, so compare the same values the learner actually sees.
+    slightly_different = replace(
+        decision,
+        pot_bb=decision.pot_bb + 0.004,
+        taken=replace(decision.taken, to_call_bb=decision.taken.to_call_bb + 0.004),
+    )
+
+    assert window.trainer.exact_replay_table_facts_error(question, slightly_different) == ""
 
 
 def test_a_matched_simulation_that_is_gone_is_reported_rather_than_drilled(review):
