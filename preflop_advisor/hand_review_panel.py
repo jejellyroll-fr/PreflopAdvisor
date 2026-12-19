@@ -359,6 +359,7 @@ class HandReviewPanel(QWidget):
             selection.select(self.table.model().index(row, 0), select_rows)
         if rows:
             self.table.setCurrentCell(rows[0], 0, QItemSelectionModel.SelectionFlag.NoUpdate)
+
     def source_selections(self) -> dict[str, int]:
         """Return the selected producer action for each imported hand."""
         if self.review is None:
