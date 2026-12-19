@@ -217,7 +217,12 @@ def test_the_indexes_the_queries_lean_on_exist(tmp_path):
     with TrainingHistory(path) as history:
         names = {row[0] for row in history.connection.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
 
-    assert {"idx_answers_time", "idx_answers_node", "idx_answers_session"} <= names
+    assert {
+        "idx_answers_time",
+        "idx_answers_node",
+        "idx_answers_session",
+        "idx_answers_simulation_id_node",
+    } <= names
 
 
 # --------------------------------------------------------------------------------------

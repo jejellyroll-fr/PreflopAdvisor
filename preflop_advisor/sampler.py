@@ -58,9 +58,13 @@ import math
 import random
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .strategy import StrategyResult, node_for, node_identity
 from .trainer import Question
+
+if TYPE_CHECKING:
+    from .history import HistoryFilter
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +180,12 @@ class TrackRecord:
     by: str = "node"
 
     @classmethod
-    def of(cls, history: object | None, by: str = "node") -> TrackRecord | None:
+    def of(
+        cls,
+        history: object | None,
+        by: str = "node",
+        filters: HistoryFilter | None = None,
+    ) -> TrackRecord | None:
         """Read a history's record by one grouping, or ``None`` when there is no history.
 
         ``None`` rather than an empty record, because the two mean different things: no
@@ -186,7 +195,7 @@ class TrackRecord:
         """
         if history is None:
             return None
-        tally = history.tally(by)  # type: ignore[attr-defined]
+        tally = history.tally(by, filters)  # type: ignore[attr-defined]
         return cls(
             losses={key: entry.per_hand for key, entry in tally.items()},
             hands={key: entry.hands for key, entry in tally.items()},

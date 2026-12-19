@@ -45,7 +45,7 @@ from .types import ActionSequence
 logger = logging.getLogger(__name__)
 
 #: Bumped for every migration below. Stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 #: One entry per version, applied in order to a database that is behind. Append-only:
 #: an existing file is upgraded in place, never dropped and rebuilt, because the rows in
@@ -105,6 +105,13 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE answers ADD COLUMN family_version INTEGER NOT NULL DEFAULT 1;
     CREATE INDEX idx_answers_family_version ON answers(family_version, family);
+    """,
+    # -- 4 ------------------------------------------------------------------------
+    # Adaptive sampling must only learn from the selected table. simulation_id is the
+    # stable table key supplied by the catalogue; old rows with no such key remain
+    # readable through the explicitly unfiltered history views.
+    """
+    CREATE INDEX idx_answers_simulation_id_node ON answers(simulation_id, node_id);
     """,
 )
 
@@ -220,6 +227,7 @@ class HistoryFilter:
     """Which answers to read. Every field left out means "all of them"."""
 
     simulation: str | None = None
+    simulation_id: str | None = None
     session_id: str | None = None
     since: str | None = None
     until: str | None = None
@@ -235,6 +243,9 @@ class HistoryFilter:
         if self.simulation:
             clauses.append("a.simulation = ?")
             parameters.append(self.simulation)
+        if self.simulation_id:
+            clauses.append("a.simulation_id = ?")
+            parameters.append(self.simulation_id)
         if self.session_id:
             clauses.append("a.session_id = ?")
             parameters.append(self.session_id)

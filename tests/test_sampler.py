@@ -11,7 +11,7 @@ import random
 
 import pytest
 
-from preflop_advisor.history import TrainingAnswer, TrainingHistory, default_path
+from preflop_advisor.history import HistoryFilter, TrainingAnswer, TrainingHistory, default_path
 from preflop_advisor.sampler import (
     EPSILON,
     FLOOR,
@@ -361,6 +361,30 @@ def test_a_record_reads_the_history_by_the_grouping_it_was_asked_for(history):
     assert by_node.losses[identity_of(asked)] == pytest.approx(0.25)
     assert by_position.hands == {"BB": 4}
     assert by_position.key_of(asked) == "BB"
+
+
+def test_a_record_can_be_scoped_to_the_selected_simulation(history):
+    asked = question(line=SINGLE_RAISE)
+    for simulation_id, loss in (("table-40bb", 0.0), ("table-100bb", 1.0)):
+        history.record(
+            TrainingAnswer(
+                hero=asked.spot.hero,
+                line=list(asked.spot.line),
+                hand=asked.hand,
+                chosen="Call",
+                best="Raise",
+                ev_loss=loss,
+                verdict="Mistake",
+                simulation="HU",
+                simulation_id=simulation_id,
+            )
+        )
+
+    selected = TrackRecord.of(history, filters=HistoryFilter(simulation_id="table-100bb"))
+
+    assert selected is not None
+    assert selected.hands == {identity_of(asked): 1}
+    assert selected.losses[identity_of(asked)] == pytest.approx(1.0)
 
 
 def test_a_record_weighs_a_candidate_under_the_grouping_it_was_read_with(history):
