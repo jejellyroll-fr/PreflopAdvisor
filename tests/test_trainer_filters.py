@@ -155,11 +155,22 @@ def test_a_concrete_holdem_hand_is_still_converted():
         ([("SB", "Raise"), ("BB", "Raise")], "SB", "vs 3bet"),
         ([("SB", "Raise"), ("BB", "Raise"), ("SB", "Raise")], "BB", "vs 4bet"),
         ([("SB", "Raise"), ("BB", "Raise"), ("SB", "Raise"), ("BB", "Raise")], "SB", "vs 5bet"),
-        ([("SB", "All_In")], "BB", "vs open"),
+        ([("SB", "All_In")], "BB", "unknown"),
     ],
 )
 def test_a_family_is_read_before_the_hero_responds(line, hero, expected):
     assert family_of(line, hero) == expected
+
+
+def test_all_in_is_not_a_raise_until_the_contribution_and_call_amount_are_known():
+    from preflop_advisor.hand_review import RealAction
+
+    short_call = RealAction("SB", "AllIn", to_bb=2.0, added_bb=1.5, to_call_bb=2.5, all_in=True)
+    all_in_raise = RealAction("SB", "AllIn", to_bb=20.0, added_bb=17.0, to_call_bb=3.0, all_in=True)
+
+    assert family_of([("SB", short_call.betting_kind)], "BB") == "bb option"
+    assert family_of([("SB", all_in_raise.betting_kind)], "BB") == "vs open"
+    assert family_of([("SB", "AllIn")], "BB") == "unknown"
 
 
 def test_every_family_of_the_catalogue_is_one_of_the_named_ones():

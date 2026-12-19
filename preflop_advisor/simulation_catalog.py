@@ -178,14 +178,17 @@ def table_label(players: int) -> str:
 def kind_of_action(action: str) -> str:
     """Which of the model's kinds an action name is, or ``Unknown`` when unsupported."""
     word = str(action).strip().lower().replace("_", "").replace("-", "")
-    if word.startswith(("raise", "bet", "open")) or word in ("pot", "3xopen"):
+    if word in {"raise", "raises", "raised", "bet", "bets", "open", "opened", "pot", "3xopen", "openraise"}:
+        return "Raise"
+    if any(
+        word.startswith(prefix) and word[len(prefix) :].replace(".", "", 1).isdigit()
+        for prefix in ("raise", "bet", "open")
+    ):
         return "Raise"
     for kind, spellings in ACTION_KINDS:
         normalized = {spelling.replace("-", "") for spelling in spellings}
         kind_word = kind.lower().replace("-", "")
-        if word == kind_word or word.startswith(kind_word) or word in normalized:
-            return kind
-        if any(word.startswith(spelling) for spelling in normalized):
+        if word == kind_word or word in normalized:
             return kind
     return "Unknown"
 
@@ -203,14 +206,17 @@ def _provider_action_kind(action: str, sizings: Mapping[str, Sizing]) -> str:
 
 def _action_kind_of(action: Any) -> str:
     """The known kind of a history action, without treating unknown labels as raises."""
+    betting_kind = getattr(action, "betting_kind", None)
+    if betting_kind:
+        return str(betting_kind)
+    stored_kind = getattr(action, "kind", None)
+    if stored_kind and stored_kind != "Unknown":
+        return str(stored_kind) if stored_kind in ("Raise", "Fold", "Call", "Check") else "Unknown"
     name = str(getattr(action, "action", "") or "").strip().lower().replace("_", "").replace("-", "")
     if name:
-        if name.startswith(("raise", "bet", "open")) or name in ("pot", "3xopen"):
-            return "Raise"
         action_kind = kind_of_action(name)
-        return action_kind if action_kind in ("Fold", "Call", "Check", "AllIn") else "Unknown"
-    stored_kind = getattr(action, "kind", None)
-    return str(stored_kind) if stored_kind else "Unknown"
+        return action_kind if action_kind in ("Raise", "Fold", "Call", "Check") else "Unknown"
+    return str(stored_kind) if stored_kind in ("Raise", "Fold", "Call", "Check") else "Unknown"
 
 
 def _observed_sizings(actions: Sequence[Any], before_action: int | None) -> tuple[float, ...]:

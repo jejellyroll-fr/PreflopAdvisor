@@ -843,8 +843,13 @@ def test_short_all_in_call_uses_the_real_total_contribution_and_pot_facts():
 
 def test_actions_are_normalized_using_their_legal_betting_state():
     assert RealAction("BB", "Call", to_call_bb=0.0).kind == "Check"
-    assert RealAction("SB", "AllIn", to_bb=2.0, to_call_bb=3.0, all_in=True).kind == "Call"
-    assert RealAction("SB", "AllIn", to_bb=20.0, to_call_bb=3.0, all_in=True).kind == "AllIn"
+    short_call = RealAction("SB", "AllIn", to_bb=2.0, added_bb=1.5, to_call_bb=2.5, all_in=True)
+    all_in_raise = RealAction("SB", "AllIn", to_bb=20.0, added_bb=17.0, to_call_bb=3.0, all_in=True)
+    unresolved = RealAction("SB", "AllIn", to_bb=2.0, all_in=True)
+    assert short_call.kind == all_in_raise.kind == unresolved.kind == "AllIn"
+    assert short_call.betting_kind == "Call"
+    assert all_in_raise.betting_kind == "Raise"
+    assert unresolved.betting_kind == "Unknown"
     assert RealAction("SB", "mystery", to_bb=3.0).kind == "Unknown"
 
 
@@ -990,7 +995,7 @@ def test_a_raise_the_history_does_not_size_is_ambiguous_when_the_tree_holds_seve
 
 def test_a_shove_is_matched_against_the_tree_s_own_all_in():
     simulation = FakeSimulation(actions=("AllIn", "Fold"), sizings={"allin": Sizing("allin"), "fold": Sizing("fold")})
-    decisions = hand_of(act("SB", "AllIn", 100.0)).decisions()
+    decisions = hand_of(RealAction("SB", "AllIn", to_bb=100.0, added_bb=99.5, to_call_bb=0.5, all_in=True)).decisions()
 
     match = matcher_over(simulation).match(decisions[0])
 
