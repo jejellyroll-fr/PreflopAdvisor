@@ -1364,7 +1364,11 @@ class NodeMatcher:
                 provider.sizings(),
                 mix,
             )
-        same_kind = [result for result in mix if kind_of_action(result.action) == kind]
+        same_kind = [
+            result
+            for result in mix
+            if kind_of_action(result.action) == kind or (kind == "Check" and kind_of_action(result.action) == "Call")
+        ]
         if not same_kind:
             return None, "unsupported", f"the tree holds no {kind.lower()} here"
         return same_kind[0].action, "exact", ""

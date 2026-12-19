@@ -1162,6 +1162,20 @@ def test_a_call_is_matched_by_kind(csv_simulation):
     assert match.taken_action == "Call"
 
 
+def test_a_zero_to_call_check_matches_a_passive_monker_call():
+    simulation = FakeSimulation(
+        actions=("Call", "Fold"),
+        strategy={"Call": (1.0, 0.0), "Fold": (0.0, -1.0)},
+    )
+    decision = hand_of(RealAction("SB", "Call", to_call_bb=0.0)).decisions()[0]
+
+    match = matcher_over(simulation).match(decision)
+
+    assert decision.taken.kind == "Check"
+    assert match.status == "exact"
+    assert match.taken_action == "Call", "the stored provider name remains available for lookup"
+
+
 # --------------------------------------------------------------------------------------
 # What a match is worth
 
