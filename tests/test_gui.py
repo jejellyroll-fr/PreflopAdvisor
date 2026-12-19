@@ -2185,6 +2185,26 @@ def test_exact_replay_refuses_an_amount_owed_that_disagrees_with_the_table(revie
     assert "amount owed does not match" in window.trainer.spot_label.text()
 
 
+def test_exact_replay_accepts_amounts_that_round_to_the_displayed_table_values(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+
+    assert window.trainer.replay_decision(entry)
+    question = window.trainer.question
+    assert question is not None
+    decision = entry.decision
+    # The provider table is displayed to two decimals. A source amount can retain
+    # additional precision, so compare the same values the learner actually sees.
+    slightly_different = replace(
+        decision,
+        pot_bb=decision.pot_bb + 0.004,
+        taken=replace(decision.taken, to_call_bb=decision.taken.to_call_bb + 0.004),
+    )
+
+    assert window.trainer.exact_replay_table_facts_error(question, slightly_different) == ""
+
+
 def test_a_matched_simulation_that_is_gone_is_reported_rather_than_drilled(review):
     """A tree the document matched and the configuration no longer offers has nothing to drill.
 

@@ -507,11 +507,11 @@ class TrainerPanel(QWidget):
         table = question.table
         if table is None or table.pot is None:
             return "the selected simulation cannot establish the source pot"
-        if decision.pot_bb is None or abs(table.pot - decision.pot_bb) > 1e-6:
+        if decision.pot_bb is None or round(table.pot, 2) != round(decision.pot_bb, 2):
             return "the source pot does not match the selected simulation"
         if table.to_call is None or decision.taken.to_call_bb is None:
             return "the selected simulation cannot establish the amount owed"
-        if abs(table.to_call - decision.taken.to_call_bb) > 1e-6:
+        if round(table.to_call, 2) != round(decision.taken.to_call_bb, 2):
             return "the source amount owed does not match the selected simulation"
         return ""
 
@@ -653,7 +653,7 @@ class TrainerPanel(QWidget):
         effective_stack = TrainerPanel.effective_stack_at_node(question, decision)
         if effective_stack is None:
             return "the selected simulation cannot establish the effective stack"
-        if abs(effective_stack - source_stack) > 1e-6:
+        if round(effective_stack, 2) != round(source_stack, 2):
             return "the source effective stack does not match the selected simulation"
         return ""
 
