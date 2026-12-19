@@ -2286,7 +2286,7 @@ def test_the_catalog_s_declarations_read_across_one_line_per_theme(catalog):
         return catalog.form.getItemPosition(index)[0]
 
     lines = [
-        (catalog.enabled_check, catalog.context_combo),
+        (catalog.enabled_check, catalog.context_combo, catalog.payout_model_combo),
         (catalog.rake_percent_edit, catalog.rake_cap_edit, catalog.rake_cap_unit_combo, catalog.rake_profile_edit),
         (catalog.sb_edit, catalog.bb_edit, catalog.aliases_edit),
         (catalog.solver_edit, catalog.version_edit, catalog.tags_edit, catalog.notes_edit),
@@ -2296,6 +2296,7 @@ def test_the_catalog_s_declarations_read_across_one_line_per_theme(catalog):
     buddies = {label.buddy(): label.text() for label in catalog.findChildren(QLabel) if label.buddy() is not None}
     assert buddies[catalog.rake_percent_edit] == "Rake (%):"
     assert buddies[catalog.context_combo] == "Context:"
+    assert buddies[catalog.payout_model_combo] == "Payout model:"
     assert all(field in buddies for line in lines for field in line if field is not catalog.enabled_check)
 
 
@@ -2332,6 +2333,19 @@ def test_declaring_a_rake_and_a_room_writes_them_beside_the_tree(catalog):
     assert catalog.config.get("TreeInfos", "Table12.bb_bb") == "1"
     assert catalog.entries[0].meta.rake.percent == pytest.approx(4.5), "and the row reads it back"
     assert catalog.table.item(0, CATALOG_COLUMNS.index("Rake")).text() == "4.5% cap 3bb"
+
+
+def test_tournament_catalog_metadata_requires_an_explicit_payout_model(catalog):
+    catalog.context_combo.setCurrentIndex(catalog.context_combo.findData("tournament"))
+    catalog.save()
+
+    assert "tournament payout model" in catalog.entries[0].meta.missing()
+
+    catalog.payout_model_combo.setCurrentIndex(catalog.payout_model_combo.findData("icm"))
+    catalog.save()
+
+    assert catalog.config.get("TreeInfos", "Table12.payout_model") == "icm"
+    assert catalog.entries[0].meta.payout_model == "icm"
 
 
 def test_a_field_left_empty_declares_nothing_at_all(catalog):

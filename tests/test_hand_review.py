@@ -260,6 +260,7 @@ def test_blank_effective_stack_uses_a_stated_stack_fallback():
         ({"table_size": 3, "players": [{"position": "SB"}, {"position": "BB"}]}, "player list"),
         ({"actions": [{"seat": "SB", "action": "Raise", "all_in": "false"}]}, "all-in flag"),
         ({"players": [{"position": "SB", "stack_bb": -1.0}]}, "positive"),
+        ({"payout_model": "chip EV plus optimism"}, "chip_ev or icm"),
     ],
 )
 def test_invalid_game_facts_are_reported_instead_of_trusted(fields, problem):

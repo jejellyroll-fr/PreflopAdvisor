@@ -90,6 +90,7 @@ PROFILE_COLUMNS = ("Profile", "Rake %", "Cap", "Unit")
 EMPTY_STATE = "No simulation is configured yet. Import one, and its metadata is edited here."
 #: Cash or a tournament, which changes the game and therefore the strategy.
 CONTEXTS = (("", "Not stated"), ("cash", "Cash game"), ("tournament", "Tournament"))
+PAYOUT_MODELS = (("", "Not stated"), ("chip_ev", "Chip EV"), ("icm", "ICM"))
 #: A cap of 3 is three big blinds at one room and three dollars at another.
 CAP_UNITS = ("bb", "chips")
 
@@ -212,7 +213,14 @@ class CatalogPanel(QWidget):
         # the width of the tab rather than down a single narrow column of thirteen rows.
         return metadata_grid(
             (
-                ("", ((None, self.enabled_check), ("Context:", self.context_combo))),
+                (
+                    "",
+                    (
+                        (None, self.enabled_check),
+                        ("Context:", self.context_combo),
+                        ("Payout model:", self.payout_model_combo),
+                    ),
+                ),
                 (
                     "Rake",
                     (
@@ -248,6 +256,9 @@ class CatalogPanel(QWidget):
         self.context_combo = QComboBox()
         for value, label in CONTEXTS:
             self.context_combo.addItem(label, value)
+        self.payout_model_combo = QComboBox()
+        for value, label in PAYOUT_MODELS:
+            self.payout_model_combo.addItem(label, value)
         self.rake_percent_edit = QLineEdit()
         self.rake_percent_edit.setPlaceholderText("e.g. 4.5")
         self.rake_cap_edit = QLineEdit()
@@ -320,7 +331,7 @@ class CatalogPanel(QWidget):
             f"{meta.stack_bb:g}bb",
             "-" if meta.ante_bb is None else f"{meta.ante_bb:g}",
             meta.rake.describe(),
-            meta.context or "-",
+            f"{meta.context} ({meta.payout_model})" if meta.context and meta.payout_model else meta.context or "-",
             "/".join(f"{size:g}" for size in meta.open_sizings) or "-",
             ", ".join(meta.aliases) or "-",
             entry.note or ("enabled" if meta.enabled else "disabled"),
@@ -368,6 +379,7 @@ class CatalogPanel(QWidget):
             self.facts.setText(self.facts_text(meta, entry))
             self.enabled_check.setChecked(meta.enabled)
             self.context_combo.setCurrentIndex(max(self.context_combo.findData(meta.context), 0))
+            self.payout_model_combo.setCurrentIndex(max(self.payout_model_combo.findData(meta.payout_model), 0))
             # Only what the simulation itself declares is offered back for editing. A rate or a
             # cap marked "assumed" is one a rake profile resolved, and showing it here would
             # have the next save write the profile's own terms into this simulation.
@@ -420,6 +432,7 @@ class CatalogPanel(QWidget):
         sb = self.sb_edit.text().strip()
         bb = self.bb_edit.text().strip()
         context = str(self.context_combo.currentData() or "")
+        payout_model = str(self.payout_model_combo.currentData() or "")
         version = self.version_edit.text().strip()
         rake = Rake(
             percent=_typed_float(self.rake_percent_edit.text(), "The rake percentage"),
@@ -430,7 +443,12 @@ class CatalogPanel(QWidget):
         # What this form now states, against what nobody has stated: a field left empty keeps
         # its "assumed" mark, and one that was filled in loses it -- otherwise a blind the
         # user has just typed would go on being treated as a default and never written out.
-        stated = {"context", "version"} | ({"sb_bb"} if sb else set()) | ({"bb_bb"} if bb else set())
+        stated = (
+            {"context", "version"}
+            | ({"payout_model"} if payout_model else set())
+            | ({"sb_bb"} if sb else set())
+            | ({"bb_bb"} if bb else set())
+        )
         # Per field as well: ``rake`` says something about the rake was stated, and it is the
         # fields that get written, so a rate typed over a profile's own terms has to lose its
         # "assumed" mark itself -- otherwise the form would drop what the user just typed.
@@ -444,12 +462,15 @@ class CatalogPanel(QWidget):
         if rake.declared:
             stated.add("rake")
         assumed = [
-            name for name in (*base.assumed, "sb_bb", "bb_bb", "context", "version", "rake") if name not in stated
+            name
+            for name in (*base.assumed, "sb_bb", "bb_bb", "context", "payout_model", "version", "rake")
+            if name not in stated
         ]
         return replace(
             base,
             rake=rake,
             context=context,
+            payout_model=payout_model,
             sb_bb=0.5 if not sb else float(sb),
             bb_bb=1.0 if not bb else float(bb),
             aliases=_split(self.aliases_edit.text()),

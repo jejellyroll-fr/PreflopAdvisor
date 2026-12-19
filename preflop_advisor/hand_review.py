@@ -227,6 +227,7 @@ class RealHand:
     table_size_stated: bool = True
     stack_stated: bool = True
     ante_stated: bool = True
+    payout_model: str = ""
 
     @property
     def hand_key(self) -> str | None:
@@ -619,6 +620,7 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         seat_stacks_bb=tuple(seat_stacks),
         game_type=str(raw.get("game_type") or ""),
         tournament_context=tournament_context,
+        payout_model=_payout_model(raw.get("payout_model")),
         game_stated=bool(raw.get("game")),
         table_size_stated=raw.get("table_size") is not None
         or isinstance(raw.get("players"), int)
@@ -665,6 +667,14 @@ def _boolean(value: Any, label: str) -> bool:
     if not isinstance(value, bool):
         raise TypeError(f"{label} must be a boolean")
     return value
+
+
+def _payout_model(value: Any) -> str:
+    """The tournament utility model, if declared in an extended v1 payload."""
+    model = str(value or "").strip().lower().replace(" ", "_")
+    if model and model not in {"chip_ev", "icm"}:
+        raise ValueError("payout model must be chip_ev or icm")
+    return model
 
 
 def _optional_float(value: Any) -> float | None:

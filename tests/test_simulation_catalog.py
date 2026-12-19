@@ -287,6 +287,34 @@ def test_unequal_initial_seat_stacks_are_not_treated_as_an_equal_stack_simulatio
     assert "initial per-seat stacks are unequal" in report.reason
 
 
+def test_tournament_chip_ev_and_icm_require_the_same_stated_payout_model():
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "tournament", "payout_model": "chip_ev"}])
+
+    report = judged(catalog, query_of(context="tournament", payout_model="icm"))
+
+    assert report.chosen is None
+    assert report.matches[0].of("payout model").status == INCOMPATIBLE
+
+
+def test_tournament_decisions_are_not_priced_when_payout_model_is_missing():
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "tournament"}])
+
+    report = judged(catalog, query_of(context="tournament"))
+
+    assert report.chosen is not None
+    assert report.chosen.comparable is False
+    assert report.chosen.of("payout model").status == UNKNOWN
+
+
+def test_cash_context_identifies_chip_ev_as_the_payout_model():
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "cash"}])
+
+    result = judged(catalog, query_of(context="cash")).chosen
+
+    assert result is not None
+    assert result.of("payout model").detail == "cash chip EV"
+
+
 def test_a_stack_between_the_bands_is_approximate_and_is_not_priced():
     catalog = catalog_over(FakeSimulation())
 
