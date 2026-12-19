@@ -50,7 +50,7 @@ stays traceable when somebody renames a simulation or moves its folder.
 | Stack depth | yes | Within `stack_exact_bb` = the same; within `stack_close_bb` = close; within `stack_approximate_bb` = approximate; beyond = a different game. |
 | Ante | yes | An ante of another size is a different pot for every pot-limit sizing. A tree that has one but does not size it is `unknown`, not a mismatch. |
 | Rake | yes | Compiled from percent and cap, resolved through `[RakeProfiles]` on both sides. |
-| Blinds | no | Only compared when the hand states them; different stakes are the same strategy in big blinds. |
+| Blinds | yes | Compare the SB/BB ratio. Proportional stake changes preserve the strategy; a different ratio changes the pot structure. |
 | Room / stake aliases | no | A match is reported; a mismatch is reported. Neither ever changes the verdict. |
 | Open sizings | **no** | The hand's own open against the sizes the tree opens for. |
 | Availability | yes | Whether the simulation's files could be read at all. |

@@ -1808,6 +1808,7 @@ def review(main_window, tmp_path):
             "ante": 0.0,
             "kind": "csv",
             "columns": {},
+            "meta": {"sb_bb": "0.5", "bb_bb": "1"},
         }
     ]
     panel.load(str(path))
@@ -2267,7 +2268,7 @@ HU_SIMULATION = {
     "infos": "no Rake",
     "ante": 0.0,
     "kind": "monker",
-    "meta": {},
+    "meta": {"sb_bb": "0.5", "bb_bb": "1"},
 }
 
 
@@ -2500,7 +2501,7 @@ RAKE_TABLES = (
         "infos": "low rake",
         "ante": 0.0,
         "kind": "csv",
-        "meta": {"rake_percent": "2"},
+        "meta": {"rake_percent": "2", "sb_bb": "0.5", "bb_bb": "1"},
     },
     {
         "plrs": 2,
@@ -2511,7 +2512,7 @@ RAKE_TABLES = (
         "infos": "high rake",
         "ante": 0.0,
         "kind": "csv",
-        "meta": {"rake_percent": "8"},
+        "meta": {"rake_percent": "8", "sb_bb": "0.5", "bb_bb": "1"},
     },
 )
 

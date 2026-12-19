@@ -115,7 +115,14 @@ class FakeSimulation:
 def matcher_over(*providers: object, tolerance: Tolerance | None = None) -> NodeMatcher:
     """A matcher over the given simulations, named after their class for the notes."""
     return NodeMatcher(
-        [Candidate(name=f"sim{index}", provider=provider) for index, provider in enumerate(providers)],
+        [
+            Candidate(
+                name=f"sim{index}",
+                provider=provider,
+                declared={"sb_bb": "0.5", "bb_bb": "1"},
+            )
+            for index, provider in enumerate(providers)
+        ],
         tolerance,
     )
 

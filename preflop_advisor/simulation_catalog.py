@@ -913,7 +913,7 @@ class SimulationCatalog:
             name=meta.label,
             status=status,
             dimensions=dimensions,
-            comparable=_comparable(status, policy) and payout_known and _structural_facts_known(query),
+            comparable=(_comparable(status, policy) and payout_known and _structural_facts_known(query, dimensions)),
             identity=meta.identity(),
             fingerprint=meta.fingerprint(),
             distance=abs(query.effective_stack_bb - meta.stack_bb),
@@ -949,17 +949,12 @@ def _comparable(status: str, policy: Policy) -> bool:
     return status == APPROXIMATE and policy.allow_approximate_for_ev
 
 
-def _structural_facts_known(query: SimulationQuery) -> bool:
+def _structural_facts_known(query: SimulationQuery, dimensions: tuple[Dimension, ...]) -> bool:
     """Whether the hand states enough of the game to price its decisions."""
-    return all(
-        (
-            query.game_stated,
-            query.players_stated,
-            query.stack_stated,
-            query.ante_stated,
-            query.blinds_stated,
-        )
-    )
+    stated = all((query.game_stated, query.players_stated, query.stack_stated, query.ante_stated, query.blinds_stated))
+    required = ("game", "players", "stack", "ante", "blinds")
+    judged = {dimension.name: dimension.judged for dimension in dimensions}
+    return stated and all(judged.get(name, False) for name in required)
 
 
 def _game_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
@@ -1047,13 +1042,20 @@ def _ante_of(meta: SimulationMeta, query: SimulationQuery, policy: Policy) -> Di
 
 
 def _blinds_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
-    """The stakes. The same game in big blinds is the same strategy, so this never refuses."""
+    """Keep a different blind ratio from being priced as the same pot structure."""
     if not query.blinds_stated:
         return Dimension("blinds", UNKNOWN, "the hand does not state its blinds")
-    if abs(float(meta.sb_bb) - float(query.sb_bb)) <= 1e-9 and abs(float(meta.bb_bb) - float(query.bb_bb)) <= 1e-9:
-        return Dimension("blinds", EXACT, f"{meta.sb_bb:g}/{meta.bb_bb:g}")
     if meta.origin("bb_bb") == "assumed":
         return Dimension("blinds", UNKNOWN, "this simulation does not declare its blinds")
+    if meta.bb_bb <= 0 or query.bb_bb <= 0 or meta.sb_bb <= 0 or query.sb_bb <= 0:
+        return Dimension("blinds", INCOMPATIBLE, "blind values must be positive")
+    query_ratio = float(query.sb_bb) / float(query.bb_bb)
+    simulation_ratio = float(meta.sb_bb) / float(meta.bb_bb)
+    detail = f"SB/BB ratio {query_ratio:g} vs {simulation_ratio:g}"
+    if abs(query_ratio - simulation_ratio) > 1e-9:
+        return Dimension("blinds", INCOMPATIBLE, detail)
+    if abs(float(meta.sb_bb) - float(query.sb_bb)) <= 1e-9 and abs(float(meta.bb_bb) - float(query.bb_bb)) <= 1e-9:
+        return Dimension("blinds", EXACT, f"{meta.sb_bb:g}/{meta.bb_bb:g}")
     return Dimension(
         "blinds",
         CLOSE,

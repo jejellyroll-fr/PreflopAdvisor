@@ -55,7 +55,7 @@ def catalog_over(*providers, declared=None, profiles=None, policy=None):
             name=f"sim{index}",
             provider=provider,
             label=f"sim{index}",
-            declared=(declared[index] if declared else {}),
+            declared={"sb_bb": "0.5", "bb_bb": "1"} | (declared[index] if declared else {}),
         )
         for index, provider in enumerate(providers)
     ]
@@ -111,7 +111,15 @@ class Store:
 
 
 def test_a_simulation_knows_which_of_its_facts_it_stated_and_which_a_user_did():
-    catalog = catalog_over(FakeSimulation(), declared=[{"rake_percent": "4.5", "aliases": "PokerStars PLO50"}])
+    catalog = catalog_of(
+        [
+            Candidate(
+                name="sim0",
+                provider=FakeSimulation(),
+                declared={"rake_percent": "4.5", "aliases": "PokerStars PLO50"},
+            )
+        ]
+    )
     meta = judged(catalog).matches[0]
 
     assert meta.of("game") is not None
@@ -536,6 +544,22 @@ def test_other_stakes_are_the_same_strategy_in_big_blinds():
 
     assert result.of("blinds").status == CLOSE
     assert result.comparable is True
+
+
+def test_a_different_small_to_big_blind_ratio_cannot_be_priced():
+    catalog = catalog_over(
+        FakeSimulation(),
+        declared=[{"rake_percent": "4.5", "sb_bb": "0.5", "bb_bb": "1"}],
+    )
+
+    result = judged(
+        catalog,
+        query_of(rake=Rake(percent=4.5), sb_bb=0.4, bb_bb=1.0, blinds_stated=True),
+    ).matches[0]
+
+    assert result.of("blinds").status == INCOMPATIBLE
+    assert "SB/BB ratio 0.4 vs 0.5" in result.of("blinds").detail
+    assert result.comparable is False
 
 
 # --------------------------------------------------------------------------------------
