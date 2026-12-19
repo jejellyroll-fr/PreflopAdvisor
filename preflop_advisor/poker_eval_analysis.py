@@ -9,11 +9,12 @@ reach or conditional EV evidence remains explicitly diagnostic-only.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +82,7 @@ class AnalysisRow:
     hand_id: str
     reach_weight: float
     actions: tuple[AnalysisAction, ...]
+    conditional_ev_units: str | None
     reach_usable: bool
     ev_diagnostic_only: bool
 
@@ -103,33 +105,41 @@ class AnalysisInspection:
     action_descriptors: tuple[str, ...]
     row_count: int
     rows_with_ev: int
+    conditional_ev_units: str | None
     trainer_compatible: bool = False
     scoring_state: str = "diagnostic-only"
+    _snapshot: bytes = field(repr=False, compare=False, default=b"")
 
     def iter_rows(self) -> Iterator[AnalysisRow]:
-        """Stream rows after confirming the validated source file has not changed."""
-        if _file_sha256(self.path) != self.artifact_sha256:
-            raise AnalysisImportError("source changed after validation; inspect it again")
-        with self.path.open("rb") as source:
-            for line_number, raw in enumerate(source, start=1):
-                if len(raw) > MAX_ROW_BYTES:
-                    raise AnalysisImportError("row exceeds the 1 MiB limit", line_number)
-                if not raw.strip():
-                    raise AnalysisImportError("blank lines are not allowed", line_number)
-                try:
-                    item = _strict_json_loads(raw.decode("utf-8"))
-                    row, _ = _parse_row(item, line_number, line_number - 1)
-                except (UnicodeError, json.JSONDecodeError, ValueError) as error:
-                    if isinstance(error, AnalysisImportError):
-                        raise
-                    raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line_number) from error
-                yield row
+        """Stream the immutable byte snapshot that was fully validated."""
+        source = io.BytesIO(self._snapshot)
+        read_line = iter(lambda: source.readline(MAX_ROW_BYTES + 1), b"")
+        for line_number, raw in enumerate(read_line, start=1):
+            if len(raw) > MAX_ROW_BYTES:
+                raise AnalysisImportError("row exceeds the 1 MiB limit", line_number)
+            if not raw.strip():
+                raise AnalysisImportError("blank lines are not allowed", line_number)
+            try:
+                item = _strict_json_loads(raw.decode("utf-8"))
+                row, _ = _parse_row(item, line_number, line_number - 1)
+            except (UnicodeError, json.JSONDecodeError, ValueError) as error:
+                if isinstance(error, AnalysisImportError):
+                    raise
+                raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line_number) from error
+            yield row
 
 
 def inspect_analysis_jsonl(path: str | Path) -> AnalysisInspection:
-    """Validate every row while retaining only one context and bounded identity state."""
+    """Validate a size-bounded snapshot while retaining only one context and row IDs."""
     source_path = Path(path).expanduser().resolve()
-    artifact_hash = hashlib.sha256()
+    try:
+        with source_path.open("rb") as source:
+            snapshot = source.read(MAX_ANALYSIS_BYTES + 1)
+    except OSError as error:
+        raise AnalysisImportError(f"cannot open source: {error}") from error
+    if len(snapshot) > MAX_ANALYSIS_BYTES:
+        raise AnalysisImportError("document exceeds the 64 MiB limit")
+    artifact_digest = hashlib.sha256(snapshot).hexdigest()
     first_context: dict[str, Any] | None = None
     first_descriptors: tuple[str, ...] | None = None
     first_mapping: str | None = None
@@ -139,69 +149,62 @@ def inspect_analysis_jsonl(path: str | Path) -> AnalysisInspection:
     first_weight_kind: str | None = None
     first_weight_semantics: str | None = None
     first_source_sha: str | None = None
+    first_ev_units: str | None = None
     seen_hand_ids: set[str] = set()
     row_count = 0
     rows_with_ev = 0
-    total_bytes = 0
+    stream = io.BytesIO(snapshot)
+    read_line = iter(lambda: stream.readline(MAX_ROW_BYTES + 1), b"")
+    for line_number, raw in enumerate(read_line, start=1):
+        if len(raw) > MAX_ROW_BYTES:
+            raise AnalysisImportError("row exceeds the 1 MiB limit", line_number)
+        if not raw.strip():
+            raise AnalysisImportError("blank lines are not allowed", line_number)
+        try:
+            item = _strict_json_loads(raw.decode("utf-8"))
+            row, metadata = _parse_row(item, line_number, row_count)
+        except (UnicodeError, json.JSONDecodeError, ValueError) as error:
+            if isinstance(error, AnalysisImportError):
+                raise
+            raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line_number) from error
 
-    try:
-        stream = source_path.open("rb")
-    except OSError as error:
-        raise AnalysisImportError(f"cannot open source: {error}") from error
+        context = metadata["context"]
+        descriptors = tuple(action.descriptor for action in row.actions)
+        if first_context is None:
+            first_context = context
+            first_descriptors = descriptors
+            first_mapping = row.hand_mapping
+            first_hand_card_count = metadata["hand_card_count"]
+            first_context_status = metadata["context_identity_status"]
+            first_context_verified = metadata["context_artifacts_verified"]
+            first_weight_kind = metadata["weight_kind"]
+            first_weight_semantics = metadata["weight_semantics_status"]
+            first_source_sha = metadata["source_sha256"]
+            first_ev_units = row.conditional_ev_units
+        else:
+            comparable = (
+                (context == first_context, "decision context"),
+                (descriptors == first_descriptors, "ordered action descriptors"),
+                (row.hand_mapping == first_mapping, "hand mapping"),
+                (metadata["hand_card_count"] == first_hand_card_count, "hand card count"),
+                (metadata["context_identity_status"] == first_context_status, "context identity status"),
+                (metadata["context_artifacts_verified"] == first_context_verified, "context artifact identity"),
+                (metadata["weight_kind"] == first_weight_kind, "weight kind"),
+                (metadata["weight_semantics_status"] == first_weight_semantics, "weight semantics"),
+                (metadata["source_sha256"] == first_source_sha, "source identity"),
+                (row.conditional_ev_units == first_ev_units, "conditional-EV units"),
+            )
+            for matches, label in comparable:
+                if not matches:
+                    raise AnalysisImportError(f"mixed {label} in a single-context stream", line_number)
 
-    with stream:
-        for line_number, raw in enumerate(stream, start=1):
-            total_bytes += len(raw)
-            if total_bytes > MAX_ANALYSIS_BYTES:
-                raise AnalysisImportError("document exceeds the 64 MiB limit", line_number)
-            artifact_hash.update(raw)
-            if len(raw) > MAX_ROW_BYTES:
-                raise AnalysisImportError("row exceeds the 1 MiB limit", line_number)
-            if not raw.strip():
-                raise AnalysisImportError("blank lines are not allowed", line_number)
-            try:
-                item = _strict_json_loads(raw.decode("utf-8"))
-                row, metadata = _parse_row(item, line_number, row_count)
-            except (UnicodeError, json.JSONDecodeError, ValueError) as error:
-                if isinstance(error, AnalysisImportError):
-                    raise
-                raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line_number) from error
-
-            context = metadata["context"]
-            descriptors = tuple(action.descriptor for action in row.actions)
-            if first_context is None:
-                first_context = context
-                first_descriptors = descriptors
-                first_mapping = row.hand_mapping
-                first_hand_card_count = metadata["hand_card_count"]
-                first_context_status = metadata["context_identity_status"]
-                first_context_verified = metadata["context_artifacts_verified"]
-                first_weight_kind = metadata["weight_kind"]
-                first_weight_semantics = metadata["weight_semantics_status"]
-                first_source_sha = metadata["source_sha256"]
-            else:
-                comparable = (
-                    (context == first_context, "decision context"),
-                    (descriptors == first_descriptors, "ordered action descriptors"),
-                    (row.hand_mapping == first_mapping, "hand mapping"),
-                    (metadata["hand_card_count"] == first_hand_card_count, "hand card count"),
-                    (metadata["context_identity_status"] == first_context_status, "context identity status"),
-                    (metadata["context_artifacts_verified"] == first_context_verified, "context artifact identity"),
-                    (metadata["weight_kind"] == first_weight_kind, "weight kind"),
-                    (metadata["weight_semantics_status"] == first_weight_semantics, "weight semantics"),
-                    (metadata["source_sha256"] == first_source_sha, "source identity"),
-                )
-                for matches, label in comparable:
-                    if not matches:
-                        raise AnalysisImportError(f"mixed {label} in a single-context stream", line_number)
-
-            if row.hand_id in seen_hand_ids:
-                raise AnalysisImportError("duplicate hand ID makes the mapping ambiguous", line_number)
-            seen_hand_ids.add(row.hand_id)
-            row_count += 1
-            if row_count > MAX_ANALYSIS_ROWS:
-                raise AnalysisImportError("document exceeds the 100,000 row limit", line_number)
-            rows_with_ev += int(row.actions[0].conditional_ev is not None)
+        if row.hand_id in seen_hand_ids:
+            raise AnalysisImportError("duplicate hand ID makes the mapping ambiguous", line_number)
+        seen_hand_ids.add(row.hand_id)
+        row_count += 1
+        if row_count > MAX_ANALYSIS_ROWS:
+            raise AnalysisImportError("document exceeds the 100,000 row limit", line_number)
+        rows_with_ev += int(row.actions[0].conditional_ev is not None)
 
     if row_count == 0 or first_context is None or first_descriptors is None:
         raise AnalysisImportError("document contains no analysis rows")
@@ -209,7 +212,7 @@ def inspect_analysis_jsonl(path: str | Path) -> AnalysisInspection:
     hashes = first_context["hashes"]
     return AnalysisInspection(
         path=source_path,
-        artifact_sha256=artifact_hash.hexdigest(),
+        artifact_sha256=artifact_digest,
         decision_context_hash=first_context["decision_context_hash"],
         source_sha256=first_source_sha or "",
         frozen_policy_hash=hashes["frozen_policy"],
@@ -222,6 +225,8 @@ def inspect_analysis_jsonl(path: str | Path) -> AnalysisInspection:
         action_descriptors=first_descriptors,
         row_count=row_count,
         rows_with_ev=rows_with_ev,
+        conditional_ev_units=first_ev_units,
+        _snapshot=snapshot,
     )
 
 
@@ -329,10 +334,13 @@ def _parse_row(item: Any, line_number: int, expected_ordinal: int) -> tuple[Anal
         units = item.get("conditional_action_ev_units")
         if not isinstance(units, str) or not units.strip():
             raise AnalysisImportError("conditional EV units are missing", line_number)
+        ev_units = units
         if not isinstance(item.get("ev_source_digest_verified"), bool):
             raise AnalysisImportError("EV source digest status must be explicit", line_number)
     elif ev_status != "not_provided_for_row":
         raise AnalysisImportError("missing conditional EV must be labeled explicitly", line_number)
+    else:
+        ev_units = None
 
     for action_row in action_rows:
         if not isinstance(action_row, dict):
@@ -369,6 +377,7 @@ def _parse_row(item: Any, line_number: int, expected_ordinal: int) -> tuple[Anal
         hand_id=hand_id.lower(),
         reach_weight=reach_weight,
         actions=tuple(actions),
+        conditional_ev_units=ev_units,
         reach_usable=(
             weight_semantics == "exact_traversal_for_supplied_game_and_context_artifacts_verified"
             and weight_kind == "realization_reach"
@@ -460,18 +469,3 @@ def _valid_action_descriptor(value: str) -> bool:
         return math.isfinite(float(amount)) and float(amount) > 0
     except (OverflowError, ValueError):
         return False
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as source:
-            total = 0
-            for chunk in iter(lambda: source.read(64 * 1024), b""):
-                total += len(chunk)
-                if total > MAX_ANALYSIS_BYTES:
-                    raise AnalysisImportError("document exceeds the 64 MiB limit")
-                digest.update(chunk)
-    except OSError as error:
-        raise AnalysisImportError(f"cannot read source: {error}") from error
-    return digest.hexdigest()

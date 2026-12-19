@@ -97,6 +97,7 @@ def test_streams_one_context_and_keeps_unverified_unit_weights_diagnostic(tmp_pa
     assert [item.ordinal for item in streamed] == [0, 1]
     assert streamed[0].reach_usable is False
     assert streamed[0].ev_diagnostic_only is False
+    assert streamed[0].conditional_ev_units is None
 
 
 def test_bound_conditional_ev_is_preserved_but_never_becomes_a_grade(tmp_path):
@@ -118,9 +119,34 @@ def test_bound_conditional_ev_is_preserved_but_never_becomes_a_grade(tmp_path):
     parsed = next(inspection.iter_rows())
 
     assert inspection.rows_with_ev == 1
+    assert inspection.conditional_ev_units == "bb"
     assert [action.conditional_ev for action in parsed.actions] == [3.0, 3.0, 3.0]
     assert parsed.ev_diagnostic_only is True
+    assert parsed.conditional_ev_units == "bb"
     assert inspection.trainer_compatible is False
+
+
+def test_conditional_ev_units_must_be_uniform_for_one_context(tmp_path):
+    first = row(
+        0,
+        conditional_action_ev_available=True,
+        conditional_action_ev_status="bound_to_source_context_and_actions",
+        conditional_action_ev_provenance_sha256=digest(40),
+        conditional_action_ev_units="bb",
+        ev_source_digest_verified=True,
+        action_probabilities=[
+            {"action": "fold", "probability": 0.1, "conditional_action_ev": 3.0},
+            {"action": "call", "probability": 0.2, "conditional_action_ev": 3.0},
+            {"action": "raise_to:2bb", "probability": 0.7, "conditional_action_ev": 3.0},
+        ],
+    )
+    second = json.loads(json.dumps(first))
+    second["ordinal"] = 1
+    second["hand_id"] = "0x0000000000000002"
+    second["conditional_action_ev_units"] = "chips"
+
+    with pytest.raises(AnalysisImportError, match="conditional-EV units"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [first, second]))
 
 
 @pytest.mark.parametrize(
@@ -211,11 +237,18 @@ def test_rejects_malformed_or_ambiguous_action_sizes(tmp_path, descriptor):
         inspect_analysis_jsonl(write_rows(tmp_path, [item]))
 
 
-def test_stream_refuses_changed_source_after_validation(tmp_path):
+def test_stream_uses_the_validated_snapshot_after_the_source_changes(tmp_path):
     path = write_rows(tmp_path, [row(0)])
     inspection = inspect_analysis_jsonl(path)
     with open(path, "a", encoding="utf-8") as source:
-        source.write("\n")
+        source.write(json.dumps(row(1)) + "\n")
 
-    with pytest.raises(AnalysisImportError, match="source changed"):
-        next(inspection.iter_rows())
+    assert [item.ordinal for item in inspection.iter_rows()] == [0]
+
+
+def test_rejects_an_oversized_line_with_a_bounded_read(tmp_path):
+    path = tmp_path / "oversized.jsonl"
+    path.write_bytes(b" " * (1024 * 1024 + 8))
+
+    with pytest.raises(AnalysisImportError, match="1 MiB"):
+        inspect_analysis_jsonl(path)

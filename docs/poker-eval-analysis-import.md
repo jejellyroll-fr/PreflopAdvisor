@@ -33,16 +33,16 @@ for row in inspection.iter_rows():
     print(row.hand_mapping, row.hand_id, [a.probability for a in row.actions])
 ```
 
-Validation is a bounded two-pass read: at most 64 MiB, 100,000 rows, and 1 MiB
-per row. The first pass checks every row before an iterator is returned; the
-second streams rows only if the local JSONL bytes still match the validated
-digest. It rejects mixed contexts, changed action order, duplicate hand IDs,
+Validation first captures a capped immutable snapshot of at most 64 MiB, then
+checks at most 100,000 rows and reads no more than 1 MiB per row at a time. The
+iterator reads from that same validated snapshot, so later file changes cannot
+swap in bytes that were not checked. It rejects mixed contexts, changed action order, duplicate hand IDs,
 non-finite numbers, invalid masks, incomplete action vectors, and unsupported
 schema or evidence states.
 
 Abstraction keys stay labeled as abstraction keys and are never counted as
 physical combinations. Unit-fallback and caller-declared weights are not
-treated as observed reach. Conditional EV values, when present with matching
+treated as observed reach. Conditional EV values and their declared units, when present with matching
 provenance, are preserved for display but remain diagnostic-only. This reader
 does not grade, rank, or claim trainer compatibility. Those capabilities require
 the complete source identity and navigation guarantees in issue #60.
