@@ -6,7 +6,6 @@ Qt in it and is tested on its own; this is the part that shows a question and re
 answer.
 """
 
-import hashlib
 import logging
 import random
 import sqlite3
@@ -121,6 +120,7 @@ class TrainerPanel(QWidget):
         #: The decisions a session made of several nodes works through, in order. Empty for
         #: every ordinary session, where the spots come from the catalogue and the filter.
         self.session_spots: list[Spot] = []
+        self.session_source_decision_ids: list[str | None] = []
 
         # What the table is worth, replaced by whichever tree the next hand comes from.
         # Held from the start rather than only once a hand has been dealt: a panel whose
@@ -277,7 +277,7 @@ class TrainerPanel(QWidget):
         """
         return 1 if self.sampling == "random" else sampler.DEFAULT_POOL
 
-    def train_spot(self, spot: Spot, source: str = "") -> None:
+    def train_spot(self, spot: Spot, source_decision_id: str | None = None) -> None:
         """Drill one exact decision, asked for from the node explorer or a reviewed hand.
 
         The spot carries the node's own line of play, already explicit, so the provider
@@ -290,21 +290,26 @@ class TrainerPanel(QWidget):
         behind a chooser that reads "Any situation" leaves no way out of it: the entry it
         already displays emits nothing when picked again.
 
-        :param source: The reviewed hand the session was started from, kept with every
-            answer it produces, so what a real mistake cost can be read back later.
+        :param source_decision_id: Opaque source-decision ID, kept with each resulting answer.
         """
         self.pinned_spot = spot
         self.session_spots = []
-        self.source = source
-        self.exercise_mode = "source-retraining" if source else "node-practice"
-        self.source_decision_id = None
+        self.session_source_decision_ids = []
+        self.source = "reviewed" if source_decision_id else ""
+        self.exercise_mode = "source-retraining" if source_decision_id else "node-practice"
+        self.source_decision_id = source_decision_id
         self.filter = replace(self.filter, exact_line=tuple(spot.line))
         # Remembered by its label, so the entry the chooser shows keeps meaning the same
         # decision after the pin is released and the catalogue is asked for again.
         self.extra_spots[spot.label] = spot
         self.next_hand()
 
-    def train_spots(self, spots: Sequence[Spot], source: str = "") -> None:
+    def train_spots(
+        self,
+        spots: Sequence[Spot],
+        source: str = "",
+        source_decision_ids: Sequence[str | None] | None = None,
+    ) -> None:
         """Drill several decisions in turn -- what "train my mistakes" asks for.
 
         Deliberately not a second trainer: the queue only decides *which* decision the next
@@ -316,9 +321,12 @@ class TrainerPanel(QWidget):
         pinned to one node would refuse the other four.
         """
         self.session_spots = list(spots)
+        ids = list(source_decision_ids or ())
+        self.session_source_decision_ids = (ids + [None] * len(spots))[: len(spots)]
         self.pinned_spot = None
-        self.source = source
-        self.exercise_mode = "source-retraining" if source else "node-practice"
+        has_provenance = bool(source) or any(self.session_source_decision_ids)
+        self.source = "reviewed" if has_provenance else ""
+        self.exercise_mode = "source-retraining" if has_provenance else "node-practice"
         self.source_decision_id = None
         self.filter = replace(self.filter, exact_line=(), mixed_only=False, min_frequency=0.0)
         self.next_hand()
@@ -397,6 +405,7 @@ class TrainerPanel(QWidget):
             return
         self.pinned_spot = None
         self.session_spots = []
+        self.session_source_decision_ids = []
         # Nothing is being drilled *for* any more: the session is the user's own choice, and
         # a reviewed hand left attached would claim the answers came from it.
         self.source = ""
@@ -482,12 +491,12 @@ class TrainerPanel(QWidget):
                 to_call=float(decision.taken.to_call_bb),
             ),
         )
-        source_key = f"{getattr(decision.hand, 'source', '')}\0{decision.hand.hand_id}\0{decision.index}"
-        self.source_decision_id = hashlib.sha256(source_key.encode("utf-8")).hexdigest()
+        self.source_decision_id = decision.source_decision_id
         self.source = ""
         self.exercise_mode = "exact-replay"
         self.pinned_spot = spot
         self.session_spots = []
+        self.session_source_decision_ids = []
         self.extra_spots[spot.label] = spot
         self.offer_spots(self.seats)
         self.filter = replace(self.filter, exact_line=tuple(spot.line))
@@ -709,6 +718,10 @@ class TrainerPanel(QWidget):
             # The next decision of a session of several, rotated so the pass repeats.
             spots = [self.session_spots.pop(0)]
             self.session_spots.append(spots[0])
+            self.source_decision_id = self.session_source_decision_ids.pop(0)
+            self.session_source_decision_ids.append(self.source_decision_id)
+            self.source = "reviewed" if self.source_decision_id else ""
+            self.exercise_mode = "source-retraining" if self.source_decision_id else "node-practice"
         else:
             spots = self.chosen_spots(list(metadata.seats))
             self.rng.shuffle(spots)
