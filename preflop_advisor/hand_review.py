@@ -101,14 +101,17 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from .hand_classes import ranks_of
-from .hand_convert_helper import hand_key_of
+from .hand_convert_helper import RANKS, SUITS, hand_key_of, looks_like_cards
 from .simulation_catalog import (
+    INCOMPATIBLE,
     RAISE_KINDS,
     Candidate,
     Compatibility,
@@ -133,6 +136,7 @@ logger = logging.getLogger(__name__)
 #: The version of the payload this reads. A document declaring another one is refused rather
 #: than parsed hopefully: the fields it does not have would read as blanks.
 PAYLOAD_VERSION = 1
+PAYLOAD_SCHEMA = "fpdb-3/preflop-hand-review"
 #: The statuses a decision can carry, worst news last.
 STATUSES = ("exact", "sized", "ambiguous", "no node", "no simulation", "ambiguous simulation", "unsupported")
 #: A status that means the decision was matched to a node, and therefore has a strategy.
@@ -146,6 +150,7 @@ SIZING_TOLERANCE_BLINDS = 0.15
 #: How much deeper or shallower a configured simulation may be than the real table before it
 #: stops being the same game. Ten big blinds of a hundred.
 STACK_TOLERANCE_BB = 10.0
+ACTION_STACK_TOLERANCE_BB = 0.1
 #: How many decisions a "train my mistakes" session takes from the top of the ranking. Small
 #: enough that every spot in it is one the user meant to work on.
 MISTAKE_LIMIT = 10
@@ -164,6 +169,18 @@ class RealAction:
     #: cannot be compared to anything the solver holds, and the decision behind it is not
     #: matched on sizing.
     to_bb: float | None = None
+    #: Chips added by this action, distinct from the total commitment ``to_bb``.
+    added_bb: float | None = None
+    pot_before_bb: float | None = None
+    effective_stack_bb: float | None = None
+    to_call_bb: float | None = None
+    all_in: bool = False
+    source_index: int | None = None
+    seat_no: int | None = None
+    source_action: str = ""
+    street: str = "PREFLOP"
+    is_hero: bool | None = None
+    source_to_bb: float | None = None
 
     @property
     def kind(self) -> str:
@@ -210,6 +227,19 @@ class RealHand:
     rake_percent: float | None = None
     rake_cap: float | None = None
     rake_cap_unit: str = ""
+    small_blind_bb: float = 0.5
+    big_blind_bb: float = 1.0
+    blinds_stated: bool = False
+    seat_stacks_bb: tuple[tuple[str, float | None], ...] = ()
+    game_type: str = ""
+    tournament_context: bool | None = None
+    game_stated: bool = True
+    table_size_stated: bool = True
+    stack_stated: bool = True
+    ante_stated: bool = True
+    payout_model: str = ""
+    selected_decision: int | None = None
+    unsupported_betting_context: str = ""
 
     @property
     def hand_key(self) -> str | None:
@@ -237,14 +267,42 @@ class RealHand:
         decisions: list[RealDecision] = []
         line: ActionSequence = []
         posted = self.posted()
-        contributed: dict[str, float] = dict(posted)
-        pot: float | None = _blinds_pot(self.ante_bb, self.table_size) if posted else None
-        level = BIG_BLIND
+        contributed = {seat: 0.0 for seat in self.seats}
+        contributed.update(posted)
+        pot: float | None = (
+            _blinds_pot(self.ante_bb, self.table_size, self.small_blind_bb, self.big_blind_bb) if posted else None
+        )
+        level: float | None = BIG_BLIND
         for index, action in enumerate(self.actions):
+            effective_action = action
+            if (
+                action.kind in RAISE_KINDS
+                and action.to_bb is None
+                and action.added_bb is not None
+                and action.seat in contributed
+            ):
+                effective_action = replace(
+                    action,
+                    to_bb=contributed.get(action.seat, 0.0) + action.added_bb,
+                )
             if action.seat == self.hero:
-                decisions.append(RealDecision(hand=self, index=index, line=tuple(line), taken=action, pot_bb=pot))
+                decisions.append(
+                    RealDecision(
+                        hand=self,
+                        index=index,
+                        line=tuple(line),
+                        taken=effective_action,
+                        pot_bb=action.pot_before_bb if action.pot_before_bb is not None else pot,
+                        reconstructed_pot_bb=pot,
+                        pot_discrepancy_bb=(
+                            action.pot_before_bb - pot if action.pot_before_bb is not None and pot is not None else None
+                        ),
+                        reconstructed_effective_stack_bb=_remaining_effective_stack(self, index),
+                        reopening_issue=_action_reopening_issue(self.actions[: index + 1]),
+                    )
+                )
             line.append((action.seat, action.kind))
-            pot, level = _after(pot, level, contributed, action)
+            pot, level = _after(pot, level, contributed, effective_action)
         return decisions
 
     def posted(self) -> dict[str, float]:
@@ -257,7 +315,7 @@ class RealHand:
         """
         if len(self.seats) < 2:
             return {}
-        return {self.seats[-2]: SMALL_BLIND, self.seats[-1]: BIG_BLIND}
+        return {self.seats[-2]: self.small_blind_bb, self.seats[-1]: self.big_blind_bb}
 
 
 @dataclass(frozen=True)
@@ -272,6 +330,18 @@ class RealDecision:
     #: came without an amount: the pot after an unsized raise is not knowable, and a number
     #: that quietly treated the raise as a call would be smaller than the real one.
     pot_bb: float | None = None
+    #: The independently reconstructed pot and the producer's delta, when both are known.
+    reconstructed_pot_bb: float | None = None
+    pot_discrepancy_bb: float | None = None
+    reconstructed_effective_stack_bb: float | None = None
+    reopening_issue: str = ""
+
+    @property
+    def effective_stack_discrepancy_bb(self) -> float | None:
+        """The producer's remaining effective stack minus the independent reconstruction."""
+        reported = self.taken.effective_stack_bb
+        rebuilt = self.reconstructed_effective_stack_bb
+        return reported - rebuilt if reported is not None and rebuilt is not None else None
 
     @property
     def hero(self) -> str:
@@ -375,17 +445,19 @@ class ReviewedDecision:
         return max(0.0, self.best_ev - self.taken_ev)
 
 
-def _blinds_pot(ante_bb: float, players: int) -> float:
+def _blinds_pot(
+    ante_bb: float, players: int, small_blind_bb: float = SMALL_BLIND, big_blind_bb: float = BIG_BLIND
+) -> float:
     """The pot the blinds and antes make before anyone acts, in big blinds."""
-    return SMALL_BLIND + BIG_BLIND + ante_bb * max(players, 0)
+    return small_blind_bb + big_blind_bb + ante_bb * max(players, 0)
 
 
 def _after(
     pot: float | None,
-    level: float,
+    level: float | None,
     contributed: dict[str, float],
     action: RealAction,
-) -> tuple[float | None, float]:
+) -> tuple[float | None, float | None]:
     """The pot and the betting level after one action, tracking who has put in what.
 
     A raise to ``X`` adds ``X`` minus what that seat had already put in -- a big blind raising
@@ -399,17 +471,220 @@ def _after(
     """
     seat = action.seat
     already = contributed.get(seat, 0.0)
+    if level is None and action.to_call_bb is not None and seat in contributed:
+        level = already + action.to_call_bb
     if action.kind == "Fold" or action.kind == "Check":
         return pot, level
     if action.kind in ("Raise", "AllIn"):
         if action.to_bb is None:
-            return None, level
-        added = max(0.0, action.to_bb - already)
+            contributed.pop(seat, None)
+            return None, None
+        added = max(0.0, action.added_bb if action.added_bb is not None else action.to_bb - already)
         contributed[seat] = action.to_bb
-        return (None if pot is None else pot + added), max(level, action.to_bb)
-    added = max(0.0, level - already)
-    contributed[seat] = level
+        return (None if pot is None else pot + added), action.to_bb if level is None else max(level, action.to_bb)
+    if action.to_bb is not None:
+        committed = action.to_bb if level is None else min(level, action.to_bb)
+        added = max(0.0, committed - already)
+    elif action.added_bb is not None:
+        if seat not in contributed:
+            return None, level
+        added = max(0.0, action.added_bb)
+        committed = already + added
+        if level is not None:
+            committed = min(level, committed)
+    elif level is None:
+        contributed.pop(seat, None)
+        return None, None
+    else:
+        committed = level
+        added = max(0.0, committed - already)
+    contributed[seat] = committed
     return (None if pot is None else pot + added), level
+
+
+def _normalize_action_commitments(
+    actions: tuple[RealAction, ...], seats: tuple[str, ...], small_blind_bb: float, big_blind_bb: float
+) -> tuple[RealAction, ...]:
+    """Resolve incremental raises only when the actor's prior commitment is known."""
+    contributed = {seat: 0.0 for seat in seats}
+    if len(seats) >= 2:
+        contributed[seats[-2]] = small_blind_bb
+        contributed[seats[-1]] = big_blind_bb
+    level: float | None = BIG_BLIND
+    normalized: list[RealAction] = []
+    for action in actions:
+        if level is None and action.to_call_bb is not None and action.seat in contributed:
+            level = contributed[action.seat] + action.to_call_bb
+        effective = _resolve_action_commitment(action, contributed)
+        normalized.append(effective)
+        if action.kind in ("Fold", "Check"):
+            continue
+        if action.kind in RAISE_KINDS:
+            level = _update_raised_commitment(effective, contributed, level)
+        else:
+            _update_called_commitment(effective, contributed, level)
+    return tuple(normalized)
+
+
+def _resolve_action_commitment(action: RealAction, contributed: Mapping[str, float]) -> RealAction:
+    """Use added chips to resolve a raise only when its prior contribution is known."""
+    if action.kind not in RAISE_KINDS or action.to_bb is not None or action.added_bb is None:
+        return action
+    if action.seat not in contributed:
+        return action
+    return replace(action, to_bb=contributed[action.seat] + action.added_bb)
+
+
+def _update_raised_commitment(action: RealAction, contributed: dict[str, float], level: float | None) -> float | None:
+    """Record or invalidate the actor's commitment after a raise."""
+    if action.to_bb is None:
+        contributed.pop(action.seat, None)
+        return None
+    contributed[action.seat] = action.to_bb
+    return action.to_bb if level is None else max(level, action.to_bb)
+
+
+def _update_called_commitment(action: RealAction, contributed: dict[str, float], level: float | None) -> None:
+    """Record a call total where the prior commitment and amount are known."""
+    if action.to_bb is not None:
+        contributed[action.seat] = action.to_bb if level is None else min(level, action.to_bb)
+    elif action.added_bb is not None and action.seat in contributed:
+        total = contributed[action.seat] + action.added_bb
+        contributed[action.seat] = total if level is None else min(level, total)
+    elif action.seat in contributed and level is not None:
+        contributed[action.seat] = level
+    else:
+        contributed.pop(action.seat, None)
+
+
+def _action_reopening_issue(actions: tuple[RealAction, ...]) -> str:
+    """Check only this decision's prefix, so later actions cannot taint an earlier choice."""
+    level: float | None = BIG_BLIND
+    last_full_raise = BIG_BLIND
+    last_acted: dict[str, float] = {}
+    for action in actions:
+        issue, level, last_full_raise = _reopening_step(action, level, last_full_raise, last_acted)
+        if issue:
+            return issue
+    return ""
+
+
+def _reopening_step(
+    action: RealAction, level: float | None, last_full_raise: float, last_acted: dict[str, float]
+) -> tuple[str, float | None, float]:
+    """Apply one action to the level and each seat's last acted-at level."""
+    if level is None:
+        return "the betting state is unknown after an unsized raise", level, last_full_raise
+    if action.kind in ("Fold", "Check"):
+        last_acted[action.seat] = level
+        return "", level, last_full_raise
+    if action.kind not in RAISE_KINDS:
+        last_acted[action.seat] = level
+        return "", level, last_full_raise
+    return _reopening_raise_step(action, level, last_full_raise, last_acted)
+
+
+def _reopening_raise_step(
+    action: RealAction, level: float, last_full_raise: float, last_acted: dict[str, float]
+) -> tuple[str, float | None, float]:
+    """Validate one raise, including rights restored by cumulative short all-ins."""
+    if action.to_bb is None:
+        return "", None, last_full_raise
+    if action.to_bb <= level:
+        last_acted[action.seat] = level
+        return "", level, last_full_raise
+    if action.seat in last_acted and level - last_acted[action.seat] + 1e-6 < last_full_raise:
+        return f"the action was not reopened for {action.seat} after the prior raise", level, last_full_raise
+    increment = action.to_bb - level
+    full_raise = increment + 1e-6 >= last_full_raise
+    if not full_raise and not (action.all_in or action.kind == "AllIn"):
+        return "a raise below the minimum is not marked all-in", level, last_full_raise
+    level = action.to_bb
+    if full_raise:
+        last_full_raise = increment
+    last_acted[action.seat] = level
+    return "", level, last_full_raise
+
+
+def _remaining_effective_stack(hand: RealHand, before_action: int) -> float | None:
+    """Rebuild the actor's effective remaining stack from complete initial seat stacks."""
+    stacks = _complete_initial_stacks(hand)
+    if stacks is None:
+        return None
+    remaining = {seat: float(stacks[seat] or 0.0) - hand.ante_bb for seat in hand.seats}
+    street_committed = hand.posted()
+    for seat, amount in street_committed.items():
+        remaining[seat] -= amount
+    active = set(hand.seats)
+    if _account_action_prefix(hand.actions[:before_action], street_committed, remaining, active) is None:
+        return None
+    return _effective_remaining(hand.hero, remaining, active)
+
+
+def _account_action_prefix(
+    actions: Sequence[RealAction],
+    street_committed: dict[str, float],
+    remaining: dict[str, float],
+    active: set[str],
+) -> float | None:
+    """Rebuild each stack and the current level through the actions before a decision."""
+    level = BIG_BLIND
+    for action in actions:
+        next_level = _account_remaining_action(action, street_committed, remaining, active, level)
+        if next_level is None:
+            return None
+        level = next_level
+    return level
+
+
+def _effective_remaining(hero: str, remaining: Mapping[str, float], active: set[str]) -> float | None:
+    """The actor's stack capped by the deepest active opponent's remaining stack."""
+    actor = remaining.get(hero)
+    opponents = [remaining[seat] for seat in active if seat != hero]
+    if actor is None:
+        return None
+    return min(actor, max(opponents)) if opponents else actor
+
+
+def _complete_initial_stacks(hand: RealHand) -> dict[str, float] | None:
+    """Return every initial stack only when the payload states a value for every seat."""
+    stacks = dict(hand.seat_stacks_bb)
+    if not hand.seats or set(hand.seats) - stacks.keys() or any(stacks[seat] is None for seat in hand.seats):
+        return None
+    return {seat: float(stacks[seat] or 0.0) for seat in hand.seats}
+
+
+def _account_remaining_action(
+    action: RealAction,
+    street_committed: dict[str, float],
+    remaining: dict[str, float],
+    active: set[str],
+    level: float,
+) -> float | None:
+    """Apply one prior action to independently reconstructed stacks and betting state."""
+    if action.kind == "Fold":
+        active.discard(action.seat)
+        return level
+    if action.kind == "Check":
+        return level
+    prior = street_committed.get(action.seat, 0.0)
+    committed = _committed_action_total(action, prior, level)
+    if committed is None:
+        return None
+    street_committed[action.seat] = committed
+    remaining[action.seat] -= max(0.0, committed - prior)
+    return max(level, committed) if action.kind in RAISE_KINDS else level
+
+
+def _committed_action_total(action: RealAction, prior: float, level: float) -> float | None:
+    """The known total put in by one raise or call, or ``None`` when it cannot be rebuilt."""
+    if action.kind in RAISE_KINDS:
+        return action.to_bb
+    if action.to_bb is not None:
+        return min(level, action.to_bb)
+    if action.added_bb is not None:
+        return min(level, prior + action.added_bb)
+    return None
 
 
 # --------------------------------------------------------------------------------------
@@ -440,9 +715,12 @@ def parse_document(payload: Mapping[str, Any], path: str = "") -> tuple[list[Rea
         problem *inside* a readable document, not a refusal of the document.
     :raises TypeError: on something that is not a hand-review payload at all.
     """
-    version = int(payload.get("version", PAYLOAD_VERSION))
-    if version != PAYLOAD_VERSION:
+    version = payload.get("version", PAYLOAD_VERSION)
+    if not isinstance(version, int) or isinstance(version, bool) or version != PAYLOAD_VERSION:
         raise ValueError(f"Hand review payload version {version} is not one this reads ({PAYLOAD_VERSION})")
+    schema = payload.get("schema")
+    if schema is not None and schema != PAYLOAD_SCHEMA:
+        raise ValueError(f"Hand review payload schema {schema!r} is not one this reads ({PAYLOAD_SCHEMA})")
     raw_hands = payload.get("hands")
     if not isinstance(raw_hands, Sequence) or isinstance(raw_hands, (str, bytes)):
         raise TypeError("A hand review payload needs a list of hands")
@@ -483,9 +761,126 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
     cards = str(raw.get("hero_cards") or raw.get("cards") or "").strip()
     if not cards:
         raise ValueError("no hero cards")
+    _validate_hero_cards(cards, raw.get("game"))
     actions = tuple(_real_action(entry) for entry in raw.get("actions") or ())
+    if any(action.source_index is not None and action.source_index != index for index, action in enumerate(actions)):
+        raise ValueError("action indices must match their positions in the hand")
     if not any(action.seat == hero for action in actions):
         raise ValueError(f"the hero {hero} has no action in this hand")
+    selected_decision = _optional_index(raw.get("selected_decision"))
+    hero_indices = {index for index, action in enumerate(actions) if action.seat == hero}
+    if selected_decision is not None and selected_decision not in hero_indices:
+        raise ValueError("selected decision is not a hero action")
+    seats = _seats(raw.get("seats"))
+    if seats and any(action.seat not in seats for action in actions):
+        raise ValueError("an action names a seat outside the table order")
+    raw_players = raw.get("players")
+    player_seat_numbers: dict[str, int] = {}
+    raw_blinds = raw.get("blinds") or {}
+    if not isinstance(raw_blinds, Mapping):
+        raise TypeError("blinds must be an object")
+    small_blind_bb = _optional_float(raw.get("small_blind_bb", raw_blinds.get("sb_bb")))
+    big_blind_bb = _optional_float(raw.get("big_blind_bb", raw_blinds.get("bb_bb")))
+    if small_blind_bb is None:
+        small_amount = _optional_float(raw_blinds.get("sb"))
+        big_amount = _optional_float(raw_blinds.get("bb"))
+        if small_amount is not None and big_amount:
+            small_blind_bb = small_amount / big_amount
+            if big_blind_bb is None:
+                big_blind_bb = 1.0
+    elif big_blind_bb is None:
+        big_blind_bb = 1.0
+    actions = _normalize_action_commitments(
+        actions,
+        seats,
+        small_blind_bb if small_blind_bb is not None else 0.5,
+        big_blind_bb if big_blind_bb is not None else 1.0,
+    )
+    blinds_stated = small_blind_bb is not None and big_blind_bb is not None
+    if isinstance(raw_players, Sequence) and not isinstance(raw_players, (str, bytes)):
+        seat_stacks: list[tuple[str, float | None]] = []
+        hero_flags: list[tuple[str, bool]] = []
+        for player in raw_players:
+            if not isinstance(player, Mapping):
+                raise TypeError("a player stack must be an object")
+            position = str(player.get("position") or "").strip()
+            if not position:
+                raise ValueError("a player stack has no position")
+            if seats and position not in seats:
+                raise ValueError("a player position is outside the table order")
+            seat_no = _optional_index(player.get("seat_no"))
+            if seat_no is not None:
+                if seat_no in player_seat_numbers.values():
+                    raise ValueError("player seat numbers must be distinct")
+                player_seat_numbers[position] = seat_no
+            if "is_hero" in player:
+                hero_flags.append((position, _boolean(player["is_hero"], "player hero flag")))
+            stack = _optional_float(player.get("stack_bb"))
+            if stack is not None and stack <= 0:
+                raise ValueError("player stacks must be positive")
+            seat_stacks.append((position, stack))
+        positions = [position for position, _ in seat_stacks]
+        if len(set(positions)) != len(positions):
+            raise ValueError("player positions must be distinct")
+        if hero_flags and (
+            len([position for position, is_hero in hero_flags if is_hero]) != 1
+            or not any(position == hero and is_hero for position, is_hero in hero_flags)
+        ):
+            raise ValueError("player hero flags must identify the hand's hero exactly once")
+    else:
+        seat_stacks = []
+    for action in actions:
+        expected_seat_no = player_seat_numbers.get(action.seat)
+        if action.seat_no is not None and expected_seat_no is not None and action.seat_no != expected_seat_no:
+            raise ValueError("an action seat number does not match its player position")
+        if action.is_hero is not None and action.is_hero != (action.seat == hero):
+            raise ValueError("an action hero flag does not match its player position")
+        if (
+            action.seat == hero
+            and action.seat_no is not None
+            and raw.get("hero_seat_no") is not None
+            and action.seat_no != _optional_index(raw.get("hero_seat_no"))
+        ):
+            raise ValueError("the hero action seat number does not match the hero seat number")
+    tournament_context = (
+        _tournament_context(raw.get("tournament"), "tournament context") if "tournament" in raw else None
+    )
+    raw_table_size = raw.get("table_size")
+    if raw_table_size is None:
+        raw_table_size = raw.get("players")
+    if isinstance(raw_table_size, Sequence) and not isinstance(raw_table_size, (str, bytes)):
+        table_size = len(raw_table_size)
+    elif raw_table_size is None:
+        table_size = 6
+    else:
+        table_size = int(raw_table_size)
+    if (
+        isinstance(raw_players, Sequence)
+        and not isinstance(raw_players, (str, bytes))
+        and raw.get("table_size") is not None
+        and table_size != len(raw_players)
+    ):
+        raise ValueError("table size does not match the player list")
+    if table_size <= 0:
+        raise ValueError("table size must be positive")
+    stack_bb = _optional_float(raw.get("effective_stack_bb"))
+    if stack_bb is None:
+        stack_bb = _optional_float(raw.get("stack_bb"))
+    stack_stated = stack_bb is not None
+    known_stacks = [stack for _, stack in seat_stacks if stack is not None]
+    if (
+        stack_bb is None
+        and len(seat_stacks) == table_size
+        and len(known_stacks) == table_size
+        and max(known_stacks) - min(known_stacks) <= 1e-6
+    ):
+        stack_bb = known_stacks[0]
+        stack_stated = True
+    if stack_bb is None:
+        stack_bb = 100.0
+    elif stack_bb <= 0:
+        raise ValueError("effective stack must be positive")
+    ante_bb = _optional_float(raw.get("ante_bb"))
     return RealHand(
         hand_id=str(raw.get("hand_id") or raw.get("id") or ""),
         hero=hero,
@@ -493,10 +888,10 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         actions=actions,
         played_at=str(raw.get("played_at") or ""),
         game=str(raw.get("game") or "PLO").upper(),
-        table_size=int(raw.get("table_size") or raw.get("players") or 6),
-        stack_bb=float(raw.get("effective_stack_bb") or raw.get("stack_bb") or 100.0),
-        ante_bb=float(raw.get("ante_bb") or 0.0),
-        seats=tuple(str(seat).strip() for seat in (raw.get("seats") or ()) if str(seat).strip()),
+        table_size=table_size,
+        stack_bb=stack_bb,
+        ante_bb=ante_bb if ante_bb is not None else 0.0,
+        seats=seats,
         table=str(raw.get("table") or ""),
         source=path,
         site=str(raw.get("site") or raw.get("room") or ""),
@@ -505,7 +900,132 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         rake_percent=_optional_float(raw.get("rake_percent")),
         rake_cap=_optional_float(raw.get("rake_cap")),
         rake_cap_unit=str(raw.get("rake_cap_unit") or ""),
+        small_blind_bb=small_blind_bb if small_blind_bb is not None else 0.5,
+        big_blind_bb=big_blind_bb if big_blind_bb is not None else 1.0,
+        blinds_stated=blinds_stated,
+        seat_stacks_bb=tuple(seat_stacks),
+        game_type=str(raw.get("game_type") or ""),
+        tournament_context=tournament_context,
+        payout_model=_payout_model(raw.get("payout_model")),
+        selected_decision=selected_decision,
+        unsupported_betting_context=_unsupported_betting_context(raw, raw_blinds),
+        game_stated=bool(raw.get("game")),
+        table_size_stated=raw.get("table_size") is not None
+        or isinstance(raw.get("players"), int)
+        or (isinstance(raw.get("players"), Sequence) and not isinstance(raw.get("players"), (str, bytes))),
+        stack_stated=stack_stated,
+        ante_stated=ante_bb is not None,
     )
+
+
+def _validate_hero_cards(cards: str, game: Any) -> None:
+    """Reject malformed concrete cards while preserving solver-owned abstract hand keys."""
+    compact = cards.replace(" ", "")
+    expected = {"PLO": 4, "PLO8": 4, "PLO5": 5, "NL": 2}.get(str(game or "").upper())
+    if looks_like_cards(compact):
+        _validate_concrete_cards(compact, expected)
+        return
+    if _valid_abstract_hand_key(compact, expected):
+        return
+    raise ValueError("hero cards do not match the declared game")
+
+
+def _validate_concrete_cards(cards: str, expected: int | None) -> None:
+    """Check concrete card count, rank, suit and physical uniqueness."""
+    card_count = len(cards) // 2
+    if expected is not None and card_count != expected:
+        raise ValueError("hero cards do not match the declared game")
+    concrete = [cards[index : index + 2] for index in range(0, len(cards), 2)]
+    if any(card[0] not in RANKS or card[1] not in SUITS for card in concrete):
+        raise ValueError("hero cards contain an invalid rank or suit")
+    if len(set(concrete)) != len(concrete):
+        raise ValueError("hero cards contain a duplicate card")
+
+
+def _valid_abstract_hand_key(key: str, expected: int | None) -> bool:
+    """Recognize valid rank-only strategy keys separately from concrete card strings."""
+    if _valid_holdem_key(key, expected):
+        return True
+    if re.fullmatch(r"(?:[AKQJT98765432]+|\([AKQJT98765432]{2,}\))*", key) is None:
+        return False
+    rank_count = sum(character in RANKS for character in key)
+    return 2 <= rank_count <= 6 and (expected is None or rank_count == expected)
+
+
+def _valid_holdem_key(key: str, expected: int | None) -> bool:
+    """The two-card abstraction keys use a suitedness suffix instead of suit groups."""
+    if expected not in (None, 2) or len(key) not in (2, 3):
+        return False
+    if any(rank not in RANKS for rank in key[:2]):
+        return False
+    if key[0] == key[1]:
+        return len(key) == 2
+    return len(key) == 3 and key[2] in "so"
+
+
+def _seats(value: Any) -> tuple[str, ...]:
+    """The known acting order, without blank or duplicated seats."""
+    if value is None:
+        return ()
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        raise TypeError("seats must be a list")
+    seats = tuple(str(seat).strip() for seat in value)
+    if any(not seat for seat in seats):
+        raise ValueError("seats cannot contain blanks")
+    if len(set(seats)) != len(seats):
+        raise ValueError("seats must be distinct")
+    return seats
+
+
+def _boolean(value: Any, label: str) -> bool:
+    """A declared boolean fact, rejecting truthy strings such as ``\"false\"``."""
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise TypeError(f"{label} must be a boolean")
+    return value
+
+
+def _tournament_context(value: Any, label: str) -> bool:
+    """FPDB sends tournament metadata as an object, or ``None`` for a cash hand."""
+    if isinstance(value, Mapping):
+        return True
+    if value is None:
+        return False
+    return _boolean(value, label)
+
+
+def _payout_model(value: Any) -> str:
+    """The tournament utility model, if declared in an extended v1 payload."""
+    model = str(value or "").strip().lower().replace(" ", "_")
+    if model and model not in {"chip_ev", "icm"}:
+        raise ValueError("payout model must be chip_ev or icm")
+    return model
+
+
+def _unsupported_betting_context(raw: Mapping[str, Any], blinds: Mapping[str, Any]) -> str:
+    """Name posted money the preflop model cannot represent without guessing."""
+    if _has_nonstandard_posts(raw, blinds):
+        return "non-standard posts or dead money are not modeled"
+    return _unsupported_ante_structure(raw)
+
+
+def _has_nonstandard_posts(raw: Mapping[str, Any], blinds: Mapping[str, Any]) -> bool:
+    """Whether the hand declares posts outside the two blinds and supported ante."""
+    unsupported = ("straddle_bb", "dead_money_bb", "dead_blind_bb", "button_blind_bb")
+    if any((_optional_float(raw.get(name)) or 0.0) > 0 for name in unsupported):
+        return True
+    if raw.get("posts") or raw.get("additional_posts"):
+        return True
+    return any(blinds.get(name) not in (None, 0, 0.0, "", False) for name in ("straddle", "dead", "button"))
+
+
+def _unsupported_ante_structure(raw: Mapping[str, Any]) -> str:
+    """Return a reason when the ante cannot be interpreted as a known per-player amount."""
+    structure = str(raw.get("ante_structure") or "").strip().lower()
+    if structure and structure not in {"per_player", "each_player", "table"}:
+        return "this ante structure is not modeled"
+    return ""
 
 
 def _optional_float(value: Any) -> float | None:
@@ -513,9 +1033,29 @@ def _optional_float(value: Any) -> float | None:
     if value is None or str(value).strip() == "":
         return None
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         raise ValueError(f"{value!r} is not a number") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{value!r} is not a finite number")
+    return number
+
+
+def _action_amount(raw: Mapping[str, Any], field_name: str) -> float | None:
+    """An optional action amount that cannot represent a negative contribution."""
+    amount = _optional_float(raw.get(field_name))
+    if amount is not None and amount < 0:
+        raise ValueError(f"{field_name} must be nonnegative")
+    return amount
+
+
+def _optional_index(value: Any) -> int | None:
+    """A nonnegative source action index, where zero is a valid selection."""
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"{value!r} is not a nonnegative action index")
+    return value
 
 
 def _real_action(raw: Mapping[str, Any]) -> RealAction:
@@ -526,8 +1066,23 @@ def _real_action(raw: Mapping[str, Any]) -> RealAction:
     action = str(raw.get("action") or "").strip()
     if not seat or not action:
         raise ValueError("an action with no seat or no move")
-    amount = raw.get("to_bb", raw.get("amount_bb"))
-    return RealAction(seat=seat, action=action, to_bb=None if amount is None else float(amount))
+    all_in = _boolean(raw.get("all_in", False), "all-in flag") or kind_of_action(action) == "AllIn"
+    return RealAction(
+        seat=seat,
+        action=action,
+        to_bb=_action_amount(raw, "to_bb"),
+        added_bb=_action_amount(raw, "amount_bb"),
+        pot_before_bb=_action_amount(raw, "pot_before_bb"),
+        effective_stack_bb=_action_amount(raw, "effective_stack_bb"),
+        to_call_bb=_action_amount(raw, "to_call_bb"),
+        all_in=all_in,
+        source_index=_optional_index(raw.get("index")),
+        seat_no=_optional_index(raw.get("seat_no")),
+        source_action=str(raw.get("fpdb_action") or raw.get("action") or ""),
+        street=str(raw.get("street") or "PREFLOP").upper(),
+        is_hero=_boolean(raw["is_hero"], "action hero flag") if "is_hero" in raw else None,
+        source_to_bb=_optional_float(raw.get("to_bb")),
+    )
 
 
 # --------------------------------------------------------------------------------------
@@ -639,6 +1194,19 @@ class NodeMatcher:
         hand = decision.hand
         if hand.hand_key is None:
             return Match("unsupported", note=f"{hand.hero_cards} cannot be read as a hand of {hand.game}")
+        if hand.unsupported_betting_context:
+            return Match("unsupported", note=hand.unsupported_betting_context)
+        if decision.reopening_issue:
+            return Match("unsupported", note=decision.reopening_issue)
+        stack_delta = decision.effective_stack_discrepancy_bb
+        if stack_delta is not None and abs(stack_delta) > ACTION_STACK_TOLERANCE_BB:
+            return Match(
+                "unsupported",
+                note=(
+                    "the producer's remaining effective stack differs from the reconstructed "
+                    f"stack by {stack_delta:+g}bb"
+                ),
+            )
 
         report = self.assess(hand, before_action=decision.index)
         if report.needs_choice:
@@ -646,6 +1214,15 @@ class NodeMatcher:
         chosen = report.chosen
         if chosen is None:
             return Match("no simulation", note=report.reason)
+        game = chosen.of("game")
+        if game is not None and game.status == INCOMPATIBLE:
+            return Match(
+                "unsupported",
+                simulation=chosen.simulation_id,
+                note=f"the selected simulation uses an incompatible game: {game.detail}",
+                comparison=chosen,
+                overridden=self.manual is not None,
+            )
 
         # One simulation is walked: the one the catalog chose, which is the deepest-closest of
         # those this hand is compatible with. Walking every placeable one and taking the first
@@ -805,6 +1382,8 @@ class NodeMatcher:
         if not candidates:
             return None, "unsupported", f"the tree holds no raise for {action.seat} here"
         if action.to_bb is None:
+            if action.added_bb is not None:
+                return None, "unsupported", "the raise amount is known but its prior commitment is unknown"
             if len(candidates) == 1:
                 # The amount is not in the history, and the tree leaves no doubt about which
                 # raise this was, so the node is settled even though the size was not compared.

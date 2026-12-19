@@ -495,6 +495,8 @@ uv run preflop_advisor --review fpdb-hand-review-1234.json
 
 The window opens on **Review Hands** with that document loaded, exactly as **Load a hand
 review** would; a file that cannot be read is reported there rather than stopping the app.
+The accepted v1 fields, unknown-value behavior and legacy path are documented in
+[`docs/hand-review.md`](docs/hand-review.md).
 
 Add `--verbose` to log every range lookup (very chatty — it fires once per displayed cell).
 
