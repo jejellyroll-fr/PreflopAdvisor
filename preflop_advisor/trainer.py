@@ -270,7 +270,10 @@ def grade(
     score = score_choice(results, chosen, chips_per_bb, legal_actions=legal_actions)
     if not score.eligible:
         raise ValueError(score.reason)
-    assert score.loss_bb is not None and score.best_action is not None
+    if score.best_action is None:
+        raise ValueError("Score is missing its best action")
+    if score.loss_bb is None:  # defensive: eligible scores always carry a loss
+        raise ValueError("Score is missing its EV loss")
     loss = score.loss_bb
     for limit, label in DEFAULT_THRESHOLDS:
         if loss <= limit:

@@ -40,13 +40,21 @@ def strategy_issue(
         return "invalid_chips_per_bb"
     if not results:
         return "no_actions"
+    action_issue = _action_set_issue(results, legal_actions)
+    if action_issue:
+        return action_issue
+    if any(result.ev is None or not math.isfinite(result.ev) for result in results):
+        return "incomplete_or_nonfinite_ev"
+    return ""
+
+
+def _action_set_issue(results: Sequence[StrategyResult], legal_actions: Sequence[str] | None) -> str:
+    """Check uniqueness and completeness separately from EV validity."""
     actions = [result.action for result in results]
     if len(set(actions)) != len(actions):
         return "duplicate_actions"
     if legal_actions is not None and set(actions) != set(legal_actions):
         return "incomplete_legal_actions"
-    if any(result.ev is None or not math.isfinite(result.ev) for result in results):
-        return "incomplete_or_nonfinite_ev"
     return ""
 
 
