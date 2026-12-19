@@ -406,6 +406,28 @@ def test_an_unsized_raise_invalidates_that_seats_prior_commitment():
     assert hands[0].decisions()[-1].taken.to_bb is None
 
 
+def test_an_amountless_call_does_not_restore_a_stale_level_after_an_unsized_raise():
+    hands, _ = parse_document(
+        payload(
+            raw_hand(
+                hero="SB",
+                table_size=3,
+                seats=["BU", "SB", "BB"],
+                actions=[
+                    {"seat": "BU", "action": "Raise"},
+                    {"seat": "SB", "action": "Call"},
+                    {"seat": "BB", "action": "Raise", "to_bb": 8.0},
+                    {"seat": "BU", "action": "Fold"},
+                    {"seat": "SB", "action": "Raise", "amount_bb": 15.0},
+                ],
+            )
+        )
+    )
+
+    assert hands[0].actions[-1].to_bb is None
+    assert hands[0].decisions()[-1].taken.to_bb is None
+
+
 def test_incremental_raise_is_normalized_in_the_line_before_a_later_decision():
     hands, _ = parse_document(
         payload(

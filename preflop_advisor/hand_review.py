@@ -271,7 +271,7 @@ class RealHand:
         pot: float | None = (
             _blinds_pot(self.ante_bb, self.table_size, self.small_blind_bb, self.big_blind_bb) if posted else None
         )
-        level = BIG_BLIND
+        level: float | None = BIG_BLIND
         for index, action in enumerate(self.actions):
             effective_action = action
             if (
@@ -453,10 +453,10 @@ def _blinds_pot(
 
 def _after(
     pot: float | None,
-    level: float,
+    level: float | None,
     contributed: dict[str, float],
     action: RealAction,
-) -> tuple[float | None, float]:
+) -> tuple[float | None, float | None]:
     """The pot and the betting level after one action, tracking who has put in what.
 
     A raise to ``X`` adds ``X`` minus what that seat had already put in -- a big blind raising
@@ -470,21 +470,30 @@ def _after(
     """
     seat = action.seat
     already = contributed.get(seat, 0.0)
+    if level is None and action.to_call_bb is not None and seat in contributed:
+        level = already + action.to_call_bb
     if action.kind == "Fold" or action.kind == "Check":
         return pot, level
     if action.kind in ("Raise", "AllIn"):
         if action.to_bb is None:
             contributed.pop(seat, None)
-            return None, level
+            return None, None
         added = max(0.0, action.added_bb if action.added_bb is not None else action.to_bb - already)
         contributed[seat] = action.to_bb
-        return (None if pot is None else pot + added), max(level, action.to_bb)
+        return (None if pot is None else pot + added), action.to_bb if level is None else max(level, action.to_bb)
     if action.to_bb is not None:
-        committed = min(level, action.to_bb)
+        committed = action.to_bb if level is None else min(level, action.to_bb)
         added = max(0.0, committed - already)
     elif action.added_bb is not None:
+        if seat not in contributed:
+            return None, level
         added = max(0.0, action.added_bb)
         committed = already + added
+        if level is not None:
+            committed = min(level, committed)
+    elif level is None:
+        contributed.pop(seat, None)
+        return None, None
     else:
         committed = level
         added = max(0.0, committed - already)
@@ -500,9 +509,11 @@ def _normalize_action_commitments(
     if len(seats) >= 2:
         contributed[seats[-2]] = small_blind_bb
         contributed[seats[-1]] = big_blind_bb
-    level = BIG_BLIND
+    level: float | None = BIG_BLIND
     normalized: list[RealAction] = []
     for action in actions:
+        if level is None and action.to_call_bb is not None and action.seat in contributed:
+            level = contributed[action.seat] + action.to_call_bb
         effective = _resolve_action_commitment(action, contributed)
         normalized.append(effective)
         if action.kind in ("Fold", "Check"):
@@ -523,23 +534,26 @@ def _resolve_action_commitment(action: RealAction, contributed: Mapping[str, flo
     return replace(action, to_bb=contributed[action.seat] + action.added_bb)
 
 
-def _update_raised_commitment(action: RealAction, contributed: dict[str, float], level: float) -> float:
+def _update_raised_commitment(action: RealAction, contributed: dict[str, float], level: float | None) -> float | None:
     """Record or invalidate the actor's commitment after a raise."""
     if action.to_bb is None:
         contributed.pop(action.seat, None)
-        return level
+        return None
     contributed[action.seat] = action.to_bb
-    return max(level, action.to_bb)
+    return action.to_bb if level is None else max(level, action.to_bb)
 
 
-def _update_called_commitment(action: RealAction, contributed: dict[str, float], level: float) -> None:
+def _update_called_commitment(action: RealAction, contributed: dict[str, float], level: float | None) -> None:
     """Record a call total where the prior commitment and amount are known."""
     if action.to_bb is not None:
-        contributed[action.seat] = min(level, action.to_bb)
+        contributed[action.seat] = action.to_bb if level is None else min(level, action.to_bb)
     elif action.added_bb is not None and action.seat in contributed:
-        contributed[action.seat] += action.added_bb
-    elif action.seat in contributed:
+        total = contributed[action.seat] + action.added_bb
+        contributed[action.seat] = total if level is None else min(level, total)
+    elif action.seat in contributed and level is not None:
         contributed[action.seat] = level
+    else:
+        contributed.pop(action.seat, None)
 
 
 def _action_reopening_issue(actions: tuple[RealAction, ...]) -> str:
