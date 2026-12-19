@@ -95,10 +95,15 @@ def write_document(document: Path, count: int) -> None:
     document.write_text(json.dumps(payload), encoding="utf-8")
 
 
-def run_case(app: QApplication, count: int, folders: list[Path], warm: bool) -> dict[str, object]:
+def tree_reader_config() -> dict[str, str]:
+    """Load the shipped reader settings used by the synthetic benchmark."""
     config = ConfigParser()
     config.read(REPO / "preflop_advisor" / "config.ini", encoding="utf-8")
-    tree_reader = dict(config.items("TreeReader"))
+    return dict(config.items("TreeReader"))
+
+
+def run_case(app: QApplication, count: int, folders: list[Path], warm: bool) -> dict[str, object]:
+    tree_reader = tree_reader_config()
     with tempfile.TemporaryDirectory(prefix="preflop-review-bench-") as temporary:
         document = Path(temporary) / "hands.json"
         write_document(document, count)
