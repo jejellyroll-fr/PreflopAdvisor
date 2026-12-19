@@ -814,19 +814,13 @@ class HandReviewPanel(QWidget):
         if decision.pot_bb is None or decision.taken.to_call_bb is None:
             self.problems.setText("Exact replay is unavailable: the source pot or amount owed is unknown.")
             return
-        if (
-            decision.reconstructed_effective_stack_bb is None
-            and not decision.hand.stack_stated
-        ):
+        if decision.reconstructed_effective_stack_bb is None and not decision.hand.stack_stated:
             self.problems.setText("Exact replay is unavailable: the effective stack is unknown.")
             return
         if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
             self.problems.setText("Exact replay is unavailable: the recorded and reconstructed pots differ.")
             return
-        if (
-            decision.effective_stack_discrepancy_bb is not None
-            and abs(decision.effective_stack_discrepancy_bb) > 1e-6
-        ):
+        if decision.effective_stack_discrepancy_bb is not None and abs(decision.effective_stack_discrepancy_bb) > 1e-6:
             self.problems.setText("Exact replay is unavailable: the recorded and reconstructed stacks differ.")
             return
         self.problems.setText("")

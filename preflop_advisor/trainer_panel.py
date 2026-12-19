@@ -452,10 +452,7 @@ class TrainerPanel(QWidget):
             return unavailable("the source pot, amount owed or effective stack is unknown")
         if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
             return unavailable("the source pot does not match the reconstructed pot")
-        if (
-            decision.effective_stack_discrepancy_bb is not None
-            and abs(decision.effective_stack_discrepancy_bb) > 1e-6
-        ):
+        if decision.effective_stack_discrepancy_bb is not None and abs(decision.effective_stack_discrepancy_bb) > 1e-6:
             return unavailable("the source effective stack does not match the reconstructed stack")
 
         hand = str(decision.hand.hero_cards).replace(" ", "")

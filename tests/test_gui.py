@@ -2067,7 +2067,10 @@ def test_exact_replay_asks_the_original_cards_and_records_source_decision(qtbot,
 
     question = window.trainer.question
     assert question is not None, (
-        window.trainer.spot_label.text(), review.problems.text(), entry.match.status, entry.match.simulation
+        window.trainer.spot_label.text(),
+        review.problems.text(),
+        entry.match.status,
+        entry.match.simulation,
     )
     assert window.trainer.exercise_mode == "exact-replay"
     assert question.hand.replace(" ", "") == original.hand.hero_cards.replace(" ", "")
