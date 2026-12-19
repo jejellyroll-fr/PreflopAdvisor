@@ -176,14 +176,29 @@ def table_label(players: int) -> str:
 
 
 def kind_of_action(action: str) -> str:
-    """Which of the model's kinds an action name is, whether stored or written in a history."""
-    word = str(action).strip().lower().replace("_", "")
+    """Which of the model's kinds an action name is, or ``Unknown`` when unsupported."""
+    word = str(action).strip().lower().replace("_", "").replace("-", "")
+    if word.startswith(("raise", "bet", "open")) or word in ("pot", "3xopen"):
+        return "Raise"
     for kind, spellings in ACTION_KINDS:
-        if word == kind.lower() or word.startswith(kind.lower()) or word in spellings:
+        normalized = {spelling.replace("-", "") for spelling in spellings}
+        kind_word = kind.lower().replace("-", "")
+        if word == kind_word or word.startswith(kind_word) or word in normalized:
             return kind
-        if any(word.startswith(spelling) for spelling in spellings):
+        if any(word.startswith(spelling) for spelling in normalized):
             return kind
-    return "Raise"
+    return "Unknown"
+
+
+def _provider_action_kind(action: str, sizings: Mapping[str, Sizing]) -> str:
+    """Classify a provider action, using an explicit sizing for custom raise names."""
+    kind = kind_of_action(action)
+    if kind != "Unknown":
+        return kind
+    sizing = next((value for name, value in sizings.items() if name.casefold() == action.casefold()), None)
+    if sizing is not None and sizing.kind in {"pot", "blinds", "allin"}:
+        return "Raise"
+    return "Unknown"
 
 
 def _action_kind_of(action: Any) -> str:
@@ -1286,7 +1301,7 @@ def detect_open_sizings(provider: StrategyProvider) -> tuple[float, ...]:
             return ()
         amounts = []
         for result in action_set(provider, node):
-            if kind_of_action(result.action) not in RAISE_KINDS:
+            if _provider_action_kind(result.action, sizings) not in RAISE_KINDS:
                 continue
             amount = raise_to_bb([], opener, result.action, metadata, sizings)
             if amount is not None:

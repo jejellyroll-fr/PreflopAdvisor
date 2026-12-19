@@ -119,6 +119,7 @@ from .simulation_catalog import (
     Policy,
     SimulationCatalog,
     SimulationQuery,
+    _provider_action_kind,
     action_set,
     catalog_of,
     kind_of_action,
@@ -184,13 +185,25 @@ class RealAction:
 
     @property
     def kind(self) -> str:
-        """Which of the model's five kinds this action is.
+        """Which of the model's kinds this action is in its legal betting state.
 
         Read by the same reading the stored actions get, so a history that writes "raises"
         and a tree that stores "Raise" are one action -- which is what a line of play and a
-        decision's own move are compared through.
+        decision's own move are compared through. A passive provider ``Call`` with nothing
+        owed is a check, and a short all-in that cannot cover the amount owed is a call.
         """
-        return kind_of_action(self.action)
+        kind = kind_of_action(self.action)
+        if kind == "Call" and self.to_call_bb is not None and self.to_call_bb <= 1e-9:
+            return "Check"
+        if (
+            kind == "AllIn"
+            and self.all_in
+            and self.to_bb is not None
+            and self.to_call_bb is not None
+            and self.to_bb <= self.to_call_bb + 1e-9
+        ):
+            return "Call"
+        return kind
 
 
 @dataclass(frozen=True)
@@ -1305,6 +1318,12 @@ class NodeMatcher:
                     status="unsupported",
                     note=f"the line reaches {action.seat}, who is not seated at this table",
                 )
+            if action.kind == "Unknown":
+                return Reading(
+                    line=tuple(line),
+                    status="unsupported",
+                    note=f"the history action {action.action!r} is not supported",
+                )
             if action.kind in RAISE_KINDS:
                 name, sizing_status, note = self._identify_sizing(
                     provider, list(line), action, hand.hero_cards, metadata, sizings
@@ -1334,6 +1353,8 @@ class NodeMatcher:
             rather than one it holds approximately.
         """
         kind = decision.taken.kind
+        if kind == "Unknown":
+            return None, "unsupported", f"the history action {decision.taken.action!r} is not supported"
         if kind in RAISE_KINDS:
             return self._identify_sizing(
                 provider,
@@ -1344,7 +1365,11 @@ class NodeMatcher:
                 provider.sizings(),
                 mix,
             )
-        same_kind = [result for result in mix if kind_of_action(result.action) == kind]
+        same_kind = [
+            result
+            for result in mix
+            if kind_of_action(result.action) == kind or (kind == "Check" and kind_of_action(result.action) == "Call")
+        ]
         if not same_kind:
             return None, "unsupported", f"the tree holds no {kind.lower()} here"
         return same_kind[0].action, "exact", ""
@@ -1378,7 +1403,7 @@ class NodeMatcher:
                 return None, "no node", f"the tree holds no decision for {action.seat} on this line"
             mix = action_set(provider, node, hand)
 
-        candidates = [result.action for result in mix if kind_of_action(result.action) in RAISE_KINDS]
+        candidates = [result.action for result in mix if _provider_action_kind(result.action, sizings) in RAISE_KINDS]
         if not candidates:
             return None, "unsupported", f"the tree holds no raise for {action.seat} here"
         if action.to_bb is None:

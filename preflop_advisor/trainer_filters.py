@@ -30,6 +30,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .hand_classes import classes_for, classify
+from .simulation_catalog import kind_of_action
 from .trainer import Spot, spots_for
 from .types import ActionSequence
 
@@ -47,15 +48,15 @@ def family_of(line: ActionSequence, hero: str) -> str:
     is facing a three-bet, and so on. A call between the raises is a squeeze: somebody
     came along before the last raise, which is what makes it one.
     """
-    raises = [
-        index for index, (_, action) in enumerate(line) if action.lower().startswith("raise") or action == "All_In"
-    ]
+    kinds = [kind_of_action(action) for _, action in line]
+    raises = [index for index, kind in enumerate(kinds) if kind in ("Raise", "AllIn")]
     if not raises:
-        return "open" if not line else "limp"
+        # Folds alone describe an unopened pot. A limp requires an actual call.
+        return "limp" if "Call" in kinds else "open"
     if len(raises) == 1:
         return "defend"
     between = line[raises[-2] + 1 : raises[-1]]
-    if any(action == "Call" for _, action in between):
+    if any(kind_of_action(action) == "Call" for _, action in between):
         return "squeeze"
     return {2: "vs 3bet", 3: "vs 4bet"}.get(len(raises), "vs 5bet")
 
@@ -63,10 +64,10 @@ def family_of(line: ActionSequence, hero: str) -> str:
 def villain_of(line: ActionSequence) -> str | None:
     """The seat the hero is up against: whoever made the last aggressive action."""
     for seat, action in reversed(line):
-        if action.lower().startswith("raise") or action == "All_In":
+        if kind_of_action(action) in ("Raise", "AllIn"):
             return seat
     for seat, action in reversed(line):
-        if action == "Call":
+        if kind_of_action(action) == "Call":
             return seat
     return None
 

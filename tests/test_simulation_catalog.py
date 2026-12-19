@@ -39,6 +39,7 @@ from preflop_advisor.simulation_catalog import (
     write_meta,
     write_profiles,
 )
+from preflop_advisor.sizings import Sizing
 
 from .test_csv_strategy import provider_for as csv_provider
 from .test_csv_strategy import write_table
@@ -669,6 +670,20 @@ def test_the_open_sizes_are_read_off_the_simulation_rather_than_declared():
     assert detect_open_sizings(FakeSimulation()) == (2.5,)
 
 
+def test_custom_provider_raise_with_declared_sizing_is_an_open_size():
+    simulation = FakeSimulation(
+        actions=("HouseSize", "Raise100", "Call", "Fold"),
+        sizings={
+            "housesize": Sizing("blinds", 2.0),
+            "raise100": Sizing("pot", 1.0),
+            "call": Sizing("call"),
+            "fold": Sizing("fold"),
+        },
+    )
+
+    assert detect_open_sizings(simulation) == (2.0, 3.0)
+
+
 def test_a_real_table_opens_for_what_its_own_rows_say(tmp_path):
     write_table(tmp_path)
 
@@ -682,7 +697,9 @@ def test_the_four_kinds_of_action_are_read_from_how_they_are_written():
     assert kind_of_action("all-in") == "AllIn"
     assert kind_of_action("checks") == "Check"
     assert kind_of_action("calls") == "Call"
-    assert kind_of_action("mystery") == "Raise"
+    assert kind_of_action("mystery") == "Unknown"
+    assert kind_of_action("Pot") == "Raise"
+    assert kind_of_action("3xOpen") == "Raise"
 
 
 def test_a_hand_answers_a_query_with_what_it_knows():
