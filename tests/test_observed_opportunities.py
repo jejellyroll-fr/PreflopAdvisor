@@ -15,7 +15,7 @@ def export_payload() -> dict[str, object]:
         "schema": "fpdb-3/preflop-hand-review",
         "hands": [
             {
-                "hand_id": "synthetic-hand-1",
+                "hand_id": "12345",
                 "hero": "BU",
                 "hero_cards": "AhKs4h3s",
                 "game": "PLO",
@@ -46,7 +46,7 @@ def export_payload() -> dict[str, object]:
             "exclusions": {},
             "unavailable": 0,
         },
-        "decisions": [{"hand_id": "synthetic-hand-1", "action_index": 0, "spot": "bu_unopened", "review": review}],
+        "decisions": [{"hand_id": 12345, "action_index": 0, "spot": "bu_unopened", "review": review}],
         "redactions": [],
         "limitations": [],
         "disclosure": {},

@@ -214,14 +214,15 @@ def _row_identity(
 ) -> tuple[str, int, str, Mapping[str, Any]]:
     if not isinstance(raw, Mapping):
         raise TypeError(f"decision {row_number} must be an object")
-    hand_id, action_index, spot, payload = (
+    raw_hand_id, action_index, spot, payload = (
         raw.get("hand_id"),
         raw.get("action_index"),
         raw.get("spot"),
         raw.get("review"),
     )
-    if not isinstance(hand_id, str) or not hand_id:
+    if isinstance(raw_hand_id, bool) or not isinstance(raw_hand_id, (int, str)) or not str(raw_hand_id):
         raise ValueError(f"decision {row_number} has no hand_id")
+    hand_id = str(raw_hand_id)
     if not isinstance(action_index, int) or isinstance(action_index, bool) or action_index < 0:
         raise ValueError(f"decision {row_number} has an invalid action_index")
     if not isinstance(spot, str) or spot not in spots:
