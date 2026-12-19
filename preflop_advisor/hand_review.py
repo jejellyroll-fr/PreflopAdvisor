@@ -265,7 +265,8 @@ class RealHand:
         decisions: list[RealDecision] = []
         line: ActionSequence = []
         posted = self.posted()
-        contributed: dict[str, float] = dict(posted)
+        contributed = {seat: 0.0 for seat in self.seats}
+        contributed.update(posted)
         pot: float | None = (
             _blinds_pot(self.ante_bb, self.table_size, self.small_blind_bb, self.big_blind_bb) if posted else None
         )
@@ -470,6 +471,7 @@ def _after(
         return pot, level
     if action.kind in ("Raise", "AllIn"):
         if action.to_bb is None:
+            contributed.pop(seat, None)
             return None, level
         added = max(0.0, action.added_bb if action.added_bb is not None else action.to_bb - already)
         contributed[seat] = action.to_bb
@@ -491,7 +493,10 @@ def _normalize_action_commitments(
     actions: tuple[RealAction, ...], seats: tuple[str, ...], small_blind_bb: float, big_blind_bb: float
 ) -> tuple[RealAction, ...]:
     """Resolve incremental raises only when the actor's prior commitment is known."""
-    contributed = {seats[-2]: small_blind_bb, seats[-1]: big_blind_bb} if len(seats) >= 2 else {}
+    contributed = {seat: 0.0 for seat in seats}
+    if len(seats) >= 2:
+        contributed[seats[-2]] = small_blind_bb
+        contributed[seats[-1]] = big_blind_bb
     level = BIG_BLIND
     normalized: list[RealAction] = []
     for action in actions:

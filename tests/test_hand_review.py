@@ -299,6 +299,40 @@ def test_incremental_raise_chips_resolve_the_raise_to_for_matching():
     assert hand.decisions()[0].taken.to_bb == 2.0
 
 
+def test_incremental_open_uses_the_known_zero_commitment_of_an_unblinded_seat():
+    hands, _ = parse_document(
+        payload(
+            raw_hand(
+                hero="BU",
+                table_size=3,
+                seats=["BU", "SB", "BB"],
+                actions=[{"seat": "BU", "action": "Raise", "amount_bb": 3.5}],
+            )
+        )
+    )
+
+    assert hands[0].actions[0].to_bb == 3.5
+
+
+def test_an_unsized_raise_invalidates_that_seats_prior_commitment():
+    hands, _ = parse_document(
+        payload(
+            raw_hand(
+                hero="BB",
+                actions=[
+                    {"seat": "SB", "action": "Call", "amount_bb": 0.5},
+                    {"seat": "BB", "action": "Raise"},
+                    {"seat": "SB", "action": "Raise", "to_bb": 8.0},
+                    {"seat": "BB", "action": "Raise", "amount_bb": 15.0},
+                ],
+            )
+        )
+    )
+
+    assert hands[0].actions[-1].to_bb is None
+    assert hands[0].decisions()[-1].taken.to_bb is None
+
+
 def test_incremental_raise_is_normalized_in_the_line_before_a_later_decision():
     hands, _ = parse_document(
         payload(
