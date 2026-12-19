@@ -610,9 +610,9 @@ class NodeMatcher:
     # ------------------------------------------------------------------
     # Which simulation is this hand even in
 
-    def assess(self, hand: RealHand) -> CompatibilityReport:
+    def assess(self, hand: RealHand, *, before_action: int | None = None) -> CompatibilityReport:
         """What the catalog makes of this hand: every simulation, and how close each is."""
-        return self.catalog.rank(SimulationQuery.from_hand(hand), override=self.manual)
+        return self.catalog.rank(SimulationQuery.from_hand(hand, before_action=before_action), override=self.manual)
 
     def compatible(self, hand: RealHand) -> list[Candidate]:
         """The candidates this hand may be walked through, best first.
@@ -640,7 +640,7 @@ class NodeMatcher:
         if hand.hand_key is None:
             return Match("unsupported", note=f"{hand.hero_cards} cannot be read as a hand of {hand.game}")
 
-        report = self.assess(hand)
+        report = self.assess(hand, before_action=decision.index)
         if report.needs_choice:
             return Match("ambiguous simulation", note=report.reason)
         chosen = report.chosen
