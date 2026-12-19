@@ -11,6 +11,7 @@ from .strategy import StrategyResult
 PRACTICE_THRESHOLD_BB = 0.02
 MISTAKE_THRESHOLD_BB = 0.25
 EV_LOSS_DECIMALS = 6
+SCORING_VERSION = 1
 DEFAULT_THRESHOLDS = ((0.05, "Correct"), (0.25, "Inaccuracy"), (0.75, "Mistake"))
 BLUNDER = "Blunder"
 

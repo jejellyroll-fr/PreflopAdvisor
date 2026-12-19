@@ -24,6 +24,7 @@ from preflop_advisor.history import (
     now,
     period_since,
 )
+from preflop_advisor.scoring import SCORING_VERSION
 
 
 def answer(
@@ -183,6 +184,10 @@ def test_a_database_of_an_older_schema_is_migrated_in_place(tmp_path):
         stored = history.answers()[0]
         assert stored.family == "defend"
         assert stored.family_version == 1
+        assert stored.game is None
+        assert stored.stack_bb is None
+        assert stored.strategy_revision is None
+        assert stored.identity_status == "unverified"
         assert history.weaknesses("family")[0].key == "Legacy family: defend"
 
     conn = sqlite3.connect(path)
@@ -222,7 +227,32 @@ def test_the_indexes_the_queries_lean_on_exist(tmp_path):
         "idx_answers_node",
         "idx_answers_session",
         "idx_answers_simulation_id_node",
+        "idx_answers_context",
     } <= names
+
+
+def test_answers_keep_the_known_training_context_and_unverified_identity(history):
+    history.record(
+        answer(
+            game="PLO5",
+            chips_per_bb=100.0,
+            simulation_id="table-1",
+            stack_bb=150.0,
+            table_size=6,
+            ante_bb=0.1,
+            grading_version=SCORING_VERSION,
+            exercise_mode="source-retraining",
+        )
+    )
+
+    stored = history.answers()[0]
+    assert (stored.game, stored.stack_bb, stored.table_size, stored.ante_bb) == ("PLO5", 150.0, 6, 0.1)
+    assert stored.grading_version == SCORING_VERSION
+    assert stored.exercise_mode == "source-retraining"
+    assert stored.strategy_revision is None
+    assert stored.economic_context_id is None
+    assert stored.source_decision_id is None
+    assert stored.identity_status == "partial"
 
 
 # --------------------------------------------------------------------------------------

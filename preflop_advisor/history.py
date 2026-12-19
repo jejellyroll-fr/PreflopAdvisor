@@ -37,6 +37,7 @@ from datetime import datetime, timedelta, timezone
 
 from .hand_classes import classify
 from .hand_convert_helper import convert_hand, normalize_monker_hand
+from .scoring import SCORING_VERSION
 from .strategy import node_for, node_identity
 from .trainer import VERDICTS
 from .trainer_filters import FAMILY_VERSION, family_of
@@ -45,7 +46,7 @@ from .types import ActionSequence
 logger = logging.getLogger(__name__)
 
 #: Bumped for every migration below. Stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 #: One entry per version, applied in order to a database that is behind. Append-only:
 #: an existing file is upgraded in place, never dropped and rebuilt, because the rows in
@@ -113,6 +114,23 @@ MIGRATIONS: tuple[str, ...] = (
     """
     CREATE INDEX idx_answers_simulation_id_node ON answers(simulation_id, node_id);
     """,
+    # -- 5 ------------------------------------------------------------------------
+    # Preserve the economic and grading context available when an answer is recorded.
+    # Content revision identifiers remain NULL until providers expose stable identities;
+    # legacy rows are explicitly unverified rather than guessed from paths or table keys.
+    """
+    ALTER TABLE answers ADD COLUMN game TEXT;
+    ALTER TABLE answers ADD COLUMN stack_bb REAL;
+    ALTER TABLE answers ADD COLUMN table_size INTEGER;
+    ALTER TABLE answers ADD COLUMN ante_bb REAL;
+    ALTER TABLE answers ADD COLUMN grading_version INTEGER;
+    ALTER TABLE answers ADD COLUMN exercise_mode TEXT;
+    ALTER TABLE answers ADD COLUMN strategy_revision TEXT;
+    ALTER TABLE answers ADD COLUMN economic_context_id TEXT;
+    ALTER TABLE answers ADD COLUMN source_decision_id TEXT;
+    ALTER TABLE answers ADD COLUMN identity_status TEXT NOT NULL DEFAULT 'unverified';
+    CREATE INDEX idx_answers_context ON answers(strategy_revision, economic_context_id, node_id);
+    """,
 )
 
 #: What the table of groupings is called in SQL, so ``weaknesses(by=...)`` can only name
@@ -173,6 +191,15 @@ class TrainingAnswer:
     #: What this answer was drilled *for*, when it was: the reviewed hand a "train my
     #: mistakes" session was started from. Empty for an answer the trainer drew itself.
     source: str = ""
+    stack_bb: float | None = None
+    table_size: int | None = None
+    ante_bb: float | None = None
+    grading_version: int = SCORING_VERSION
+    exercise_mode: str = "node-practice"
+    strategy_revision: str | None = None
+    economic_context_id: str | None = None
+    source_decision_id: str | None = None
+    identity_status: str = "partial"
 
     # ------------------------------------------------------------------
     # What follows from the above
@@ -349,6 +376,16 @@ class StoredAnswer:
     verdict: str
     #: The reviewed hand this answer was drilled for, when a session was started from one.
     source: str | None = None
+    game: str | None = None
+    stack_bb: float | None = None
+    table_size: int | None = None
+    ante_bb: float | None = None
+    grading_version: int | None = None
+    exercise_mode: str | None = None
+    strategy_revision: str | None = None
+    economic_context_id: str | None = None
+    source_decision_id: str | None = None
+    identity_status: str = "unverified"
 
 
 def default_path(directory: str | os.PathLike[str]) -> str:
@@ -446,8 +483,10 @@ class TrainingHistory:
                 INSERT INTO answers(
                     answered_at, session_id, simulation, simulation_id, node_id, line, hero,
                     family, family_version, hand, hand_key, chosen, best, chosen_ev, best_ev,
-                    ev_loss, pot, verdict, chips_per_bb, source
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ev_loss, pot, verdict, chips_per_bb, source, game, stack_bb, table_size,
+                    ante_bb, grading_version, exercise_mode, strategy_revision,
+                    economic_context_id, source_decision_id, identity_status
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     answer.answered_at or now(),
@@ -470,6 +509,16 @@ class TrainingHistory:
                     answer.verdict,
                     answer.chips_per_bb,
                     answer.source or None,
+                    answer.game,
+                    answer.stack_bb,
+                    answer.table_size,
+                    answer.ante_bb,
+                    answer.grading_version,
+                    answer.exercise_mode,
+                    answer.strategy_revision,
+                    answer.economic_context_id,
+                    answer.source_decision_id,
+                    answer.identity_status,
                 ),
             )
             rowid = int(cursor.lastrowid or 0)
@@ -672,6 +721,16 @@ class TrainingHistory:
                 pot=row["pot"],
                 verdict=row["verdict"],
                 source=row["source"],
+                game=row["game"],
+                stack_bb=row["stack_bb"],
+                table_size=row["table_size"],
+                ante_bb=row["ante_bb"],
+                grading_version=row["grading_version"],
+                exercise_mode=row["exercise_mode"],
+                strategy_revision=row["strategy_revision"],
+                economic_context_id=row["economic_context_id"],
+                source_decision_id=row["source_decision_id"],
+                identity_status=row["identity_status"],
             )
             for row in rows
         ]
