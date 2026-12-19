@@ -187,10 +187,10 @@ def _action_kind_of(action: Any) -> str:
     """The known kind of a history action, without treating unknown labels as raises."""
     name = str(getattr(action, "action", "") or "").strip().lower().replace("_", "").replace("-", "")
     if name:
-        if name.startswith(("raise", "bet")):
+        if name.startswith(("raise", "bet", "open")) or name in ("pot", "3xopen"):
             return "Raise"
         action_kind = kind_of_action(name)
-        return action_kind if action_kind in ("Raise", "AllIn") else "Unknown"
+        return action_kind if action_kind in ("Fold", "Call", "Check", "AllIn") else "Unknown"
     stored_kind = getattr(action, "kind", None)
     return str(stored_kind) if stored_kind else "Unknown"
 

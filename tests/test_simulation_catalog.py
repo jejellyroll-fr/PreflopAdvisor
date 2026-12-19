@@ -630,6 +630,14 @@ def test_a_known_all_in_raise_before_the_decision_is_sizing_evidence():
     assert query.observed_sizings == (100.0,)
 
 
+def test_unknown_action_amounts_are_not_used_as_raise_sizing_evidence():
+    hand = hand_of(act("BU", "posts", 0.5), act("SB", "Call", 0.5), hero="SB")
+
+    query = SimulationQuery.from_hand(hand, before_action=1)
+
+    assert query.observed_sizings == ()
+
+
 def test_a_query_without_a_room_has_no_alias_to_match_on():
     query = SimulationQuery.from_hand(hand_of(act("SB", "Fold"), hero="SB"))
 
