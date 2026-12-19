@@ -25,6 +25,7 @@ from preflop_advisor.hand_review import (
     RealAction,
     RealHand,
     Tolerance,
+    economic_mistakes,
     load_document,
     mistakes,
     parse_document,
@@ -1228,7 +1229,22 @@ def test_a_tree_that_reports_no_ev_gives_no_loss():
     entry = review(decisions, matcher_over(simulation))[0]
 
     assert entry.status == "exact"
+    assert entry.best_action is None
+    assert entry.ev_loss_bb is None
     assert entry.mix, "the frequencies are there to show"
+
+
+def test_a_partial_ev_vector_keeps_frequencies_but_abstains_from_best_move_and_loss():
+    simulation = FakeSimulation(strategy={"Raise75": (0.6, 1.2), "Call": (0.4, None)})
+    decisions = hand_of(act("SB", "Call")).decisions()
+
+    entry = review(decisions, matcher_over(simulation))[0]
+
+    assert [result.frequency for result in entry.mix] == [0.6, 0.4]
+    assert entry.score is not None
+    assert entry.score.reason == "incomplete_or_nonfinite_ev"
+    assert entry.best_action is None
+    assert entry.taken_ev is None
     assert entry.ev_loss_bb is None
 
 
@@ -1295,6 +1311,7 @@ def test_a_session_takes_the_nodes_of_the_deepest_mistakes(csv_simulation):
     spots = session_spots(reviewed)
 
     assert [spot.hero for spot in spots] == ["SB", "BB"], "1.7bb of loss before 0.1bb of it"
+    assert [entry.decision.hand.hand_id for entry in economic_mistakes(reviewed)] == ["folded-the-button"]
     assert [list(spot.line) for spot in spots] == [[], [("SB", "Raise75")]]
     assert session_spots(reviewed, limit=1) == spots[:1]
 
