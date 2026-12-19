@@ -326,6 +326,21 @@ def test_a_node_with_one_unpriced_action_is_not_graded(tmp_path):
     assert [entry.identity for entry in select(survey.readings, NodeFilter(graded_only=True))] == [OPEN]
 
 
+def test_analytics_uses_the_trainers_complete_legal_action_check(tmp_path, monkeypatch):
+    write_table(tmp_path, HALF_PRICED)
+    provider = csv_provider(tmp_path)
+    legal_actions = provider.legal_actions
+    monkeypatch.setattr(provider, "legal_actions", lambda node: (*legal_actions(node), "MissingAction"))
+
+    survey = StrategySurvey(NodeExplorer(provider)).run()
+
+    opening = reading_of(survey, OPEN)
+    assert opening.mix
+    assert opening.graded is False
+    assert opening.gap_bb is None
+    assert survey.graded == 0
+
+
 def test_a_decision_the_solver_had_no_choice_about_is_not_a_close_one(tmp_path):
     """Graded and close are two questions: a forced move has no gap to sort by.
 

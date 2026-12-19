@@ -53,7 +53,7 @@ from .history import HistoryFilter, Snapshot, TrendPoint, Weakness
 from .node_explorer import NodeExplorer, action_label, line_label
 from .sampler import VIABLE_GAP_BB, Difficulty, TrackRecord, difficulty
 from .strategy import Node, SimulationMetadata, node_identity
-from .trainer import Spot
+from .trainer import Spot, gradable
 from .trainer_filters import family_of
 
 if TYPE_CHECKING:  # pragma: no cover - imported for the annotations only
@@ -121,11 +121,11 @@ class NodeReading:
     answered, and what it has cost -- are filled in from a
     :class:`~preflop_advisor.sampler.TrackRecord`, and stay at zero without one.
 
-    ``graded`` is the one derived flag worth carrying: it says whether the source prices
-    every action here, which decides whether the difficulty is measurable or unknown. A node
-    that can be shown but not graded is not a hard decision and not an easy one -- and it is
-    graded on the trainer's own terms, so a decision this tab calls graded is one a session
-    can actually drill.
+    ``graded`` is the one derived flag worth carrying: it says whether the source provides a
+    complete legal action set and a finite EV for every action in valid units. A node that
+    can be shown but not graded has no measured difficulty. The trainer's shared scoring
+    policy determines the flag, so a decision this tab calls graded is one a session can
+    actually score.
     """
 
     node: Node
@@ -384,12 +384,10 @@ class StrategySurvey:
         results = self.explorer.strategy(resolved, hand) if hand is not None else ()
         chips_per_bb = self.explorer.metadata.chips_per_bb
         mix = tuple((result.action, result.frequency) for result in results)
-        # Every action priced, not merely one of them: an action whose EV the source does not
-        # publish could be the best one, and a gap measured around it is a distance to
-        # whichever action happened to be priced. The trainer grades a node on the same terms
-        # -- see :meth:`~preflop_advisor.trainer_panel.TrainerPanel.gradable` -- so a decision
-        # called graded here is one a session can actually ask and score.
-        graded = bool(results) and all(result.ev is not None for result in results)
+        # Use the same complete-action and finite-EV check as trainer and Explorer. Frequencies
+        # remain readable when the source cannot support an exact comparison.
+        legal_actions = self.explorer.provider.legal_actions(resolved)
+        graded = gradable(results, chips_per_bb, legal_actions)
         record = self.record
         answered = 0 if record is None else record.hands.get(node_identity(resolved), 0)
         cost = 0.0 if record is None else record.losses.get(node_identity(resolved), 0.0)
