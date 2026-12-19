@@ -314,10 +314,53 @@ def test_a_short_all_in_does_not_reopen_action_for_a_seat_that_already_acted():
         )
     )
     matcher = NodeMatcher([Candidate(name="sim0", provider=FakeSimulation())], manual="sim0")
-    match = matcher.match(hands[0].decisions()[0])
+    decisions = hands[0].decisions()
+    assert decisions[0].reopening_issue == ""
+    match = matcher.match(decisions[-1])
 
     assert match.status == "unsupported"
     assert "was not reopened" in match.note
+
+
+def test_an_unsized_future_raise_does_not_invalidate_an_earlier_decision():
+    hands, _ = parse_document(
+        payload(
+            raw_hand(
+                actions=[
+                    {"seat": "SB", "action": "Raise", "to_bb": 2.5},
+                    {"seat": "BB", "action": "Raise"},
+                    {"seat": "SB", "action": "Raise", "to_bb": 20.0},
+                ]
+            )
+        )
+    )
+
+    decisions = hands[0].decisions()
+
+    assert decisions[0].reopening_issue == ""
+    assert "state is unknown" in decisions[-1].reopening_issue
+
+
+def test_cumulative_short_all_ins_reopen_after_a_full_raise_increment():
+    hands, _ = parse_document(
+        payload(
+            raw_hand(
+                hero="CO",
+                table_size=4,
+                seats=["CO", "BU", "SB", "BB"],
+                actions=[
+                    {"seat": "CO", "action": "Raise", "to_bb": 3.0},
+                    {"seat": "BU", "action": "AllIn", "to_bb": 4.0},
+                    {"seat": "SB", "action": "AllIn", "to_bb": 5.0},
+                    {"seat": "BB", "action": "Call", "to_bb": 5.0},
+                    {"seat": "CO", "action": "Raise", "to_bb": 8.0},
+                ],
+            )
+        )
+    )
+
+    assert hands[0].actions[1].all_in is True
+    assert hands[0].decisions()[-1].reopening_issue == ""
 
 
 def test_incremental_raise_chips_resolve_the_raise_to_for_matching():

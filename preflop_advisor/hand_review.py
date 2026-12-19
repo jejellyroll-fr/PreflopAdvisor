@@ -297,6 +297,7 @@ class RealHand:
                             action.pot_before_bb - pot if action.pot_before_bb is not None and pot is not None else None
                         ),
                         reconstructed_effective_stack_bb=_remaining_effective_stack(self, index),
+                        reopening_issue=_action_reopening_issue(self.actions[: index + 1]),
                     )
                 )
             line.append((action.seat, action.kind))
@@ -332,6 +333,7 @@ class RealDecision:
     reconstructed_pot_bb: float | None = None
     pot_discrepancy_bb: float | None = None
     reconstructed_effective_stack_bb: float | None = None
+    reopening_issue: str = ""
 
     @property
     def effective_stack_discrepancy_bb(self) -> float | None:
@@ -541,27 +543,45 @@ def _update_called_commitment(action: RealAction, contributed: dict[str, float],
 
 
 def _action_reopening_issue(actions: tuple[RealAction, ...]) -> str:
-    """Reject raise sequences that the betting state says were not reopened."""
-    level = BIG_BLIND
+    """Check only this decision's prefix, so later actions cannot taint an earlier choice."""
+    level: float | None = BIG_BLIND
     last_full_raise = BIG_BLIND
-    acted: set[str] = set()
+    last_acted: dict[str, float] = {}
     for action in actions:
-        if action.kind not in RAISE_KINDS or action.to_bb is None or action.to_bb <= level:
-            if action.kind not in ("Fold", "Check"):
-                acted.add(action.seat)
-            continue
-        if action.seat in acted:
-            return f"the action was not reopened for {action.seat} after the prior raise"
-        increment = action.to_bb - level
-        full_raise = increment + 1e-6 >= last_full_raise
-        if not full_raise and not action.all_in:
-            return "a raise below the minimum is not marked all-in"
-        level = action.to_bb
-        if full_raise:
-            last_full_raise = increment
-            acted.clear()
-        acted.add(action.seat)
+        issue, level, last_full_raise = _reopening_step(action, level, last_full_raise, last_acted)
+        if issue:
+            return issue
     return ""
+
+
+def _reopening_step(
+    action: RealAction, level: float | None, last_full_raise: float, last_acted: dict[str, float]
+) -> tuple[str, float | None, float]:
+    """Apply one action to the level and each seat's last acted-at level."""
+    if level is None:
+        return "the betting state is unknown after an unsized raise", level, last_full_raise
+    if action.kind in ("Fold", "Check"):
+        last_acted[action.seat] = level
+        return "", level, last_full_raise
+    if action.kind not in RAISE_KINDS:
+        last_acted[action.seat] = level
+        return "", level, last_full_raise
+    if action.to_bb is None:
+        return "", None, last_full_raise
+    if action.to_bb <= level:
+        last_acted[action.seat] = level
+        return "", level, last_full_raise
+    if action.seat in last_acted and level - last_acted[action.seat] + 1e-6 < last_full_raise:
+        return f"the action was not reopened for {action.seat} after the prior raise", level, last_full_raise
+    increment = action.to_bb - level
+    full_raise = increment + 1e-6 >= last_full_raise
+    if not full_raise and not (action.all_in or action.kind == "AllIn"):
+        return "a raise below the minimum is not marked all-in", level, last_full_raise
+    level = action.to_bb
+    if full_raise:
+        last_full_raise = increment
+    last_acted[action.seat] = level
+    return "", level, last_full_raise
 
 
 def _remaining_effective_stack(hand: RealHand, before_action: int) -> float | None:
@@ -849,7 +869,7 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         tournament_context=tournament_context,
         payout_model=_payout_model(raw.get("payout_model")),
         selected_decision=selected_decision,
-        unsupported_betting_context=_action_reopening_issue(actions) or _unsupported_betting_context(raw, raw_blinds),
+        unsupported_betting_context=_unsupported_betting_context(raw, raw_blinds),
         game_stated=bool(raw.get("game")),
         table_size_stated=raw.get("table_size") is not None
         or isinstance(raw.get("players"), int)
@@ -1000,6 +1020,7 @@ def _real_action(raw: Mapping[str, Any]) -> RealAction:
     if not seat or not action:
         raise ValueError("an action with no seat or no move")
     amount = raw.get("to_bb")
+    all_in = _boolean(raw.get("all_in", False), "all-in flag") or kind_of_action(action) == "AllIn"
     return RealAction(
         seat=seat,
         action=action,
@@ -1008,7 +1029,7 @@ def _real_action(raw: Mapping[str, Any]) -> RealAction:
         pot_before_bb=_optional_float(raw.get("pot_before_bb")),
         effective_stack_bb=_optional_float(raw.get("effective_stack_bb")),
         to_call_bb=_optional_float(raw.get("to_call_bb")),
-        all_in=_boolean(raw.get("all_in", False), "all-in flag"),
+        all_in=all_in,
         source_index=_optional_index(raw.get("index")),
         seat_no=_optional_index(raw.get("seat_no")),
         source_action=str(raw.get("fpdb_action") or raw.get("action") or ""),
@@ -1129,6 +1150,8 @@ class NodeMatcher:
             return Match("unsupported", note=f"{hand.hero_cards} cannot be read as a hand of {hand.game}")
         if hand.unsupported_betting_context:
             return Match("unsupported", note=hand.unsupported_betting_context)
+        if decision.reopening_issue:
+            return Match("unsupported", note=decision.reopening_issue)
         stack_delta = decision.effective_stack_discrepancy_bb
         if stack_delta is not None and abs(stack_delta) > ACTION_STACK_TOLERANCE_BB:
             return Match(
