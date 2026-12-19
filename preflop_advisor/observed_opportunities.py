@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .hand_review import NodeMatcher, RealDecision, ReviewedDecision, parse_document, review
+from .hand_review import NodeMatcher, RealDecision, RealHand, ReviewedDecision, parse_document, review
 
 SCHEMA = "fpdb-3.preflop-opportunities"
 KIND = "observed_preflop_opportunities"
@@ -152,24 +152,39 @@ def _validate_coverage(document: Mapping[str, Any]) -> tuple[Mapping[str, Any], 
     coverage = document.get("coverage")
     if not isinstance(coverage, Mapping):
         raise TypeError("coverage must be an object")
-    counts = {
-        name: _nonnegative_int(coverage.get(name), name)
-        for name in ("candidate_hands", "eligible_hands", "eligible_decisions", "exported_decisions", "unavailable")
-    }
+    counts = _coverage_counts(coverage)
     if counts["eligible_hands"] > counts["candidate_hands"]:
         raise ValueError("eligible_hands cannot exceed candidate_hands")
     if counts["exported_decisions"] > counts["eligible_decisions"]:
         raise ValueError("exported_decisions cannot exceed eligible_decisions")
+    _validate_exclusions(coverage)
+    rows = _coverage_decisions(document, counts)
+    return coverage, counts, rows
+
+
+def _coverage_counts(coverage: Mapping[str, Any]) -> dict[str, int]:
+    names = ("candidate_hands", "eligible_hands", "eligible_decisions", "exported_decisions", "unavailable")
+    return {name: _nonnegative_int(coverage.get(name), name) for name in names}
+
+
+def _validate_exclusions(coverage: Mapping[str, Any]) -> None:
     exclusions = coverage.get("exclusions")
-    if not isinstance(exclusions, Mapping) or any(
-        not isinstance(key, str) or _nonnegative_int(value, f"exclusions.{key}") < 0
-        for key, value in exclusions.items()
-    ):
+    valid = isinstance(exclusions, Mapping) and all(
+        isinstance(key, str) and _is_nonnegative_int(value) for key, value in exclusions.items()
+    )
+    if not valid:
         raise ValueError("coverage.exclusions must map reason names to non-negative counts")
+
+
+def _is_nonnegative_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _coverage_decisions(document: Mapping[str, Any], counts: Mapping[str, int]) -> list[Any]:
     rows = document.get("decisions")
     if not isinstance(rows, list) or len(rows) != counts["exported_decisions"]:
         raise ValueError("decisions length must equal coverage.exported_decisions")
-    return coverage, counts, rows
+    return rows
 
 
 def _manifest_matches(
@@ -214,26 +229,35 @@ def _row_identity(
 ) -> tuple[str, int, str, Mapping[str, Any]]:
     if not isinstance(raw, Mapping):
         raise TypeError(f"decision {row_number} must be an object")
-    raw_hand_id, action_index, spot, payload = (
-        raw.get("hand_id"),
-        raw.get("action_index"),
-        raw.get("spot"),
-        raw.get("review"),
-    )
-    if isinstance(raw_hand_id, bool) or not isinstance(raw_hand_id, (int, str)) or not str(raw_hand_id):
-        raise ValueError(f"decision {row_number} has no hand_id")
-    hand_id = str(raw_hand_id)
-    if not isinstance(action_index, int) or isinstance(action_index, bool) or action_index < 0:
-        raise ValueError(f"decision {row_number} has an invalid action_index")
-    if not isinstance(spot, str) or spot not in spots:
-        raise ValueError(f"decision {row_number} uses a spot not selected by the export")
+    hand_id = _decision_hand_id(raw.get("hand_id"), row_number)
+    action_index = _decision_action_index(raw.get("action_index"), row_number)
+    spot = _decision_spot(raw.get("spot"), row_number, spots)
     key = (hand_id, action_index)
     if key in seen:
         raise ValueError(f"duplicate observed decision id {hand_id!r}/{action_index}")
     seen.add(key)
+    payload = raw.get("review")
     if not isinstance(payload, Mapping):
         raise TypeError(f"decision {row_number} has no hand-review payload")
     return hand_id, action_index, spot, payload
+
+
+def _decision_hand_id(value: Any, row_number: int) -> str:
+    if isinstance(value, bool) or not isinstance(value, (int, str)) or not str(value):
+        raise ValueError(f"decision {row_number} has no hand_id")
+    return str(value)
+
+
+def _decision_action_index(value: Any, row_number: int) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"decision {row_number} has an invalid action_index")
+    return value
+
+
+def _decision_spot(value: Any, row_number: int, spots: tuple[str, ...]) -> str:
+    if not isinstance(value, str) or value not in spots:
+        raise ValueError(f"decision {row_number} uses a spot not selected by the export")
+    return value
 
 
 def _payload_decision(
@@ -244,22 +268,40 @@ def _payload_decision(
     signatures: dict[str, str],
 ) -> RealDecision:
     hands, report = parse_document(payload, path=f"decision {row_number}")
-    if report.problems or len(hands) != 1:
-        raise ValueError(f"decision {row_number} must contain exactly one valid hand-review payload")
+    hand = _validate_review_hand(hands, report.problems, hand_id, action_index, row_number)
+    decision = _review_decision(hand, action_index, row_number)
+    _record_hand_signature(payload, hand_id, signatures)
+    return decision
+
+
+def _validate_review_hand(
+    hands: list[RealHand], problems: tuple[str, ...], hand_id: str, action_index: int, row: int
+) -> RealHand:
+    if problems or len(hands) != 1:
+        raise ValueError(f"decision {row} must contain exactly one valid hand-review payload")
     hand = hands[0]
-    if (
-        hand.game.upper() != "PLO"
-        or hand.table_size != 6
-        or hand.game_type.lower() != "ring"
-        or hand.tournament_context is True
-        or not hand.table_size_stated
-    ):
-        raise ValueError(f"decision {row_number} hand metadata conflicts with the PLO4 cash 6-max selection")
+    in_scope = (
+        hand.game.upper() == "PLO"
+        and hand.table_size == 6
+        and hand.game_type.lower() == "ring"
+        and hand.tournament_context is not True
+        and hand.table_size_stated
+    )
+    if not in_scope:
+        raise ValueError(f"decision {row} hand metadata conflicts with the PLO4 cash 6-max selection")
     if hand.hand_id != hand_id or hand.selected_decision != action_index:
-        raise ValueError(f"decision {row_number} identifiers disagree with its hand-review payload")
+        raise ValueError(f"decision {row} identifiers disagree with its hand-review payload")
+    return hand
+
+
+def _review_decision(hand: RealHand, action_index: int, row_number: int) -> RealDecision:
     decision = next((entry for entry in hand.decisions() if entry.index == action_index), None)
     if decision is None:
         raise ValueError(f"decision {row_number} does not identify a hero action")
+    return decision
+
+
+def _record_hand_signature(payload: Mapping[str, Any], hand_id: str, signatures: dict[str, str]) -> None:
     normalized = dict(payload)
     payload_hands = [dict(item) for item in payload["hands"]]
     payload_hands[0]["selected_decision"] = None
@@ -268,7 +310,6 @@ def _payload_decision(
     prior = signatures.setdefault(hand_id, signature)
     if prior != signature:
         raise ValueError(f"hand {hand_id!r} has inconsistent payloads across its decisions")
-    return decision
 
 
 def _validate_rows(
@@ -326,6 +367,17 @@ def load_opportunities(
     manifest = _read_json(manifest_path)
     total = len(document.get("decisions", []))
     rows = _validate(document, manifest, cancelled, progress)
+    reviewed, spots = _review_rows(rows, matcher, total, cancelled, progress)
+    return _opportunity_report(document, reviewed, spots)
+
+
+def _review_rows(
+    rows: tuple[dict[str, Any], ...],
+    matcher: NodeMatcher,
+    total: int,
+    cancelled: Callable[[], bool] | None,
+    progress: Callable[[int, int], None] | None,
+) -> tuple[list[ReviewedDecision], list[str]]:
     reviewed: list[ReviewedDecision] = []
     spots: list[str] = []
     for index, row in enumerate(rows, start=1):
@@ -335,6 +387,12 @@ def load_opportunities(
         reviewed.extend(review([row["decision"]], matcher))
         if progress is not None and (index % 100 == 0 or index == len(rows)):
             progress(total + index, max(1, total * 2))
+    return reviewed, spots
+
+
+def _opportunity_report(
+    document: Mapping[str, Any], reviewed: list[ReviewedDecision], spots: list[str]
+) -> OpportunityReport:
     outcomes: list[SpotOutcome] = []
     for spot in document["selection"]["spots"]:
         entries = [entry for entry, name in zip(reviewed, spots) if name == spot]
@@ -348,7 +406,12 @@ def load_opportunities(
                 errors=sum(entry.ev_loss_bb is not None and entry.ev_loss_bb > 1e-9 for entry in priced),
             )
         )
-    coverage = document["coverage"]
+    return _report_from_parts(document["coverage"], reviewed, spots, outcomes)
+
+
+def _report_from_parts(
+    coverage: Mapping[str, Any], reviewed: list[ReviewedDecision], spots: list[str], outcomes: list[SpotOutcome]
+) -> OpportunityReport:
     return OpportunityReport(
         candidate_hands=coverage["candidate_hands"],
         eligible_hands=coverage["eligible_hands"],
