@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -120,19 +120,20 @@ def _spot_of(decision: RealDecision) -> str | None:
     line = decision.line
     hero = decision.hand.hero
     raises = [(seat, kind) for seat, kind in line if kind == "Raise"]
-    if hero == "BU":
-        if not raises and not any(kind == "Call" for _, kind in line):
-            return "bu_unopened"
-        if not raises and any(kind == "Call" for _, kind in line):
-            return "bu_facing_limpers"
-    if hero == "BB" and len(raises) == 1 and raises[0][0] == "BU":
+    calls = any(kind == "Call" for _, kind in line)
+    if hero == "BU" and not raises:
+        return "bu_facing_limpers" if calls else "bu_unopened"
+    if hero == "BB" and _button_opened(raises):
         return "bb_vs_bu_open"
     return None
 
 
-def _validate(document: Mapping[str, Any], manifest: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
-    if document.get("schema") != SCHEMA or document.get("kind") != KIND or document.get("schema_version") != VERSION:
-        raise ValueError("unsupported FPDB opportunity export schema, kind or version")
+def _button_opened(raises: list[tuple[str, str]]) -> bool:
+    """Whether the only prior raise was the button's opening raise."""
+    return len(raises) == 1 and raises[0][0] == "BU"
+
+
+def _validate_selection(document: Mapping[str, Any]) -> tuple[Mapping[str, Any], tuple[str, ...]]:
     selection = document.get("selection")
     if not isinstance(selection, Mapping) or selection.get("method") != "all_eligible":
         raise ValueError("only the all_eligible observed-opportunity selection is supported")
@@ -144,6 +145,10 @@ def _validate(document: Mapping[str, Any], manifest: Mapping[str, Any]) -> tuple
     scope = selection.get("scope")
     if scope != {"game": "PLO", "table_size": 6, "game_type": "ring"}:
         raise ValueError("only the PLO4 cash 6-max opportunity scope is supported")
+    return selection, tuple(spots)
+
+
+def _validate_coverage(document: Mapping[str, Any]) -> tuple[Mapping[str, Any], dict[str, int], list[Any]]:
     coverage = document.get("coverage")
     if not isinstance(coverage, Mapping):
         raise TypeError("coverage must be an object")
@@ -164,77 +169,145 @@ def _validate(document: Mapping[str, Any], manifest: Mapping[str, Any]) -> tuple
     rows = document.get("decisions")
     if not isinstance(rows, list) or len(rows) != counts["exported_decisions"]:
         raise ValueError("decisions length must equal coverage.exported_decisions")
+    return coverage, counts, rows
+
+
+def _manifest_matches(
+    document: Mapping[str, Any], manifest: Mapping[str, Any], selection: Mapping[str, Any], coverage: Mapping[str, Any]
+) -> bool:
+    return (
+        manifest.get("schema") == SCHEMA
+        and manifest.get("schema_version") == VERSION
+        and manifest.get("kind") == KIND
+        and manifest.get("generator") == document.get("generator")
+        and manifest.get("selection") == selection
+        and manifest.get("coverage") == coverage
+        and manifest.get("config") == document.get("disclosure")
+        and manifest.get("redactions") == document.get("redactions")
+    )
+
+
+def _validate_manifest(
+    document: Mapping[str, Any],
+    manifest: Mapping[str, Any],
+    selection: Mapping[str, Any],
+    coverage: Mapping[str, Any],
+    counts: Mapping[str, int],
+) -> Mapping[str, Any]:
     manifest_hash = manifest.get("content_hash")
     canonical = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
     expected_hash = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     if manifest_hash != expected_hash:
         raise ValueError("manifest content_hash does not match opportunities.json")
-    if (
-        manifest.get("schema") != SCHEMA
-        or manifest.get("schema_version") != VERSION
-        or manifest.get("kind") != KIND
-        or manifest.get("generator") != document.get("generator")
-        or manifest.get("selection") != selection
-        or manifest.get("coverage") != coverage
-        or manifest.get("config") != document.get("disclosure")
-        or manifest.get("redactions") != document.get("redactions")
-    ):
+    if not _manifest_matches(document, manifest, selection, coverage):
         raise ValueError("manifest metadata does not match the opportunity export")
     manifest_counts = manifest.get("counts")
     if not isinstance(manifest_counts, Mapping):
         raise TypeError("manifest.counts must be an object")
     if manifest_counts.get("decisions") != counts["exported_decisions"]:
         raise ValueError("manifest decision count does not match the exported rows")
+    return manifest_counts
+
+
+def _row_identity(
+    raw: Any, row_number: int, spots: tuple[str, ...], seen: set[tuple[str, int]]
+) -> tuple[str, int, str, Mapping[str, Any]]:
+    if not isinstance(raw, Mapping):
+        raise TypeError(f"decision {row_number} must be an object")
+    hand_id, action_index, spot, payload = (
+        raw.get("hand_id"),
+        raw.get("action_index"),
+        raw.get("spot"),
+        raw.get("review"),
+    )
+    if not isinstance(hand_id, str) or not hand_id:
+        raise ValueError(f"decision {row_number} has no hand_id")
+    if not isinstance(action_index, int) or isinstance(action_index, bool) or action_index < 0:
+        raise ValueError(f"decision {row_number} has an invalid action_index")
+    if not isinstance(spot, str) or spot not in spots:
+        raise ValueError(f"decision {row_number} uses a spot not selected by the export")
+    key = (hand_id, action_index)
+    if key in seen:
+        raise ValueError(f"duplicate observed decision id {hand_id!r}/{action_index}")
+    seen.add(key)
+    if not isinstance(payload, Mapping):
+        raise TypeError(f"decision {row_number} has no hand-review payload")
+    return hand_id, action_index, spot, payload
+
+
+def _payload_decision(
+    payload: Mapping[str, Any],
+    hand_id: str,
+    action_index: int,
+    row_number: int,
+    signatures: dict[str, str],
+) -> RealDecision:
+    hands, report = parse_document(payload, path=f"decision {row_number}")
+    if report.problems or len(hands) != 1:
+        raise ValueError(f"decision {row_number} must contain exactly one valid hand-review payload")
+    hand = hands[0]
+    if hand.hand_id != hand_id or hand.selected_decision != action_index:
+        raise ValueError(f"decision {row_number} identifiers disagree with its hand-review payload")
+    decision = next((entry for entry in hand.decisions() if entry.index == action_index), None)
+    if decision is None:
+        raise ValueError(f"decision {row_number} does not identify a hero action")
+    normalized = dict(payload)
+    payload_hands = [dict(item) for item in payload["hands"]]
+    payload_hands[0]["selected_decision"] = None
+    normalized["hands"] = payload_hands
+    signature = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
+    prior = signatures.setdefault(hand_id, signature)
+    if prior != signature:
+        raise ValueError(f"hand {hand_id!r} has inconsistent payloads across its decisions")
+    return decision
+
+
+def _validate_rows(
+    rows: list[Any],
+    spots: tuple[str, ...],
+    cancelled: Callable[[], bool] | None,
+    progress: Callable[[int, int], None] | None,
+) -> tuple[dict[str, Any], ...]:
     cleaned: list[dict[str, Any]] = []
     seen: set[tuple[str, int]] = set()
-    hand_signatures: dict[str, str] = {}
+    signatures: dict[str, str] = {}
     for row_number, raw in enumerate(rows, start=1):
-        if not isinstance(raw, Mapping):
-            raise TypeError(f"decision {row_number} must be an object")
-        hand_id, action_index, spot, payload = (
-            raw.get("hand_id"),
-            raw.get("action_index"),
-            raw.get("spot"),
-            raw.get("review"),
-        )
-        if not isinstance(hand_id, str) or not hand_id:
-            raise ValueError(f"decision {row_number} has no hand_id")
-        if not isinstance(action_index, int) or isinstance(action_index, bool) or action_index < 0:
-            raise ValueError(f"decision {row_number} has an invalid action_index")
-        if spot not in spots:
-            raise ValueError(f"decision {row_number} uses a spot not selected by the export")
-        key = (hand_id, action_index)
-        if key in seen:
-            raise ValueError(f"duplicate observed decision id {hand_id!r}/{action_index}")
-        seen.add(key)
-        if not isinstance(payload, Mapping):
-            raise TypeError(f"decision {row_number} has no hand-review payload")
-        hands, report = parse_document(payload, path=f"decision {row_number}")
-        if report.problems or len(hands) != 1:
-            raise ValueError(f"decision {row_number} must contain exactly one valid hand-review payload")
-        hand = hands[0]
-        if hand.hand_id != hand_id or hand.selected_decision != action_index:
-            raise ValueError(f"decision {row_number} identifiers disagree with its hand-review payload")
-        decision = next((entry for entry in hand.decisions() if entry.index == action_index), None)
-        if decision is None:
-            raise ValueError(f"decision {row_number} does not identify a hero action")
+        if cancelled is not None and row_number % 100 == 1 and cancelled():
+            raise InterruptedError("opportunity import cancelled")
+        hand_id, action_index, spot, payload = _row_identity(raw, row_number, spots, seen)
+        decision = _payload_decision(payload, hand_id, action_index, row_number, signatures)
         if _spot_of(decision) != spot:
             raise ValueError(f"decision {row_number} spot does not match its observed action line")
-        normalized = dict(payload)
-        payload_hands = [dict(item) for item in payload["hands"]]
-        payload_hands[0]["selected_decision"] = None
-        normalized["hands"] = payload_hands
-        signature = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
-        prior = hand_signatures.setdefault(hand_id, signature)
-        if prior != signature:
-            raise ValueError(f"hand {hand_id!r} has inconsistent payloads across its decisions")
         cleaned.append({"spot": str(spot), "decision": decision})
-    if manifest_counts.get("hands") != counts["eligible_hands"]:
-        raise ValueError("manifest hand count does not match the selection coverage")
+        if progress is not None and (row_number % 100 == 0 or row_number == len(rows)):
+            progress(row_number, max(1, len(rows)))
     return tuple(cleaned)
 
 
-def load_opportunities(path: str | Path, matcher: NodeMatcher) -> OpportunityReport:
+def _validate(
+    document: Mapping[str, Any],
+    manifest: Mapping[str, Any],
+    cancelled: Callable[[], bool] | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> tuple[dict[str, Any], ...]:
+    if document.get("schema") != SCHEMA or document.get("kind") != KIND or document.get("schema_version") != VERSION:
+        raise ValueError("unsupported FPDB opportunity export schema, kind or version")
+    selection, spots = _validate_selection(document)
+    coverage, counts, rows = _validate_coverage(document)
+    manifest_counts = _validate_manifest(document, manifest, selection, coverage, counts)
+    cleaned = _validate_rows(rows, spots, cancelled, progress)
+    if manifest_counts.get("hands") != counts["eligible_hands"]:
+        raise ValueError("manifest hand count does not match the selection coverage")
+    return cleaned
+
+
+def load_opportunities(
+    path: str | Path,
+    matcher: NodeMatcher,
+    *,
+    cancelled: Callable[[], bool] | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> OpportunityReport:
     """Verify the paired FPDB files, then match and price only their exact observed rows."""
     document_path = Path(path)
     manifest_path = document_path.with_name("manifest.json")
@@ -242,12 +315,17 @@ def load_opportunities(path: str | Path, matcher: NodeMatcher) -> OpportunityRep
         raise ValueError("choose the FPDB opportunities.json file; manifest.json must be beside it")
     document = _read_json(document_path)
     manifest = _read_json(manifest_path)
-    rows = _validate(document, manifest)
+    total = len(document.get("decisions", []))
+    rows = _validate(document, manifest, cancelled, progress)
     reviewed: list[ReviewedDecision] = []
     spots: list[str] = []
-    for row in rows:
+    for index, row in enumerate(rows, start=1):
+        if cancelled is not None and index % 100 == 1 and cancelled():
+            raise InterruptedError("opportunity import cancelled")
         spots.append(row["spot"])
         reviewed.extend(review([row["decision"]], matcher))
+        if progress is not None and (index % 100 == 0 or index == len(rows)):
+            progress(total + index, max(1, total * 2))
     outcomes: list[SpotOutcome] = []
     for spot in document["selection"]["spots"]:
         entries = [entry for entry, name in zip(reviewed, spots) if name == spot]

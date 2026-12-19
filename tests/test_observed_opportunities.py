@@ -110,3 +110,10 @@ def test_export_refuses_duplicate_scoped_decision_ids(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="duplicate observed decision id"):
         load_opportunities(path, NodeMatcher([]))
+
+
+def test_large_import_can_be_cancelled_between_decision_batches(tmp_path) -> None:
+    path = write_export(tmp_path, export_payload())
+
+    with pytest.raises(InterruptedError, match="cancelled"):
+        load_opportunities(path, NodeMatcher([]), cancelled=lambda: True)

@@ -2,6 +2,8 @@
 
 import logging
 import sqlite3
+from collections.abc import Callable
+from copy import deepcopy
 from typing import Any
 
 from PySide6.QtCore import QByteArray, QRect, QSettings, Qt
@@ -281,14 +283,18 @@ class MainWindow(QMainWindow):
         self.simulations.refresh()
         self.update_output_frame()
 
-    def opportunity_matcher(self) -> NodeMatcher:
-        """Build the same catalog-backed matcher the Review Hands tab uses."""
-        candidates = candidates_of(self.tree_selector.trees, self._get_section_config("TreeReader"))
-        catalog = catalog_of(
-            candidates,
-            profiles=read_profiles(self.configs.section("RakeProfiles")),
-        )
-        return NodeMatcher(candidates, catalog=catalog)
+    def opportunity_matcher(self) -> Callable[[], NodeMatcher]:
+        """Snapshot GUI configuration and return a worker-safe matcher builder."""
+        trees = deepcopy(self.tree_selector.trees)
+        configs = deepcopy(self._get_section_config("TreeReader"))
+        profiles = read_profiles(self.configs.section("RakeProfiles"))
+
+        def build_matcher() -> NodeMatcher:
+            candidates = candidates_of(trees, configs)
+            catalog = catalog_of(candidates, profiles=profiles)
+            return NodeMatcher(candidates, catalog=catalog)
+
+        return build_matcher
 
     def open_history(self, path: str | None = None) -> TrainingHistory | None:
         """Open the training history, or run without one.
