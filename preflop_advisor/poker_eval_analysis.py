@@ -221,9 +221,9 @@ def _unweighted_summary(inspection: AnalysisInspection, rows: _RowSummary) -> We
 
 
 def _weighted_summary(inspection: AnalysisInspection, rows: _RowSummary) -> WeightedAnalysisSummary:
-    mass, probabilities, ev_mass, ev_values = _accumulate_weighted_rows(inspection, rows.max_reach_weight)
+    mass, probabilities, ev_mass, ev_means = _accumulate_weighted_rows(inspection, rows.max_reach_weight)
     weighted_probabilities = _normalize(probabilities, mass, inspection.action_descriptors)
-    weighted_evs = _normalize_evs(ev_values, ev_mass, inspection.action_descriptors) if mass else None
+    weighted_evs = _label_evs(ev_means, ev_mass, inspection.action_descriptors) if mass else None
     status = "zero_reach_mass" if not mass else "verified_exact_reach_over_supplied_rows"
     return WeightedAnalysisSummary(
         source_sha256=inspection.source_sha256,
@@ -248,19 +248,23 @@ def _accumulate_weighted_rows(
     count = len(inspection.action_descriptors)
     mass = ev_mass = 0.0
     probabilities = [0.0] * count
-    ev_values = [0.0] * count
+    ev_means = [0.0] * count
     for row in inspection.iter_rows():
         weight = row.reach_weight / max_weight if max_weight else 0.0
         mass += weight
         for index, action in enumerate(row.actions):
             probabilities[index] += weight * action.probability
         if row.actions[0].conditional_ev is not None:
-            ev_mass += weight
+            next_ev_mass = ev_mass + weight
             for index, action in enumerate(row.actions):
                 if action.conditional_ev is None:
                     raise AnalysisImportError("row contains an incomplete conditional-EV vector")
-                ev_values[index] += weight * action.conditional_ev
-    return mass, probabilities, ev_mass, ev_values
+                if next_ev_mass:
+                    old_share = ev_mass / next_ev_mass
+                    new_share = weight / next_ev_mass
+                    ev_means[index] = ev_means[index] * old_share + action.conditional_ev * new_share
+            ev_mass = next_ev_mass
+    return mass, probabilities, ev_mass, ev_means
 
 
 def _normalize(
@@ -271,10 +275,10 @@ def _normalize(
     return tuple((name, values[index] / mass) for index, name in enumerate(action_descriptors))
 
 
-def _normalize_evs(
+def _label_evs(
     values: list[float], mass: float, action_descriptors: tuple[str, ...]
 ) -> tuple[tuple[str, float | None], ...]:
-    return tuple((name, values[index] / mass if mass else None) for index, name in enumerate(action_descriptors))
+    return tuple((name, values[index] if mass else None) for index, name in enumerate(action_descriptors))
 
 
 def inspect_analysis_jsonl(path: str | Path) -> AnalysisInspection:

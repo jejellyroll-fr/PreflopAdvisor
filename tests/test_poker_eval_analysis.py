@@ -173,6 +173,24 @@ def test_weighted_summary_reports_zero_reach_mass_without_dividing_by_zero(tmp_p
     assert summary.weighted_ev_coverage is None
 
 
+def test_weighted_conditional_ev_mean_stays_finite_for_large_finite_rows(tmp_path):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 1.0, [1.0, 0.0, 0.0], with_ev=True),
+        exact_reach_row(1, "0x000000000000001e", 1.0, [0.0, 1.0, 0.0], with_ev=True),
+    ]
+    for item in rows:
+        for action in item["action_probabilities"]:
+            action["conditional_action_ev"] = 1e308
+
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+
+    assert summary.weighted_conditional_action_evs == (
+        ("fold", 1e308),
+        ("call", 1e308),
+        ("raise_to:2bb", 1e308),
+    )
+
+
 def test_bound_conditional_ev_is_preserved_but_never_becomes_a_grade(tmp_path):
     item = row(
         0,
