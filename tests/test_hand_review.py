@@ -243,6 +243,13 @@ def test_missing_game_facts_remain_marked_unknown_instead_of_becoming_assumption
     assert hand.ante_stated is False
 
 
+def test_blank_effective_stack_uses_a_stated_stack_fallback():
+    hands, _ = parse_document(payload(raw_hand(effective_stack_bb="", stack_bb=40.0)))
+
+    assert hands[0].stack_bb == 40.0
+    assert hands[0].stack_stated is True
+
+
 def test_a_player_list_makes_its_derived_table_size_a_stated_fact():
     hands, _ = parse_document(
         {

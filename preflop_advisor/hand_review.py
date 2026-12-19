@@ -565,10 +565,9 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         table_size = int(raw_table_size)
     if table_size <= 0:
         raise ValueError("table size must be positive")
-    raw_stack = raw.get("effective_stack_bb")
-    if raw_stack is None:
-        raw_stack = raw.get("stack_bb")
-    stack_bb = _optional_float(raw_stack)
+    stack_bb = _optional_float(raw.get("effective_stack_bb"))
+    if stack_bb is None:
+        stack_bb = _optional_float(raw.get("stack_bb"))
     if stack_bb is None:
         stack_bb = 100.0
     elif stack_bb <= 0:
