@@ -39,6 +39,7 @@ from preflop_advisor.simulation_catalog import (
     write_meta,
     write_profiles,
 )
+from preflop_advisor.sizings import Sizing
 
 from .test_csv_strategy import provider_for as csv_provider
 from .test_csv_strategy import write_table
@@ -667,6 +668,20 @@ def test_an_override_naming_a_simulation_that_is_not_configured_is_refused():
 
 def test_the_open_sizes_are_read_off_the_simulation_rather_than_declared():
     assert detect_open_sizings(FakeSimulation()) == (2.5,)
+
+
+def test_custom_provider_raise_with_declared_sizing_is_an_open_size():
+    simulation = FakeSimulation(
+        actions=("HouseSize", "Raise100", "Call", "Fold"),
+        sizings={
+            "housesize": Sizing("blinds", 2.0),
+            "raise100": Sizing("pot", 1.0),
+            "call": Sizing("call"),
+            "fold": Sizing("fold"),
+        },
+    )
+
+    assert detect_open_sizings(simulation) == (2.0, 3.0)
 
 
 def test_a_real_table_opens_for_what_its_own_rows_say(tmp_path):

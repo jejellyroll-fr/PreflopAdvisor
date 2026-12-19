@@ -190,6 +190,17 @@ def kind_of_action(action: str) -> str:
     return "Unknown"
 
 
+def _provider_action_kind(action: str, sizings: Mapping[str, Sizing]) -> str:
+    """Classify a provider action, using an explicit sizing for custom raise names."""
+    kind = kind_of_action(action)
+    if kind != "Unknown":
+        return kind
+    sizing = next((value for name, value in sizings.items() if name.casefold() == action.casefold()), None)
+    if sizing is not None and sizing.kind in {"pot", "blinds", "allin"}:
+        return "Raise"
+    return "Unknown"
+
+
 def _action_kind_of(action: Any) -> str:
     """The known kind of a history action, without treating unknown labels as raises."""
     name = str(getattr(action, "action", "") or "").strip().lower().replace("_", "").replace("-", "")
@@ -1290,7 +1301,7 @@ def detect_open_sizings(provider: StrategyProvider) -> tuple[float, ...]:
             return ()
         amounts = []
         for result in action_set(provider, node):
-            if kind_of_action(result.action) not in RAISE_KINDS:
+            if _provider_action_kind(result.action, sizings) not in RAISE_KINDS:
                 continue
             amount = raise_to_bb([], opener, result.action, metadata, sizings)
             if amount is not None:

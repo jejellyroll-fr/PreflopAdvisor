@@ -119,6 +119,7 @@ from .simulation_catalog import (
     Policy,
     SimulationCatalog,
     SimulationQuery,
+    _provider_action_kind,
     action_set,
     catalog_of,
     kind_of_action,
@@ -1402,16 +1403,7 @@ class NodeMatcher:
                 return None, "no node", f"the tree holds no decision for {action.seat} on this line"
             mix = action_set(provider, node, hand)
 
-        candidates = [
-            result.action
-            for result in mix
-            if kind_of_action(result.action) in RAISE_KINDS
-            or (
-                kind_of_action(result.action) == "Unknown"
-                and result.action.lower() in sizings
-                and sizings[result.action.lower()].kind in {"pot", "blinds", "allin"}
-            )
-        ]
+        candidates = [result.action for result in mix if _provider_action_kind(result.action, sizings) in RAISE_KINDS]
         if not candidates:
             return None, "unsupported", f"the tree holds no raise for {action.seat} here"
         if action.to_bb is None:
