@@ -1521,6 +1521,11 @@ def test_a_weakness_session_reads_only_the_selected_simulation(main_window):
     assert trainer.history is not None
     line = [("SB", "Raise")]
     trainer.simulation_id = "selected-table"
+    trainer.game = "PLO"
+    trainer.stack = 100.0
+    trainer.seats = ["SB", "BB"]
+    trainer.ante = 0.0
+    trainer.identity_status = "partial"
 
     for simulation_id, loss in (("other-table", 0.0), ("selected-table", 1.0)):
         trainer.history.record(
@@ -1534,6 +1539,11 @@ def test_a_weakness_session_reads_only_the_selected_simulation(main_window):
                 verdict="Mistake",
                 simulation="HU",
                 simulation_id=simulation_id,
+                game=trainer.game,
+                stack_bb=trainer.stack,
+                table_size=len(trainer.seats),
+                ante_bb=trainer.ante,
+                identity_status="partial",
             )
         )
 

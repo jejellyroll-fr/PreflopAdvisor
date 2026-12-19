@@ -46,7 +46,7 @@ from .types import ActionSequence
 logger = logging.getLogger(__name__)
 
 #: Bumped for every migration below. Stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 #: One entry per version, applied in order to a database that is behind. Append-only:
 #: an existing file is upgraded in place, never dropped and rebuilt, because the rows in
@@ -130,6 +130,15 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE answers ADD COLUMN source_decision_id TEXT;
     ALTER TABLE answers ADD COLUMN identity_status TEXT NOT NULL DEFAULT 'unverified';
     CREATE INDEX idx_answers_context ON answers(strategy_revision, economic_context_id, node_id);
+    """,
+    # -- 6 ------------------------------------------------------------------------
+    # Weakness sampling filters by the selected tree and every available structural
+    # context dimension. Keep that common predicate ordered ahead of the decision key.
+    """
+    CREATE INDEX idx_answers_training_context ON answers(
+        simulation_id, game, stack_bb, table_size, ante_bb,
+        strategy_revision, economic_context_id, node_id
+    );
     """,
 )
 
@@ -267,6 +276,16 @@ class HistoryFilter:
     #: The reviewed hand the answers were drilled for, which is how a session started from a
     #: real mistake is read back later: what it cost, and whether it stuck.
     source: str | None = None
+    game: str | None = None
+    stack_bb: float | None = None
+    table_size: int | None = None
+    ante_bb: float | None = None
+    grading_version: int | None = None
+    exercise_mode: str | None = None
+    strategy_revision: str | None = None
+    economic_context_id: str | None = None
+    source_decision_id: str | None = None
+    identity_status: str | None = None
 
     def where(self) -> tuple[str, list[object]]:
         """The SQL predicate and its parameters, which is also where injection cannot happen."""
@@ -293,6 +312,22 @@ class HistoryFilter:
         if self.source:
             clauses.append("a.source = ?")
             parameters.append(self.source)
+        for column in (
+            "game",
+            "stack_bb",
+            "table_size",
+            "ante_bb",
+            "grading_version",
+            "exercise_mode",
+            "strategy_revision",
+            "economic_context_id",
+            "source_decision_id",
+            "identity_status",
+        ):
+            value = getattr(self, column)
+            if value is not None:
+                clauses.append(f"a.{column} = ?")
+                parameters.append(value)
         return (" AND ".join(clauses) if clauses else "1 = 1"), parameters
 
 

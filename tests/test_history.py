@@ -228,6 +228,7 @@ def test_the_indexes_the_queries_lean_on_exist(tmp_path):
         "idx_answers_session",
         "idx_answers_simulation_id_node",
         "idx_answers_context",
+        "idx_answers_training_context",
     } <= names
 
 
@@ -253,6 +254,21 @@ def test_answers_keep_the_known_training_context_and_unverified_identity(history
     assert stored.economic_context_id is None
     assert stored.source_decision_id is None
     assert stored.identity_status == "partial"
+
+
+def test_context_filters_isolate_game_depth_and_economic_identity(history):
+    history.record(answer(game="PLO", stack_bb=40.0, economic_context_id="cash-rake-5"))
+    history.record(answer(game="PLO", stack_bb=100.0, economic_context_id="cash-rake-5"))
+    history.record(answer(game="PLO8", stack_bb=40.0, economic_context_id="cash-rake-5"))
+    history.record(answer(game="PLO", stack_bb=40.0, economic_context_id="cash-rake-10"))
+
+    selected = HistoryFilter(
+        game="PLO",
+        stack_bb=40.0,
+        economic_context_id="cash-rake-5",
+    )
+    assert history.snapshot(selected).hands == 1
+    assert history.answers(selected)[0].economic_context_id == "cash-rake-5"
 
 
 @pytest.mark.parametrize("version", [2, 3])
