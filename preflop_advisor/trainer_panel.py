@@ -456,9 +456,10 @@ class TrainerPanel(QWidget):
             return self.exact_replay_unavailable(str(error))
         if reason:
             return self.exact_replay_unavailable(reason)
-        assert question is not None and spot is not None
-        assert question.table is not None
-        assert decision.pot_bb is not None and decision.taken.to_call_bb is not None
+        if question is None or spot is None or question.table is None:
+            return self.exact_replay_unavailable("the source table state cannot be displayed")
+        if decision.pot_bb is None or decision.taken.to_call_bb is None:
+            return self.exact_replay_unavailable("the source pot or amount owed is unknown")
         question = replace(
             question,
             table=replace(
@@ -484,12 +485,36 @@ class TrainerPanel(QWidget):
     @staticmethod
     def exact_replay_context_error(decision: RealDecision | None, match: Match | None) -> str:
         """Validate the source facts that must be known before a provider is read."""
-        if decision is None or match is None or getattr(match, "status", "") != "exact":
+        for reason in (
+            TrainerPanel.replay_match_error(match),
+            TrainerPanel.replay_source_error(decision),
+            TrainerPanel.replay_reconstruction_error(decision),
+        ):
+            if reason:
+                return reason
+        return ""
+
+    @staticmethod
+    def replay_match_error(match: Match | None) -> str:
+        """Explain why a source decision is not backed by a matched reference."""
+        if match is None or match.status != "exact":
             return "the selected source decision is not an exact match"
-        if not getattr(match, "comparable", False) or getattr(match, "node", None) is None:
+        if not match.comparable or match.node is None:
             return "the matched strategy or node is unavailable"
-        if decision.pot_bb is None or decision.taken.to_call_bb is None:
+        return ""
+
+    @staticmethod
+    def replay_source_error(decision: RealDecision | None) -> str:
+        """Explain which source decision facts are missing."""
+        if decision is None or decision.pot_bb is None or decision.taken.to_call_bb is None:
             return "the source pot, amount owed or effective stack is unknown"
+        return ""
+
+    @staticmethod
+    def replay_reconstruction_error(decision: RealDecision | None) -> str:
+        """Reject disagreements between recorded and independently rebuilt source facts."""
+        if decision is None:
+            return "the selected source decision is unavailable"
         if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
             return "the source pot does not match the reconstructed pot"
         if decision.effective_stack_discrepancy_bb is not None and abs(decision.effective_stack_discrepancy_bb) > 1e-6:
@@ -515,51 +540,83 @@ class TrainerPanel(QWidget):
         self.ante = metadata.ante_bb
         self.seats = list(metadata.seats)
         self.sizings = provider.sizings()
+        source_stack, stack_reconstructed, reason = self.exact_replay_stack(decision, metadata.stack_bb)
+        if reason:
+            return None, None, reason
+        node_ref = match.node
+        if node_ref is None:
+            return None, None, "the matched strategy or node is unavailable"
+        spot = decision.spot(node_ref)
+        node = provider.resolve(node_for(spot.hero, spot.line))
+        if node is None or node_identity(node) != node_identity(node_ref):
+            return None, None, "the selected simulation no longer holds the source decision"
+        question, reason = self.question_from_exact_node(provider, node, reviewed, hand, spot)
+        if reason:
+            return None, None, reason
+        if question is None:
+            return None, None, "the source table state cannot be displayed"
+        if source_stack is None:
+            return None, None, "the source effective stack is unknown for this action"
+        reason = self.replay_stack_mismatch(question, decision, source_stack, stack_reconstructed)
+        return (None, spot, reason) if reason else (question, spot, "")
+
+    @staticmethod
+    def exact_replay_stack(decision: RealDecision, simulation_stack: float) -> tuple[float | None, bool, str]:
+        """Find a source effective stack and require an unstated reconstruction to match depth."""
         source_stack = decision.reconstructed_effective_stack_bb
-        stack_reconstructed = source_stack is not None
+        reconstructed = source_stack is not None
         if source_stack is None and decision.hand.stack_stated:
             prior = decision.hand.actions[: decision.index]
             if all(action.betting_kind == "Fold" for action in prior):
                 source_stack = decision.hand.stack_bb
         if source_stack is None:
-            return None, None, "the source effective stack is unknown for this action"
-        if not stack_reconstructed and abs(decision.hand.stack_bb - metadata.stack_bb) > 1e-6:
-            return None, None, "the source starting stack does not match the selected simulation"
-        assert match.node is not None
-        spot = decision.spot(match.node)
-        node = provider.resolve(node_for(spot.hero, spot.line))
-        if node is None or node_identity(node) != node_identity(match.node):
-            return None, None, "the selected simulation no longer holds the source decision"
+            return None, reconstructed, "the source effective stack is unknown for this action"
+        if not reconstructed and abs(decision.hand.stack_bb - simulation_stack) > 1e-6:
+            return None, reconstructed, "the source starting stack does not match the selected simulation"
+        return source_stack, reconstructed, ""
+
+    def question_from_exact_node(
+        self, provider: StrategyProvider, node: Any, reviewed: ReviewedDecision, hand: str, spot: Spot
+    ) -> tuple[Question | None, str]:
+        """Build a question only when the current node still has the reviewed strategy."""
         legal_actions = provider.legal_actions(node)
         results = provider.strategy(node, hand)
         if not gradable(results, self.chips_per_bb, legal_actions):
-            return None, None, "the selected simulation has no complete priced action set for these cards"
+            return None, "the selected simulation has no complete priced action set for these cards"
         reviewed_results = reviewed.mix
         if not reviewed_results or results != reviewed_results:
-            return None, None, "the selected strategy changed since this hand was reviewed"
+            return None, "the selected strategy changed since this hand was reviewed"
         question = self.question_for(provider, spot, hand, results, legal_actions)
-        reason = self.replay_stack_mismatch(question, decision, source_stack, stack_reconstructed)
-        return (None, spot, reason) if reason else (question, spot, "")
+        if question.table is None:
+            return None, "the source table state cannot be displayed"
+        return question, ""
 
     @staticmethod
     def replay_stack_mismatch(
         question: Question, decision: RealDecision, source_stack: float, stack_reconstructed: bool
     ) -> str:
         """Refuse replay if the source effective stack cannot be reproduced by the tree."""
-        if question.table is None:
-            return "the source table state cannot be displayed"
         if not stack_reconstructed:
             return ""
+        effective_stack = TrainerPanel.effective_stack_at_node(question, decision)
+        if effective_stack is None:
+            return "the selected simulation cannot establish the effective stack"
+        if abs(effective_stack - source_stack) > 1e-6:
+            return "the source effective stack does not match the selected simulation"
+        return ""
+
+    @staticmethod
+    def effective_stack_at_node(question: Question, decision: RealDecision) -> float | None:
+        """Get the effective stack from the table state used to construct the question."""
+        if question.table is None:
+            return None
         hero_seat = question.table.seat(decision.hand.hero)
         opponents = [
             seat.stack for seat in question.table.seats if not seat.hero and not seat.folded and seat.stack is not None
         ]
         if hero_seat is None or hero_seat.stack is None or not opponents:
-            return "the selected simulation cannot establish the effective stack"
-        effective_stack = min(hero_seat.stack, max(opponents))
-        if abs(effective_stack - source_stack) > 1e-6:
-            return "the source effective stack does not match the selected simulation"
-        return ""
+            return None
+        return min(hero_seat.stack, max(opponents))
 
     def draw(self, tree: dict[str, Any]) -> Question | None:
         """Pick a spot and a hand the selected tree can answer.

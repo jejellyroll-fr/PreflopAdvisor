@@ -813,16 +813,40 @@ class HandReviewPanel(QWidget):
     @staticmethod
     def exact_replay_unavailable_reason(entry: ReviewedDecision) -> str:
         """Explain why one selected source decision cannot be replayed as-is."""
+        for reason in (
+            HandReviewPanel.exact_replay_match_error(entry),
+            HandReviewPanel.exact_replay_source_error(entry),
+            HandReviewPanel.exact_replay_reconstruction_error(entry),
+        ):
+            if reason:
+                return reason
+        return ""
+
+    @staticmethod
+    def exact_replay_match_error(entry: ReviewedDecision) -> str:
+        """Explain why the selected source node cannot be trusted for replay."""
         decision = entry.decision
         match = entry.match
         if match.status != "exact" or not match.comparable:
             return match.note or match.compatibility or match.status
         if match.node is None or decision.hand.hand_key is None:
             return "the source node or concrete cards are missing"
+        return ""
+
+    @staticmethod
+    def exact_replay_source_error(entry: ReviewedDecision) -> str:
+        """Explain which source table facts exact replay cannot reconstruct."""
+        decision = entry.decision
         if decision.pot_bb is None or decision.taken.to_call_bb is None:
             return "the source pot or amount owed is unknown"
         if decision.reconstructed_effective_stack_bb is None and not decision.hand.stack_stated:
             return "the effective stack is unknown"
+        return ""
+
+    @staticmethod
+    def exact_replay_reconstruction_error(entry: ReviewedDecision) -> str:
+        """Report disagreements between producer facts and independent reconstruction."""
+        decision = entry.decision
         if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
             return "the recorded and reconstructed pots differ"
         if decision.effective_stack_discrepancy_bb is not None and abs(decision.effective_stack_discrepancy_bb) > 1e-6:
