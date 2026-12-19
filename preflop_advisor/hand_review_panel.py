@@ -174,7 +174,9 @@ class HandReviewPanel(QWidget):
         controls.addStretch(1)
         self.train_selected_button = QPushButton("Train selected spots")
         self.train_selected_button.setMinimumHeight(38)
-        self.train_selected_button.setToolTip("Drill the node of every selected decision, one after another.")
+        self.train_selected_button.setToolTip(
+            "Node practice: resample a holding from each selected decision's matched node."
+        )
         self.train_selected_button.clicked.connect(self.train_selected)
         controls.addWidget(self.train_selected_button)
         self.mistakes_button = QPushButton("Train my mistakes")
@@ -325,11 +327,63 @@ class HandReviewPanel(QWidget):
             if comparison.status != "exact" or comparison.overridden:
                 mark = " [chosen by hand]" if comparison.overridden else ""
                 notes.append(f"{comparison.name}: {comparison.status}{mark} — {comparison.reason()}")
-        self.problems.setText("\n".join(notes))
         self.show_override()
         self.table.setRowCount(0)
         for entry in shown:
             self.append(entry)
+        self.focus_source_decisions(shown, notes)
+        self.problems.setText("\n".join(notes))
+
+    def focus_source_decisions(self, shown: Sequence[ReviewedDecision], notes: list[str]) -> None:
+        """Keep producer-selected hero turns focused after sorting or filtering the rows."""
+        if self.review is None:
+            return
+        selected: dict[str, int] = {}
+        for entry in self.review.decisions:
+            hand = entry.decision.hand
+            if hand.selected_decision is not None:
+                selected[hand.hand_id] = hand.selected_decision
+        if not selected:
+            return
+
+        by_source: dict[tuple[str, int], ReviewedDecision] = {}
+        for entry in self.review.decisions:
+            action_index = self.source_index(entry)
+            by_source[(entry.decision.hand.hand_id, action_index)] = entry
+
+        rows: list[int] = []
+        for hand_id, source_index in selected.items():
+            key = (hand_id, source_index)
+            source_entry = by_source.get(key)
+            if source_entry is None:
+                notes.append(
+                    f"Selected action {source_index} for {hand_id} is not a hero decision; no decision was substituted."
+                )
+                continue
+            try:
+                row = next(
+                    index
+                    for index, shown_entry in enumerate(shown)
+                    if shown_entry.decision.hand.hand_id == hand_id and self.source_index(shown_entry) == source_index
+                )
+            except StopIteration:
+                notes.append(f"Selected action {source_index} for {hand_id} is hidden by the current filters.")
+                continue
+            rows.append(row)
+            if source_entry.match.status not in {"exact", "sized"}:
+                reason = source_entry.match.note or source_entry.match.status
+                notes.append(f"Selected action {source_index} for {hand_id} is unavailable: {reason}.")
+
+        for row in rows:
+            self.table.selectRow(row)
+        if rows:
+            self.table.setCurrentCell(rows[0], 0)
+
+    @staticmethod
+    def source_index(entry: ReviewedDecision) -> int:
+        """The producer index, or the document's action-list position when it omitted one."""
+        source_index = entry.decision.taken.source_index
+        return entry.decision.index if source_index is None else source_index
 
     def override(self) -> str | None:
         """The simulation the user pinned, or ``None`` when the catalog is left to decide."""

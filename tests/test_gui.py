@@ -7,6 +7,7 @@ exactly where the interesting regressions live. These tests click real buttons w
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
@@ -1828,6 +1829,36 @@ def test_loading_a_review_lists_the_decisions_worst_first(review):
     assert shown[0].ev_loss_bb == pytest.approx(1.7)
     assert shown[2].ev_loss_bb is None, "an unsized raise is not priced, and is not ranked as if it were"
     assert review.table.rowCount() == 3
+
+
+def test_source_selected_action_zero_tracks_its_row_through_sorting_and_filters(review):
+    path = review.path
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    document["hands"][2]["selected_decision"] = 0
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle)
+    review.load(path)
+
+    assert review.table.currentRow() == 2
+    assert review.table.item(review.table.currentRow(), 0).text() == "unsized"
+    assert "unavailable" in review.problems.text()
+
+    review.status_choice.setCurrentIndex(review.status_choice.findData("exact"))
+
+    assert review.table.currentRow() == -1
+    assert "hidden by the current filters" in review.problems.text()
+
+
+def test_an_invalid_source_selected_action_is_reported_without_substitution(review):
+    path = review.path
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    document["hands"][2]["selected_decision"] = 7
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle)
+    review.load(path)
+
+    assert review.table.selectedIndexes() == []
+    assert "selected decision is not a hero action" in review.problems.text()
     assert review.table.isSortingEnabled() is False, "Qt must not reorder the rows behind shown()"
 
 
