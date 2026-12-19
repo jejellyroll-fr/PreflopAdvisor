@@ -19,6 +19,7 @@ from preflop_advisor.trainer import (
     Session,
     Verdict,
     deal,
+    gradable,
     grade,
     hand_for_key,
     spots_for,
@@ -144,6 +145,7 @@ def test_frequency_mix_with_equal_evs_has_no_economic_penalty():
 def test_invalid_ev_units_cannot_be_graded(chips_per_bb):
     with pytest.raises(ValueError, match="invalid_chips_per_bb"):
         grade(MIXED, "Call", chips_per_bb)
+    assert gradable(MIXED, chips_per_bb) is False
 
 
 def test_a_nonfinite_or_duplicate_ev_vector_cannot_be_graded():

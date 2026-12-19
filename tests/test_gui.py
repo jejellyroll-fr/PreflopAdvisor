@@ -28,7 +28,7 @@ from preflop_advisor.position_selector import PositionSelector
 from preflop_advisor.sampler import DEFAULT_POOL, MODES
 from preflop_advisor.simulation_catalog_panel import COLUMNS as CATALOG_COLUMNS
 from preflop_advisor.simulation_catalog_panel import CatalogPanel
-from preflop_advisor.strategy import Node, node_for, node_identity, provider_for
+from preflop_advisor.strategy import Node, StrategyResult, node_for, node_identity, provider_for
 from preflop_advisor.trainer import Spot
 from preflop_advisor.tree_reader import TreeReader
 from preflop_advisor.tree_selector import TreeSelector, ante_of
@@ -1577,6 +1577,13 @@ def test_a_node_the_trainer_cannot_grade_is_not_offered_for_drilling(tmp_path, m
 
     assert explorer.train_button.isEnabled() is False
     assert "not drilled" in explorer.notes.text()
+
+
+def test_invalid_ev_units_do_not_offer_a_trainer_question(main_window):
+    trainer = main_window.trainer
+    trainer.chips_per_bb = 0.0
+
+    assert trainer.asks((StrategyResult("Call", 1.0, 0.0),), REFERENCE_HAND) is False
 
 
 def test_the_explorer_says_so_when_there_is_nothing_to_walk(main_window):

@@ -30,8 +30,14 @@ class Score:
         return self.loss_bb is not None
 
 
-def strategy_issue(results: Sequence[StrategyResult], legal_actions: Sequence[str] | None = None) -> str:
+def strategy_issue(
+    results: Sequence[StrategyResult],
+    legal_actions: Sequence[str] | None = None,
+    chips_per_bb: float | None = None,
+) -> str:
     """The reason a strategy vector is unsuitable for exact economic grading, if any."""
+    if chips_per_bb is not None and (not math.isfinite(chips_per_bb) or chips_per_bb <= 0):
+        return "invalid_chips_per_bb"
     if not results:
         return "no_actions"
     actions = [result.action for result in results]
@@ -52,9 +58,7 @@ def score_choice(
     legal_actions: Sequence[str] | None = None,
 ) -> Score:
     """Price a choice only with a complete, finite, comparable EV vector."""
-    if not math.isfinite(chips_per_bb) or chips_per_bb <= 0:
-        return Score(None, None, None, None, "invalid_chips_per_bb")
-    issue = strategy_issue(results, legal_actions)
+    issue = strategy_issue(results, legal_actions, chips_per_bb)
     if issue:
         return Score(None, None, None, None, issue)
     actions = [result.action for result in results]
