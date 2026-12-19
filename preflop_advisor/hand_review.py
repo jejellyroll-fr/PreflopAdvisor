@@ -501,30 +501,43 @@ def _normalize_action_commitments(
     level = BIG_BLIND
     normalized: list[RealAction] = []
     for action in actions:
-        effective = action
-        if (
-            action.kind in RAISE_KINDS
-            and action.to_bb is None
-            and action.added_bb is not None
-            and action.seat in contributed
-        ):
-            effective = replace(action, to_bb=contributed[action.seat] + action.added_bb)
+        effective = _resolve_action_commitment(action, contributed)
         normalized.append(effective)
         if action.kind in ("Fold", "Check"):
             continue
         if action.kind in RAISE_KINDS:
-            if effective.to_bb is None:
-                contributed.pop(action.seat, None)
-            else:
-                contributed[action.seat] = effective.to_bb
-                level = max(level, effective.to_bb)
-        elif effective.to_bb is not None:
-            contributed[action.seat] = min(level, effective.to_bb)
-        elif effective.added_bb is not None and action.seat in contributed:
-            contributed[action.seat] += effective.added_bb
-        elif action.seat in contributed:
-            contributed[action.seat] = level
+            level = _update_raised_commitment(effective, contributed, level)
+        else:
+            _update_called_commitment(effective, contributed, level)
     return tuple(normalized)
+
+
+def _resolve_action_commitment(action: RealAction, contributed: Mapping[str, float]) -> RealAction:
+    """Use added chips to resolve a raise only when its prior contribution is known."""
+    if action.kind not in RAISE_KINDS or action.to_bb is not None or action.added_bb is None:
+        return action
+    if action.seat not in contributed:
+        return action
+    return replace(action, to_bb=contributed[action.seat] + action.added_bb)
+
+
+def _update_raised_commitment(action: RealAction, contributed: dict[str, float], level: float) -> float:
+    """Record or invalidate the actor's commitment after a raise."""
+    if action.to_bb is None:
+        contributed.pop(action.seat, None)
+        return level
+    contributed[action.seat] = action.to_bb
+    return max(level, action.to_bb)
+
+
+def _update_called_commitment(action: RealAction, contributed: dict[str, float], level: float) -> None:
+    """Record a call total where the prior commitment and amount are known."""
+    if action.to_bb is not None:
+        contributed[action.seat] = min(level, action.to_bb)
+    elif action.added_bb is not None and action.seat in contributed:
+        contributed[action.seat] += action.added_bb
+    elif action.seat in contributed:
+        contributed[action.seat] = level
 
 
 def _action_reopening_issue(actions: tuple[RealAction, ...]) -> str:
@@ -553,8 +566,8 @@ def _action_reopening_issue(actions: tuple[RealAction, ...]) -> str:
 
 def _remaining_effective_stack(hand: RealHand, before_action: int) -> float | None:
     """Rebuild the actor's effective remaining stack from complete initial seat stacks."""
-    stacks = dict(hand.seat_stacks_bb)
-    if not hand.seats or set(hand.seats) - stacks.keys() or any(stacks[seat] is None for seat in hand.seats):
+    stacks = _complete_initial_stacks(hand)
+    if stacks is None:
         return None
     remaining = {seat: float(stacks[seat] or 0.0) - hand.ante_bb for seat in hand.seats}
     street_committed = hand.posted()
@@ -563,31 +576,56 @@ def _remaining_effective_stack(hand: RealHand, before_action: int) -> float | No
     active = set(hand.seats)
     level = BIG_BLIND
     for action in hand.actions[:before_action]:
-        if action.kind == "Fold":
-            active.discard(action.seat)
-            continue
-        if action.kind == "Check":
-            continue
-        prior = street_committed.get(action.seat, 0.0)
-        if action.kind in RAISE_KINDS:
-            if action.to_bb is None:
-                return None
-            committed = action.to_bb
-            level = max(level, committed)
-        elif action.to_bb is not None:
-            committed = min(level, action.to_bb)
-        elif action.added_bb is not None:
-            committed = min(level, prior + action.added_bb)
-        else:
+        next_level = _account_remaining_action(action, street_committed, remaining, active, level)
+        if next_level is None:
             return None
-        delta = max(0.0, committed - prior)
-        street_committed[action.seat] = committed
-        remaining[action.seat] -= delta
+        level = next_level
     actor = remaining.get(hand.hero)
     opponents = [remaining[seat] for seat in active if seat != hand.hero]
     if actor is None:
         return None
     return min(actor, max(opponents)) if opponents else actor
+
+
+def _complete_initial_stacks(hand: RealHand) -> dict[str, float] | None:
+    """Return every initial stack only when the payload states a value for every seat."""
+    stacks = dict(hand.seat_stacks_bb)
+    if not hand.seats or set(hand.seats) - stacks.keys() or any(stacks[seat] is None for seat in hand.seats):
+        return None
+    return {seat: float(stacks[seat] or 0.0) for seat in hand.seats}
+
+
+def _account_remaining_action(
+    action: RealAction,
+    street_committed: dict[str, float],
+    remaining: dict[str, float],
+    active: set[str],
+    level: float,
+) -> float | None:
+    """Apply one prior action to independently reconstructed stacks and betting state."""
+    if action.kind == "Fold":
+        active.discard(action.seat)
+        return level
+    if action.kind == "Check":
+        return level
+    prior = street_committed.get(action.seat, 0.0)
+    committed = _committed_action_total(action, prior, level)
+    if committed is None:
+        return None
+    street_committed[action.seat] = committed
+    remaining[action.seat] -= max(0.0, committed - prior)
+    return max(level, committed) if action.kind in RAISE_KINDS else level
+
+
+def _committed_action_total(action: RealAction, prior: float, level: float) -> float | None:
+    """The known total put in by one raise or call, or ``None`` when it cannot be rebuilt."""
+    if action.kind in RAISE_KINDS:
+        return action.to_bb
+    if action.to_bb is not None:
+        return min(level, action.to_bb)
+    if action.added_bb is not None:
+        return min(level, prior + action.added_bb)
+    return None
 
 
 # --------------------------------------------------------------------------------------
@@ -908,13 +946,23 @@ def _payout_model(value: Any) -> str:
 
 def _unsupported_betting_context(raw: Mapping[str, Any], blinds: Mapping[str, Any]) -> str:
     """Name posted money the preflop model cannot represent without guessing."""
+    if _has_nonstandard_posts(raw, blinds):
+        return "non-standard posts or dead money are not modeled"
+    return _unsupported_ante_structure(raw)
+
+
+def _has_nonstandard_posts(raw: Mapping[str, Any], blinds: Mapping[str, Any]) -> bool:
+    """Whether the hand declares posts outside the two blinds and supported ante."""
     unsupported = ("straddle_bb", "dead_money_bb", "dead_blind_bb", "button_blind_bb")
     if any((_optional_float(raw.get(name)) or 0.0) > 0 for name in unsupported):
-        return "non-standard posts or dead money are not modeled"
+        return True
     if raw.get("posts") or raw.get("additional_posts"):
-        return "non-standard posts or dead money are not modeled"
-    if any(blinds.get(name) not in (None, 0, 0.0, "", False) for name in ("straddle", "dead", "button")):
-        return "non-standard posts or dead money are not modeled"
+        return True
+    return any(blinds.get(name) not in (None, 0, 0.0, "", False) for name in ("straddle", "dead", "button"))
+
+
+def _unsupported_ante_structure(raw: Mapping[str, Any]) -> str:
+    """Return a reason when the ante cannot be interpreted as a known per-player amount."""
     structure = str(raw.get("ante_structure") or "").strip().lower()
     if structure and structure not in {"per_player", "each_player", "table"}:
         return "this ante structure is not modeled"
