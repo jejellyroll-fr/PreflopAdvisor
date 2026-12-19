@@ -145,6 +145,7 @@ def test_a_concrete_holdem_hand_is_still_converted():
     "line,expected",
     [
         ([], "open"),
+        ([("UTG", "Fold"), ("HJ", "Fold"), ("CO", "Fold")], "open"),
         ([("SB", "Call")], "limp"),
         ([("SB", "Raise")], "defend"),
         ([("SB", "Raise"), ("BB", "Raise")], "vs 3bet"),

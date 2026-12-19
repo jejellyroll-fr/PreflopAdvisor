@@ -682,7 +682,9 @@ def test_the_four_kinds_of_action_are_read_from_how_they_are_written():
     assert kind_of_action("all-in") == "AllIn"
     assert kind_of_action("checks") == "Check"
     assert kind_of_action("calls") == "Call"
-    assert kind_of_action("mystery") == "Raise"
+    assert kind_of_action("mystery") == "Unknown"
+    assert kind_of_action("Pot") == "Raise"
+    assert kind_of_action("3xOpen") == "Raise"
 
 
 def test_a_hand_answers_a_query_with_what_it_knows():
