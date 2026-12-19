@@ -121,7 +121,7 @@ def _opening_hands() -> list[Any]:
     ]
 
 
-def _response_hands() -> list[Any]:
+def _blind_ratio_and_called_hands() -> list[Any]:
     return [
         _hand(
             FixtureHand(
@@ -142,6 +142,11 @@ def _response_hands() -> list[Any]:
                 selected_decision=0,
             )
         ),
+    ]
+
+
+def _short_call_and_iso_hands() -> list[Any]:
+    return [
         _hand(
             FixtureHand(
                 "short-all-in-call",
@@ -218,7 +223,13 @@ def _unsupported_hands() -> list[Any]:
 
 
 def _hands() -> list[Any]:
-    return _opening_hands() + _response_hands() + _later_decision_hands() + _unsupported_hands()
+    return (
+        _opening_hands()
+        + _blind_ratio_and_called_hands()
+        + _short_call_and_iso_hands()
+        + _later_decision_hands()
+        + _unsupported_hands()
+    )
 
 
 def _render_document() -> tuple[bytes, dict[str, Any]]:
