@@ -276,6 +276,17 @@ def test_a_distant_stack_is_not_this_game_at_all():
     assert "37bb vs 100bb (-63bb)" in report.reason
 
 
+def test_unequal_initial_seat_stacks_are_not_treated_as_an_equal_stack_simulation():
+    report = judged(
+        catalog_over(FakeSimulation()),
+        query_of(seat_stacks_bb=(("BU", 100.0), ("SB", 2.0), ("BB", 100.0))),
+    )
+
+    assert report.chosen is None
+    assert report.matches[0].of("stack").status == INCOMPATIBLE
+    assert "initial per-seat stacks are unequal" in report.reason
+
+
 def test_a_stack_between_the_bands_is_approximate_and_is_not_priced():
     catalog = catalog_over(FakeSimulation())
 

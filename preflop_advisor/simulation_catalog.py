@@ -450,6 +450,8 @@ class SimulationQuery:
     rake: Rake = field(default_factory=Rake)
     #: What each raise in the hand came to, in big blinds, smallest -- the open -- first.
     observed_sizings: tuple[float, ...] = ()
+    #: Initial stacks by seat, when the producer supplies them independently.
+    seat_stacks_bb: tuple[tuple[str, float | None], ...] = ()
     blinds_stated: bool = False
     #: ``cash`` or ``tournament`` when the hand source makes that distinction.
     context: str = ""
@@ -486,6 +488,7 @@ class SimulationQuery:
             rake_profile=str(getattr(hand, "rake_profile", "") or ""),
             rake=rake,
             observed_sizings=sizings,
+            seat_stacks_bb=tuple(getattr(hand, "seat_stacks_bb", ()) or ()),
             blinds_stated=bool(getattr(hand, "blinds_stated", False)),
             context=(
                 "tournament"
@@ -956,6 +959,9 @@ def _players_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
 
 def _stack_of(meta: SimulationMeta, query: SimulationQuery, policy: Policy) -> Dimension:
     """Effective depth, as the distance between the two numbers rather than a verdict only."""
+    known_stacks = [stack for _, stack in query.seat_stacks_bb if stack is not None]
+    if len(known_stacks) > 1 and max(known_stacks) - min(known_stacks) > 1e-6:
+        return Dimension("stack", INCOMPATIBLE, "initial per-seat stacks are unequal")
     if not query.stack_stated:
         return Dimension("stack", UNKNOWN, "effective stack is unstated")
     delta = float(query.effective_stack_bb) - float(meta.stack_bb)
