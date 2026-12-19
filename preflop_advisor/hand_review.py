@@ -108,7 +108,7 @@ from pathlib import Path
 from typing import Any
 
 from .hand_classes import ranks_of
-from .hand_convert_helper import hand_key_of
+from .hand_convert_helper import RANKS, SUITS, hand_key_of
 from .simulation_catalog import (
     RAISE_KINDS,
     Candidate,
@@ -527,6 +527,7 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
     cards = str(raw.get("hero_cards") or raw.get("cards") or "").strip()
     if not cards:
         raise ValueError("no hero cards")
+    _validate_hero_cards(cards, raw.get("game"))
     actions = tuple(_real_action(entry) for entry in raw.get("actions") or ())
     if not any(action.seat == hero for action in actions):
         raise ValueError(f"the hero {hero} has no action in this hand")
@@ -540,7 +541,11 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         big_amount = _optional_float(raw_blinds.get("bb"))
         if small_amount is not None and big_amount:
             small_blind_bb = small_amount / big_amount
-    blinds_stated = small_blind_bb is not None or big_blind_bb is not None
+            if big_blind_bb is None:
+                big_blind_bb = 1.0
+    elif big_blind_bb is None:
+        big_blind_bb = 1.0
+    blinds_stated = small_blind_bb is not None and big_blind_bb is not None
     raw_players = raw.get("players")
     if isinstance(raw_players, Sequence) and not isinstance(raw_players, (str, bytes)):
         seat_stacks: list[tuple[str, float | None]] = []
@@ -551,9 +556,15 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
             if not position:
                 raise ValueError("a player stack has no position")
             seat_stacks.append((position, _optional_float(player.get("stack_bb"))))
+        positions = [position for position, _ in seat_stacks]
+        if len(set(positions)) != len(positions):
+            raise ValueError("player positions must be distinct")
     else:
         seat_stacks = []
-    tournament_context = bool(raw.get("tournament")) if "tournament" in raw else None
+    raw_tournament = raw.get("tournament")
+    if raw_tournament is not None and not isinstance(raw_tournament, bool):
+        raise ValueError("tournament context must be a boolean")
+    tournament_context = bool(raw_tournament) if "tournament" in raw else None
     raw_table_size = raw.get("table_size")
     if raw_table_size is None:
         raw_table_size = raw.get("players")
@@ -563,6 +574,13 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         table_size = 6
     else:
         table_size = int(raw_table_size)
+    if (
+        isinstance(raw_players, Sequence)
+        and not isinstance(raw_players, (str, bytes))
+        and raw.get("table_size") is not None
+        and table_size != len(raw_players)
+    ):
+        raise ValueError("table size does not match the player list")
     if table_size <= 0:
         raise ValueError("table size must be positive")
     stack_bb = _optional_float(raw.get("effective_stack_bb"))
@@ -583,7 +601,7 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         table_size=table_size,
         stack_bb=stack_bb,
         ante_bb=ante_bb if ante_bb is not None else 0.0,
-        seats=tuple(str(seat).strip() for seat in (raw.get("seats") or ()) if str(seat).strip()),
+        seats=_seats(raw.get("seats")),
         table=str(raw.get("table") or ""),
         source=path,
         site=str(raw.get("site") or raw.get("room") or ""),
@@ -605,6 +623,36 @@ def _real_hand(raw: Mapping[str, Any], path: str) -> RealHand:
         stack_stated=raw.get("effective_stack_bb") is not None or raw.get("stack_bb") is not None,
         ante_stated=raw.get("ante_bb") is not None,
     )
+
+
+def _validate_hero_cards(cards: str, game: Any) -> None:
+    """Reject malformed concrete cards while preserving solver-owned abstract hand keys."""
+    compact = cards.replace(" ", "")
+    if compact.startswith("(") and compact.endswith(")"):
+        return
+    card_count = len(compact) // 2
+    expected = {"PLO": 4, "PLO8": 4, "PLO5": 5, "NL": 2}.get(str(game or "").upper())
+    if len(compact) % 2 or not 2 <= card_count <= 6 or (expected is not None and card_count != expected):
+        raise ValueError("hero cards do not match the declared game")
+    concrete = [compact[index : index + 2] for index in range(0, len(compact), 2)]
+    if any(card[0] not in RANKS or card[1] not in SUITS for card in concrete):
+        raise ValueError("hero cards contain an invalid rank or suit")
+    if len(set(concrete)) != len(concrete):
+        raise ValueError("hero cards contain a duplicate card")
+
+
+def _seats(value: Any) -> tuple[str, ...]:
+    """The known acting order, without blank or duplicated seats."""
+    if value is None:
+        return ()
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        raise TypeError("seats must be a list")
+    seats = tuple(str(seat).strip() for seat in value)
+    if any(not seat for seat in seats):
+        raise ValueError("seats cannot contain blanks")
+    if len(set(seats)) != len(seats):
+        raise ValueError("seats must be distinct")
+    return seats
 
 
 def _optional_float(value: Any) -> float | None:

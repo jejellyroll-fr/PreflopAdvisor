@@ -250,6 +250,23 @@ def test_blank_effective_stack_uses_a_stated_stack_fallback():
     assert hands[0].stack_stated is True
 
 
+@pytest.mark.parametrize(
+    ("fields", "problem"),
+    [
+        ({"hero_cards": "AhAh4h3s"}, "duplicate card"),
+        ({"game": "PLO5", "hero_cards": "AhKs4h3s"}, "declared game"),
+        ({"tournament": "false"}, "boolean"),
+        ({"seats": ["SB", "SB"]}, "distinct"),
+        ({"table_size": 3, "players": [{"position": "SB"}, {"position": "BB"}]}, "player list"),
+    ],
+)
+def test_invalid_game_facts_are_reported_instead_of_trusted(fields, problem):
+    hands, report = parse_document(payload(raw_hand(**fields)))
+
+    assert hands == []
+    assert problem in report.problems[0]
+
+
 def test_a_player_list_makes_its_derived_table_size_a_stated_fact():
     hands, _ = parse_document(
         {
