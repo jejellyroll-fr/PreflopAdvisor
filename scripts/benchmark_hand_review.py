@@ -34,7 +34,7 @@ SUITS = "shdc"
 
 def raw_hand(index: int, distinct_nodes: bool) -> dict[str, object]:
     """One HU PLO4 hand; alternating actors gives repeated and distinct decision nodes."""
-    generator = random.Random(index)
+    generator = random.Random(index)  # nosec B311 -- reproducible synthetic inputs, not security tokens.
     cards = generator.sample([rank + suit for rank in RANKS for suit in SUITS], 4)
     hero = "BB" if distinct_nodes and index % 2 else "SB"
     actions: list[dict[str, object]] = []
@@ -85,19 +85,23 @@ def peak_rss_mb() -> float | None:
     return value / divisor
 
 
+def write_document(document: Path, count: int) -> None:
+    """Write deterministic valid rows plus one invalid row for a benchmark case."""
+    payload = {
+        "version": 1,
+        "schema": "fpdb-3/preflop-hand-review",
+        "hands": [raw_hand(index, distinct_nodes=True) for index in range(count)] + [{"hand_id": "invalid-row"}],
+    }
+    document.write_text(json.dumps(payload), encoding="utf-8")
+
+
 def run_case(app: QApplication, count: int, folders: list[Path], warm: bool) -> dict[str, object]:
     config = ConfigParser()
     config.read(REPO / "preflop_advisor" / "config.ini", encoding="utf-8")
     tree_reader = dict(config.items("TreeReader"))
     with tempfile.TemporaryDirectory(prefix="preflop-review-bench-") as temporary:
         document = Path(temporary) / "hands.json"
-        payload = {
-            "version": 1,
-            "schema": "fpdb-3/preflop-hand-review",
-            "hands": [raw_hand(index, distinct_nodes=True) for index in range(count)]
-            + [{"hand_id": "invalid-row"}],
-        }
-        document.write_text(json.dumps(payload), encoding="utf-8")
+        write_document(document, count)
         loop = QEventLoop()
         heartbeat = QTimer()
         heartbeat.setInterval(10)

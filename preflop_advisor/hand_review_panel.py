@@ -772,11 +772,7 @@ class HandReviewPanel(QWidget):
             for index in self.table.selectedIndexes()
             if self.table.item(index.row(), 0) is not None
         }
-        return [
-            entry
-            for entry in shown
-            if (entry.decision.hand.hand_id, entry.decision.index) in selected_ids
-        ]
+        return [entry for entry in shown if (entry.decision.hand.hand_id, entry.decision.index) in selected_ids]
 
     def train_selected(self) -> None:
         """Drill the nodes of the selected decisions, keeping the hands they came from."""
