@@ -2171,6 +2171,17 @@ def test_exact_replay_revalidates_current_ante_against_loaded_review(review):
     assert "ante does not match" in window.trainer.spot_label.text()
 
 
+def test_exact_replay_refuses_an_amount_owed_that_disagrees_with_the_table(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    changed_action = replace(entry.decision.taken, to_call_bb=7.0)
+    changed_entry = replace(entry, decision=replace(entry.decision, taken=changed_action))
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "amount owed does not match" in window.trainer.spot_label.text()
+
+
 def test_a_matched_simulation_that_is_gone_is_reported_rather_than_drilled(review):
     """A tree the document matched and the configuration no longer offers has nothing to drill.
 

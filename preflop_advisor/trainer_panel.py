@@ -465,6 +465,9 @@ class TrainerPanel(QWidget):
             return self.exact_replay_unavailable("the source table state cannot be displayed")
         if decision.pot_bb is None or decision.taken.to_call_bb is None:
             return self.exact_replay_unavailable("the source pot or amount owed is unknown")
+        context_error = self.exact_replay_table_facts_error(question, decision)
+        if context_error:
+            return self.exact_replay_unavailable(context_error)
         question = replace(
             question,
             table=replace(
@@ -488,6 +491,20 @@ class TrainerPanel(QWidget):
         self.show_answers(question)
         self.next_button.setText("Train another hand at this node")
         return True
+
+    @staticmethod
+    def exact_replay_table_facts_error(question: Question, decision: RealDecision) -> str:
+        """Require the chosen provider to reconstruct the source pot and amount owed."""
+        table = question.table
+        if table is None or table.pot is None:
+            return "the selected simulation cannot establish the source pot"
+        if decision.pot_bb is None or abs(table.pot - decision.pot_bb) > 1e-6:
+            return "the source pot does not match the selected simulation"
+        if table.to_call is None or decision.taken.to_call_bb is None:
+            return "the selected simulation cannot establish the amount owed"
+        if abs(table.to_call - decision.taken.to_call_bb) > 1e-6:
+            return "the source amount owed does not match the selected simulation"
+        return ""
 
     @staticmethod
     def exact_replay_context_error(decision: RealDecision | None, match: Match | None) -> str:
