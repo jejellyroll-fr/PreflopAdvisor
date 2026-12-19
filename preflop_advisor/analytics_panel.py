@@ -387,14 +387,16 @@ class AnalyticsPanel(QWidget):
         seats = ", ".join(f"{seat} {count}" for seat, count in survey.positions.items())
         self.heading.setText(f"{survey.title} — {metadata.infos or metadata.game}")
         lines = [
-            survey.coverage
+            f"Example-hand survey: {survey.coverage}"
             + ("" if survey.complete else " — the walk stopped at its budget, so this is the head of the tree"),
+            "One deterministic example hand is read per decision; this is not physical-combination coverage or conditional reach.",
             f"Seats: {seats or 'none'}",
             f"Line families: {', '.join(f'{name} {count}' for name, count in survey.families.items()) or 'none'}",
-            f"Hands held by those decisions: {survey.hands}"
-            + (f" over {survey.graded} graded decisions" if survey.graded != survey.nodes else ""),
+            f"Source-provided hand entries across these decisions: {survey.hands}",
             f"Mixed strategies: {survey.mixed} of {survey.nodes} ({survey.mixed_density:.0%})",
         ]
+        if survey.graded != survey.nodes:
+            lines.append(f"EV published for {survey.graded} of {survey.nodes} decisions.")
         if survey.gaps:
             lines.append(
                 f"EV gap between the best and the second best action: mean {survey.mean_gap:.3f} bb, "
