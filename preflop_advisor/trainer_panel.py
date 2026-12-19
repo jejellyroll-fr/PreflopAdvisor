@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from . import sampler, theme
 from .errors import PreflopAdvisorError
 from .hand_convert_helper import looks_like_cards
+from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_status
 from .hand_review import Match, RealDecision, ReviewedDecision
 from .history import HistoryFilter, TrainingAnswer, TrainingHistory
 from .history_dialog import HistoryDialog
@@ -117,6 +118,7 @@ class TrainerPanel(QWidget):
         self.question_source = ""
         self.question_exercise_mode = "node-practice"
         self.question_source_decision_id: str | None = None
+        self.question_hand_feature_taxonomy: str | None = None
         #: The decisions a session made of several nodes works through, in order. Empty for
         #: every ordinary session, where the spots come from the catalogue and the filter.
         self.session_spots: list[Spot] = []
@@ -163,6 +165,12 @@ class TrainerPanel(QWidget):
         self.villain_filter = QComboBox()
         self.family_filter = QComboBox()
         self.class_filter = QComboBox()
+        self.native_feature_filter = QComboBox()
+        self.native_feature_filter.setToolTip(
+            "Optional poker-eval PLO4 filters; they require concrete cards and the compatible native engine."
+        )
+        self.native_feature_status = QLabel("")
+        self.native_feature_status.setStyleSheet(f"color: {theme.TEXT_MUTED};")
         self.mixed_filter = QCheckBox("Mixed only")
         self.mixed_filter.setToolTip("Ask only decisions the solver plays two ways or more.")
         self.frequency_filter = QDoubleSpinBox()
@@ -174,6 +182,8 @@ class TrainerPanel(QWidget):
             widget.setMinimumWidth(width)
             filters.addWidget(widget)
         filters.addWidget(self.class_filter)
+        filters.addWidget(self.native_feature_filter)
+        filters.addWidget(self.native_feature_status)
         filters.addWidget(self.mixed_filter)
         filters.addWidget(QLabel("Min freq:"))
         filters.addWidget(self.frequency_filter)
@@ -182,7 +192,13 @@ class TrainerPanel(QWidget):
         self.filter_label.setStyleSheet(f"color: {theme.TEXT_MUTED};")
         filters.addWidget(self.filter_label)
         layout.addLayout(filters)
-        for widget in (self.hero_filter, self.villain_filter, self.family_filter, self.class_filter):
+        for widget in (
+            self.hero_filter,
+            self.villain_filter,
+            self.family_filter,
+            self.class_filter,
+            self.native_feature_filter,
+        ):
             widget.currentIndexChanged.connect(self.on_filter_changed)
         self.mixed_filter.toggled.connect(self.on_filter_changed)
         self.frequency_filter.valueChanged.connect(self.on_filter_changed)
@@ -344,6 +360,7 @@ class TrainerPanel(QWidget):
             villain=self.villain_filter.currentData(),
             family=self.family_filter.currentData(),
             hand_class=self.class_filter.currentData(),
+            native_feature=self.native_feature_filter.currentData(),
             mixed_only=self.mixed_filter.isChecked(),
             min_frequency=self.frequency_filter.value(),
             exact_line=tuple(self.pinned_spot.line) if self.pinned_spot else (),
@@ -374,6 +391,10 @@ class TrainerPanel(QWidget):
                 (self.villain_filter, [(ANY_VILLAIN, None), *((seat, seat) for seat in options.seats)]),
                 (self.family_filter, [(ANY_FAMILY, None), *((name, name) for name in options.families)]),
                 (self.class_filter, [(ANY_CLASS, None), *((name, name) for name in options.classes)]),
+                (
+                    self.native_feature_filter,
+                    [("Any PLO4 feature", None), *((label, value) for value, label in PLO4_FILTERS)],
+                ),
             ):
                 chosen = combo.currentData()
                 combo.clear()
@@ -383,6 +404,18 @@ class TrainerPanel(QWidget):
                 combo.setCurrentIndex(max(index, 0))
         finally:
             self._filling_filters = False
+        is_plo4 = game.upper() == "PLO"
+        status = hand_features_status()
+        self.native_feature_filter.setEnabled(is_plo4 and status.available)
+        self.native_feature_status.setText(
+            ""
+            if not is_plo4
+            else (
+                f"{HAND_FEATURES_TAXONOMY} available"
+                if status.available
+                else f"Native features {status.state}: {status.reason}"
+            )
+        )
         # The bar just changed under the filter: a selection this table or this game does
         # not offer has been reset to "any", and suppressing the change signal left the
         # filter holding the value the bar no longer shows -- a PLO hand class applied to
@@ -446,6 +479,7 @@ class TrainerPanel(QWidget):
         self.question_source = self.source
         self.question_exercise_mode = self.exercise_mode
         self.question_source_decision_id = self.source_decision_id
+        self.question_hand_feature_taxonomy = HAND_FEATURES_TAXONOMY if self.filter.native_feature is not None else None
         self.spot_label.setText(question.spot.label)
         self.table.show_state(question.table, question.hand)
         self.show_answers(question)
@@ -504,6 +538,7 @@ class TrainerPanel(QWidget):
         self.question_source = ""
         self.question_exercise_mode = "exact-replay"
         self.question_source_decision_id = self.source_decision_id
+        self.question_hand_feature_taxonomy = None
         self.spot_label.setText(f"Exact replay — {spot.label}")
         self.table.show_state(question.table, question.hand)
         self.show_answers(question)
@@ -1016,6 +1051,7 @@ class TrainerPanel(QWidget):
                     economic_context_id=self.economic_context_id,
                     source_decision_id=self.question_source_decision_id,
                     identity_status=self.identity_status,
+                    hand_feature_taxonomy=self.question_hand_feature_taxonomy,
                 )
             )
         except (sqlite3.Error, ValueError) as error:

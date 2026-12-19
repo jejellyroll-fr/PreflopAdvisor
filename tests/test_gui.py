@@ -2664,6 +2664,47 @@ def test_background_survey_does_not_require_the_optional_poker_eval_engine(monke
     assert analytics.survey.readings
 
 
+def test_analytics_native_filter_requires_a_concrete_example_and_available_engine(monkeypatch, analytics):
+    from preflop_advisor import analytics_panel
+    from preflop_advisor.hand_features import HandFeatureStatus
+
+    survey = analytics.survey
+    assert survey is not None
+    analytics._native_feature_game = True
+    monkeypatch.setattr(
+        analytics_panel,
+        "hand_features_status",
+        lambda: HandFeatureStatus(True, "available", api_version=1),
+    )
+    abstract_readings = tuple(replace(reading, example_hand="(3K)(4A)") for reading in survey.readings)
+    analytics.fill_filters(replace(survey, readings=abstract_readings))
+
+    assert not analytics.native_feature_choice.isEnabled()
+    assert "abstract suits are not inferred" in analytics.native_feature_status.text()
+
+    concrete = replace(survey.readings[0], example_hand="AsAhKsKh")
+    analytics.fill_filters(replace(survey, readings=(concrete, *survey.readings[1:])))
+
+    assert analytics.native_feature_choice.isEnabled()
+
+
+def test_trainer_native_filter_is_disabled_when_the_optional_engine_is_unavailable(monkeypatch, main_window):
+    from preflop_advisor import trainer_panel
+    from preflop_advisor.hand_features import HandFeatureStatus
+
+    monkeypatch.setattr(
+        trainer_panel,
+        "hand_features_status",
+        lambda: HandFeatureStatus(False, "unavailable", "not installed"),
+    )
+    trainer = main_window.trainer
+    trainer._filter_options = None
+    trainer.update_filter_options(["SB", "BB"], "PLO")
+
+    assert not trainer.native_feature_filter.isEnabled()
+    assert "not installed" in trainer.native_feature_status.text()
+
+
 def test_closing_and_reopening_analytics_cancels_then_restarts_the_survey(monkeypatch, qtbot, analytics):
     from preflop_advisor.analytics import StrategySurvey
 

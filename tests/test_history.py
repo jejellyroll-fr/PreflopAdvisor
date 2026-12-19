@@ -298,6 +298,16 @@ def test_context_filters_keep_revision_and_each_economic_decision_separate(histo
     assert history.snapshot(selected(strategy_revision="sha256:solution-v2")).ev_loss_per_hand == pytest.approx(7.0)
 
 
+def test_native_feature_taxonomy_is_versioned_in_history_without_backfilling_legacy_rows(history):
+    history.record(answer(hand_feature_taxonomy="poker-eval-hand-features/v1"))
+    history.record(answer())
+
+    selected = HistoryFilter(hand_feature_taxonomy="poker-eval-hand-features/v1")
+    assert history.snapshot(selected).hands == 1
+    stored = history.answers()
+    assert {row.hand_feature_taxonomy for row in stored} == {None, "poker-eval-hand-features/v1"}
+
+
 def test_context_query_uses_the_composite_training_index(history):
     plan = history.connection.execute(
         """

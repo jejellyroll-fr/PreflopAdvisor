@@ -49,6 +49,8 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from .hand_convert_helper import looks_like_cards
+from .hand_features import PLO4_FILTERS, matches_plo4_filter
 from .history import HistoryFilter, Snapshot, TrendPoint, Weakness
 from .node_explorer import NodeExplorer, action_label, line_label
 from .sampler import VIABLE_GAP_BB, Difficulty, TrackRecord, difficulty
@@ -444,6 +446,7 @@ class NodeFilter:
     min_hands: int = 0
     graded_only: bool = False
     mixed_only: bool = False
+    native_feature: str | None = None
     #: Keep decisions the solver is nearly indifferent about: an EV gap at most this, in big
     #: blinds. Excludes the nodes with no EV, which cannot be said to be close.
     max_gap: float | None = None
@@ -451,7 +454,15 @@ class NodeFilter:
     def active(self) -> bool:
         """Whether anything is being restricted at all."""
         return any(
-            (self.hero, self.family, self.min_hands, self.graded_only, self.mixed_only, self.max_gap is not None)
+            (
+                self.hero,
+                self.family,
+                self.min_hands,
+                self.graded_only,
+                self.mixed_only,
+                self.native_feature,
+                self.max_gap is not None,
+            )
         )
 
     def allows(self, reading: NodeReading) -> bool:
@@ -466,6 +477,16 @@ class NodeFilter:
             return False
         if self.mixed_only and reading.difficulty.played < 2:
             return False
+        if self.native_feature:
+            hand = (reading.example_hand or "").replace(" ", "")
+            if not looks_like_cards(hand) or len(hand) != 8:
+                return False
+            try:
+                cards = tuple(hand[index : index + 2] for index in range(0, 8, 2))
+                if not matches_plo4_filter(cards, self.native_feature):
+                    return False
+            except (RuntimeError, ValueError):
+                return False
         if self.max_gap is not None:
             gap = reading.gap_bb
             return gap is not None and gap <= self.max_gap
@@ -484,6 +505,9 @@ class NodeFilter:
             parts.append("graded only")
         if self.mixed_only:
             parts.append("mixed strategies only")
+        if self.native_feature:
+            feature = dict(PLO4_FILTERS).get(self.native_feature, self.native_feature)
+            parts.append(f"example hand: {feature}")
         if self.max_gap is not None:
             parts.append(f"within {self.max_gap:.2f} bb of the best action")
         return ", ".join(parts) if parts else "everything surveyed"

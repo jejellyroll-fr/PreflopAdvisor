@@ -60,6 +60,8 @@ from .analytics import (
     select,
 )
 from .background_jobs import StrategySurveyJob
+from .hand_convert_helper import looks_like_cards
+from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_status
 from .history import HistoryFilter, TrainingHistory
 from .node_explorer import NodeExplorer
 from .sampler import VIABLE_GAP_BB, TrackRecord
@@ -231,13 +233,22 @@ class AnalyticsPanel(QWidget):
         self.seat_choice = combo(((None, ANY_SEAT),), width=130)
         self.family_choice = combo(((None, ANY_FAMILY),), width=120)
         self.ranking_choice = combo(RANKINGS, width=180)
+        self.native_feature_choice = combo(
+            ((None, "Any PLO4 example"), *((value, label) for value, label in PLO4_FILTERS)), width=170
+        )
+        self.native_feature_choice.setToolTip(
+            "Filters the deterministic example holding shown for each node; it does not describe the full range."
+        )
+        self.native_feature_status = QLabel("PLO4 feature filters apply to the example hand only.")
+        self.native_feature_status.setStyleSheet(f"color: {theme.TEXT_MUTED};")
         self.graded_only = QCheckBox("Graded only")
         self.graded_only.setToolTip("Keep the decisions whose source publishes an EV, so they can be compared.")
         self.mixed_only = QCheckBox("Mixed only")
         self.mixed_only.setToolTip("Keep the decisions the solver really straddles over two actions or more.")
-        for widget in (self.seat_choice, self.family_choice, self.ranking_choice):
+        for widget in (self.seat_choice, self.family_choice, self.ranking_choice, self.native_feature_choice):
             widget.currentIndexChanged.connect(self.refill)
             filters.addWidget(widget)
+        filters.addWidget(self.native_feature_status)
         filters.addWidget(self.graded_only)
         filters.addWidget(self.mixed_only)
         filters.addWidget(QLabel("Max gap:"))
@@ -343,6 +354,19 @@ class AnalyticsPanel(QWidget):
             self.refresh_performance()
             return
         folder = Path(str(tree.get("folder", "")))
+        game = str(tree.get("game", "")).upper()
+        is_plo4 = game in {"PLO", "PLO4"}
+        self._native_feature_game = is_plo4
+        feature_status = hand_features_status()
+        self.native_feature_status.setText(
+            ""
+            if not is_plo4
+            else (
+                f"{HAND_FEATURES_TAXONOMY}; example hand only"
+                if feature_status.available
+                else f"Native features {feature_status.state}: {feature_status.reason}"
+            )
+        )
         if not folder.exists():
             self.clear(f"Simulation folder was not found: {folder}")
             self.refresh_performance()
@@ -480,6 +504,8 @@ class AnalyticsPanel(QWidget):
         self._surveyed = None
         self.overview.setText("")
         self.problems.setText("")
+        self.native_feature_choice.setEnabled(False)
+        self.native_feature_status.setText("")
         for table in (self.action_table, self.table, self.breakdown_table, self.trend_table):
             table.setRowCount(0)
         self.update_buttons()
@@ -536,6 +562,14 @@ class AnalyticsPanel(QWidget):
     def fill_filters(self, survey: Survey) -> None:
         """Offer the seats and the lines this survey actually holds."""
         seats, families = filter_options(survey.readings)
+        concrete_examples = any(looks_like_cards(reading.example_hand or "") for reading in survey.readings)
+        feature_status = hand_features_status()
+        can_filter_features = self._native_feature_game and concrete_examples and feature_status.available
+        self.native_feature_choice.setEnabled(can_filter_features)
+        if self._native_feature_game and not concrete_examples:
+            self.native_feature_status.setText("No concrete examples here; abstract suits are not inferred.")
+        elif self._native_feature_game and not feature_status.available:
+            self.native_feature_status.setText(f"Native features {feature_status.state}: {feature_status.reason}")
         self._filling = True
         try:
             for choice, values, any_label in (
@@ -560,6 +594,7 @@ class AnalyticsPanel(QWidget):
             family=value_of(self.family_choice),
             graded_only=self.graded_only.isChecked(),
             mixed_only=self.mixed_only.isChecked(),
+            native_feature=value_of(self.native_feature_choice),
             max_gap=gap if gap > 0 else None,
         )
 
