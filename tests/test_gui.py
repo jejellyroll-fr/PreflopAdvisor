@@ -2256,6 +2256,12 @@ def test_reopening_the_dashboard_reads_the_training_columns_again(analytics):
             ev_loss=0.40,
             verdict="Mistake",
             simulation=str(analytics.tree_source()["folder"]),
+            simulation_id=str(analytics.tree_source()["folder"]),
+            game="PLO",
+            stack_bb=100.0,
+            table_size=2,
+            ante_bb=0.0,
+            identity_status="partial",
             pot=4.0,
         )
     )
@@ -2287,6 +2293,12 @@ def test_the_training_section_reads_the_history(analytics):
             ev_loss=0.40,
             verdict="Mistake",
             simulation=str(analytics.tree_source()["folder"]),
+            simulation_id=str(analytics.tree_source()["folder"]),
+            game="PLO",
+            stack_bb=100.0,
+            table_size=2,
+            ante_bb=0.0,
+            identity_status="partial",
             pot=4.0,
         )
     )
@@ -2318,6 +2330,7 @@ def test_the_training_section_can_be_read_for_one_simulation(analytics):
                 pot=1.5,
             )
         )
+    analytics.include_unverified.setChecked(True)
     analytics.refresh_performance()
 
     analytics.simulation_choice.setCurrentIndex(analytics.simulation_choice.findData("one-tree"))

@@ -133,6 +133,7 @@ class AnalyticsPanel(QWidget):
         self.history = history
         self.explorer: NodeExplorer | None = None
         self.survey: Survey | None = None
+        self._history_context_filters: HistoryFilter | None = None
         #: Which simulation the survey is of, so opening the tab again does not re-read a
         #: tree that has not changed underneath it.
         self._surveyed: str | None = None
@@ -281,6 +282,12 @@ class AnalyticsPanel(QWidget):
         self.simulation_choice = combo(((None, ANY_SIMULATION),), width=170)
         self.simulation_choice.currentIndexChanged.connect(self.refresh_performance)
         controls.addWidget(self.simulation_choice)
+        self.include_unverified = QCheckBox("Include older or unverified history")
+        self.include_unverified.setToolTip(
+            "Combine history whose strategy or economic context could not be verified."
+        )
+        self.include_unverified.toggled.connect(self.refresh_history_views)
+        controls.addWidget(self.include_unverified)
         layout.addLayout(controls)
 
         tables = QHBoxLayout()
@@ -321,7 +328,9 @@ class AnalyticsPanel(QWidget):
         elif str(tree.get("folder", "")) != self._surveyed:
             self.survey_tree()
         elif self.survey is not None:
-            self.survey = self.survey.with_record(TrackRecord.of(self.history, "node"))
+            self.survey = self.survey.with_record(
+                TrackRecord.of(self.history, "node", self.active_context_filters())
+            )
             self.refill()
         self.refresh_performance()
 
@@ -339,12 +348,36 @@ class AnalyticsPanel(QWidget):
             self.clear(str(error))
             self.refresh_performance()
             return
+        metadata = provider.metadata()
+        revision = tree.get("strategy_revision") or tree.get("policy_id")
+        economic_context = tree.get("economic_context_id") or tree.get("context_id")
+        declared_status = str(tree.get("identity_status", "")).lower()
+        identity_status = (
+            "verified"
+            if revision
+            and economic_context
+            and declared_status in {"verified", "complete_references_verified"}
+            else "partial"
+        )
+        self._history_context_filters = HistoryFilter(
+            simulation_id=str(tree.get("table_key") or tree.get("folder") or tree.get("name") or "") or None,
+            game=metadata.game,
+            stack_bb=metadata.stack_bb,
+            table_size=metadata.num_players,
+            ante_bb=metadata.ante_bb,
+            strategy_revision=str(revision) if revision else None,
+            economic_context_id=str(economic_context) if economic_context else None,
+            identity_status=identity_status,
+        )
 
         # A survey is a bounded walk, and still the longest thing this tab does: the cursor
         # says so, rather than the window looking frozen for a second with no explanation.
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            survey = StrategySurvey(explorer, record=TrackRecord.of(self.history, "node")).run()
+            survey = StrategySurvey(
+                explorer,
+                record=TrackRecord.of(self.history, "node", self.active_context_filters()),
+            ).run()
         finally:
             QApplication.restoreOverrideCursor()
         self.explorer = explorer
@@ -545,8 +578,34 @@ class AnalyticsPanel(QWidget):
     # ------------------------------------------------------------------
 
     def performance_filters(self) -> HistoryFilter:
-        """The history filter the training section is read under."""
-        return HistoryFilter(simulation=value_of(self.simulation_choice))
+        """Read the selected context by default; combine older rows only on request."""
+        simulation = value_of(self.simulation_choice)
+        if self.include_unverified.isChecked():
+            return HistoryFilter(simulation=simulation)
+        tree = self.tree_source()
+        current_labels = set()
+        if tree is not None:
+            current_labels = {
+                str(value)
+                for value in (tree.get("folder"), tree.get("name"), tree.get("table_key"))
+                if value
+            }
+        if simulation is None or simulation in current_labels:
+            return self._history_context_filters or HistoryFilter(identity_status="verified")
+        return HistoryFilter(simulation=simulation, identity_status="verified")
+
+    def active_context_filters(self) -> HistoryFilter | None:
+        """Context for the current tree, unless the user opted into a combined view."""
+        return None if self.include_unverified.isChecked() else self._history_context_filters
+
+    def refresh_history_views(self) -> None:
+        """Reapply the same explicit legacy choice to rankings and progress."""
+        if self.survey is not None:
+            self.survey = self.survey.with_record(
+                TrackRecord.of(self.history, "node", self.active_context_filters())
+            )
+            self.refill()
+        self.refresh_performance()
 
     def refresh_performance(self) -> None:
         """Read the history again, and offer what simulations it holds.
