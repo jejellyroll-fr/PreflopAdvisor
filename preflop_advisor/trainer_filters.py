@@ -35,7 +35,7 @@ from .trainer import Spot, spots_for
 from .types import ActionSequence
 
 #: Version of the opportunity labels written to training history.
-FAMILY_VERSION = 3
+FAMILY_VERSION = 4
 #: Opportunity families. The action the hero took is stored separately from this context.
 FAMILIES = (
     "unopened",
