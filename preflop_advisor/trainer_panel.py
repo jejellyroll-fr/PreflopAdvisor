@@ -6,6 +6,7 @@ Qt in it and is tested on its own; this is the part that shows a question and re
 answer.
 """
 
+import hashlib
 import logging
 import random
 import sqlite3
@@ -36,7 +37,7 @@ from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .scoring import SCORING_VERSION
 from .settings import ConfigSource, get
 from .sizings import Sizing
-from .strategy import StrategyProvider, StrategyResult, node_for, provider_for
+from .strategy import StrategyProvider, StrategyResult, node_for, node_identity, provider_for
 from .table_state import table_state
 from .trainer import Question, Session, Spot, Verdict, deal, gradable, grade, hand_for_key
 from .trainer_filters import FilterOptions, TrainerFilter, filtered_spots
@@ -110,6 +111,8 @@ class TrainerPanel(QWidget):
         self.sampling = sampler.MODES[0]
         #: The reviewed hand this session was started from, when it was started from one.
         self.source = ""
+        self.exercise_mode = "node-practice"
+        self.source_decision_id: str | None = None
         #: The decisions a session made of several nodes works through, in order. Empty for
         #: every ordinary session, where the spots come from the catalogue and the filter.
         self.session_spots: list[Spot] = []
@@ -288,6 +291,8 @@ class TrainerPanel(QWidget):
         self.pinned_spot = spot
         self.session_spots = []
         self.source = source
+        self.exercise_mode = "source-retraining" if source else "node-practice"
+        self.source_decision_id = None
         self.filter = replace(self.filter, exact_line=tuple(spot.line))
         # Remembered by its label, so the entry the chooser shows keeps meaning the same
         # decision after the pin is released and the catalogue is asked for again.
@@ -308,6 +313,8 @@ class TrainerPanel(QWidget):
         self.session_spots = list(spots)
         self.pinned_spot = None
         self.source = source
+        self.exercise_mode = "source-retraining" if source else "node-practice"
+        self.source_decision_id = None
         self.filter = replace(self.filter, exact_line=(), mixed_only=False, min_frequency=0.0)
         self.next_hand()
 
@@ -393,6 +400,9 @@ class TrainerPanel(QWidget):
 
     def next_hand(self) -> None:
         """Deal a new spot and hand, or say why it could not be done."""
+        if self.exercise_mode == "exact-replay":
+            self.exercise_mode = "node-practice"
+            self.source_decision_id = None
         self.clear_answer()
         # Held until a question actually comes back: a panel that failed to draw must not
         # go on offering the previous hand to grade, and asking whether there is a question
@@ -421,6 +431,96 @@ class TrainerPanel(QWidget):
         self.table.show_state(question.table, question.hand)
         self.show_answers(question)
         self.next_button.setText("Deal a hand")
+
+    def replay_decision(self, reviewed: object) -> bool:
+        """Ask one matched decision with its original cards and pre-action context."""
+        self.clear_answer()
+        self.question = None
+
+        def unavailable(reason: str) -> bool:
+            self.spot_label.setText(f"Exact replay is unavailable: {reason}")
+            self.table.show_state(None)
+            return False
+
+        decision = getattr(reviewed, "decision", None)
+        match = getattr(reviewed, "match", None)
+        if decision is None or match is None or getattr(match, "status", "") != "exact":
+            return unavailable("the selected source decision is not an exact match")
+        if not getattr(match, "comparable", False) or getattr(match, "node", None) is None:
+            return unavailable("the matched strategy or node is unavailable")
+        if decision.pot_bb is None or decision.taken.to_call_bb is None:
+            return unavailable("the source pot, amount owed or effective stack is unknown")
+        if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
+            return unavailable("the source pot does not match the reconstructed pot")
+        if (
+            decision.effective_stack_discrepancy_bb is not None
+            and abs(decision.effective_stack_discrepancy_bb) > 1e-6
+        ):
+            return unavailable("the source effective stack does not match the reconstructed stack")
+
+        hand = str(decision.hand.hero_cards).replace(" ", "")
+        if not decision.hand.hand_key:
+            return unavailable("the source cards are absent or invalid")
+        tree = self.tree_source()
+        if tree is None:
+            return unavailable("no compatible simulation is selected")
+        try:
+            provider = provider_for(tree, self.tree_reader_configs)
+            metadata = provider.metadata()
+            self.note_simulation(tree)
+            self.chips_per_bb = metadata.chips_per_bb
+            self.stack = metadata.stack_bb
+            self.game = metadata.game
+            self.ante = metadata.ante_bb
+            self.seats = list(metadata.seats)
+            source_stack = decision.reconstructed_effective_stack_bb
+            if source_stack is None and decision.hand.stack_stated:
+                # The declared effective stack is the exact starting stack when only folds
+                # precede this action; blind and ante commitments are already replayed by
+                # the provider's table state. A prior call or raise needs per-seat stacks.
+                prior = decision.hand.actions[: decision.index]
+                if all(action.betting_kind == "Fold" for action in prior):
+                    source_stack = decision.hand.stack_bb
+            if source_stack is None:
+                return unavailable("the source effective stack is unknown for this action")
+            spot = decision.spot(match.node)
+            node = provider.resolve(node_for(spot.hero, spot.line))
+            if node is None or node_identity(node) != node_identity(match.node):
+                return unavailable("the selected simulation no longer holds the source decision")
+            legal_actions = provider.legal_actions(node)
+            results = provider.strategy(node, hand)
+            if not gradable(results, self.chips_per_bb, legal_actions):
+                return unavailable("the selected simulation has no complete priced action set for these cards")
+            reviewed_results = tuple(getattr(reviewed, "mix", ()))
+            if not reviewed_results or results != reviewed_results:
+                return unavailable("the selected strategy changed since this hand was reviewed")
+            question = self.question_for(provider, spot, hand, results, legal_actions)
+        except (PreflopAdvisorError, ValueError) as error:
+            return unavailable(str(error))
+
+        if question.table is None:
+            return unavailable("the source table state cannot be displayed")
+        question = replace(
+            question,
+            table=replace(
+                question.table,
+                pot=float(decision.pot_bb),
+                to_call=float(decision.taken.to_call_bb),
+            ),
+        )
+        source_key = f"{getattr(decision.hand, 'source', '')}\0{decision.hand.hand_id}\0{decision.index}"
+        self.source_decision_id = hashlib.sha256(source_key.encode("utf-8")).hexdigest()
+        self.source = ""
+        self.exercise_mode = "exact-replay"
+        self.pinned_spot = spot
+        self.session_spots = []
+        self.filter = replace(self.filter, exact_line=tuple(spot.line))
+        self.question = question
+        self.spot_label.setText(f"Exact replay — {spot.label}")
+        self.table.show_state(question.table, question.hand)
+        self.show_answers(question)
+        self.next_button.setText("Train another hand at this node")
+        return True
 
     def draw(self, tree: dict[str, Any]) -> Question | None:
         """Pick a spot and a hand the selected tree can answer.
@@ -750,9 +850,10 @@ class TrainerPanel(QWidget):
                     stack_bb=self.stack,
                     table_size=len(self.seats),
                     ante_bb=self.ante,
-                    exercise_mode="source-retraining" if self.source else "node-practice",
+                    exercise_mode=self.exercise_mode,
                     strategy_revision=self.strategy_revision,
                     economic_context_id=self.economic_context_id,
+                    source_decision_id=self.source_decision_id,
                     identity_status=self.identity_status,
                 )
             )

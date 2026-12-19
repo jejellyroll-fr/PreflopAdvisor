@@ -2054,6 +2054,59 @@ def test_drilling_a_reviewed_decision_moves_the_window_to_the_simulation_it_matc
     assert window.trainer.question is not None, "the session runs on the tree it matched"
 
 
+def test_exact_replay_asks_the_original_cards_and_records_source_decision(qtbot, review):
+    window = review.window()
+    # This fixture supplies a temporary tree directly to the review panel; make the trainer
+    # read that same configured simulation after the window switches to its matching key.
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    review.table.selectRow(0)
+    entry = review.selected()[0]
+    original = entry.decision
+
+    qtbot.mouseClick(review.replay_selected_button, Qt.MouseButton.LeftButton)
+
+    question = window.trainer.question
+    assert question is not None, (
+        window.trainer.spot_label.text(), review.problems.text(), entry.match.status, entry.match.simulation
+    )
+    assert window.trainer.exercise_mode == "exact-replay"
+    assert question.hand.replace(" ", "") == original.hand.hero_cards.replace(" ", "")
+    assert question.spot.line == list(entry.match.node.path)
+    assert question.table is not None
+    assert question.table.pot == pytest.approx(original.pot_bb)
+    assert question.table.to_call == pytest.approx(original.taken.to_call_bb)
+    assert not hasattr(question, "taken"), "the source action is withheld until the answer is submitted"
+    assert window.trainer.tiles == []
+
+    qtbot.mouseClick(window.trainer.buttons[0], Qt.MouseButton.LeftButton)
+
+    stored = window.history.answers()[0]
+    assert stored.exercise_mode == "exact-replay"
+    assert stored.source_decision_id
+    assert stored.hand.replace(" ", "") == original.hand.hero_cards.replace(" ", "")
+    assert stored.source is None, "no path or raw hand ID is copied into training history"
+
+    qtbot.mouseClick(window.trainer.next_button, Qt.MouseButton.LeftButton)
+    assert window.trainer.exercise_mode == "node-practice"
+    assert window.trainer.source_decision_id is None
+
+
+def test_exact_replay_requires_one_exactly_matched_decision(review):
+    review.replay_selected()
+
+    assert "exactly one" in review.problems.text()
+
+    review.table.selectRow(2)
+    review.replay_selected()
+
+    assert "unavailable" in review.problems.text()
+
+    review.table.selectRow(1)
+    review.replay_selected()
+
+    assert "effective stack is unknown" in review.window().trainer.spot_label.text()
+
+
 def test_a_matched_simulation_that_is_gone_is_reported_rather_than_drilled(review):
     """A tree the document matched and the configuration no longer offers has nothing to drill.
 

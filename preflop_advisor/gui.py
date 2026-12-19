@@ -230,6 +230,7 @@ class MainWindow(QMainWindow):
             lambda: read_profiles(self.configs.section("RakeProfiles")),
         )
         self.review.trainRequested.connect(self.train_spots)
+        self.review.replayRequested.connect(self.replay_exact_decision)
 
         # The dashboard reads the selected tree the way the Explorer does, one bounded survey
         # of it, and reads the history the way the trainer writes it. Both handoffs are the
@@ -419,6 +420,19 @@ class MainWindow(QMainWindow):
             self.trainer.train_spot(spots[0], source=source)
         else:
             self.trainer.train_spots(spots, source=source)
+        self.tabs.setCurrentWidget(self.trainer)
+
+    def replay_exact_decision(self, reviewed: object, simulation: str = "") -> None:
+        """Send one reviewed source decision to the trainer without resampling it."""
+        if simulation and not self.tree_selector.select(simulation):
+            self.trainer.spot_label.setText(
+                f"{simulation} is not configured any more, so this decision cannot be replayed."
+            )
+            self.tabs.setCurrentWidget(self.trainer)
+            return
+        if not self.trainer.replay_decision(reviewed):
+            self.tabs.setCurrentWidget(self.trainer)
+            return
         self.tabs.setCurrentWidget(self.trainer)
 
     def import_simulation(self) -> None:

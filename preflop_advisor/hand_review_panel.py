@@ -133,6 +133,8 @@ class HandReviewPanel(QWidget):
     #: the window has to move to it: a node resolved against the tree that happens to be on
     #: screen is a strategy nobody played when the decision matched another one.
     trainRequested = Signal(list, str, str)
+    #: Replay the selected source decision with its original cards and pre-action context.
+    replayRequested = Signal(object, str)
 
     def __init__(
         self,
@@ -190,6 +192,13 @@ class HandReviewPanel(QWidget):
         )
         self.train_selected_button.clicked.connect(self.train_selected)
         controls.addWidget(self.train_selected_button)
+        self.replay_selected_button = QPushButton("Replay exact decision")
+        self.replay_selected_button.setMinimumHeight(38)
+        self.replay_selected_button.setToolTip(
+            "Replay one matched decision with its original cards and pre-action context."
+        )
+        self.replay_selected_button.clicked.connect(self.replay_selected)
+        controls.addWidget(self.replay_selected_button)
         self.mistakes_button = QPushButton("Train my mistakes")
         self.mistakes_button.setMinimumHeight(38)
         self.mistakes_button.setToolTip(
@@ -786,6 +795,42 @@ class HandReviewPanel(QWidget):
         source = chosen[0].decision.hand.hand_id if len(spots) == 1 else (self.review.path if self.review else "")
         self.note_left_out(left_out)
         self.trainRequested.emit(spots, simulation, source)
+
+    def replay_selected(self) -> None:
+        """Replay exactly one selected, fully matched decision, with no silent fallback."""
+        chosen = self.selected()
+        if len(chosen) != 1:
+            self.problems.setText("Select exactly one decision for exact replay.")
+            return
+        entry = chosen[0]
+        decision = entry.decision
+        if entry.match.status != "exact" or not entry.match.comparable:
+            reason = entry.match.note or entry.match.compatibility or entry.match.status
+            self.problems.setText(f"Exact replay is unavailable: {reason}.")
+            return
+        if entry.match.node is None or decision.hand.hand_key is None:
+            self.problems.setText("Exact replay is unavailable: the source node or concrete cards are missing.")
+            return
+        if decision.pot_bb is None or decision.taken.to_call_bb is None:
+            self.problems.setText("Exact replay is unavailable: the source pot or amount owed is unknown.")
+            return
+        if (
+            decision.reconstructed_effective_stack_bb is None
+            and not decision.hand.stack_stated
+        ):
+            self.problems.setText("Exact replay is unavailable: the effective stack is unknown.")
+            return
+        if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
+            self.problems.setText("Exact replay is unavailable: the recorded and reconstructed pots differ.")
+            return
+        if (
+            decision.effective_stack_discrepancy_bb is not None
+            and abs(decision.effective_stack_discrepancy_bb) > 1e-6
+        ):
+            self.problems.setText("Exact replay is unavailable: the recorded and reconstructed stacks differ.")
+            return
+        self.problems.setText("")
+        self.replayRequested.emit(entry, entry.match.simulation)
 
     def note_left_out(self, left_out: int) -> None:
         """Say how many decisions the session could not take, and what to do about them.
