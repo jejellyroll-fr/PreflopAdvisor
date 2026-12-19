@@ -1,0 +1,23 @@
+{
+  "producer": "jejellyroll-fr/fpdb-3",
+  "producer_revision": "65845ecb697d0a90d6ff25aeb0be84490436fdf8",
+  "generator": "tools/generate_fpdb_v1_fixtures.py",
+  "schema": "fpdb-3/preflop-hand-review",
+  "version": 1,
+  "generated_at": "2026-12-19T00:00:00+00:00",
+  "fixture": "golden.json",
+  "sha256": "cee884d9ec601bccdba470010885d67f33a565377d79e5f4059f75e976c858d7",
+  "expected": {
+    "hands": 10,
+    "skipped": {
+      "unsupported-game": "unsupported_game",
+      "unknown-cards": "hero_cards"
+    },
+    "selected_decision": {
+      "rfi-after-folds": 3,
+      "limp-check": 1,
+      "nonstandard-blind-ratio": 0,
+      "selected-second-hero-turn": 2
+    }
+  }
+}
