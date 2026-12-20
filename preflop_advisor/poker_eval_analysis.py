@@ -178,9 +178,7 @@ class AnalysisInspection:
         if not _has_verified_reach(self, rows):
             return _unweighted_summary(self, rows)
         if self.producer_eligibility is not None and not self.producer_eligibility.weighted_aggregation:
-            return _unweighted_summary(
-                self, rows, weighted_status="producer_marks_weighted_aggregation_unsupported"
-            )
+            return _unweighted_summary(self, rows, weighted_status="producer_marks_weighted_aggregation_unsupported")
         return _weighted_summary(self, rows, cancelled)
 
 
