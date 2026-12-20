@@ -158,6 +158,10 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE answers ADD COLUMN target_frequencies_json TEXT;
     ALTER TABLE answers ADD COLUMN frequency_estimate_json TEXT;
     ALTER TABLE answers ADD COLUMN frequency_brier REAL;
+    CREATE INDEX idx_answers_mix_context ON answers(
+        simulation, simulation_id, game, stack_bb, table_size, ante_bb,
+        strategy_revision, economic_context_id, node_id, hand_key, chosen
+    );
     """,
 )
 
@@ -867,12 +871,12 @@ class TrainingHistory:
         where, parameters = (filters or HistoryFilter()).where()
         rows = self.connection.execute(
             f"""
-            SELECT a.simulation_id, a.game, a.stack_bb, a.table_size, a.ante_bb,
+            SELECT a.simulation, a.simulation_id, a.game, a.stack_bb, a.table_size, a.ante_bb,
                    a.strategy_revision, a.economic_context_id, a.node_id, a.hand_key,
                    a.target_frequencies_json, a.chosen, COUNT(*) AS plays
             FROM answers a
             WHERE {where} AND a.target_frequencies_json IS NOT NULL
-            GROUP BY a.simulation_id, a.game, a.stack_bb, a.table_size, a.ante_bb,
+            GROUP BY a.simulation, a.simulation_id, a.game, a.stack_bb, a.table_size, a.ante_bb,
                      a.strategy_revision, a.economic_context_id, a.node_id, a.hand_key,
                      a.target_frequencies_json, a.chosen
             """,
@@ -888,6 +892,7 @@ class TrainingHistory:
             if chosen not in target:
                 continue
             key = (
+                row["simulation"],
                 row["simulation_id"],
                 row["game"],
                 row["stack_bb"],

@@ -1216,7 +1216,12 @@ class TrainerPanel(QWidget):
         line = list(question.spot.line) if node is None else [(seat, move) for seat, move in node.path]
         identity = node_identity(node_for(hero, line))
         return (
+            self.simulation,
             self.simulation_id,
+            self.game,
+            str(self.stack),
+            str(len(self.seats)),
+            str(self.ante),
             self.strategy_revision or "",
             self.economic_context_id or "",
             identity,

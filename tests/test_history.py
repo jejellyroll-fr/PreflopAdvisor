@@ -269,6 +269,7 @@ def test_the_indexes_the_queries_lean_on_exist(tmp_path):
         "idx_answers_simulation_id_node",
         "idx_answers_context",
         "idx_answers_training_context",
+        "idx_answers_mix_context",
     } <= names
 
 
