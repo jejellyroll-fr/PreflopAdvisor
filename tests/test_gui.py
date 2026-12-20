@@ -293,6 +293,19 @@ def test_a_trainer_study_uses_a_shared_assignment_and_resumes_the_pending_item(m
     assert trainer.study_progress.assignment == stored.assignment
 
 
+def test_a_completed_study_comparison_stays_visible_when_resumed(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    dealt: list[bool] = []
+    monkeypatch.setattr(trainer, "study_comparison_summary", lambda _key: "Observed delayed comparison")
+    monkeypatch.setattr(trainer, "next_hand", lambda: dealt.append(True))
+
+    trainer.start_study()
+
+    assert trainer.study_status_label.text() == "Observed delayed comparison"
+    assert dealt == []
+
+
 def test_study_candidate_generation_uses_its_seed_not_the_trainers_prior_rng(qtbot, main_window, tmp_path):
     first = main_window.trainer
     second_window = MainWindow(history_path=default_path(tmp_path / "second"))

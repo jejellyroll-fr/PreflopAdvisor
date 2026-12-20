@@ -1013,6 +1013,7 @@ class TrainerPanel(QWidget):
         comparison = self.study_comparison_summary(key)
         if comparison:
             self.study_status_label.setText(comparison)
+            return
         self.next_hand()
 
     def study_candidates(
