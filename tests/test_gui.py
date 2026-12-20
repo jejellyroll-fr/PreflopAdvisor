@@ -26,7 +26,7 @@ from preflop_advisor.gui import DEFAULT_WINDOW_SIZE, DatabaseProgress, MainWindo
 from preflop_advisor.hand_classes import classify
 from preflop_advisor.hand_convert_helper import convert_hand
 from preflop_advisor.hand_review_panel import COLUMNS as REVIEW_COLUMNS
-from preflop_advisor.history import TrainingAnswer, default_path
+from preflop_advisor.history import TrainingAnswer, canonical_hand_key, default_path
 from preflop_advisor.node_explorer_panel import EMPTY_STATE
 from preflop_advisor.outputframe import short_action_label
 from preflop_advisor.position_selector import PositionSelector
@@ -355,6 +355,25 @@ def test_study_candidate_generation_uses_its_seed_not_the_trainers_prior_rng(qtb
     assert first.study_progress is not None
     assert second.study_progress is not None
     assert first.study_progress.assignment == second.study_progress.assignment
+
+
+def test_study_candidates_group_suit_isomorphic_hands_across_action_families(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.next_hand()
+    question = trainer.question
+    assert question is not None
+    assert question.node is not None
+    suit_swap = str.maketrans({"d": "c", "c": "d", "h": "s", "s": "h"})
+    related = replace(question, hand=question.hand.translate(suit_swap))
+    related_node = replace(related.node, path=(("SB", "Raise"),))
+    related = replace(related, node=related_node)
+    monkeypatch.setattr(trainer, "candidates", lambda _provider, _spots, _cards, _limit: iter((question, related)))
+
+    candidates = trainer.study_candidates(None, [question.spot, related.spot], "PLO", seed=610)
+
+    assert len(candidates) == 2
+    assert len({candidate.family for candidate in candidates.values()}) == 1
+    assert next(iter(candidates.values())).family == canonical_hand_key(question.hand)
 
 
 def test_leaving_a_study_for_an_external_question_cannot_score_its_pending_item(main_window):

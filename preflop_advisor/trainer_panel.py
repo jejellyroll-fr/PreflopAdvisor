@@ -1055,7 +1055,7 @@ class TrainerPanel(QWidget):
             item_id = self.study_item_id(question)
             family = family_of(list(question.node.path), question.node.hero)
             if family != "unknown":
-                unique[item_id] = StudyCandidate(item_id, family)
+                unique[item_id] = StudyCandidate(item_id, canonical_hand_key(question.hand))
 
         return unique
 
