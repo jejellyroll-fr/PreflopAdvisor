@@ -23,7 +23,7 @@ CONTEXT_SCHEMA = "pe-strategy-context/v1"
 MAX_ANALYSIS_BYTES = 64 * 1024 * 1024
 MAX_ROW_BYTES = 1024 * 1024
 MAX_ANALYSIS_ROWS = 100_000
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_SHA256 = re.compile(r"^(?:sha256:)?[0-9a-f]{64}$")
 _MASK = re.compile(r"^0x[0-9a-fA-F]{16}$")
 _SIZED_ACTION = re.compile(
     r"^(?:(?:bet|raise_to|raise_by):([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:chips|chip|bb|pot|%pot)"
@@ -741,7 +741,10 @@ def _validate_context_hashes(context: dict[str, Any], line: int) -> None:
 
 def _require_hash(value: Any, label: str, line: int) -> None:
     if not isinstance(value, str) or not _SHA256.fullmatch(value):
-        raise AnalysisImportError(f"{label} must be a lowercase SHA-256 digest", line)
+        raise AnalysisImportError(
+            f"{label} must be a lowercase SHA-256 digest, optionally prefixed with 'sha256:'",
+            line,
+        )
 
 
 def _integer(value: Any, label: str, line: int, minimum: int, maximum: int | None = None) -> int:

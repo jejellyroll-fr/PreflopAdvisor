@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -138,6 +139,64 @@ def test_streams_one_context_and_keeps_unverified_unit_weights_diagnostic(tmp_pa
     assert streamed[0].reach_usable is False
     assert streamed[0].ev_diagnostic_only is False
     assert streamed[0].conditional_ev_units is None
+
+
+def test_imports_independently_checked_native_plo4_profile_as_diagnostic_rows():
+    fixture = Path(__file__).parent / "fixtures" / "poker-eval" / "plo4_profile_native_v1.jsonl"
+
+    inspection = inspect_analysis_jsonl(fixture)
+
+    assert inspection.row_count == 1
+    assert inspection.source_sha256 == inspection.frozen_policy_hash
+    assert inspection.hand_mapping == "concrete_mask"
+    assert inspection.hand_card_count == 4
+    assert inspection.context_identity_status == "complete_references_unverified"
+    assert inspection.context_artifacts_verified is False
+    assert inspection.weight_kind == "realization_reach"
+    assert inspection.weight_semantics_status == "caller_declared_unverified"
+    assert inspection.trainer_compatible is False
+    assert inspection.scoring_state == "diagnostic-only"
+
+    row = next(inspection.iter_rows())
+    assert row.hand_id == "0x000c001800000000"
+    assert row.reach_usable is False
+    assert row.ev_diagnostic_only is True
+    assert row.conditional_ev_units == "chips"
+    assert [(action.descriptor, action.probability) for action in row.actions] == [
+        ("bet:5chips", 0.0),
+        ("check", 1.0),
+    ]
+    assert [action.conditional_ev for action in row.actions] == [6.25, 1.8125000000000009]
+
+    summary = inspection.weighted_summary()
+    assert summary.weighted_status == "unavailable_unverified_reach"
+    assert summary.weighted_action_probabilities is None
+    assert summary.weighted_conditional_action_evs is None
+    assert summary.row_mean_action_probabilities == (("bet:5chips", 0.0), ("check", 1.0))
+
+
+def test_frequency_only_concrete_rows_do_not_invent_action_values(tmp_path):
+    item = exact_reach_row(0, "0x000000000000000f", 1.0, [0.2, 0.3, 0.5])
+
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+    imported = next(inspection.iter_rows())
+    summary = inspection.weighted_summary()
+
+    assert imported.hand_mapping == "concrete_mask"
+    assert imported.reach_usable is True
+    assert imported.ev_diagnostic_only is False
+    assert all(action.conditional_ev is None for action in imported.actions)
+    assert summary.weighted_action_probabilities == (
+        ("fold", 0.2),
+        ("call", 0.3),
+        ("raise_to:2bb", 0.5),
+    )
+    assert summary.weighted_ev_coverage == 0.0
+    assert summary.weighted_conditional_action_evs == (
+        ("fold", None),
+        ("call", None),
+        ("raise_to:2bb", None),
+    )
 
 
 def test_weighted_summary_uses_only_verified_exact_reach_and_reports_ev_coverage(tmp_path):
