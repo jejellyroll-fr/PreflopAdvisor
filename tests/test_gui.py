@@ -680,6 +680,19 @@ def test_frequency_estimate_is_collected_before_reveal_and_saved_separately(main
     assert trainer.stat_labels["Frequency Brier"].text().startswith("0.000 (1)")
 
 
+def test_in_memory_mix_fidelity_uses_canonical_hand_identity(main_window):
+    from dataclasses import replace
+
+    trainer = main_window.trainer
+    trainer.next_hand()
+    question = trainer.question
+    assert question is not None
+    first_suit_isomorph = replace(question, hand="AhKs4h3s")
+    second_suit_isomorph = replace(question, hand="AdKc4d3c")
+
+    assert trainer.mix_context_key(first_suit_isomorph) == trainer.mix_context_key(second_suit_isomorph)
+
+
 def test_the_session_tally_follows_the_answers(qtbot, main_window):
     trainer = main_window.trainer
 

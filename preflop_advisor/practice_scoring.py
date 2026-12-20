@@ -7,19 +7,27 @@ from math import isfinite
 
 
 def _distribution(values: Mapping[str, float], name: str) -> dict[str, float]:
-    if not values or any(not isinstance(action, str) or not action for action in values):
+    if not values:
         raise ValueError(f"{name} must name at least one action")
     result: dict[str, float] = {}
     for action, value in values.items():
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise TypeError(f"{name} values must be finite probabilities")
-        probability = float(value)
-        if not isfinite(probability) or not 0 <= probability <= 1:
-            raise ValueError(f"{name} values must be finite probabilities in [0, 1]")
-        result[action] = probability
+        if not isinstance(action, str) or not action:
+            raise ValueError(f"{name} must name legal actions")
+        result[action] = _probability(value, name)
     if abs(sum(result.values()) - 1.0) > 1e-9:
         raise ValueError(f"{name} must sum to 1")
     return result
+
+
+def _probability(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} values must be finite probabilities")
+    probability = float(value)
+    if not isfinite(probability):
+        raise ValueError(f"{name} values must be finite probabilities in [0, 1]")
+    if not 0 <= probability <= 1:
+        raise ValueError(f"{name} values must be finite probabilities in [0, 1]")
+    return probability
 
 
 def brier_loss(estimate: Mapping[str, float], target: Mapping[str, float]) -> float:

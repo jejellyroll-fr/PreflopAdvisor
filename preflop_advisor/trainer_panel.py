@@ -35,7 +35,7 @@ from .frequency_estimate_dialog import FrequencyEstimateDialog
 from .hand_convert_helper import looks_like_cards
 from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_status
 from .hand_review import Match, RealDecision, ReviewedDecision
-from .history import HistoryFilter, TrainingAnswer, TrainingHistory
+from .history import HistoryFilter, TrainingAnswer, TrainingHistory, canonical_hand_key
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .practice_scoring import brier_loss
@@ -1225,7 +1225,7 @@ class TrainerPanel(QWidget):
             self.strategy_revision or "",
             self.economic_context_id or "",
             identity,
-            question.hand,
+            canonical_hand_key(question.hand),
         )
 
     @staticmethod

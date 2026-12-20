@@ -85,6 +85,7 @@ def test_the_hand_is_stored_concretely_and_canonically():
     assert recorded.hand == "AhKs4h3s"
     assert recorded.hand_key == "(3K)(4A)"
     assert "double-suited" in recorded.hand_classes
+    assert answer(hand="AdKc4d3c").hand_key == recorded.hand_key
 
 
 def test_an_unreadable_hand_is_kept_rather_than_refused():

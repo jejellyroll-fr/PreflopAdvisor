@@ -215,6 +215,15 @@ def _decode_frequencies(value: str | None) -> tuple[tuple[str, float], ...] | No
     return tuple(sorted((str(action), float(probability)) for action, probability in decoded.items()))
 
 
+def canonical_hand_key(hand: str) -> str:
+    """Return the solver's suit-isomorphic key, keeping malformed input readable."""
+    try:
+        return normalize_monker_hand(convert_hand(hand))
+    except (AttributeError, IndexError, KeyError):
+        logger.debug("Storing %r without a canonical key", hand)
+        return hand
+
+
 def new_session_id() -> str:
     """An identifier for one sitting. One per run of the application, not per answer."""
     return uuid.uuid4().hex[:12]
@@ -295,11 +304,7 @@ class TrainingAnswer:
         The *concrete* hand is stored too: the two answer different questions, and the
         key is what a node or a range folder can be looked up by months later.
         """
-        try:
-            return normalize_monker_hand(convert_hand(self.hand))
-        except (AttributeError, IndexError, KeyError):
-            logger.debug("Storing %r without a canonical key", self.hand)
-            return self.hand
+        return canonical_hand_key(self.hand)
 
     @property
     def hand_classes(self) -> tuple[str, ...]:
