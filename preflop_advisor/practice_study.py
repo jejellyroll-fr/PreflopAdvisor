@@ -274,14 +274,7 @@ class StudyComparison:
     @classmethod
     def from_arms(cls, arms: dict[StudyPolicy, StudyProgress]) -> StudyComparison:
         """Compare only complete arms from one identical, equal-budget assignment."""
-        if set(arms) != set(POLICIES):
-            raise ValueError("A study comparison needs fixed, random, and adaptive arms")
-        assignments = {progress.assignment for progress in arms.values()}
-        if len(assignments) != 1:
-            raise ValueError("Study arms must share one assignment and budget")
-        assignment = next(iter(assignments))
-        if any(progress.policy != policy for policy, progress in arms.items()):
-            raise ValueError("Study arm keys must match their policies")
+        assignment = _comparison_assignment(arms)
         if any(progress.completed != assignment.budget or progress.completed_at is None for progress in arms.values()):
             raise ValueError("Every study arm must complete its equal training budget")
         return cls(
@@ -293,14 +286,7 @@ class StudyComparison:
     @classmethod
     def from_delayed_assessments(cls, arms: dict[StudyPolicy, StudyProgress]) -> StudyComparison:
         """Compare only arms with every shared blind item answered after its delay."""
-        if set(arms) != set(POLICIES):
-            raise ValueError("A study comparison needs fixed, random, and adaptive arms")
-        assignments = {progress.assignment for progress in arms.values()}
-        if len(assignments) != 1:
-            raise ValueError("Study arms must share one assignment and budget")
-        assignment = next(iter(assignments))
-        if any(progress.policy != policy for policy, progress in arms.items()):
-            raise ValueError("Study arm keys must match their policies")
+        assignment = _comparison_assignment(arms)
         if any(progress.completed != assignment.budget for progress in arms.values()):
             raise ValueError("Every study arm must complete its equal training budget")
         if any(set(progress.assessment_results) != set(assignment.holdout_ids) for progress in arms.values()):
@@ -310,6 +296,17 @@ class StudyComparison:
             holdout_ids=assignment.holdout_ids,
             metrics_by_policy={policy: progress.assessment_summary for policy, progress in arms.items()},
         )
+
+
+def _comparison_assignment(arms: dict[StudyPolicy, StudyProgress]) -> StudyAssignment:
+    if set(arms) != set(POLICIES):
+        raise ValueError("A study comparison needs fixed, random, and adaptive arms")
+    if any(progress.policy != policy for policy, progress in arms.items()):
+        raise ValueError("Study arm keys must match their policies")
+    assignments = {progress.assignment for progress in arms.values()}
+    if len(assignments) != 1:
+        raise ValueError("Study arms must share one assignment and budget")
+    return next(iter(assignments))
 
 
 def _validate_assignment(assignment: StudyAssignment) -> None:
@@ -480,15 +477,19 @@ def _validate_assessments(progress: StudyProgress) -> None:
 def _validate_mix_counts(progress: StudyProgress) -> None:
     answered_ids = progress.presented_ids[: progress.completed]
     allowed_counts = {item_id: answered_ids.count(item_id) for item_id in set(answered_ids)}
-    if any(item_id not in allowed_counts for item_id in progress.mix_counts_by_item):
-        raise ValueError("Study choice counts contain an unanswered item")
     for item_id, counts in progress.mix_counts_by_item.items():
-        if not counts or any(not action for action in counts):
-            raise ValueError("Study choice counts need named legal actions")
-        if any(isinstance(count, bool) or not isinstance(count, int) or count < 0 for count in counts.values()):
-            raise ValueError("Study choice counts must be nonnegative integers")
-        if sum(counts.values()) > allowed_counts[item_id]:
-            raise ValueError("Study choice counts exceed the answered item count")
+        _validate_mix_count_item(item_id, counts, allowed_counts)
+
+
+def _validate_mix_count_item(item_id: str, counts: dict[str, int], allowed_counts: dict[str, int]) -> None:
+    if item_id not in allowed_counts:
+        raise ValueError("Study choice counts contain an unanswered item")
+    if not counts or any(not action for action in counts):
+        raise ValueError("Study choice counts need named legal actions")
+    if any(isinstance(count, bool) or not isinstance(count, int) or count < 0 for count in counts.values()):
+        raise ValueError("Study choice counts must be nonnegative integers")
+    if sum(counts.values()) > allowed_counts[item_id]:
+        raise ValueError("Study choice counts exceed the answered item count")
 
 
 def _validate_progress_cursor(progress: StudyProgress) -> None:

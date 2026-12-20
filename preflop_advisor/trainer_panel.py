@@ -992,49 +992,18 @@ class TrainerPanel(QWidget):
         spots = self.chosen_spots(list(metadata.seats))
         seed = self.study_seed.value()
         budget = self.study_budget.value()
-        previous_rng = self.rng
-        self.rng = random.Random(seed)
-        try:
-            questions = list(self.candidates(provider, spots, CARDS_PER_GAME.get(metadata.game.upper(), 4), len(spots)))
-        finally:
-            self.rng = previous_rng
-        unique: dict[str, StudyCandidate] = {}
-        for question in questions:
-            if question.node is None:
-                continue
-            item_id = self.study_item_id(question)
-            family = family_of(list(question.node.path), question.node.hero)
-            if family != "unknown":
-                unique[item_id] = StudyCandidate(item_id, family)
+        unique = self.study_candidates(provider, spots, metadata.game, seed)
         key = self.study_context_key(seed, budget)
-        try:
-            arms = {policy: self.history.load_study(f"{key}:{policy}") for policy in POLICIES}
-        except ValueError as error:
-            self.study_status_label.setText(f"Saved study state is invalid: {error}")
+        study_state = self.load_study_assignment(key, unique, seed, budget)
+        if study_state is None:
             return
-        existing = [progress for progress in arms.values() if progress is not None]
-        if existing:
-            assignment = existing[0].assignment
-            if any(progress.assignment != assignment for progress in existing):
-                self.study_status_label.setText("Saved study arms disagree on their shared assignment.")
-                return
-        else:
-            try:
-                assignment = StudyAssignment.create(tuple(unique.values()), seed=seed, budget=budget)
-            except ValueError as error:
-                self.study_status_label.setText(str(error))
-                return
-            new_arms = {policy: StudyProgress.start(assignment, policy) for policy in POLICIES}
-            for arm_policy, arm_progress in new_arms.items():
-                self.history.save_study(f"{key}:{arm_policy}", arm_progress)
-            arms.update(new_arms)
+        assignment, arms = study_state
         policy = cast(StudyPolicy, self.study_policy_choice.currentData())
         progress = arms.get(policy)
         if progress is None:
-            created = StudyProgress.start(assignment, policy)
-            arms[policy] = created
-            self.history.save_study(f"{key}:{policy}", created)
-            progress = created
+            progress = StudyProgress.start(assignment, policy)
+            arms[policy] = progress
+            self.history.save_study(f"{key}:{policy}", progress)
         self.study_progress = progress
         self.study_key = key
         self.study_status_label.setText(
@@ -1045,6 +1014,56 @@ class TrainerPanel(QWidget):
         if comparison:
             self.study_status_label.setText(comparison)
         self.next_hand()
+
+    def study_candidates(
+        self, provider: StrategyProvider, spots: list[Spot], game: str, seed: int
+    ) -> dict[str, StudyCandidate]:
+        """Build a stable cohort without changing the trainer's regular random stream."""
+        previous_rng = self.rng
+        self.rng = random.Random(seed)  # nosec B311 -- deterministic study assignment only
+        try:
+            questions = list(self.candidates(provider, spots, CARDS_PER_GAME.get(game.upper(), 4), len(spots)))
+        finally:
+            self.rng = previous_rng
+        unique: dict[str, StudyCandidate] = {}
+        for question in questions:
+            if question.node is None:
+                continue
+            item_id = self.study_item_id(question)
+            family = family_of(list(question.node.path), question.node.hero)
+            if family != "unknown":
+                unique[item_id] = StudyCandidate(item_id, family)
+
+        return unique
+
+    def load_study_assignment(
+        self, key: str, candidates: dict[str, StudyCandidate], seed: int, budget: int
+    ) -> tuple[StudyAssignment, dict[StudyPolicy, StudyProgress | None]] | None:
+        """Restore consistent arms or create the shared assignment and its three states."""
+        if self.history is None:
+            return None
+        try:
+            arms = {policy: self.history.load_study(f"{key}:{policy}") for policy in POLICIES}
+        except ValueError as error:
+            self.study_status_label.setText(f"Saved study state is invalid: {error}")
+            return None
+        existing = [progress for progress in arms.values() if progress is not None]
+        if existing:
+            assignment = existing[0].assignment
+            if any(progress.assignment != assignment for progress in existing):
+                self.study_status_label.setText("Saved study arms disagree on their shared assignment.")
+                return None
+        else:
+            try:
+                assignment = StudyAssignment.create(tuple(candidates.values()), seed=seed, budget=budget)
+            except ValueError as error:
+                self.study_status_label.setText(str(error))
+                return None
+            new_arms = {policy: StudyProgress.start(assignment, policy) for policy in POLICIES}
+            for arm_policy, arm_progress in new_arms.items():
+                self.history.save_study(f"{key}:{arm_policy}", arm_progress)
+            arms.update(new_arms)
+        return assignment, arms
 
     def show_study_dialog(self) -> None:
         """Open the study controls without increasing the trainer's minimum height."""
@@ -1079,6 +1098,13 @@ class TrainerPanel(QWidget):
         rows = [
             f"Observed delayed assessment · {comparison.budget} training items · {len(comparison.holdout_ids)} shared holdout items"
         ]
+        rows.extend(self.study_metric_rows(comparison.metrics_by_policy))
+        return "\n".join(rows)
+
+    @staticmethod
+    def study_metric_rows(metrics_by_policy: dict[StudyPolicy, dict[str, tuple[int, float | None]]]) -> list[str]:
+        """Format the separately denominated observed study metrics."""
+        rows = []
         for metric, label in (
             ("economic_loss_bb", "EV loss bb"),
             ("frequency_brier", "Brier"),
@@ -1086,11 +1112,11 @@ class TrainerPanel(QWidget):
         ):
             values = []
             for policy in POLICIES:
-                count, mean = comparison.metrics_by_policy[policy][metric]
+                count, mean = metrics_by_policy[policy][metric]
                 value = "—" if mean is None else f"{mean:.3f}"
                 values.append(f"{policy}: {value} ({count})")
             rows.append(f"{label}: " + " · ".join(values))
-        return "\n".join(rows)
+        return rows
 
     def candidates(self, provider: StrategyProvider, spots: list[Spot], cards: int, limit: int) -> Iterator[Question]:
         """Up to ``limit`` questions this table can answer, every spot walked once.
