@@ -1054,15 +1054,25 @@ class TrainerPanel(QWidget):
                 self.study_status_label.setText("Saved study arms disagree on their shared assignment.")
                 return None
         else:
-            try:
-                assignment = StudyAssignment.create(tuple(candidates.values()), seed=seed, budget=budget)
-            except ValueError as error:
-                self.study_status_label.setText(str(error))
-                return None
-            new_arms = {policy: StudyProgress.start(assignment, policy) for policy in POLICIES}
-            for arm_policy, arm_progress in new_arms.items():
-                self.history.save_study(f"{key}:{arm_policy}", arm_progress)
-            arms.update(new_arms)
+            return self.create_study_arms(key, candidates, seed, budget)
+        return assignment, arms
+
+    def create_study_arms(
+        self, key: str, candidates: dict[str, StudyCandidate], seed: int, budget: int
+    ) -> tuple[StudyAssignment, dict[StudyPolicy, StudyProgress | None]] | None:
+        """Create and persist the shared assignment plus all policy states."""
+        if self.history is None:
+            return None
+        try:
+            assignment = StudyAssignment.create(tuple(candidates.values()), seed=seed, budget=budget)
+        except ValueError as error:
+            self.study_status_label.setText(str(error))
+            return None
+        arms: dict[StudyPolicy, StudyProgress | None] = {}
+        for policy in POLICIES:
+            progress = StudyProgress.start(assignment, policy)
+            arms[policy] = progress
+            self.history.save_study(f"{key}:{policy}", progress)
         return assignment, arms
 
     def show_study_dialog(self) -> None:
