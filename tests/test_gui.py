@@ -357,6 +357,45 @@ def test_study_candidate_generation_uses_its_seed_not_the_trainers_prior_rng(qtb
     assert first.study_progress.assignment == second.study_progress.assignment
 
 
+def test_study_setup_clears_an_old_question_before_tree_validation(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.next_hand()
+    assert trainer.question is not None
+    monkeypatch.setattr(trainer, "tree_source", lambda: None)
+
+    trainer.start_study()
+
+    assert trainer.question is None
+    assert trainer.question_study_item_id is None
+    assert trainer.buttons == []
+
+
+def test_starting_a_study_clears_review_queue_provenance(main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.study_progress is not None
+    trainer.session_spots = [trainer.question.spot]
+    trainer.session_source_decision_ids = ["reviewed-source"]
+    trainer.source = "reviewed-source"
+    trainer.exercise_mode = "source-retraining"
+    trainer.source_decision_id = "reviewed-source"
+    trainer.question_source = "reviewed-source"
+    trainer.question_exercise_mode = "source-retraining"
+    trainer.question_source_decision_id = "reviewed-source"
+
+    trainer.start_study()
+
+    assert trainer.session_spots == []
+    assert trainer.session_source_decision_ids == []
+    assert trainer.source == ""
+    assert trainer.exercise_mode == "node-practice"
+    assert trainer.source_decision_id is None
+    assert trainer.question_source == ""
+    assert trainer.question_exercise_mode == "node-practice"
+    assert trainer.question_source_decision_id is None
+
+
 def test_study_candidates_group_suit_isomorphic_hands_across_action_families(monkeypatch, main_window):
     trainer = main_window.trainer
     trainer.next_hand()
@@ -367,10 +406,18 @@ def test_study_candidates_group_suit_isomorphic_hands_across_action_families(mon
     related = replace(question, hand=question.hand.translate(suit_swap))
     related_node = replace(related.node, path=(("SB", "Raise"),))
     related = replace(related, node=related_node)
-    monkeypatch.setattr(trainer, "candidates", lambda _provider, _spots, _cards, _limit: iter((question, related)))
+    generated = []
+
+    def candidate(_provider, _spot, _cards):
+        item = question if len(generated) % 2 == 0 else related
+        generated.append(item)
+        return item
+
+    monkeypatch.setattr(trainer, "candidate", candidate)
 
     candidates = trainer.study_candidates(None, [question.spot, related.spot], "PLO", seed=610)
 
+    assert len(generated) > 2
     assert len(candidates) == 2
     assert len({candidate.family for candidate in candidates.values()}) == 1
     assert next(iter(candidates.values())).family == canonical_hand_key(question.hand)

@@ -974,6 +974,7 @@ class TrainerPanel(QWidget):
         if self.history is None:
             self.study_status_label.setText("Study plans need a writable training history to resume safely.")
             return
+        self.prepare_study_context()
         tree = self.tree_source()
         if tree is None:
             self.study_status_label.setText(EMPTY_STATE)
@@ -1000,6 +1001,29 @@ class TrainerPanel(QWidget):
         assignment, arms = study_state
         policy = cast(StudyPolicy, self.study_policy_choice.currentData())
         self.activate_study(key, assignment, arms, policy, budget, seed)
+
+    def prepare_study_context(self) -> None:
+        """Clear the previous question and review provenance before changing tree context."""
+        self.pause_study("A new study is starting.")
+        self.study_progress = None
+        self.study_key = None
+        self.study_question_phase = "training"
+        self.session_spots = []
+        self.session_source_decision_ids = []
+        self.source = ""
+        self.exercise_mode = "node-practice"
+        self.source_decision_id = None
+        self.question_source = ""
+        self.question_exercise_mode = "node-practice"
+        self.question_source_decision_id = None
+        self.question_hand_feature_taxonomy = None
+        self.clear_answer()
+        self.question = None
+        self.question_study_item_id = None
+        self.pending_study_item_id = None
+        self.table.show_state(None)
+        self.spot_label.setText("Study setup in progress.")
+        self.next_button.setText("Deal a hand")
 
     def activate_study(
         self,
@@ -1045,7 +1069,7 @@ class TrainerPanel(QWidget):
         previous_rng = self.rng
         self.rng = random.Random(seed)  # nosec B311 -- deterministic study assignment only
         try:
-            questions = list(self.candidates(provider, spots, CARDS_PER_GAME.get(game.upper(), 4), len(spots)))
+            questions = self.study_candidate_questions(provider, spots, CARDS_PER_GAME.get(game.upper(), 4))
         finally:
             self.rng = previous_rng
         unique: dict[str, StudyCandidate] = {}
@@ -1058,6 +1082,19 @@ class TrainerPanel(QWidget):
                 unique[item_id] = StudyCandidate(item_id, canonical_hand_key(question.hand))
 
         return unique
+
+    def study_candidate_questions(
+        self, provider: StrategyProvider, spots: list[Spot], cards: int
+    ) -> list[Question]:
+        """Sample a bounded set of concrete holdings from every selected situation."""
+        attempts = min(16, max(2, 32 // max(1, len(spots))))
+        questions = []
+        for spot in spots:
+            for _ in range(attempts):
+                question = self.candidate(provider, spot, cards)
+                if question is not None:
+                    questions.append(question)
+        return questions
 
     def load_study_assignment(
         self, key: str, candidates: dict[str, StudyCandidate], seed: int, budget: int
