@@ -415,7 +415,7 @@ def test_study_candidates_group_suit_isomorphic_hands_across_action_families(mon
 
     monkeypatch.setattr(trainer, "candidate", candidate)
 
-    candidates = trainer.study_candidates(None, [question.spot, related.spot], "PLO", seed=610)
+    candidates = trainer.study_candidates(None, [question.spot], "PLO", seed=610)
 
     assert len(generated) > 2
     assert len(candidates) == 2
