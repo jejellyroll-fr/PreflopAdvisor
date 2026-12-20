@@ -79,6 +79,25 @@ class TableLayout:
         left = centre.x() - (count * (width + 3) - 3) / 2
         return tuple(QRectF(left + index * (width + 3), top, width, height) for index in range(count))
 
+    def commitment_marker(
+        self, centre: QPointF, centres: tuple[QPointF, ...], occupied: tuple[QRectF, ...]
+    ) -> QRectF | None:
+        """A symbolic contribution marker, nearest to its own seat; optional if crowded."""
+        path = self.contour
+        for distance in range(34, 86, 4):
+            for index in range(32):
+                angle = math.tau * index / 32
+                point = centre + QPointF(distance * math.cos(angle), distance * math.sin(angle))
+                nearest = min(centres, key=lambda seat: (seat - point).manhattanLength())
+                rect = QRectF(point.x() - 9, point.y() - 9, 18, 18)
+                if (
+                    nearest == centre
+                    and path.contains(rect)
+                    and not any(rect.intersects(o.adjusted(-2, -2, 2, 2)) for o in occupied)
+                ):
+                    return rect
+        return None
+
     def dealer(self, centre: QPointF, occupied: tuple[QRectF, ...]) -> QPointF | None:
         """Nearest free marker position wholly inside the actual contour."""
         r = theme.TABLE_BUTTON_RADIUS

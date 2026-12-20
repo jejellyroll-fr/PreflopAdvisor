@@ -14,6 +14,7 @@ from .table_state import Seat, TableState
 # Public geometry constants retained for consumers and tests.
 BUTTON_RADIUS = theme.TABLE_BUTTON_RADIUS
 MAX_ASPECT = theme.TABLE_MAX_ASPECT
+CHIP_MODES = ("off", "pot", "commitments")
 
 
 def amount_text(value: float) -> str:
@@ -31,6 +32,20 @@ def draw_text(painter: QPainter, rect: QRectF, text: str, size: int, colour: str
     painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
 
 
+def draw_chip_symbol(painter: QPainter, rect: QRectF) -> None:
+    """A denomination-free symbol; the adjacent text is the exact amount."""
+    painter.save()
+    try:
+        painter.setBrush(QColor("#c79553"))
+        painter.setPen(QPen(QColor("#503717"), 1))
+        for offset in (6, 3, 0):
+            painter.drawEllipse(QRectF(rect.x() + 1, rect.y() + offset + 2, rect.width() - 2, 9))
+        painter.setPen(QPen(QColor("#fff2d6"), 1))
+        painter.drawEllipse(QRectF(rect.x() + 5, rect.y() + 4, rect.width() - 10, 4))
+    finally:
+        painter.restore()
+
+
 class TrainerTable(QWidget):
     """Reusable Trainer and Explorer table with independent deck and skin choices."""
 
@@ -40,6 +55,11 @@ class TrainerTable(QWidget):
         self.hand = ""
         self.deck: Deck | None = None
         self.skin: TableSkin | None = None
+        self.chip_mode = "pot"
+        self.setToolTip(
+            "Seat commitments include antes; the total pot already includes those commitments. "
+            "Chip symbols are not denominations; numeric labels are authoritative."
+        )
         self.setMinimumSize(theme.TABLE_MIN_WIDTH, theme.TABLE_MIN_HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
@@ -55,6 +75,10 @@ class TrainerTable(QWidget):
 
     def set_skin(self, skin: TableSkin | None) -> None:
         self.skin = skin
+        self.update()
+
+    def set_chip_mode(self, mode: str) -> None:
+        self.chip_mode = mode if mode in CHIP_MODES else "pot"
         self.update()
 
     def geometry_model(self) -> TableLayout:
@@ -88,10 +112,28 @@ class TrainerTable(QWidget):
                 return
             centres = self.centres(layout)
             occupied = tuple(layout.plate(p) for p in centres) + (layout.pot,)
+            occupied = self.paint_dealers(painter, layout, centres, occupied)
             self.paint_seats(painter, layout, centres, occupied)
             self.paint_pot(painter, self.state, layout.pot)
         finally:
             painter.end()
+
+    def paint_dealers(
+        self, painter: QPainter, layout: TableLayout, centres: tuple[QPointF, ...], occupied: tuple[QRectF, ...]
+    ) -> tuple[QRectF, ...]:
+        if self.state is None:
+            return occupied
+        for seat, centre in zip(self.state.seats, centres):
+            if seat.button:
+                point = layout.dealer(centre, occupied)
+                if point is not None:
+                    self.paint_button(painter, point)
+                    occupied += (
+                        QRectF(
+                            point.x() - BUTTON_RADIUS, point.y() - BUTTON_RADIUS, 2 * BUTTON_RADIUS, 2 * BUTTON_RADIUS
+                        ),
+                    )
+        return occupied
 
     def paint_seats(
         self, painter: QPainter, layout: TableLayout, centres: tuple[QPointF, ...], occupied: tuple[QRectF, ...]
@@ -100,10 +142,11 @@ class TrainerTable(QWidget):
             return
         for seat, centre in zip(self.state.seats, centres):
             self.paint_seat(painter, seat, layout.plate(centre))
-            if seat.button:
-                point = layout.dealer(centre, occupied)
-                if point is not None:
-                    self.paint_button(painter, point)
+            if self.chip_mode == "commitments" and seat.committed is not None and seat.committed > 0:
+                marker = layout.commitment_marker(centre, centres, occupied)
+                if marker is not None:
+                    draw_chip_symbol(painter, marker)
+                    occupied += (marker,)
             if seat.hero and self.hand:
                 cards = [self.hand[i : i + 2] for i in range(0, len(self.hand), 2)]
                 for card, rect in zip(cards, layout.cards(centre, len(cards))):
@@ -170,6 +213,8 @@ class TrainerTable(QWidget):
         painter.setBrush(QColor(theme.SURFACE))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawRoundedRect(rect, 7, 7)
-        draw_text(
-            painter, rect.adjusted(4, 0, -4, 0), f"Total pot: {amount_text(state.pot)} BB", 12, theme.TEXT_PRIMARY
-        )
+        text_rect = rect.adjusted(4, 0, -4, 0)
+        if self.chip_mode == "pot" and state.pot > 0:
+            draw_chip_symbol(painter, QRectF(rect.left() + 5, rect.center().y() - 9, 18, 18))
+            text_rect.adjust(20, 0, 0, 0)
+        draw_text(painter, text_rect, f"Total pot: {amount_text(state.pot)} BB", 12, theme.TEXT_PRIMARY)

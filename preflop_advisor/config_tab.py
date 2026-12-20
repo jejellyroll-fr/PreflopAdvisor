@@ -52,7 +52,7 @@ from .sizings import sizing_for_code
 from .table_skin import TableSkin, load_skin
 from .table_state import Seat, TableState
 from .theme import ACCENT, EV_NEGATIVE, EV_POSITIVE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
-from .trainer_table import TrainerTable
+from .trainer_table import CHIP_MODES, TrainerTable
 from .tree_selector import kind_of
 
 logger = logging.getLogger(__name__)
@@ -449,7 +449,19 @@ class AppearancePanel(_Panel):
         self.skin_feedback = QLabel()
         self.skin_feedback.setWordWrap(True)
         self.body.addWidget(self.skin_feedback)
+        chip_row = QHBoxLayout()
+        chip_row.addWidget(QLabel("Chips"))
+        self.chip_display = QComboBox()
+        self.chip_display.setAccessibleName("Chip display")
+        for mode, title in zip(CHIP_MODES, ("Off", "Total pot", "Seat commitments (including antes)")):
+            self.chip_display.addItem(title, mode)
+        index = self.chip_display.findData(self.config.get("Appearance", "ChipDisplay", "pot"))
+        self.chip_display.setCurrentIndex(index if index >= 0 else 1)
+        chip_row.addWidget(self.chip_display, 1)
+        self.body.addLayout(chip_row)
         self.table_preview = TrainerTable()
+        self.table_preview.set_chip_mode(self.chip_display.currentData())
+        self.chip_display.currentIndexChanged.connect(self.preview_chips)
         self.table_preview.setMaximumHeight(300)
         self.table_preview.show_state(
             TableState(
@@ -470,6 +482,9 @@ class AppearancePanel(_Panel):
         self.body.addStretch(1)
         self.preview_deck()
         self.preview_skin()
+
+    def preview_chips(self, _index: int) -> None:
+        self.table_preview.set_chip_mode(self.chip_display.currentData())
 
     def browse_skin(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Choose table skin", self.skin_folder.text())
@@ -538,6 +553,11 @@ class AppearancePanel(_Panel):
             config.set("Appearance", "SkinFolder", folder)
         else:
             config.reset("Appearance", "SkinFolder")
+        mode = self.chip_display.currentData()
+        if mode == "pot":
+            config.reset("Appearance", "ChipDisplay")
+        else:
+            config.set("Appearance", "ChipDisplay", mode)
 
 
 class DisplayPanel(_Panel):
