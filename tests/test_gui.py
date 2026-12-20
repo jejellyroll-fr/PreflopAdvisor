@@ -406,10 +406,12 @@ def test_study_candidates_group_suit_isomorphic_hands_across_action_families(mon
     related = replace(question, hand=question.hand.translate(suit_swap))
     related_node = replace(related.node, path=(("SB", "Raise"),))
     related = replace(related, node=related_node)
+    all_in = replace(question, node=replace(question.node, path=(("SB", "All_In"),)))
+    items = (question, related, all_in)
     generated = []
 
     def candidate(_provider, _spot, _cards):
-        item = question if len(generated) % 2 == 0 else related
+        item = items[len(generated) % len(items)]
         generated.append(item)
         return item
 
@@ -418,7 +420,7 @@ def test_study_candidates_group_suit_isomorphic_hands_across_action_families(mon
     candidates = trainer.study_candidates(None, [question.spot], "PLO", seed=610)
 
     assert len(generated) > 2
-    assert len(candidates) == 2
+    assert len(candidates) == 3
     assert len({candidate.family for candidate in candidates.values()}) == 1
     assert next(iter(candidates.values())).family == canonical_hand_key(question.hand)
 

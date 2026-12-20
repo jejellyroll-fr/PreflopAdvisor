@@ -50,7 +50,7 @@ from .sizings import Sizing
 from .strategy import StrategyProvider, StrategyResult, node_for, node_identity, provider_for
 from .table_state import table_state
 from .trainer import Question, Session, Spot, Verdict, deal, gradable, grade, hand_for_key
-from .trainer_filters import FilterOptions, TrainerFilter, family_of, filtered_spots
+from .trainer_filters import FilterOptions, TrainerFilter, filtered_spots
 from .trainer_table import TrainerTable
 from .types import ActionSequence
 
@@ -1077,9 +1077,7 @@ class TrainerPanel(QWidget):
             if question.node is None:
                 continue
             item_id = self.study_item_id(question)
-            family = family_of(list(question.node.path), question.node.hero)
-            if family != "unknown":
-                unique[item_id] = StudyCandidate(item_id, canonical_hand_key(question.hand))
+            unique[item_id] = StudyCandidate(item_id, canonical_hand_key(question.hand))
 
         return unique
 
