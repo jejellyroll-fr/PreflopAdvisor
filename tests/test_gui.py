@@ -1450,6 +1450,17 @@ def test_the_sampling_mode_is_read_off_the_bar(main_window):
     assert trainer.sampling == "close"
 
 
+def test_the_trainer_explains_why_a_sampled_decision_was_weighted(main_window):
+    trainer = main_window.trainer
+    trainer.sampling_choice.setCurrentIndex(trainer.sampling_choice.findData("close"))
+
+    trainer.next_hand()
+
+    assert trainer.question is not None
+    assert trainer.selection_reason_label.text().startswith("Close-decision weighting:")
+    assert "receive more weight" in trainer.selection_reason_label.text()
+
+
 def test_a_difficulty_aware_mode_looks_past_the_first_spot(main_window):
     """A mode that weighs candidates has to be shown more than one to weigh."""
     trainer = main_window.trainer
@@ -2288,6 +2299,7 @@ def test_exact_replay_accepts_amounts_that_round_to_the_displayed_table_values(r
     entry = review.shown()[0]
 
     assert window.trainer.replay_decision(entry)
+    assert window.trainer.selection_reason_label.text().startswith("Exact replay:")
     question = window.trainer.question
     assert question is not None
     decision = entry.decision
