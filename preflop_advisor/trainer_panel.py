@@ -6,12 +6,15 @@ Qt in it and is tested on its own; this is the part that shows a question and re
 answer.
 """
 
+import hashlib
+import json
 import logging
 import random
 import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, cast
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QShowEvent
@@ -25,6 +28,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -39,13 +43,14 @@ from .history import HistoryFilter, TrainingAnswer, TrainingHistory, canonical_h
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .practice_scoring import brier_loss
+from .practice_study import POLICIES, StudyAssignment, StudyCandidate, StudyComparison, StudyPolicy, StudyProgress
 from .scoring import SCORING_VERSION
 from .settings import ConfigSource, get
 from .sizings import Sizing
 from .strategy import StrategyProvider, StrategyResult, node_for, node_identity, provider_for
 from .table_state import table_state
 from .trainer import Question, Session, Spot, Verdict, deal, gradable, grade, hand_for_key
-from .trainer_filters import FilterOptions, TrainerFilter, filtered_spots
+from .trainer_filters import FilterOptions, TrainerFilter, family_of, filtered_spots
 from .trainer_table import TrainerTable
 from .types import ActionSequence
 
@@ -127,6 +132,9 @@ class TrainerPanel(QWidget):
         #: every ordinary session, where the spots come from the catalogue and the filter.
         self.session_spots: list[Spot] = []
         self.session_source_decision_ids: list[str | None] = []
+        self.study_progress: StudyProgress | None = None
+        self.study_key: str | None = None
+        self.study_question_phase: str = "training"
 
         # What the table is worth, replaced by whichever tree the next hand comes from.
         # Held from the start rather than only once a hand has been dealt: a panel whose
@@ -249,12 +257,46 @@ class TrainerPanel(QWidget):
         self.history_button.clicked.connect(self.show_history)
         actions.addWidget(self.history_button)
         actions.addWidget(self.frequency_button)
+        self.study_button = QPushButton("Study…")
+        self.study_button.setToolTip("Create or resume a seeded, equal-budget practice study.")
+        self.study_button.clicked.connect(self.show_study_dialog)
+        actions.addWidget(self.study_button)
         self.next_button = QPushButton("Deal a hand")
         self.next_button.setStyleSheet(theme.position_button_qss(selected=True, font_size=14))
         self.next_button.setMinimumHeight(38)
         self.next_button.clicked.connect(self.next_hand)
         actions.addWidget(self.next_button, stretch=1)
         layout.addLayout(actions)
+
+        self.study_dialog = QDialog(self)
+        self.study_dialog.setWindowTitle("Trainer study")
+        self.study_dialog.setMinimumWidth(420)
+        study_controls = QVBoxLayout(self.study_dialog)
+        study_controls.addWidget(QLabel("Choose a schedule arm. The three arms share one seeded family holdout."))
+        settings_row = QHBoxLayout()
+        settings_row.addWidget(QLabel("Arm:"))
+        self.study_policy_choice = QComboBox()
+        for policy, label in (("fixed", "Fixed"), ("random", "Random"), ("adaptive", "Adaptive")):
+            self.study_policy_choice.addItem(label, policy)
+        settings_row.addWidget(self.study_policy_choice)
+        settings_row.addWidget(QLabel("Budget:"))
+        self.study_budget = QSpinBox()
+        self.study_budget.setRange(1, 10000)
+        self.study_budget.setValue(30)
+        self.study_budget.setToolTip("Questions in each equally budgeted schedule arm.")
+        settings_row.addWidget(self.study_budget)
+        settings_row.addWidget(QLabel("Seed:"))
+        self.study_seed = QSpinBox()
+        self.study_seed.setRange(0, 2_147_483_647)
+        self.study_seed.setValue(61)
+        settings_row.addWidget(self.study_seed)
+        study_controls.addLayout(settings_row)
+        self.start_study_button = QPushButton("Start / resume selected arm")
+        self.start_study_button.clicked.connect(self.start_study)
+        study_controls.addWidget(self.start_study_button)
+        self.study_status_label = QLabel("")
+        self.study_status_label.setWordWrap(True)
+        study_controls.addWidget(self.study_status_label, stretch=1)
 
         self.stats = QGridLayout()
         layout.addLayout(self.stats)
@@ -810,6 +852,43 @@ class TrainerPanel(QWidget):
         self.game = metadata.game
         self.ante = metadata.ante_bb
         self.seats = list(metadata.seats)
+        if self.study_progress is not None:
+            expected_key = self.study_context_key(self.study_seed.value(), self.study_budget.value())
+            if expected_key != self.study_key:
+                self.study_progress = None
+                self.study_key = None
+                self.study_status_label.setText(
+                    "Study paused because the tree or filters changed. Resume it from the same context."
+                )
+                return None
+            item_id = self.study_progress.next_item_id()
+            self.study_question_phase = "training"
+            now = datetime.now(timezone.utc)
+            if item_id is None:
+                item_id = self.study_progress.next_assessment_item_id(now)
+                self.study_question_phase = "assessment"
+            if item_id is None:
+                if self.study_progress.completed < self.study_progress.assignment.budget:
+                    status = "training in progress"
+                elif len(self.study_progress.assessment_results) == len(self.study_progress.assignment.holdout_ids):
+                    status = "delayed assessment complete"
+                else:
+                    status = "training complete; delayed holdout is not open yet"
+                self.study_status_label.setText(
+                    f"{self.study_progress.policy.title()} arm · {status} · "
+                    f"training {self.study_progress.completed}/{self.study_progress.assignment.budget} · "
+                    f"assessment {len(self.study_progress.assessment_results)}/"
+                    f"{len(self.study_progress.assignment.holdout_ids)}"
+                )
+                self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)  # type: ignore[union-attr]
+                return None
+            self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)  # type: ignore[union-attr]
+            question = self.question_from_study_id(provider, item_id)
+            if question is None:
+                self.study_status_label.setText("The saved study item is no longer available in this tree.")
+            elif self.study_question_phase == "assessment":
+                self.selection_reason = "Delayed blind assessment item"
+            return question
         pool = list(self.candidates(provider, spots, cards, self.pool_size()))
         if not pool:
             logger.warning("No spot of %s answered", tree.get("folder"))
@@ -823,6 +902,164 @@ class TrainerPanel(QWidget):
             "" if selected is None else sampler.explain_weighting(self.sampling, selected, self.chips_per_bb, record)
         )
         return selected
+
+    def study_context_key(self, seed: int, budget: int) -> str:
+        """Key one shared three-arm assignment to the selected tree and trainer filters."""
+        context = {
+            "simulation_id": self.simulation_id,
+            "strategy_revision": self.strategy_revision,
+            "economic_context_id": self.economic_context_id,
+            "identity_status": self.identity_status,
+            "game": self.game,
+            "stack_bb": self.stack,
+            "seats": self.seats,
+            "ante_bb": self.ante,
+            "filter": repr(self.filter),
+            "spot": self.spot_choice.currentText(),
+            "seed": seed,
+            "budget": budget,
+        }
+        digest = hashlib.sha256(json.dumps(context, sort_keys=True).encode("utf-8")).hexdigest()
+        return f"trainer-study-v1:{digest}"
+
+    @staticmethod
+    def study_item_id(question: Question) -> str:
+        """Name the exact node and concrete holding so a saved item can be replayed."""
+        node = question.node
+        hero = question.spot.hero if node is None else node.hero
+        line = question.spot.line if node is None else node.path
+        return json.dumps(
+            {"hero": hero, "line": list(line), "hand": question.hand},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    def question_from_study_id(self, provider: StrategyProvider, item_id: str) -> Question | None:
+        """Resolve one persisted exact item against the current strategy provider."""
+        try:
+            raw = json.loads(item_id)
+            hero = str(raw["hero"])
+            line = [(str(seat), str(action)) for seat, action in raw["line"]]
+            hand = str(raw["hand"])
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            return None
+        spot = Spot(" → ".join([hero, *(f"{seat} {action}" for seat, action in line)]), hero, line)
+        node = provider.resolve(node_for(hero, line))
+        if node is None or not provider.has_node(node) or not self.filter.allows_spot(spot):
+            return None
+        if not self.filter.allows_hand(hand):
+            return None
+        legal_actions = provider.legal_actions(node)
+        results = provider.strategy(node, hand)
+        if not self.asks(results, hand, legal_actions):
+            return None
+        return self.question_for(provider, spot, hand, results, legal_actions)
+
+    def start_study(self) -> None:
+        """Create or resume one arm in a shared, equal-budget study assignment."""
+        if self.history is None:
+            self.study_status_label.setText("Study plans need a writable training history to resume safely.")
+            return
+        tree = self.tree_source()
+        if tree is None:
+            self.study_status_label.setText(EMPTY_STATE)
+            return
+        provider = provider_for(tree, self.tree_reader_configs)
+        metadata = provider.metadata()
+        self.note_simulation(tree)
+        self.game = metadata.game
+        self.stack = metadata.stack_bb
+        self.ante = metadata.ante_bb
+        self.seats = list(metadata.seats)
+        self.sizings = provider.sizings()
+        self.chips_per_bb = metadata.chips_per_bb
+        self.offer_spots(list(metadata.seats))
+        self.update_filter_options(list(metadata.seats), metadata.game)
+        spots = self.chosen_spots(list(metadata.seats))
+        questions = list(self.candidates(provider, spots, CARDS_PER_GAME.get(metadata.game.upper(), 4), len(spots)))
+        unique: dict[str, StudyCandidate] = {}
+        for question in questions:
+            if question.node is None:
+                continue
+            item_id = self.study_item_id(question)
+            family = family_of(list(question.node.path), question.node.hero)
+            if family != "unknown":
+                unique[item_id] = StudyCandidate(item_id, family)
+        seed = self.study_seed.value()
+        budget = self.study_budget.value()
+        key = self.study_context_key(seed, budget)
+        try:
+            arms = {policy: self.history.load_study(f"{key}:{policy}") for policy in POLICIES}
+        except ValueError as error:
+            self.study_status_label.setText(f"Saved study state is invalid: {error}")
+            return
+        existing = [progress for progress in arms.values() if progress is not None]
+        if existing:
+            assignment = existing[0].assignment
+            if any(progress.assignment != assignment for progress in existing):
+                self.study_status_label.setText("Saved study arms disagree on their shared assignment.")
+                return
+        else:
+            try:
+                assignment = StudyAssignment.create(tuple(unique.values()), seed=seed, budget=budget)
+            except ValueError as error:
+                self.study_status_label.setText(str(error))
+                return
+            new_arms = {policy: StudyProgress.start(assignment, policy) for policy in POLICIES}
+            for arm_policy, arm_progress in new_arms.items():
+                self.history.save_study(f"{key}:{arm_policy}", arm_progress)
+            arms.update(new_arms)
+        policy = cast(StudyPolicy, self.study_policy_choice.currentData())
+        progress = arms.get(policy)
+        if progress is None:
+            created = StudyProgress.start(assignment, policy)
+            arms[policy] = created
+            self.history.save_study(f"{key}:{policy}", created)
+            progress = created
+        self.study_progress = progress
+        self.study_key = key
+        self.study_status_label.setText(
+            f"{policy.title()} arm · {progress.completed}/{budget} answers · "
+            f"shared family holdout: {len(assignment.holdout_ids)} items · seed {seed}"
+        )
+        comparison = self.study_comparison_summary(key)
+        if comparison:
+            self.study_status_label.setText(comparison)
+        self.next_hand()
+
+    def show_study_dialog(self) -> None:
+        """Open the study controls without increasing the trainer's minimum height."""
+        self.study_dialog.show()
+        self.study_dialog.raise_()
+        self.study_dialog.activateWindow()
+
+    def study_comparison_summary(self, study_key: str) -> str:
+        """Show a measured comparison only after all arms finish the shared holdout."""
+        if self.history is None:
+            return ""
+        arms = {policy: self.history.load_study(f"{study_key}:{policy}") for policy in POLICIES}
+        if any(progress is None for progress in arms.values()):
+            return ""
+        complete_arms = {policy: progress for policy, progress in arms.items() if progress is not None}
+        try:
+            comparison = StudyComparison.from_delayed_assessments(complete_arms)
+        except ValueError:
+            return ""
+        rows = [
+            f"Observed delayed assessment · {comparison.budget} training items · {len(comparison.holdout_ids)} shared holdout items"
+        ]
+        for metric, label in (
+            ("economic_loss_bb", "EV loss bb"),
+            ("frequency_brier", "Brier"),
+            ("mix_total_variation", "mix TV"),
+        ):
+            values = []
+            for policy in POLICIES:
+                count, mean = comparison.metrics_by_policy[policy][metric]
+                value = "—" if mean is None else f"{mean:.3f}"
+                values.append(f"{policy}: {value} ({count})")
+            rows.append(f"{label}: " + " · ".join(values))
+        return "\n".join(rows)
 
     def candidates(self, provider: StrategyProvider, spots: list[Spot], cards: int, limit: int) -> Iterator[Question]:
         """Up to ``limit`` questions this table can answer, every spot walked once.
@@ -1138,6 +1375,40 @@ class TrainerPanel(QWidget):
             self.session.record_mix(self.mix_context_key(question), target_frequencies, action)
         if self.frequency_estimate is not None and target_frequencies:
             self.session.record_frequency(self.frequency_estimate, target_frequencies)
+        if self.study_progress is not None and self.study_key is not None and self.history is not None:
+            answered_at = datetime.now(timezone.utc)
+            brier = (
+                brier_loss(self.frequency_estimate, target_frequencies)
+                if self.frequency_estimate is not None and target_frequencies
+                else None
+            )
+            if self.study_question_phase == "assessment":
+                item_id = self.study_progress.next_assessment_item_id(datetime.now(timezone.utc))
+                if item_id is None:
+                    self.study_status_label.setText("The delayed assessment item is no longer available.")
+                    return
+                self.study_progress.record_assessment(
+                    item_id, verdict.loss, frequency_brier=brier, answered_at=answered_at
+                )
+            else:
+                self.study_progress.record(
+                    verdict.loss,
+                    frequency_brier=brier,
+                    item_id=self.study_progress.presented_ids[-1],
+                    chosen_action=action if target_frequencies else None,
+                    target_frequencies=target_frequencies or None,
+                    answered_at=answered_at,
+                )
+            self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)
+            self.study_status_label.setText(
+                f"{self.study_progress.policy.title()} arm · "
+                f"training {self.study_progress.completed}/{self.study_progress.assignment.budget} · "
+                f"delayed assessment {len(self.study_progress.assessment_results)}/"
+                f"{len(self.study_progress.assignment.holdout_ids)}"
+            )
+            comparison = self.study_comparison_summary(self.study_key)
+            if comparison:
+                self.study_status_label.setText(comparison)
         self.remember(question, verdict)
 
         for button in self.buttons:

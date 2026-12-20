@@ -167,6 +167,60 @@ def test_comparison_requires_complete_arms_with_the_same_equal_budget():
     assert report.metrics_by_policy["fixed"]["frequency_brier"] == (5, 1.5)
 
 
+def test_delayed_comparison_requires_the_shared_holdout_for_each_completed_arm():
+    plan = StudyAssignment.create(candidates(), seed=99, budget=1, assessment_delay=timedelta(0))
+    arms = {policy: StudyProgress.start(plan, policy) for policy in ("fixed", "random", "adaptive")}
+    moment = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    for progress in arms.values():
+        progress.next_item_id()
+        progress.record(0.25, answered_at=moment)
+
+    with pytest.raises(ValueError, match="delayed assessment"):
+        StudyComparison.from_delayed_assessments(arms)
+
+    for progress in arms.values():
+        assert progress.assessment_ids(moment) == plan.holdout_ids
+        for item_id in plan.holdout_ids:
+            progress.record_assessment(item_id, 0.5, frequency_brier=0.25, answered_at=moment)
+
+    comparison = StudyComparison.from_delayed_assessments(arms)
+    assert comparison.holdout_ids == plan.holdout_ids
+    assert comparison.metrics_by_policy["fixed"]["economic_loss_bb"] == (len(plan.holdout_ids), 0.5)
+    assert comparison.metrics_by_policy["random"]["frequency_brier"] == (len(plan.holdout_ids), 0.25)
+
+
+def test_assessment_items_cannot_be_used_before_delay_or_scored_twice():
+    plan = StudyAssignment.create(candidates(), seed=13, budget=1, assessment_delay=timedelta(days=1))
+    progress = StudyProgress.start(plan, "fixed")
+    progress.next_item_id()
+    completed = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    progress.record(0.0, answered_at=completed)
+    item_id = plan.holdout_ids[0]
+
+    with pytest.raises(ValueError, match="not available"):
+        progress.record_assessment(item_id, 0.2, answered_at=completed)
+    progress.record_assessment(item_id, 0.2, answered_at=completed + timedelta(days=1))
+    with pytest.raises(ValueError, match="already been answered"):
+        progress.record_assessment(item_id, 0.1, answered_at=completed + timedelta(days=1))
+
+
+def test_repeated_choice_fidelity_counts_only_eligible_repeated_items_and_survives_restart():
+    plan = assignment()
+    item_id = plan.practice_ids[0]
+    progress = StudyProgress(assignment=plan, policy="fixed", scheduled_ids=(item_id,) * plan.budget)
+    target = {"Call": 0.5, "Fold": 0.5}
+
+    for _ in range(plan.budget):
+        assert progress.next_item_id() == item_id
+        progress.record(0.0, item_id=item_id, chosen_action="Call", target_frequencies=target)
+
+    assert progress.mix_tv_scores[0] is None
+    assert progress.mix_tv_scores[1:] == [0.5] * (plan.budget - 1)
+    assert progress.metric_summary["mix_total_variation"] == (plan.budget - 1, 0.5)
+    restored = StudyProgress.from_json(progress.to_json())
+    assert restored.mix_counts_by_item == {item_id: {"Call": plan.budget, "Fold": 0}}
+
+
 def test_invalid_study_inputs_fail_closed():
     with pytest.raises(ValueError, match="at least two families"):
         StudyAssignment.create((StudyCandidate("only", "one"),), seed=1, budget=2)

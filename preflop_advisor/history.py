@@ -40,6 +40,7 @@ from datetime import datetime, timedelta, timezone
 from .hand_classes import classify
 from .hand_convert_helper import convert_hand, normalize_monker_hand
 from .practice_scoring import brier_loss, mix_total_variation
+from .practice_study import StudyProgress
 from .scoring import SCORING_VERSION
 from .strategy import node_for, node_identity
 from .trainer import VERDICTS
@@ -49,7 +50,7 @@ from .types import ActionSequence
 logger = logging.getLogger(__name__)
 
 #: Bumped for every migration below. Stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 #: One entry per version, applied in order to a database that is behind. Append-only:
 #: an existing file is upgraded in place, never dropped and rebuilt, because the rows in
@@ -162,6 +163,16 @@ MIGRATIONS: tuple[str, ...] = (
         simulation, simulation_id, game, stack_bb, table_size, ante_bb,
         strategy_revision, economic_context_id, node_id, hand_key, chosen
     );
+    """,
+    # -- 9 ------------------------------------------------------------------------
+    # A study arm is resumable state, distinct from answer history: persist its shared
+    # split, schedule cursor and score denominators as one validated versioned payload.
+    """
+    CREATE TABLE study_progress (
+        study_key  TEXT PRIMARY KEY,
+        payload    TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    ) WITHOUT ROWID;
     """,
 )
 
@@ -655,6 +666,36 @@ class TrainingHistory:
                 ((rowid, name) for name in answer.hand_classes),
             )
         return rowid
+
+    def save_study(self, study_key: str, progress: StudyProgress) -> None:
+        """Persist one resumable study arm under its stable context key."""
+        key = study_key.strip()
+        if not key:
+            raise ValueError("A study key cannot be empty")
+        payload = progress.to_json()
+        StudyProgress.from_json(payload)
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO study_progress(study_key, payload, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(study_key) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at
+                """,
+                (key, payload, now()),
+            )
+
+    def load_study(self, study_key: str) -> StudyProgress | None:
+        """Read and validate a saved study arm, if one exists."""
+        row = self.connection.execute(
+            "SELECT payload FROM study_progress WHERE study_key=?", (study_key.strip(),)
+        ).fetchone()
+        if row is None:
+            return None
+        return StudyProgress.from_json(str(row["payload"]))
+
+    def delete_study(self, study_key: str) -> None:
+        """Forget a study arm without changing the learner's answer history."""
+        with self.connection:
+            self.connection.execute("DELETE FROM study_progress WHERE study_key=?", (study_key.strip(),))
 
     def clear(self, filters: HistoryFilter | None = None) -> int:
         """Forget the answers a filter selects -- everything, unfiltered -- and count them.

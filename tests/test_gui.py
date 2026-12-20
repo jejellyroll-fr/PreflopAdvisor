@@ -258,6 +258,40 @@ def test_main_window_builds_without_swallowing_errors(main_window, capsys):
     assert "Error" not in capsys.readouterr().out
 
 
+def test_a_trainer_study_uses_a_shared_assignment_and_resumes_the_pending_item(main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.study_seed.setValue(610)
+    trainer.study_policy_choice.setCurrentIndex(0)
+    trainer.start_study()
+
+    assert trainer.study_progress is not None, trainer.study_status_label.text()
+    assert trainer.question is not None
+    assert trainer.study_progress.assignment.budget == 2
+    pending = trainer.study_progress.presented_ids[-1]
+    other_arms = [
+        trainer.history.load_study(f"{trainer.study_key}:{policy}") for policy in ("fixed", "random", "adaptive")
+    ]
+    assert all(arm is not None for arm in other_arms)
+    assert len({arm.assignment for arm in other_arms if arm is not None}) == 1
+
+    trainer.start_study()
+    assert trainer.question is not None
+    assert trainer.study_progress is not None
+    assert trainer.study_progress.presented_ids[-1] == pending
+
+    trainer.answer(trainer.question.actions()[0])
+    assert trainer.study_progress.completed == 1
+    stored = trainer.history.load_study(f"{trainer.study_key}:fixed")
+    assert stored is not None
+    assert stored.completed == 1
+    trainer.study_policy_choice.setCurrentIndex(1)
+    trainer.start_study()
+    assert trainer.study_progress is not None
+    assert trainer.study_progress.policy == "random"
+    assert trainer.study_progress.assignment == stored.assignment
+
+
 def test_selecting_a_hand_populates_the_grid(qtbot, main_window):
     main_window.card_selector.set_num_cards(4)
     for row, column in (ACE_OF_HEARTS, KING_OF_HEARTS, QUEEN_OF_HEARTS, JACK_OF_HEARTS):
