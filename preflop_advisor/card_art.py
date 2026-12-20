@@ -89,6 +89,11 @@ class Deck:
         except OSError:
             return None
         key = (card, revision.st_mtime_ns, revision.st_size, width, height, dpr)
+        return self._render_face(path, key, width, height, dpr)
+
+    def _render_face(
+        self, path: Path, key: tuple[str, int, int, int, int, float], width: int, height: int, dpr: float
+    ) -> QPixmap | None:
         cached = self._cache.get(key)
         if cached is not None:
             self._cache.move_to_end(key)
