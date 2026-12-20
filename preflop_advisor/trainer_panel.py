@@ -1083,9 +1083,7 @@ class TrainerPanel(QWidget):
 
         return unique
 
-    def study_candidate_questions(
-        self, provider: StrategyProvider, spots: list[Spot], cards: int
-    ) -> list[Question]:
+    def study_candidate_questions(self, provider: StrategyProvider, spots: list[Spot], cards: int) -> list[Question]:
         """Sample a bounded set of concrete holdings from every selected situation."""
         attempts = min(16, max(2, 32 // max(1, len(spots))))
         questions = []
