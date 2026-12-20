@@ -111,6 +111,7 @@ class TrainerPanel(QWidget):
         self._filling_filters = False
         #: How the next question is chosen out of what the filters leave.
         self.sampling = sampler.MODES[0]
+        self.selection_reason = ""
         #: The reviewed hand this session was started from, when it was started from one.
         self.source = ""
         self.exercise_mode = "node-practice"
@@ -207,6 +208,12 @@ class TrainerPanel(QWidget):
         self.spot_label.setFont(QFont(theme.FONT_FAMILY, 15, QFont.Weight.Bold))
         self.spot_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.spot_label)
+        self.selection_reason_label = QLabel("")
+        self.selection_reason_label.setWordWrap(True)
+        self.selection_reason_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.selection_reason_label.setStyleSheet(f"color: {theme.TEXT_MUTED};")
+        self.selection_reason_label.hide()
+        layout.addWidget(self.selection_reason_label)
 
         self.table = TrainerTable(self)
         layout.addWidget(self.table, stretch=1)
@@ -464,6 +471,9 @@ class TrainerPanel(QWidget):
         # go on offering the previous hand to grade, and asking whether there is a question
         # is how everything else in here -- and in the tests -- reads the panel's state.
         self.question = None
+        self.selection_reason = ""
+        self.selection_reason_label.clear()
+        self.selection_reason_label.hide()
         tree = self.tree_source()
         if tree is None:
             self.spot_label.setText(EMPTY_STATE)
@@ -488,6 +498,8 @@ class TrainerPanel(QWidget):
         self.question_source_decision_id = self.source_decision_id
         self.question_hand_feature_taxonomy = HAND_FEATURES_TAXONOMY if self.filter.native_feature is not None else None
         self.spot_label.setText(question.spot.label)
+        self.selection_reason_label.setText(self.selection_reason)
+        self.selection_reason_label.setVisible(bool(self.selection_reason))
         self.table.show_state(question.table, question.hand)
         self.show_answers(question)
         self.next_button.setText("Deal a hand")
@@ -547,6 +559,10 @@ class TrainerPanel(QWidget):
         self.question_source_decision_id = self.source_decision_id
         self.question_hand_feature_taxonomy = None
         self.spot_label.setText(f"Exact replay — {spot.label}")
+        self.selection_reason_label.setText(
+            "Exact replay: the original cards and decision are fixed; no sampling was used."
+        )
+        self.selection_reason_label.show()
         self.table.show_state(question.table, question.hand)
         self.show_answers(question)
         self.next_button.setText("Train another hand at this node")
@@ -607,6 +623,8 @@ class TrainerPanel(QWidget):
 
     def exact_replay_unavailable(self, reason: str) -> bool:
         """Clear the stale answer and explain why exact replay cannot be shown."""
+        self.selection_reason_label.clear()
+        self.selection_reason_label.hide()
         self.spot_label.setText(f"Exact replay is unavailable: {reason}")
         self.table.show_state(None)
         return False
@@ -785,7 +803,11 @@ class TrainerPanel(QWidget):
         # answer ever given, and the plain draw -- what the trainer has always done, and
         # what a session starts on -- never looks at it.
         record = self.track_record() if sampler.reads_history(self.sampling) else None
-        return sampler.pick(pool, self.sampling, self.chips_per_bb, record, self.rng)
+        selected = sampler.pick(pool, self.sampling, self.chips_per_bb, record, self.rng)
+        self.selection_reason = (
+            "" if selected is None else sampler.explain_weighting(self.sampling, selected, self.chips_per_bb, record)
+        )
+        return selected
 
     def candidates(self, provider: StrategyProvider, spots: list[Spot], cards: int, limit: int) -> Iterator[Question]:
         """Up to ``limit`` questions this table can answer, every spot walked once.

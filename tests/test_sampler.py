@@ -24,6 +24,7 @@ from preflop_advisor.sampler import (
     TrackRecord,
     difficulty,
     entropy_of,
+    explain_weighting,
     pick,
     reads_history,
     weight_of,
@@ -360,6 +361,31 @@ def test_without_a_history_the_history_aware_modes_are_the_random_one():
 
     for mode in ("weakness", "rare"):
         assert weight_of(mode, candidate, CHIPS_PER_BB, None) == 1.0
+
+
+def test_selection_explanations_name_the_evidence_used_by_each_mode():
+    candidate = question(("Raise", 0.5, 130.0), ("Call", 0.5, 120.0))
+    key = identity_of(candidate)
+    record = TrackRecord(losses={key: 0.8}, hands={key: 4})
+
+    assert "Random sampling" in explain_weighting("random", candidate)
+    assert "action-mix entropy" in explain_weighting("frequency", candidate)
+    assert "best two actions differ by 0.10 bb" in explain_weighting("close", candidate, CHIPS_PER_BB)
+    assert "actions are played materially" in explain_weighting("mixed", candidate)
+    assert "averaged 0.80 bb" in explain_weighting("weakness", candidate, CHIPS_PER_BB, record)
+    assert "4 recorded answers" in explain_weighting("rare", candidate, CHIPS_PER_BB, record)
+
+
+def test_selection_explanation_does_not_invent_history_or_an_ev_gap():
+    candidate = question(("Raise", 1.0, None))
+
+    assert "no history is available" in explain_weighting("weakness", candidate)
+    assert "EV gap is unavailable" in explain_weighting("close", candidate, CHIPS_PER_BB)
+
+
+def test_selection_explanation_rejects_an_unknown_mode():
+    with pytest.raises(ValueError, match="not one of"):
+        explain_weighting("lucky", question(("Fold", 1.0, 0.0)))
 
 
 def test_a_record_reads_the_history_by_the_grouping_it_was_asked_for(history):
