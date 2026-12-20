@@ -111,6 +111,19 @@ def exact_reach_row(ordinal: int, hand_id: str, reach_weight: float, probabiliti
     return result
 
 
+def producer_eligibility(**overrides) -> dict:
+    result = {
+        "schema": "pe-strategy-analysis-eligibility/v1",
+        "display": True,
+        "weighted_aggregation": True,
+        "economic_grading": False,
+        "full_tree_navigation": False,
+        "refusal_reasons": ["partial_conditional_ev", "full_tree_transitions_unverified"],
+    }
+    result.update(overrides)
+    return result
+
+
 def test_streams_one_context_and_keeps_unverified_unit_weights_diagnostic(tmp_path):
     inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0), row(1)]))
 
@@ -145,6 +158,59 @@ def test_weighted_summary_uses_only_verified_exact_reach_and_reports_ev_coverage
     assert summary.weighted_ev_coverage == 0.75
     assert summary.weighted_conditional_action_evs == (("fold", 1.0), ("call", 2.0), ("raise_to:2bb", 3.0))
     assert summary.conditional_ev_status == "diagnostic-only"
+
+
+def test_producer_scoring_capabilities_are_preserved_without_enabling_grading(tmp_path):
+    item = row(0, eligibility=producer_eligibility())
+
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+    assert inspection.producer_eligibility is not None
+    assert inspection.producer_eligibility.display is True
+    assert inspection.producer_eligibility.weighted_aggregation is True
+    assert inspection.producer_eligibility.economic_grading is False
+    assert inspection.producer_eligibility.full_tree_navigation is False
+    assert inspection.trainer_compatible is False
+    assert inspection.scoring_state == "diagnostic-only"
+
+
+def test_producer_can_disable_weighted_aggregation_for_verified_reach(tmp_path):
+    item = exact_reach_row(0, "0x000000000000000f", 1.0, [0.2, 0.3, 0.5])
+    item["eligibility"] = producer_eligibility(
+        weighted_aggregation=False, refusal_reasons=["reach_not_complete"]
+    )
+
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, [item])).weighted_summary()
+
+    assert summary.weighted_action_probabilities is None
+    assert summary.weighted_status == "producer_marks_weighted_aggregation_unsupported"
+
+
+def test_analysis_rows_must_agree_on_producer_scoring_capabilities(tmp_path):
+    first = row(0, eligibility=producer_eligibility())
+    second = row(
+        1,
+        hand_id="0x0000000000000002",
+        eligibility=producer_eligibility(economic_grading=True, refusal_reasons=[]),
+    )
+
+    with pytest.raises(AnalysisImportError, match="mixed scoring eligibility"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [first, second]))
+
+
+@pytest.mark.parametrize(
+    "eligibility_value, message",
+    [
+        ({"schema": "pe-strategy-analysis-eligibility/v2"}, "unsupported or malformed"),
+        ({"schema": "pe-strategy-analysis-eligibility/v1", "display": 1}, "capabilities must be booleans"),
+        ({**producer_eligibility(), "refusal_reasons": ["duplicate", "duplicate"]}, "refusal reasons are invalid"),
+    ],
+)
+def test_rejects_malformed_producer_scoring_capabilities(tmp_path, eligibility_value, message):
+    item = row(0, eligibility=eligibility_value)
+
+    with pytest.raises(AnalysisImportError, match=message):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
 
 
 def test_weighted_summary_does_not_promote_unverified_unit_fallback(tmp_path):
@@ -275,7 +341,9 @@ def test_analytics_renders_imported_analysis_as_diagnostic_rows(tmp_path, qtbot)
 
     from preflop_advisor.analytics_panel import AnalyticsPanel
 
-    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0), row(1)]))
+    inspection = inspect_analysis_jsonl(
+        write_rows(tmp_path, [row(0, eligibility=producer_eligibility()), row(1, hand_id="0x0000000000000002", eligibility=producer_eligibility())])
+    )
     summary = inspection.weighted_summary()
     preview = tuple(inspection.iter_rows())
     panel = AnalyticsPanel(lambda: None, {})
@@ -292,8 +360,42 @@ def test_analytics_renders_imported_analysis_as_diagnostic_rows(tmp_path, qtbot)
     assert tables[1].rowCount() == 2
     assert "diagnostic-only" in text
     assert "No economic grade" in text
+    assert "economic grading=False" in text
 
     dialog.close()
+    panel.close()
+
+
+def test_analytics_does_not_render_a_producer_refused_context(tmp_path, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from preflop_advisor.analytics_panel import AnalyticsPanel
+
+    eligibility = producer_eligibility(display=False, refusal_reasons=["unsupported_action_mapping"])
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0, eligibility=eligibility)]))
+    panel = AnalyticsPanel(lambda: None, {})
+    qtbot.addWidget(panel)
+    panel._analysis_request_id = 7
+    messages = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, title, text: messages.append((title, text)),
+    )
+    monkeypatch.setattr(
+        panel,
+        "show_strategy_analysis",
+        lambda *_args: pytest.fail("a producer-refused context must not be rendered"),
+    )
+
+    panel.finish_strategy_analysis_import(7, inspection, inspection.weighted_summary(), tuple(inspection.iter_rows()))
+
+    assert messages == [
+        (
+            "Analysis is not display-eligible",
+            "Poker-eval marked this context as not eligible for display: unsupported_action_mapping.",
+        )
+    ]
     panel.close()
 
 

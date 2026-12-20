@@ -358,6 +358,15 @@ class AnalyticsPanel(QWidget):
             return
         self._close_strategy_analysis_progress()
         self.strategy_analysis_button.setEnabled(True)
+        eligibility = inspection.producer_eligibility
+        if eligibility is not None and not eligibility.display:
+            reasons = ", ".join(eligibility.refusal_reasons) or "the producer did not provide a reason"
+            QMessageBox.information(
+                self,
+                "Analysis is not display-eligible",
+                f"Poker-eval marked this context as not eligible for display: {reasons}.",
+            )
+            return
         self.show_strategy_analysis(inspection, summary, preview)
 
     def fail_strategy_analysis_import(self, request_id: int, message: str) -> None:
@@ -410,6 +419,19 @@ class AnalyticsPanel(QWidget):
         if inspection.hand_card_count is not None:
             mapping += f" ({inspection.hand_card_count} cards)"
         ev_units = inspection.conditional_ev_units or "not supplied"
+        eligibility = inspection.producer_eligibility
+        if eligibility is None:
+            capability_line = "Producer eligibility: not supplied; consumer view remains diagnostic-only."
+        else:
+            capability_line = (
+                "Producer eligibility: "
+                f"display={eligibility.display}, weighted aggregation={eligibility.weighted_aggregation}, "
+                f"economic grading={eligibility.economic_grading}, "
+                f"full-tree navigation={eligibility.full_tree_navigation}; "
+                "Advisor still provides no economic grade or adjacent-tree navigation."
+            )
+            if eligibility.refusal_reasons:
+                capability_line += f" Reasons: {', '.join(eligibility.refusal_reasons)}."
         return [
             f"Context: {inspection.decision_context_hash} · {inspection.context_identity_status}",
             f"Source: {inspection.source_sha256} · policy: {inspection.frozen_policy_hash}",
@@ -425,6 +447,7 @@ class AnalyticsPanel(QWidget):
                 f"{inspection.scoring_state}, trainer_compatible={inspection.trainer_compatible}. "
                 "No economic grade or adjacent-tree navigation is available."
             ),
+            capability_line,
             "All rates and weighted aggregates describe supplied rows only; they do not prove full-range or population coverage.",
         ]
 

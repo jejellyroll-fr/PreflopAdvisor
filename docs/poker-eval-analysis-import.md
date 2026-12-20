@@ -47,10 +47,18 @@ schema or evidence states.
 
 Abstraction keys stay labeled as abstraction keys and are never counted as
 physical combinations. Unit-fallback and caller-declared weights are not
-treated as observed reach. Conditional EV values and their declared units, when present with matching
-provenance, are preserved for display but remain diagnostic-only. This reader
-does not grade, rank, or claim trainer compatibility. Those capabilities require
-the complete source identity and navigation guarantees in issue #60.
+treated as observed reach. Conditional EV values and their declared units, when
+present with matching provenance, are preserved for display but remain
+diagnostic-only. When a row contains the versioned
+`pe-strategy-analysis-eligibility/v1` object, the inspector validates and
+preserves its display, weighted-aggregation, economic-grading and full-tree
+navigation decisions and refusal reasons. Mixed eligibility across rows is
+rejected. The UI refuses to display a context the producer marked ineligible,
+and the consumer never enables economic grading or adjacent-tree navigation
+from the producer declaration alone. A false weighted-aggregation capability
+blocks a weighted summary even if row-level reach fields otherwise look usable.
+Rows without the eligibility object remain importable as legacy diagnostic
+rows.
 
 `weighted_summary()` reports the unweighted row mean separately from a weighted
 aggregate. It computes the latter only when every row has verified exact realization
@@ -59,6 +67,7 @@ action probabilities, and the share of supplied reach mass with a complete condi
 EV vector. Conditional action EV means remain diagnostic-only. Its `coverage_scope` is
 always `supplied_rows_only`: the reader does not establish that an artifact contains the
 whole range or a population. Abstract rows remain abstract keys; their weights are not
-converted into physical-combination counts. When verified reach is absent, the weighted
-fields are `None` and the unweighted row mean remains explicitly separate. Zero total
-reach mass is reported without division by zero.
+converted into physical-combination counts. When verified reach is absent or
+the producer marks weighted aggregation unsupported, the weighted fields are
+`None` and the unweighted row mean remains explicitly separate. Zero total reach
+mass is reported without division by zero.
