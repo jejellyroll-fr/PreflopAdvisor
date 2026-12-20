@@ -1,0 +1,434 @@
+"""Reproducible, equal-budget practice studies with blind delayed holdouts.
+
+This module describes a study; it does not claim that a schedule improves learning.
+Each arm gets the same training budget and the same family-level holdout. Fixed and
+random schedules are materialized from a seed. Adaptive schedules choose from the
+recorded outcomes within that arm, and persist their cursor and outcomes so a stopped
+session can resume without changing its future choices.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Literal
+
+StudyPolicy = Literal["fixed", "random", "adaptive"]
+POLICIES: tuple[StudyPolicy, ...] = ("fixed", "random", "adaptive")
+DEFAULT_HOLDOUT_SHARE = 0.2
+DEFAULT_DELAY = timedelta(days=1)
+ADAPTIVE_EXPLORATION_WEIGHT = 0.25
+
+
+@dataclass(frozen=True)
+class StudyCandidate:
+    """One eligible practice item and the family used to isolate the holdout."""
+
+    item_id: str
+    family: str
+
+
+@dataclass(frozen=True)
+class StudyAssignment:
+    """The shared cohort split and equal budget for every schedule arm."""
+
+    seed: int
+    budget: int
+    practice_ids: tuple[str, ...]
+    holdout_ids: tuple[str, ...]
+    assessment_delay_seconds: int
+
+    def __post_init__(self) -> None:
+        _validate_assignment(self)
+
+    @classmethod
+    def create(
+        cls,
+        candidates: tuple[StudyCandidate, ...],
+        *,
+        seed: int,
+        budget: int,
+        holdout_share: float = DEFAULT_HOLDOUT_SHARE,
+        assessment_delay: timedelta = DEFAULT_DELAY,
+    ) -> StudyAssignment:
+        """Split whole families once so every arm uses the same unseen holdout.
+
+        At least two families are required. The split is deterministic for the supplied
+        seed and puts at least one family on each side while preserving all candidates.
+        """
+        families = _validated_families(candidates, budget, holdout_share, assessment_delay)
+        count = min(len(families) - 1, max(1, round(len(families) * holdout_share)))
+        # B311 is suppressed: this seeded draw is for reproducible study assignment only.
+        holdout_families = set(random.Random(seed).sample(families, count))  # nosec B311
+        practice_ids = tuple(sorted(item.item_id for item in candidates if item.family not in holdout_families))
+        holdout_ids = tuple(sorted(item.item_id for item in candidates if item.family in holdout_families))
+        return cls(
+            seed=seed,
+            budget=budget,
+            practice_ids=practice_ids,
+            holdout_ids=holdout_ids,
+            assessment_delay_seconds=int(assessment_delay.total_seconds()),
+        )
+
+
+@dataclass
+class StudyProgress:
+    """Restartable state for one policy arm of a study assignment."""
+
+    assignment: StudyAssignment
+    policy: StudyPolicy
+    scheduled_ids: tuple[str, ...]
+    presented_ids: list[str] = field(default_factory=list)
+    losses_bb: list[float] = field(default_factory=list)
+    frequency_brier_scores: list[float | None] = field(default_factory=list)
+    mix_tv_scores: list[float | None] = field(default_factory=list)
+    completed_at: str | None = None
+
+    @classmethod
+    def start(cls, assignment: StudyAssignment, policy: StudyPolicy) -> StudyProgress:
+        if policy not in POLICIES:
+            raise ValueError(f"Unknown study policy: {policy}")
+        scheduled = _initial_schedule(assignment, policy)
+        return cls(assignment=assignment, policy=policy, scheduled_ids=scheduled)
+
+    @property
+    def completed(self) -> int:
+        return len(self.losses_bb)
+
+    @property
+    def metric_summary(self) -> dict[str, tuple[int, float | None]]:
+        """Eligible denominator and mean for each separately defined study metric."""
+        return {
+            "economic_loss_bb": (len(self.losses_bb), _mean(self.losses_bb)),
+            "frequency_brier": _defined_summary(self.frequency_brier_scores),
+            "mix_total_variation": _defined_summary(self.mix_tv_scores),
+        }
+
+    def next_item_id(self) -> str | None:
+        """Return the next item, keeping an unanswered item stable across restarts."""
+        if len(self.presented_ids) > self.completed:
+            return self.presented_ids[-1]
+        if self.completed == self.assignment.budget:
+            return None
+        if self.policy != "adaptive":
+            item_id = self.scheduled_ids[self.completed]
+        else:
+            item_id = self._adaptive_item_id(self.completed)
+        self.presented_ids.append(item_id)
+        return item_id
+
+    def assessment_ids(self, now: datetime) -> tuple[str, ...]:
+        """Return held-out IDs only after training completion and the blind delay."""
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("Assessment time must include a timezone")
+        if self.completed_at is None:
+            return ()
+        available_at = datetime.fromisoformat(self.completed_at) + timedelta(
+            seconds=self.assignment.assessment_delay_seconds
+        )
+        if now.astimezone(timezone.utc) < available_at:
+            return ()
+        return self.assignment.holdout_ids
+
+    def record(
+        self,
+        loss_bb: float,
+        *,
+        frequency_brier: float | None = None,
+        mix_tv: float | None = None,
+        answered_at: datetime | None = None,
+    ) -> None:
+        """Record one response and any separately eligible frequency/mix scores."""
+        _validate_response_cursor(self)
+        _validate_response_scores(loss_bb, frequency_brier, mix_tv)
+        moment = _answer_time(answered_at)
+        self.losses_bb.append(loss_bb)
+        self.frequency_brier_scores.append(frequency_brier)
+        self.mix_tv_scores.append(mix_tv)
+        if self.completed == self.assignment.budget:
+            self.completed_at = moment.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+    def _adaptive_item_id(self, attempt: int) -> str:
+        counts = {item_id: 0 for item_id in self.assignment.practice_ids}
+        losses = {item_id: 0.0 for item_id in self.assignment.practice_ids}
+        for item_id, loss in zip(self.presented_ids, self.losses_bb):
+            counts[item_id] += 1
+            losses[item_id] += loss
+        weights = [
+            ADAPTIVE_EXPLORATION_WEIGHT + losses[item_id] / max(1, counts[item_id])
+            for item_id in self.assignment.practice_ids
+        ]
+        # B311 is suppressed: deterministic seeded choices support reproducible studies.
+        return random.Random(self.assignment.seed + attempt).choices(  # nosec B311
+            self.assignment.practice_ids, weights=weights, k=1
+        )[0]
+
+    def to_json(self) -> str:
+        """Serialize complete resumable state in a stable, versioned JSON shape."""
+        return json.dumps(
+            {
+                "version": 1,
+                "assignment": {
+                    "seed": self.assignment.seed,
+                    "budget": self.assignment.budget,
+                    "practice_ids": list(self.assignment.practice_ids),
+                    "holdout_ids": list(self.assignment.holdout_ids),
+                    "assessment_delay_seconds": self.assignment.assessment_delay_seconds,
+                },
+                "policy": self.policy,
+                "scheduled_ids": list(self.scheduled_ids),
+                "presented_ids": self.presented_ids,
+                "losses_bb": self.losses_bb,
+                "frequency_brier_scores": self.frequency_brier_scores,
+                "mix_tv_scores": self.mix_tv_scores,
+                "completed_at": self.completed_at,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    @classmethod
+    def from_json(cls, payload: str) -> StudyProgress:
+        """Restore a plan and reject malformed or internally inconsistent state."""
+        try:
+            progress = _parse_study_progress(json.loads(payload))
+        except (KeyError, TypeError, json.JSONDecodeError) as error:
+            raise ValueError("Study state is malformed") from error
+        if progress.policy not in POLICIES:
+            raise ValueError("Study state has an unknown policy")
+        _validate_progress(progress)
+        return progress
+
+
+@dataclass(frozen=True)
+class StudyComparison:
+    """Measured per-arm outcomes with explicit metric eligibility denominators."""
+
+    budget: int
+    holdout_ids: tuple[str, ...]
+    metrics_by_policy: dict[StudyPolicy, dict[str, tuple[int, float | None]]]
+
+    @classmethod
+    def from_arms(cls, arms: dict[StudyPolicy, StudyProgress]) -> StudyComparison:
+        """Compare only complete arms from one identical, equal-budget assignment."""
+        if set(arms) != set(POLICIES):
+            raise ValueError("A study comparison needs fixed, random, and adaptive arms")
+        assignments = {progress.assignment for progress in arms.values()}
+        if len(assignments) != 1:
+            raise ValueError("Study arms must share one assignment and budget")
+        assignment = next(iter(assignments))
+        if any(progress.policy != policy for policy, progress in arms.items()):
+            raise ValueError("Study arm keys must match their policies")
+        if any(progress.completed != assignment.budget or progress.completed_at is None for progress in arms.values()):
+            raise ValueError("Every study arm must complete its equal training budget")
+        return cls(
+            budget=assignment.budget,
+            holdout_ids=assignment.holdout_ids,
+            metrics_by_policy={policy: progress.metric_summary for policy, progress in arms.items()},
+        )
+
+
+def _validate_assignment(assignment: StudyAssignment) -> None:
+    _validate_assignment_id_types(assignment)
+    _validate_assignment_id_sets(assignment)
+    _validate_assignment_limits(assignment)
+
+
+def _validate_assignment_id_types(assignment: StudyAssignment) -> None:
+    sides = assignment.practice_ids, assignment.holdout_ids
+    if not isinstance(assignment.practice_ids, tuple) or not isinstance(assignment.holdout_ids, tuple):
+        raise TypeError("Study assignment IDs must be immutable tuples")
+    if any(not isinstance(item_id, str) or not item_id for side in sides for item_id in side):
+        raise ValueError("Study assignment IDs must be nonempty strings")
+
+
+def _validate_assignment_id_sets(assignment: StudyAssignment) -> None:
+    if not assignment.practice_ids or not assignment.holdout_ids:
+        raise ValueError("A study needs practice items and held-out items")
+    if len(set(assignment.practice_ids)) != len(assignment.practice_ids):
+        raise ValueError("Practice assignment IDs must be unique")
+    if len(set(assignment.holdout_ids)) != len(assignment.holdout_ids):
+        raise ValueError("Holdout assignment IDs must be unique")
+    if set(assignment.practice_ids) & set(assignment.holdout_ids):
+        raise ValueError("Practice and holdout items must be disjoint")
+
+
+def _validate_assignment_limits(assignment: StudyAssignment) -> None:
+    if assignment.budget < 1:
+        raise ValueError("A study budget must be positive")
+    if not isinstance(assignment.assessment_delay_seconds, int) or assignment.assessment_delay_seconds < 0:
+        raise ValueError("The assessment delay cannot be negative")
+
+
+def _validated_families(
+    candidates: tuple[StudyCandidate, ...], budget: int, holdout_share: float, assessment_delay: timedelta
+) -> list[str]:
+    _validate_study_parameters(budget, holdout_share, assessment_delay)
+    _validate_candidates(candidates)
+    families = sorted({item.family for item in candidates})
+    if len(families) < 2:
+        raise ValueError("A family-level holdout needs at least two families")
+    return families
+
+
+def _validate_study_parameters(budget: int, holdout_share: float, assessment_delay: timedelta) -> None:
+    if budget < 1:
+        raise ValueError("A study budget must be positive")
+    if not math.isfinite(holdout_share) or not 0.0 < holdout_share < 1.0:
+        raise ValueError("The holdout share must be between zero and one")
+    if assessment_delay.total_seconds() < 0:
+        raise ValueError("The assessment delay cannot be negative")
+
+
+def _validate_candidates(candidates: tuple[StudyCandidate, ...]) -> None:
+    if not candidates or any(
+        not isinstance(item.item_id, str) or not item.item_id or not isinstance(item.family, str) or not item.family
+        for item in candidates
+    ):
+        raise ValueError("Candidate family and item IDs must be nonempty strings")
+    candidate_ids = [item.item_id for item in candidates]
+    if len(set(candidate_ids)) != len(candidate_ids):
+        raise ValueError("Study candidate IDs must be unique")
+
+
+def _initial_schedule(assignment: StudyAssignment, policy: StudyPolicy) -> tuple[str, ...]:
+    if policy == "adaptive":
+        return ()
+    if policy == "fixed":
+        pool = list(assignment.practice_ids)
+        offset = random.Random(assignment.seed).randrange(len(pool))  # nosec B311
+        pool = pool[offset:] + pool[:offset]
+        return tuple(pool[index % len(pool)] for index in range(assignment.budget))
+    source = random.Random(assignment.seed)  # nosec B311
+    return tuple(source.choice(assignment.practice_ids) for _ in range(assignment.budget))
+
+
+def _validate_response_cursor(progress: StudyProgress) -> None:
+    if len(progress.presented_ids) != progress.completed + 1:
+        raise ValueError("Select the next study item before recording its result")
+
+
+def _validate_response_scores(loss_bb: float, frequency_brier: float | None, mix_tv: float | None) -> None:
+    if not math.isfinite(loss_bb) or loss_bb < 0.0:
+        raise ValueError("Study loss must be a finite nonnegative number of big blinds")
+    if frequency_brier is not None and not _valid_score(frequency_brier, 2.0):
+        raise ValueError("Frequency Brier scores must be finite values from zero to two")
+    if mix_tv is not None and not _valid_score(mix_tv, 1.0):
+        raise ValueError("Mix total variation scores must be finite values from zero to one")
+
+
+def _answer_time(answered_at: datetime | None) -> datetime:
+    moment = answered_at or datetime.now(timezone.utc)
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise ValueError("Study answer time must include a timezone")
+    return moment.astimezone(timezone.utc)
+
+
+def _parse_study_progress(raw: object) -> StudyProgress:
+    if not isinstance(raw, dict):
+        raise TypeError("Study state must be a JSON object")
+    if raw["version"] != 1:
+        raise ValueError("Unsupported study state version")
+    source = raw["assignment"]
+    assignment = StudyAssignment(
+        seed=int(source["seed"]),
+        budget=int(source["budget"]),
+        practice_ids=tuple(source["practice_ids"]),
+        holdout_ids=tuple(source["holdout_ids"]),
+        assessment_delay_seconds=int(source["assessment_delay_seconds"]),
+    )
+    return StudyProgress(
+        assignment=assignment,
+        policy=raw["policy"],
+        scheduled_ids=tuple(raw["scheduled_ids"]),
+        presented_ids=list(raw["presented_ids"]),
+        losses_bb=list(raw["losses_bb"]),
+        frequency_brier_scores=list(raw["frequency_brier_scores"]),
+        mix_tv_scores=list(raw["mix_tv_scores"]),
+        completed_at=raw["completed_at"],
+    )
+
+
+def _validate_progress(progress: StudyProgress) -> None:
+    _validate_progress_cursor(progress)
+    _validate_progress_schedule(progress)
+    _validate_progress_metrics(progress)
+    _validate_progress_completion(progress)
+
+
+def _validate_progress_cursor(progress: StudyProgress) -> None:
+    if len(progress.presented_ids) not in (len(progress.losses_bb), len(progress.losses_bb) + 1):
+        raise ValueError("Study state has a mismatched answer cursor")
+    if len(progress.presented_ids) > progress.assignment.budget or any(
+        item_id not in progress.assignment.practice_ids for item_id in progress.presented_ids
+    ):
+        raise ValueError("Study state has an invalid practice item")
+
+
+def _validate_progress_schedule(progress: StudyProgress) -> None:
+    if progress.policy == "adaptive" and progress.scheduled_ids:
+        raise ValueError("Adaptive study state cannot carry a fixed schedule")
+    if progress.policy != "adaptive" and len(progress.scheduled_ids) != progress.assignment.budget:
+        raise ValueError("Study state has an incomplete fixed schedule")
+    if any(item_id not in progress.assignment.practice_ids for item_id in progress.scheduled_ids):
+        raise ValueError("Study schedule contains an item from the holdout")
+
+
+def _validate_progress_metrics(progress: StudyProgress) -> None:
+    _validate_metric_coverage(progress)
+    _validate_economic_scores(progress.losses_bb)
+    _validate_brier_scores(progress.frequency_brier_scores)
+    _validate_mix_scores(progress.mix_tv_scores)
+
+
+def _validate_metric_coverage(progress: StudyProgress) -> None:
+    if len(progress.frequency_brier_scores) != len(progress.losses_bb) or len(progress.mix_tv_scores) != len(
+        progress.losses_bb
+    ):
+        raise ValueError("Study state has mismatched metric coverage")
+
+
+def _validate_economic_scores(losses: list[float]) -> None:
+    if any(not math.isfinite(loss) or loss < 0.0 for loss in losses):
+        raise ValueError("Study state has an invalid response score")
+
+
+def _validate_brier_scores(scores: list[float | None]) -> None:
+    if any(value is not None and not _valid_score(value, 2.0) for value in scores):
+        raise ValueError("Study state has an invalid frequency Brier score")
+
+
+def _validate_mix_scores(scores: list[float | None]) -> None:
+    if any(value is not None and not _valid_score(value, 1.0) for value in scores):
+        raise ValueError("Study state has an invalid frequency or mix score")
+
+
+def _validate_progress_completion(progress: StudyProgress) -> None:
+    if progress.completed_at is not None and progress.completed != progress.assignment.budget:
+        raise ValueError("Study state marks an unfinished plan complete")
+    if progress.completed == progress.assignment.budget and progress.completed_at is None:
+        raise ValueError("Study state is missing its completion time")
+    if progress.completed_at is None:
+        return
+    try:
+        completed_at = datetime.fromisoformat(progress.completed_at)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Study state has an invalid completion time") from error
+    if completed_at.tzinfo is None or completed_at.utcoffset() is None:
+        raise ValueError("Study state completion time must include a timezone")
+
+
+def _mean(values: list[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def _valid_score(value: float, maximum: float) -> bool:
+    return math.isfinite(value) and 0.0 <= value <= maximum
+
+
+def _defined_summary(values: list[float | None]) -> tuple[int, float | None]:
+    eligible = [value for value in values if value is not None]
+    return len(eligible), _mean(eligible)
