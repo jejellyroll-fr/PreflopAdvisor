@@ -260,6 +260,8 @@ def explain_weighting(
         raise ValueError(f"{mode!r} is not one of {', '.join(MODES)}")
     if mode == "random":
         return "Random sampling: this situation was drawn from the filtered practice pool."
+    if mode in HISTORY_MODES:
+        return _explain_history_weighting(mode, question, record)
 
     measured = difficulty(question.results, chips_per_bb)
     if mode == "frequency":
@@ -279,6 +281,10 @@ def explain_weighting(
             f"Mixed-strategy weighting: {measured.played} actions are played materially and the "
             f"strategy spread is {measured.spread:.0%}; broader mixes receive more weight."
         )
+    raise ValueError(f"{mode!r} is not one of {', '.join(MODES)}")
+
+
+def _explain_history_weighting(mode: str, question: Question, record: TrackRecord | None) -> str:
     if record is None:
         label = "Weakness" if mode == "weakness" else "Least-trained"
         return f"{label} weighting: no history is available, so candidates receive equal weight."
