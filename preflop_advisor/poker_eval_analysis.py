@@ -113,6 +113,17 @@ class WeightedAnalysisSummary:
 
 
 @dataclass(frozen=True)
+class AnalysisEligibility:
+    """Capabilities asserted by the versioned poker-eval producer contract."""
+
+    display: bool
+    weighted_aggregation: bool
+    economic_grading: bool
+    full_tree_navigation: bool
+    refusal_reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class AnalysisInspection:
     """Validated metadata for a bounded-memory, two-pass inspection."""
 
@@ -131,6 +142,7 @@ class AnalysisInspection:
     row_count: int
     rows_with_ev: int
     conditional_ev_units: str | None
+    producer_eligibility: AnalysisEligibility | None = None
     trainer_compatible: bool = False
     scoring_state: str = "diagnostic-only"
     _snapshot: bytes = field(repr=False, compare=False, default=b"")
@@ -165,6 +177,8 @@ class AnalysisInspection:
         rows = _summarize_rows(self, cancelled)
         if not _has_verified_reach(self, rows):
             return _unweighted_summary(self, rows)
+        if self.producer_eligibility is not None and not self.producer_eligibility.weighted_aggregation:
+            return _unweighted_summary(self, rows, weighted_status="producer_marks_weighted_aggregation_unsupported")
         return _weighted_summary(self, rows, cancelled)
 
 
@@ -204,7 +218,12 @@ def _has_verified_reach(inspection: AnalysisInspection, rows: _RowSummary) -> bo
     )
 
 
-def _unweighted_summary(inspection: AnalysisInspection, rows: _RowSummary) -> WeightedAnalysisSummary:
+def _unweighted_summary(
+    inspection: AnalysisInspection,
+    rows: _RowSummary,
+    *,
+    weighted_status: str = "unavailable_unverified_reach",
+) -> WeightedAnalysisSummary:
     return WeightedAnalysisSummary(
         source_sha256=inspection.source_sha256,
         weight_kind=inspection.weight_kind,
@@ -218,7 +237,7 @@ def _unweighted_summary(inspection: AnalysisInspection, rows: _RowSummary) -> We
         weighted_action_probabilities=None,
         weighted_ev_coverage=None,
         weighted_conditional_action_evs=None,
-        weighted_status="unavailable_unverified_reach",
+        weighted_status=weighted_status,
     )
 
 
@@ -312,6 +331,7 @@ def inspect_analysis_jsonl(path: str | Path, *, cancelled: Callable[[], bool] | 
         row_count=state.row_count,
         rows_with_ev=state.rows_with_ev,
         conditional_ev_units=state.ev_units,
+        producer_eligibility=state.eligibility,
         _snapshot=snapshot,
     )
 
@@ -351,6 +371,7 @@ class _InspectionState:
     weight_semantics: str | None = None
     source_sha: str | None = None
     ev_units: str | None = None
+    eligibility: AnalysisEligibility | None = None
     row_count: int = 0
     rows_with_ev: int = 0
     seen_hand_ids: set[str] = field(default_factory=set)
@@ -381,6 +402,7 @@ class _InspectionState:
         self.weight_semantics = metadata["weight_semantics_status"]
         self.source_sha = metadata["source_sha256"]
         self.ev_units = row.conditional_ev_units
+        self.eligibility = metadata["producer_eligibility"]
 
     def _check_consistency(
         self, row: AnalysisRow, metadata: dict[str, Any], descriptors: tuple[str, ...], line: int
@@ -396,6 +418,7 @@ class _InspectionState:
             (metadata["weight_kind"] == self.weight_kind, "weight kind"),
             (metadata["weight_semantics_status"] == self.weight_semantics, "weight semantics"),
             (metadata["source_sha256"] == self.source_sha, "source identity"),
+            (metadata["producer_eligibility"] == self.eligibility, "scoring eligibility"),
         )
         for matches, label in checks:
             if not matches:
@@ -459,6 +482,7 @@ def _parse_row(item: Any, line_number: int, expected_ordinal: int) -> tuple[Anal
     hand_mapping, hand_card_count, hand_id = _parse_hand_identity(item, context, line_number)
     weight_kind, weight_semantics, context_status, context_verified, reach_weight = _parse_weight(item, line_number)
     actions, ev_units, ev_available = _parse_actions(item, context, line_number)
+    eligibility = _parse_eligibility(item, line_number)
     row = AnalysisRow(
         ordinal=ordinal,
         hand_mapping=hand_mapping,
@@ -482,7 +506,41 @@ def _parse_row(item: Any, line_number: int, expected_ordinal: int) -> tuple[Anal
         "weight_semantics_status": weight_semantics,
         "source_sha256": item["source_sha256"],
         "hand_mapping_sha256": item["hand_mapping_sha256"],
+        "producer_eligibility": eligibility,
     }
+
+
+def _parse_eligibility(item: dict[str, Any], line: int) -> AnalysisEligibility | None:
+    value = item.get("eligibility")
+    if value is None:
+        return None
+    return _parse_eligibility_record(value, line)
+
+
+def _parse_eligibility_record(value: Any, line: int) -> AnalysisEligibility:
+    if not isinstance(value, dict) or value.get("schema") != "pe-strategy-analysis-eligibility/v1":
+        raise AnalysisImportError("unsupported or malformed scoring eligibility", line)
+    capability_names = ("display", "weighted_aggregation", "economic_grading", "full_tree_navigation")
+    if any(not isinstance(value.get(name), bool) for name in capability_names):
+        raise AnalysisImportError("scoring eligibility capabilities must be booleans", line)
+    reasons = _parse_eligibility_refusal_reasons(value.get("refusal_reasons"), line)
+    return AnalysisEligibility(
+        display=value["display"],
+        weighted_aggregation=value["weighted_aggregation"],
+        economic_grading=value["economic_grading"],
+        full_tree_navigation=value["full_tree_navigation"],
+        refusal_reasons=reasons,
+    )
+
+
+def _parse_eligibility_refusal_reasons(value: Any, line: int) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise AnalysisImportError("scoring eligibility refusal reasons are invalid", line)
+    if any(not isinstance(reason, str) or not reason.strip() for reason in value):
+        raise AnalysisImportError("scoring eligibility refusal reasons are invalid", line)
+    if len(set(value)) != len(value):
+        raise AnalysisImportError("scoring eligibility refusal reasons are invalid", line)
+    return tuple(value)
 
 
 def _validate_row_hashes(item: dict[str, Any], context: dict[str, Any], line: int) -> None:
