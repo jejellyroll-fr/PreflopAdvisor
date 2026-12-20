@@ -516,23 +516,33 @@ def _parse_eligibility(item: dict[str, Any], line: int) -> AnalysisEligibility |
     value = item.get("eligibility")
     if value is None:
         return None
+    return _parse_eligibility_record(value, line)
+
+
+def _parse_eligibility_record(value: Any, line: int) -> AnalysisEligibility:
     if not isinstance(value, dict) or value.get("schema") != "pe-strategy-analysis-eligibility/v1":
         raise AnalysisImportError("unsupported or malformed scoring eligibility", line)
     capability_names = ("display", "weighted_aggregation", "economic_grading", "full_tree_navigation")
     if any(not isinstance(value.get(name), bool) for name in capability_names):
         raise AnalysisImportError("scoring eligibility capabilities must be booleans", line)
-    reasons = value.get("refusal_reasons")
-    if (not isinstance(reasons, list) or
-            any(not isinstance(reason, str) or not reason.strip() for reason in reasons) or
-            len(set(reasons)) != len(reasons)):
-        raise AnalysisImportError("scoring eligibility refusal reasons are invalid", line)
+    reasons = _parse_eligibility_refusal_reasons(value.get("refusal_reasons"), line)
     return AnalysisEligibility(
         display=value["display"],
         weighted_aggregation=value["weighted_aggregation"],
         economic_grading=value["economic_grading"],
         full_tree_navigation=value["full_tree_navigation"],
-        refusal_reasons=tuple(reasons),
+        refusal_reasons=reasons,
     )
+
+
+def _parse_eligibility_refusal_reasons(value: Any, line: int) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise AnalysisImportError("scoring eligibility refusal reasons are invalid", line)
+    if any(not isinstance(reason, str) or not reason.strip() for reason in value):
+        raise AnalysisImportError("scoring eligibility refusal reasons are invalid", line)
+    if len(set(value)) != len(value):
+        raise AnalysisImportError("scoring eligibility refusal reasons are invalid", line)
+    return tuple(value)
 
 
 def _validate_row_hashes(item: dict[str, Any], context: dict[str, Any], line: int) -> None:
