@@ -28,15 +28,18 @@ lost", rather than each averaging a list of rows its own way.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from .hand_classes import classify
 from .hand_convert_helper import convert_hand, normalize_monker_hand
+from .practice_scoring import brier_loss, mix_total_variation
 from .scoring import SCORING_VERSION
 from .strategy import node_for, node_identity
 from .trainer import VERDICTS
@@ -46,7 +49,7 @@ from .types import ActionSequence
 logger = logging.getLogger(__name__)
 
 #: Bumped for every migration below. Stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 #: One entry per version, applied in order to a database that is behind. Append-only:
 #: an existing file is upgraded in place, never dropped and rebuilt, because the rows in
@@ -147,6 +150,15 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE answers ADD COLUMN hand_feature_taxonomy TEXT;
     CREATE INDEX idx_answers_hand_feature_taxonomy ON answers(hand_feature_taxonomy, node_id);
     """,
+    # -- 8 ------------------------------------------------------------------------
+    # Preserve the learner's pre-reveal frequency estimate, its exact target mix and the
+    # separately scored Brier loss. This also supplies the target needed to compare
+    # repeated choices for the same hand without reopening a strategy file.
+    """
+    ALTER TABLE answers ADD COLUMN target_frequencies_json TEXT;
+    ALTER TABLE answers ADD COLUMN frequency_estimate_json TEXT;
+    ALTER TABLE answers ADD COLUMN frequency_brier REAL;
+    """,
 )
 
 #: What the table of groupings is called in SQL, so ``weaknesses(by=...)`` can only name
@@ -176,6 +188,27 @@ def now() -> str:
     what the timestamps meant.
     """
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _encode_frequencies(values: Mapping[str, float] | None) -> str | None:
+    if not values:
+        return None
+    brier_loss(values, values)  # shared strict validation; never normalize silently
+    return json.dumps(dict(sorted(values.items())), separators=(",", ":"), allow_nan=False)
+
+
+def _decode_frequencies(value: str | None) -> tuple[tuple[str, float], ...] | None:
+    if not value:
+        return None
+    try:
+        decoded = json.loads(value)
+        if not isinstance(decoded, dict):
+            return None
+        brier_loss(decoded, decoded)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        logger.warning("Ignoring malformed training frequency distribution")
+        return None
+    return tuple(sorted((str(action), float(probability)) for action, probability in decoded.items()))
 
 
 def new_session_id() -> str:
@@ -222,6 +255,10 @@ class TrainingAnswer:
     source_decision_id: str | None = None
     identity_status: str = "unverified"
     hand_feature_taxonomy: str | None = None
+    #: The user's estimate captured before the solver mix is revealed.
+    frequency_estimate: Mapping[str, float] | None = None
+    #: Strategy probabilities at this exact hand and node, stored by legal action.
+    target_frequencies: Mapping[str, float] = field(default_factory=dict)
 
     # ------------------------------------------------------------------
     # What follows from the above
@@ -437,6 +474,25 @@ class StoredAnswer:
     source_decision_id: str | None = None
     identity_status: str = "unverified"
     hand_feature_taxonomy: str | None = None
+    frequency_estimate: tuple[tuple[str, float], ...] | None = None
+    target_frequencies: tuple[tuple[str, float], ...] = ()
+    frequency_brier: float | None = None
+
+
+@dataclass(frozen=True)
+class MixFidelitySnapshot:
+    """Mean empirical mix deviation across repeated, identical practice contexts."""
+
+    contexts: int
+    mean_total_variation: float | None
+
+
+@dataclass(frozen=True)
+class FrequencyBrierSnapshot:
+    """Mean Brier loss over answered frequency estimates with its denominator."""
+
+    scored_answers: int
+    mean_loss: float | None
 
 
 def default_path(directory: str | os.PathLike[str]) -> str:
@@ -526,6 +582,13 @@ class TrainingHistory:
         """
         if answer.verdict not in VERDICTS:
             raise ValueError(f"{answer.verdict!r} is not one of {', '.join(VERDICTS)}")
+        target_json = _encode_frequencies(answer.target_frequencies)
+        estimate_json = _encode_frequencies(answer.frequency_estimate)
+        frequency_brier = (
+            brier_loss(answer.frequency_estimate, answer.target_frequencies)
+            if answer.frequency_estimate is not None
+            else None
+        )
 
         conn = self.connection
         with conn:
@@ -536,8 +599,9 @@ class TrainingHistory:
                     family, family_version, hand, hand_key, chosen, best, chosen_ev, best_ev,
                     ev_loss, pot, verdict, chips_per_bb, source, game, stack_bb, table_size,
                     ante_bb, grading_version, exercise_mode, strategy_revision,
-                    economic_context_id, source_decision_id, identity_status, hand_feature_taxonomy
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    economic_context_id, source_decision_id, identity_status, hand_feature_taxonomy,
+                    target_frequencies_json, frequency_estimate_json, frequency_brier
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     answer.answered_at or now(),
@@ -571,6 +635,9 @@ class TrainingHistory:
                     answer.source_decision_id,
                     answer.identity_status,
                     answer.hand_feature_taxonomy,
+                    target_json,
+                    estimate_json,
+                    frequency_brier,
                 ),
             )
             rowid = int(cursor.lastrowid or 0)
@@ -784,9 +851,82 @@ class TrainingHistory:
                 source_decision_id=row["source_decision_id"],
                 identity_status=row["identity_status"],
                 hand_feature_taxonomy=row["hand_feature_taxonomy"],
+                frequency_estimate=_decode_frequencies(row["frequency_estimate_json"]),
+                target_frequencies=_decode_frequencies(row["target_frequencies_json"]) or (),
+                frequency_brier=row["frequency_brier"],
             )
             for row in rows
         ]
+
+    def mix_fidelity(self, filters: HistoryFilter | None = None) -> MixFidelitySnapshot:
+        """Score repeated choices against their stored exact-hand strategy mixes.
+
+        A group requires the same simulation, economic and strategy context, node, hand,
+        and target vector. Different hands or strategy revisions never share counts.
+        """
+        where, parameters = (filters or HistoryFilter()).where()
+        rows = self.connection.execute(
+            f"""
+            SELECT a.simulation_id, a.game, a.stack_bb, a.table_size, a.ante_bb,
+                   a.strategy_revision, a.economic_context_id, a.node_id, a.hand_key,
+                   a.target_frequencies_json, a.chosen, COUNT(*) AS plays
+            FROM answers a
+            WHERE {where} AND a.target_frequencies_json IS NOT NULL
+            GROUP BY a.simulation_id, a.game, a.stack_bb, a.table_size, a.ante_bb,
+                     a.strategy_revision, a.economic_context_id, a.node_id, a.hand_key,
+                     a.target_frequencies_json, a.chosen
+            """,
+            parameters,
+        )
+        groups: dict[tuple[object, ...], tuple[dict[str, float], dict[str, int]]] = {}
+        for row in rows:
+            target_pairs = _decode_frequencies(row["target_frequencies_json"])
+            if not target_pairs:
+                continue
+            target = dict(target_pairs)
+            chosen = row["chosen"]
+            if chosen not in target:
+                continue
+            key = (
+                row["simulation_id"],
+                row["game"],
+                row["stack_bb"],
+                row["table_size"],
+                row["ante_bb"],
+                row["strategy_revision"],
+                row["economic_context_id"],
+                row["node_id"],
+                row["hand_key"],
+                row["target_frequencies_json"],
+            )
+            group_target, counts = groups.setdefault(key, (target, dict.fromkeys(target, 0)))
+            if group_target != target:
+                continue
+            counts[chosen] += int(row["plays"])
+        scores = [
+            score for target, counts in groups.values() if (score := mix_total_variation(target, counts)) is not None
+        ]
+        return MixFidelitySnapshot(
+            contexts=len(scores),
+            mean_total_variation=sum(scores) / len(scores) if scores else None,
+        )
+
+    def frequency_brier(self, filters: HistoryFilter | None = None) -> FrequencyBrierSnapshot:
+        """Return only attempted frequency estimates, with their own denominator."""
+        where, parameters = (filters or HistoryFilter()).where()
+        row = self.connection.execute(
+            f"""
+            SELECT COUNT(a.frequency_brier) AS scored,
+                   AVG(a.frequency_brier) AS mean_loss
+            FROM answers a
+            WHERE {where} AND a.frequency_brier IS NOT NULL
+            """,
+            parameters,
+        ).fetchone()
+        return FrequencyBrierSnapshot(
+            scored_answers=int(row["scored"]),
+            mean_loss=float(row["mean_loss"]) if row["mean_loss"] is not None else None,
+        )
 
     def simulations(self) -> list[str]:
         """Every simulation the history holds answers for, in a stable order.

@@ -18,6 +18,7 @@ from PySide6.QtGui import QFont, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
     QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
@@ -30,12 +31,14 @@ from PySide6.QtWidgets import (
 
 from . import sampler, theme
 from .errors import PreflopAdvisorError
+from .frequency_estimate_dialog import FrequencyEstimateDialog
 from .hand_convert_helper import looks_like_cards
 from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_status
 from .hand_review import Match, RealDecision, ReviewedDecision
 from .history import HistoryFilter, TrainingAnswer, TrainingHistory
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
+from .practice_scoring import brier_loss
 from .scoring import SCORING_VERSION
 from .settings import ConfigSource, get
 from .sizings import Sizing
@@ -222,6 +225,13 @@ class TrainerPanel(QWidget):
         self.answers.setSpacing(8)
         layout.addLayout(self.answers)
 
+        self.frequency_button = QPushButton("Estimate action mix…")
+        self.frequency_button.setEnabled(False)
+        self.frequency_button.setToolTip(
+            "Before revealing the solver strategy, allocate 100 percentage points across the legal actions."
+        )
+        self.frequency_button.clicked.connect(self.estimate_frequencies)
+
         self.strategy = QHBoxLayout()
         self.strategy.setSpacing(6)
         layout.addLayout(self.strategy)
@@ -238,6 +248,7 @@ class TrainerPanel(QWidget):
         self.history_button.setMinimumHeight(38)
         self.history_button.clicked.connect(self.show_history)
         actions.addWidget(self.history_button)
+        actions.addWidget(self.frequency_button)
         self.next_button = QPushButton("Deal a hand")
         self.next_button.setStyleSheet(theme.position_button_qss(selected=True, font_size=14))
         self.next_button.setMinimumHeight(38)
@@ -248,10 +259,12 @@ class TrainerPanel(QWidget):
         self.stats = QGridLayout()
         layout.addLayout(self.stats)
         self.stat_labels: dict[str, QLabel] = {}
-        for column, name in enumerate(("Hands", "Accuracy", "EV lost (bb)", "EV lost / pot")):
+        for column, name in enumerate(
+            ("Hands", "Accuracy", "EV lost (bb)", "EV lost / pot", "Frequency Brier", "Mix TV")
+        ):
             caption = QLabel(name)
             caption.setStyleSheet(f"color: {theme.TEXT_SECONDARY};")
-            value = QLabel("0")
+            value = QLabel("—" if name in {"Frequency Brier", "Mix TV"} else "0")
             value.setFont(QFont(theme.FONT_FAMILY, 14, QFont.Weight.Bold))
             self.stats.addWidget(caption, 0, column)
             self.stats.addWidget(value, 1, column)
@@ -259,6 +272,8 @@ class TrainerPanel(QWidget):
 
         self.tiles: list[ActionTile] = []
         self.buttons: list[QPushButton] = []
+        self.frequency_estimate: dict[str, float] | None = None
+        self.update_stats()
 
     # ------------------------------------------------------------------
     # Asking
@@ -1005,6 +1020,12 @@ class TrainerPanel(QWidget):
             button.clicked.connect(self.answer_handler(action))
             self.answers.addWidget(button)
             self.buttons.append(button)
+        target = self.target_frequencies(question)
+        self.frequency_button.setEnabled(len(question.results) > 1 and target is not None)
+        if target is None:
+            self.frequency_button.setToolTip(
+                "Frequency scoring is unavailable because the strategy frequencies are incomplete or invalid."
+            )
 
     def answer_handler(self, action: str) -> Callable[[], None]:
         def handler() -> None:
@@ -1048,6 +1069,7 @@ class TrainerPanel(QWidget):
         if self.history is None:
             return
         evs = {result.action: result.ev for result in question.results}
+        targets = self.target_frequencies(question)
         # The line the node was *read* by, not the spot's implicit one: a decision reached
         # from the catalogue and the same decision reached from the Explorer have to be
         # one row of a report, and the explicit line is the identity they share.
@@ -1081,6 +1103,8 @@ class TrainerPanel(QWidget):
                     source_decision_id=self.question_source_decision_id,
                     identity_status=self.identity_status,
                     hand_feature_taxonomy=self.question_hand_feature_taxonomy,
+                    frequency_estimate=self.frequency_estimate if targets else None,
+                    target_frequencies=targets or {},
                 )
             )
         except (sqlite3.Error, ValueError) as error:
@@ -1108,7 +1132,12 @@ class TrainerPanel(QWidget):
         # The real pot, now that the line of play can be costed. It used to be guessed
         # from how many actions preceded, which made "EV lost / pot" a ratio of a real
         # number to an invented one.
+        target_frequencies = self.target_frequencies(question)
         self.session.record(verdict, question.table.pot if question.table else None)
+        if target_frequencies:
+            self.session.record_mix(self.mix_context_key(question), target_frequencies, action)
+        if self.frequency_estimate is not None and target_frequencies:
+            self.session.record_frequency(self.frequency_estimate, target_frequencies)
         self.remember(question, verdict)
 
         for button in self.buttons:
@@ -1142,6 +1171,16 @@ class TrainerPanel(QWidget):
         self.stat_labels["Accuracy"].setText(f"{self.session.accuracy * 100:.0f}%")
         self.stat_labels["EV lost (bb)"].setText(f"{self.session.ev_loss:.2f}")
         self.stat_labels["EV lost / pot"].setText(f"{self.session.average_pot_loss * 100:.1f}%")
+        brier_snapshot = self.history.frequency_brier() if self.history is not None else None
+        brier = brier_snapshot.mean_loss if brier_snapshot is not None else self.session.average_frequency_brier
+        brier_count = brier_snapshot.scored_answers if brier_snapshot is not None else self.session.frequency_estimates
+        self.stat_labels["Frequency Brier"].setText("—" if brier is None else f"{brier:.3f} ({brier_count})")
+        mix_snapshot = self.history.mix_fidelity() if self.history is not None else None
+        mix_tv = (
+            mix_snapshot.mean_total_variation if mix_snapshot is not None else self.session.average_mix_total_variation
+        )
+        mix_contexts = mix_snapshot.contexts if mix_snapshot is not None else self.session.repeated_mix_contexts
+        self.stat_labels["Mix TV"].setText("—" if mix_tv is None else f"{mix_tv:.3f} ({mix_contexts})")
 
     def clear_answer(self) -> None:
         """Take down the previous question's buttons and strategy."""
@@ -1150,4 +1189,46 @@ class TrainerPanel(QWidget):
             widget.deleteLater()
         self.buttons.clear()
         self.tiles.clear()
+        self.frequency_button.setEnabled(False)
+        self.frequency_estimate = None
+        self.frequency_button.setText("Estimate action mix…")
+        self.frequency_button.setToolTip(
+            "Before revealing the solver strategy, allocate 100 percentage points across the legal actions."
+        )
         self.verdict_label.setText("")
+
+    def estimate_frequencies(self) -> None:
+        """Collect a mix estimate before the strategy is revealed."""
+        question = self.question
+        if question is None or self.verdict_label.text() or self.target_frequencies(question) is None:
+            return
+        dialog = FrequencyEstimateDialog(tuple(result.action for result in question.results), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.frequency_estimate = dialog.estimate()
+        self.frequency_button.setText("Edit action mix estimate…")
+        self.frequency_button.setToolTip("Estimate saved; answer to score it separately from EV loss.")
+
+    def mix_context_key(self, question: Question) -> tuple[str, ...]:
+        """Keep repeated-choice comparisons inside the same hand and strategy context."""
+        node = question.node
+        hero = question.spot.hero if node is None else node.hero
+        line = list(question.spot.line) if node is None else [(seat, move) for seat, move in node.path]
+        identity = node_identity(node_for(hero, line))
+        return (
+            self.simulation_id,
+            self.strategy_revision or "",
+            self.economic_context_id or "",
+            identity,
+            question.hand,
+        )
+
+    @staticmethod
+    def target_frequencies(question: Question) -> dict[str, float] | None:
+        """Use a target only if it is a complete probability vector over legal actions."""
+        frequencies = {result.action: result.frequency for result in question.results}
+        try:
+            brier_loss(frequencies, frequencies)
+        except ValueError:
+            return None
+        return frequencies

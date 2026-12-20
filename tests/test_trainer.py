@@ -239,6 +239,35 @@ def test_an_empty_session_reports_zero_rather_than_dividing_by_it():
     assert session.average_pot_loss == 0
 
 
+def test_frequency_brier_is_scored_separately_and_only_when_estimated():
+    session = Session()
+    target = {"Call": 0.65, "Raise100": 0.35}
+
+    assert session.average_frequency_brier is None
+    session.record_frequency({"Call": 0.55, "Raise100": 0.45}, target)
+
+    assert session.frequency_estimates == 1
+    assert session.average_frequency_brier == pytest.approx(0.02)
+    assert session.ev_loss == 0
+
+
+def test_mix_fidelity_waits_for_repeated_identical_context_and_updates_per_context():
+    session = Session()
+    key = ("tree", "revision", "node", "hand")
+    target = {"Call": 0.5, "Raise100": 0.5}
+
+    session.record_mix(key, target, "Call")
+    assert session.average_mix_total_variation is None
+
+    session.record_mix(key, target, "Call")
+    assert session.average_mix_total_variation == pytest.approx(0.5)
+    assert session.repeated_mix_contexts == 1
+
+    session.record_mix(key, target, "Raise100")
+    assert session.average_mix_total_variation == pytest.approx(1 / 6)
+    assert session.repeated_mix_contexts == 1
+
+
 # --------------------------------------------------------------------------------------
 # Against the real tree
 # --------------------------------------------------------------------------------------
