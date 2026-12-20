@@ -6,6 +6,7 @@ exactly where the interesting regressions live. These tests click real buttons w
 """
 
 import json
+import random
 import sys
 import threading
 import time
@@ -25,7 +26,7 @@ from preflop_advisor.gui import DEFAULT_WINDOW_SIZE, DatabaseProgress, MainWindo
 from preflop_advisor.hand_classes import classify
 from preflop_advisor.hand_convert_helper import convert_hand
 from preflop_advisor.hand_review_panel import COLUMNS as REVIEW_COLUMNS
-from preflop_advisor.history import TrainingAnswer, default_path
+from preflop_advisor.history import TrainingAnswer, canonical_hand_key, default_path
 from preflop_advisor.node_explorer_panel import EMPTY_STATE
 from preflop_advisor.outputframe import short_action_label
 from preflop_advisor.position_selector import PositionSelector
@@ -256,6 +257,191 @@ def main_window(qtbot, tmp_path):
 def test_main_window_builds_without_swallowing_errors(main_window, capsys):
     """MainWindow catches broad exceptions and prints them, so an empty stdout matters."""
     assert "Error" not in capsys.readouterr().out
+
+
+def test_a_trainer_study_uses_a_shared_assignment_and_resumes_the_pending_item(main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.study_seed.setValue(610)
+    trainer.study_policy_choice.setCurrentIndex(0)
+    trainer.start_study()
+
+    assert trainer.study_progress is not None, trainer.study_status_label.text()
+    assert trainer.question is not None
+    assert trainer.study_progress.assignment.budget == 2
+    pending = trainer.study_progress.presented_ids[-1]
+    other_arms = [
+        trainer.history.load_study(f"{trainer.study_key}:{policy}") for policy in ("fixed", "random", "adaptive")
+    ]
+    assert all(arm is not None for arm in other_arms)
+    assert len({arm.assignment for arm in other_arms if arm is not None}) == 1
+
+    trainer.start_study()
+    assert trainer.question is not None
+    assert trainer.study_progress is not None
+    assert trainer.study_progress.presented_ids[-1] == pending
+
+    trainer.answer(trainer.question.actions()[0])
+    assert trainer.study_progress.completed == 1
+    stored = trainer.history.load_study(f"{trainer.study_key}:fixed")
+    assert stored is not None
+    assert stored.completed == 1
+    trainer.study_policy_choice.setCurrentIndex(1)
+    trainer.start_study()
+    assert trainer.study_progress is not None
+    assert trainer.study_progress.policy == "random"
+    assert trainer.study_progress.assignment == stored.assignment
+
+
+def test_a_completed_study_comparison_stays_visible_when_resumed(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.question is not None
+    dealt: list[bool] = []
+    monkeypatch.setattr(trainer, "study_comparison_summary", lambda _key: "Observed delayed comparison")
+    monkeypatch.setattr(trainer, "next_hand", lambda: dealt.append(True))
+
+    trainer.start_study()
+
+    assert trainer.study_status_label.text() == "Observed delayed comparison"
+    assert dealt == []
+    assert trainer.question is None
+    assert trainer.question_study_item_id is None
+
+
+def test_blind_assessment_feedback_waits_until_all_arms_finish(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.question is not None
+    assert trainer.study_progress is not None
+    monkeypatch.setattr(type(trainer.study_progress), "record_assessment", lambda self, *_args, **_kwargs: None)
+    monkeypatch.setattr(trainer, "study_comparison_summary", lambda _key: "")
+    remembered: list[tuple[str, str | None, str | None]] = []
+    revealed: list[bool] = []
+    monkeypatch.setattr(
+        trainer,
+        "remember",
+        lambda *_args: remembered.append(
+            (trainer.study_question_phase, trainer.question_study_item_id, trainer.study_key)
+        ),
+    )
+    monkeypatch.setattr(trainer, "reveal", lambda *_args, **_kwargs: revealed.append(True))
+    trainer.study_question_phase = "assessment"
+    trainer.question_study_item_id = trainer.study_item_id(trainer.question)
+    assert trainer.study_question_phase == "assessment"
+    assert trainer.question_study_item_id is not None
+
+    type(trainer).answer(trainer, trainer.question.actions()[0])
+
+    assert remembered == [], remembered
+    assert revealed == []
+    assert "withheld" in trainer.verdict_label.text()
+
+
+def test_study_candidate_generation_uses_its_seed_not_the_trainers_prior_rng(qtbot, main_window, tmp_path):
+    first = main_window.trainer
+    second_window = MainWindow(history_path=default_path(tmp_path / "second"))
+    qtbot.addWidget(second_window)
+    second = second_window.trainer
+    for trainer, state in ((first, 7), (second, 901)):
+        trainer.study_budget.setValue(3)
+        trainer.study_seed.setValue(610)
+        trainer.rng = random.Random(state)
+        trainer.start_study()
+        assert trainer.study_progress is not None, trainer.study_status_label.text()
+
+    assert first.study_progress is not None
+    assert second.study_progress is not None
+    assert first.study_progress.assignment == second.study_progress.assignment
+
+
+def test_study_setup_clears_an_old_question_before_tree_validation(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.next_hand()
+    assert trainer.question is not None
+    monkeypatch.setattr(trainer, "tree_source", lambda: None)
+
+    trainer.start_study()
+
+    assert trainer.question is None
+    assert trainer.question_study_item_id is None
+    assert trainer.buttons == []
+
+
+def test_starting_a_study_clears_review_queue_provenance(main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.study_progress is not None
+    trainer.session_spots = [trainer.question.spot]
+    trainer.session_source_decision_ids = ["reviewed-source"]
+    trainer.source = "reviewed-source"
+    trainer.exercise_mode = "source-retraining"
+    trainer.source_decision_id = "reviewed-source"
+    trainer.question_source = "reviewed-source"
+    trainer.question_exercise_mode = "source-retraining"
+    trainer.question_source_decision_id = "reviewed-source"
+
+    trainer.start_study()
+
+    assert trainer.session_spots == []
+    assert trainer.session_source_decision_ids == []
+    assert trainer.source == ""
+    assert trainer.exercise_mode == "node-practice"
+    assert trainer.source_decision_id is None
+    assert trainer.question_source == ""
+    assert trainer.question_exercise_mode == "node-practice"
+    assert trainer.question_source_decision_id is None
+
+
+def test_study_candidates_group_suit_isomorphic_hands_across_action_families(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.next_hand()
+    question = trainer.question
+    assert question is not None
+    assert question.node is not None
+    suit_swap = str.maketrans({"d": "c", "c": "d", "h": "s", "s": "h"})
+    related = replace(question, hand=question.hand.translate(suit_swap))
+    related_node = replace(related.node, path=(("SB", "Raise"),))
+    related = replace(related, node=related_node)
+    all_in = replace(question, node=replace(question.node, path=(("SB", "All_In"),)))
+    items = (question, related, all_in)
+    generated = []
+
+    def candidate(_provider, _spot, _cards):
+        item = items[len(generated) % len(items)]
+        generated.append(item)
+        return item
+
+    monkeypatch.setattr(trainer, "candidate", candidate)
+
+    candidates = trainer.study_candidates(None, [question.spot], "PLO", seed=610)
+
+    assert len(generated) > 2
+    assert len(candidates) == 3
+    assert len({candidate.family for candidate in candidates.values()}) == 1
+    assert next(iter(candidates.values())).family == canonical_hand_key(question.hand)
+
+
+def test_leaving_a_study_for_an_external_question_cannot_score_its_pending_item(main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.question is not None
+    assert trainer.study_progress is not None
+    study_key = trainer.study_key
+    pending = trainer.study_progress.presented_ids[-1]
+
+    trainer.pause_study("Exact replay opened.")
+    trainer.answer(trainer.question.actions()[0])
+
+    stored = trainer.history.load_study(f"{study_key}:fixed")
+    assert stored is not None
+    assert stored.completed == 0
+    assert stored.presented_ids[-1] == pending
+    assert trainer.study_progress is None
 
 
 def test_selecting_a_hand_populates_the_grid(qtbot, main_window):

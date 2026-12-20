@@ -12,9 +12,12 @@ from __future__ import annotations
 import json
 import math
 import random
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Literal
+
+from .practice_scoring import mix_total_variation
 
 StudyPolicy = Literal["fixed", "random", "adaptive"]
 POLICIES: tuple[StudyPolicy, ...] = ("fixed", "random", "adaptive")
@@ -86,6 +89,8 @@ class StudyProgress:
     frequency_brier_scores: list[float | None] = field(default_factory=list)
     mix_tv_scores: list[float | None] = field(default_factory=list)
     completed_at: str | None = None
+    assessment_results: dict[str, tuple[float, float | None, float | None]] = field(default_factory=dict)
+    mix_counts_by_item: dict[str, dict[str, int]] = field(default_factory=dict)
 
     @classmethod
     def start(cls, assignment: StudyAssignment, policy: StudyPolicy) -> StudyProgress:
@@ -133,23 +138,73 @@ class StudyProgress:
             return ()
         return self.assignment.holdout_ids
 
+    def next_assessment_item_id(self, now: datetime) -> str | None:
+        """Return the next unscored blind item after the holdout becomes available."""
+        return next((item_id for item_id in self.assessment_ids(now) if item_id not in self.assessment_results), None)
+
+    @property
+    def assessment_summary(self) -> dict[str, tuple[int, float | None]]:
+        """Eligible denominator and mean for the separate delayed assessment."""
+        rows = list(self.assessment_results.values())
+        return {
+            "economic_loss_bb": (len(rows), _mean([loss for loss, _, _ in rows])),
+            "frequency_brier": _defined_summary([brier for _, brier, _ in rows]),
+            "mix_total_variation": _defined_summary([mix for _, _, mix in rows]),
+        }
+
     def record(
         self,
         loss_bb: float,
         *,
         frequency_brier: float | None = None,
         mix_tv: float | None = None,
+        item_id: str | None = None,
+        chosen_action: str | None = None,
+        target_frequencies: Mapping[str, float] | None = None,
         answered_at: datetime | None = None,
     ) -> None:
         """Record one response and any separately eligible frequency/mix scores."""
         _validate_response_cursor(self)
         _validate_response_scores(loss_bb, frequency_brier, mix_tv)
         moment = _answer_time(answered_at)
+        if (chosen_action is None) != (target_frequencies is None):
+            raise ValueError("A repeated-choice score needs both an action and target frequencies")
+        if chosen_action is not None and target_frequencies is not None:
+            selected_id = item_id or self.presented_ids[-1]
+            if selected_id != self.presented_ids[-1]:
+                raise ValueError("Repeated-choice score must name the current study item")
+            counts = self.mix_counts_by_item.get(selected_id, {action: 0 for action in target_frequencies})
+            if counts.keys() != target_frequencies.keys():
+                raise ValueError("Repeated-choice targets changed for one study item")
+            if chosen_action not in counts:
+                raise ValueError("Repeated choice must name a legal action")
+            next_counts = dict(counts)
+            next_counts[chosen_action] += 1
+            mix_tv = mix_total_variation(target_frequencies, next_counts)
+            self.mix_counts_by_item[selected_id] = next_counts
         self.losses_bb.append(loss_bb)
         self.frequency_brier_scores.append(frequency_brier)
         self.mix_tv_scores.append(mix_tv)
         if self.completed == self.assignment.budget:
             self.completed_at = moment.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+    def record_assessment(
+        self,
+        item_id: str,
+        loss_bb: float,
+        *,
+        frequency_brier: float | None = None,
+        mix_tv: float | None = None,
+        answered_at: datetime | None = None,
+    ) -> None:
+        """Record one delayed response, refusing training or not-yet-blind items."""
+        moment = _answer_time(answered_at)
+        if item_id not in self.assessment_ids(moment):
+            raise ValueError("Assessment item is not available in the blind holdout")
+        if item_id in self.assessment_results:
+            raise ValueError("Assessment item has already been answered")
+        _validate_response_scores(loss_bb, frequency_brier, mix_tv)
+        self.assessment_results[item_id] = (loss_bb, frequency_brier, mix_tv)
 
     def _adaptive_item_id(self, attempt: int) -> str:
         counts = {item_id: 0 for item_id in self.assignment.practice_ids}
@@ -185,6 +240,11 @@ class StudyProgress:
                 "frequency_brier_scores": self.frequency_brier_scores,
                 "mix_tv_scores": self.mix_tv_scores,
                 "completed_at": self.completed_at,
+                "assessment_results": {
+                    item_id: [loss, brier, mix]
+                    for item_id, (loss, brier, mix) in sorted(self.assessment_results.items())
+                },
+                "mix_counts_by_item": self.mix_counts_by_item,
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -214,14 +274,7 @@ class StudyComparison:
     @classmethod
     def from_arms(cls, arms: dict[StudyPolicy, StudyProgress]) -> StudyComparison:
         """Compare only complete arms from one identical, equal-budget assignment."""
-        if set(arms) != set(POLICIES):
-            raise ValueError("A study comparison needs fixed, random, and adaptive arms")
-        assignments = {progress.assignment for progress in arms.values()}
-        if len(assignments) != 1:
-            raise ValueError("Study arms must share one assignment and budget")
-        assignment = next(iter(assignments))
-        if any(progress.policy != policy for policy, progress in arms.items()):
-            raise ValueError("Study arm keys must match their policies")
+        assignment = _comparison_assignment(arms)
         if any(progress.completed != assignment.budget or progress.completed_at is None for progress in arms.values()):
             raise ValueError("Every study arm must complete its equal training budget")
         return cls(
@@ -229,6 +282,31 @@ class StudyComparison:
             holdout_ids=assignment.holdout_ids,
             metrics_by_policy={policy: progress.metric_summary for policy, progress in arms.items()},
         )
+
+    @classmethod
+    def from_delayed_assessments(cls, arms: dict[StudyPolicy, StudyProgress]) -> StudyComparison:
+        """Compare only arms with every shared blind item answered after its delay."""
+        assignment = _comparison_assignment(arms)
+        if any(progress.completed != assignment.budget for progress in arms.values()):
+            raise ValueError("Every study arm must complete its equal training budget")
+        if any(set(progress.assessment_results) != set(assignment.holdout_ids) for progress in arms.values()):
+            raise ValueError("Every study arm must complete the shared delayed assessment")
+        return cls(
+            budget=assignment.budget,
+            holdout_ids=assignment.holdout_ids,
+            metrics_by_policy={policy: progress.assessment_summary for policy, progress in arms.items()},
+        )
+
+
+def _comparison_assignment(arms: dict[StudyPolicy, StudyProgress]) -> StudyAssignment:
+    if set(arms) != set(POLICIES):
+        raise ValueError("A study comparison needs fixed, random, and adaptive arms")
+    if any(progress.policy != policy for policy, progress in arms.items()):
+        raise ValueError("Study arm keys must match their policies")
+    assignments = {progress.assignment for progress in arms.values()}
+    if len(assignments) != 1:
+        raise ValueError("Study arms must share one assignment and budget")
+    return next(iter(assignments))
 
 
 def _validate_assignment(assignment: StudyAssignment) -> None:
@@ -332,6 +410,27 @@ def _parse_study_progress(raw: object) -> StudyProgress:
         raise TypeError("Study state must be a JSON object")
     if raw["version"] != 1:
         raise ValueError("Unsupported study state version")
+    raw_assessments = raw.get("assessment_results", {})
+    raw_mix_counts = raw.get("mix_counts_by_item", {})
+    if not isinstance(raw_assessments, dict) or not isinstance(raw_mix_counts, dict):
+        raise TypeError("Study assessment and mix counts must be JSON objects")
+    assessments: dict[str, tuple[float, float | None, float | None]] = {}
+    for item_id, scores in raw_assessments.items():
+        if not isinstance(scores, list) or len(scores) != 3:
+            raise TypeError("Study assessment scores must be three-value lists")
+        loss, brier, mix = scores
+        assessments[str(item_id)] = (
+            float(loss),
+            None if brier is None else float(brier),
+            None if mix is None else float(mix),
+        )
+    mix_counts: dict[str, dict[str, int]] = {}
+    for item_id, counts in raw_mix_counts.items():
+        if not isinstance(counts, dict):
+            raise TypeError("Study choice counts must be JSON objects")
+        if any(isinstance(count, bool) or not isinstance(count, int) for count in counts.values()):
+            raise TypeError("Study choice counts must be integers")
+        mix_counts[str(item_id)] = {str(action): count for action, count in counts.items()}
     source = raw["assignment"]
     assignment = StudyAssignment(
         seed=int(source["seed"]),
@@ -349,6 +448,8 @@ def _parse_study_progress(raw: object) -> StudyProgress:
         frequency_brier_scores=list(raw["frequency_brier_scores"]),
         mix_tv_scores=list(raw["mix_tv_scores"]),
         completed_at=raw["completed_at"],
+        assessment_results=assessments,
+        mix_counts_by_item=mix_counts,
     )
 
 
@@ -357,6 +458,38 @@ def _validate_progress(progress: StudyProgress) -> None:
     _validate_progress_schedule(progress)
     _validate_progress_metrics(progress)
     _validate_progress_completion(progress)
+    _validate_assessments(progress)
+    _validate_mix_counts(progress)
+
+
+def _validate_assessments(progress: StudyProgress) -> None:
+    if not isinstance(progress.assessment_results, dict):
+        raise TypeError("Study assessment state must be a mapping")
+    if any(item_id not in progress.assignment.holdout_ids for item_id in progress.assessment_results):
+        raise ValueError("Study assessment contains a non-holdout item")
+    for scores in progress.assessment_results.values():
+        if not isinstance(scores, tuple) or len(scores) != 3:
+            raise ValueError("Study assessment has malformed metric scores")
+        loss_bb, frequency_brier, mix_tv = scores
+        _validate_response_scores(loss_bb, frequency_brier, mix_tv)
+
+
+def _validate_mix_counts(progress: StudyProgress) -> None:
+    answered_ids = progress.presented_ids[: progress.completed]
+    allowed_counts = {item_id: answered_ids.count(item_id) for item_id in set(answered_ids)}
+    for item_id, counts in progress.mix_counts_by_item.items():
+        _validate_mix_count_item(item_id, counts, allowed_counts)
+
+
+def _validate_mix_count_item(item_id: str, counts: dict[str, int], allowed_counts: dict[str, int]) -> None:
+    if item_id not in allowed_counts:
+        raise ValueError("Study choice counts contain an unanswered item")
+    if not counts or any(not action for action in counts):
+        raise ValueError("Study choice counts need named legal actions")
+    if any(isinstance(count, bool) or not isinstance(count, int) or count < 0 for count in counts.values()):
+        raise ValueError("Study choice counts must be nonnegative integers")
+    if sum(counts.values()) > allowed_counts[item_id]:
+        raise ValueError("Study choice counts exceed the answered item count")
 
 
 def _validate_progress_cursor(progress: StudyProgress) -> None:

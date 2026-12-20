@@ -24,6 +24,7 @@ from preflop_advisor.history import (
     now,
     period_since,
 )
+from preflop_advisor.practice_study import StudyAssignment, StudyCandidate, StudyProgress
 from preflop_advisor.scoring import SCORING_VERSION
 
 
@@ -245,6 +246,39 @@ def test_migrating_a_history_is_idempotent(tmp_path):
         history.record(answer())
     with TrainingHistory(path) as history:
         assert history.snapshot().hands == 1
+
+
+def test_study_arm_survives_restart_and_can_be_forgotten(tmp_path):
+    path = default_path(tmp_path)
+    assignment = StudyAssignment.create(
+        (
+            StudyCandidate("item-a", "family-a"),
+            StudyCandidate("item-b", "family-b"),
+            StudyCandidate("item-c", "family-c"),
+        ),
+        seed=17,
+        budget=2,
+        assessment_delay=timedelta(0),
+    )
+    progress = StudyProgress.start(assignment, "adaptive")
+    first_item = progress.next_item_id()
+    assert first_item is not None
+    progress.record(0.25, frequency_brier=0.5)
+    progress.next_item_id()
+    progress.record(0.5)
+    for item_id in progress.assessment_ids(datetime.now(timezone.utc)):
+        progress.record_assessment(item_id, 0.75)
+
+    with TrainingHistory(path) as store:
+        store.save_study("tree:revision:adaptive", progress)
+
+    with TrainingHistory(path) as store:
+        restored = store.load_study("tree:revision:adaptive")
+        assert restored is not None
+        assert restored.to_json() == progress.to_json()
+        assert restored.next_item_id() == progress.next_item_id()
+        store.delete_study("tree:revision:adaptive")
+        assert store.load_study("tree:revision:adaptive") is None
 
 
 def test_a_history_written_by_a_newer_build_is_refused_rather_than_mangled(tmp_path):
