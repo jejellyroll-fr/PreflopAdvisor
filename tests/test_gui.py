@@ -636,6 +636,63 @@ def test_answering_grades_the_choice_and_reveals_the_strategy(qtbot, main_window
     assert all(not button.isEnabled() for button in trainer.buttons), "no answering twice"
 
 
+def test_frequency_estimate_is_collected_before_reveal_and_saved_separately(main_window, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+
+    from preflop_advisor import trainer_panel
+
+    trainer = main_window.trainer
+    trainer.next_hand()
+    question = trainer.question
+    assert question is not None
+    from dataclasses import replace
+
+    total = sum(result.frequency for result in question.results)
+    question = replace(
+        question,
+        results=tuple(replace(result, frequency=result.frequency / total) for result in question.results),
+    )
+    trainer.question = question
+    target = {result.action: result.frequency for result in question.results}
+
+    class AcceptedEstimate:
+        def __init__(self, actions, _parent):
+            self.actions = actions
+
+        def exec(self):
+            assert trainer.tiles == [], "the strategy must not be visible before the estimate"
+            return QDialog.DialogCode.Accepted
+
+        def estimate(self):
+            return target
+
+    monkeypatch.setattr(trainer_panel, "FrequencyEstimateDialog", AcceptedEstimate)
+    trainer.estimate_frequencies()
+    assert trainer.tiles == []
+    assert trainer.frequency_estimate == target
+
+    trainer.answer(question.actions()[0])
+    stored = main_window.history.answers()[0]
+
+    assert stored.frequency_brier == pytest.approx(0.0)
+    assert dict(stored.frequency_estimate or ()) == target
+    assert dict(stored.target_frequencies) == target
+    assert trainer.stat_labels["Frequency Brier"].text().startswith("0.000 (1)")
+
+
+def test_in_memory_mix_fidelity_uses_canonical_hand_identity(main_window):
+    from dataclasses import replace
+
+    trainer = main_window.trainer
+    trainer.next_hand()
+    question = trainer.question
+    assert question is not None
+    first_suit_isomorph = replace(question, hand="AhKs4h3s")
+    second_suit_isomorph = replace(question, hand="AdKc4d3c")
+
+    assert trainer.mix_context_key(first_suit_isomorph) == trainer.mix_context_key(second_suit_isomorph)
+
+
 def test_the_session_tally_follows_the_answers(qtbot, main_window):
     trainer = main_window.trainer
 

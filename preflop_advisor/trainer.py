@@ -18,6 +18,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from .practice_scoring import brier_loss, mix_total_variation
 from .scoring import BLUNDER, DEFAULT_THRESHOLDS, score_choice, strategy_issue
 from .strategy import Node, StrategyResult
 from .table_state import TableState
@@ -90,6 +91,13 @@ class Verdict:
 
 
 @dataclass
+class _MixRun:
+    target: dict[str, float]
+    played: dict[str, int]
+    scored: float | None = None
+
+
+@dataclass
 class Session:
     """Running tally of one sitting."""
 
@@ -99,6 +107,11 @@ class Session:
     #: Hands whose pot could be worked out, which is what the pot ratio averages over.
     costed_hands: int = 0
     counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(VERDICTS, 0))
+    frequency_brier_total: float = 0.0
+    frequency_estimates: int = 0
+    mix_runs: dict[tuple[str, ...], _MixRun] = field(default_factory=dict)
+    repeated_mix_total_variation: float = 0.0
+    repeated_mix_contexts: int = 0
 
     def record(self, verdict: Verdict, pot: float | None) -> None:
         """Add one answer to the tally.
@@ -116,6 +129,35 @@ class Session:
             self.pot_loss += verdict.loss / pot
             self.costed_hands += 1
 
+    def record_frequency(self, estimate: dict[str, float], target: dict[str, float]) -> None:
+        """Record one independently collected frequency estimate."""
+        self.frequency_brier_total += brier_loss(estimate, target)
+        self.frequency_estimates += 1
+
+    def record_mix(self, key: tuple[str, ...], target: dict[str, float], chosen: str) -> None:
+        """Track repeated choices for one exact hand and strategy context."""
+        if chosen not in target:
+            raise ValueError("chosen action is not part of the target mix")
+        run = self.mix_runs.get(key)
+        if run is not None and run.target != target and run.scored is not None:
+            self.repeated_mix_total_variation -= run.scored
+            self.repeated_mix_contexts -= 1
+        if run is None or run.target != target:
+            run = _MixRun(target=dict(target), played=dict.fromkeys(target, 0))
+            self.mix_runs[key] = run
+        run.played[chosen] += 1
+        score = mix_total_variation(run.target, run.played)
+        if score is not None:
+            # Keep one current score per repeated context; do not overweight a hand just
+            # because it has been asked more times than another hand.
+            previous = run.scored
+            if previous is None:
+                self.repeated_mix_contexts += 1
+            else:
+                self.repeated_mix_total_variation -= previous
+            self.repeated_mix_total_variation += score
+            run.scored = score
+
     @property
     def accuracy(self) -> float:
         """Share of answers the solver would not have distinguished from its own."""
@@ -129,6 +171,14 @@ class Session:
         cannot be read would otherwise drag the ratio down by counting as a nought.
         """
         return self.pot_loss / self.costed_hands if self.costed_hands else 0.0
+
+    @property
+    def average_frequency_brier(self) -> float | None:
+        return self.frequency_brier_total / self.frequency_estimates if self.frequency_estimates else None
+
+    @property
+    def average_mix_total_variation(self) -> float | None:
+        return self.repeated_mix_total_variation / self.repeated_mix_contexts if self.repeated_mix_contexts else None
 
 
 def deal(num_cards: int, rng: random.Random | None = None) -> str:

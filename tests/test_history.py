@@ -85,6 +85,7 @@ def test_the_hand_is_stored_concretely_and_canonically():
     assert recorded.hand == "AhKs4h3s"
     assert recorded.hand_key == "(3K)(4A)"
     assert "double-suited" in recorded.hand_classes
+    assert answer(hand="AdKc4d3c").hand_key == recorded.hand_key
 
 
 def test_an_unreadable_hand_is_kept_rather_than_refused():
@@ -117,6 +118,46 @@ def test_an_answer_survives_a_restart(tmp_path):
     assert stored[0].ev_loss == 0.30
     assert stored[0].verdict == "Mistake"
     assert stored[0].node_id == "BB:SB Raise"
+
+
+def test_frequency_estimate_and_target_mix_survive_a_restart(tmp_path):
+    path = default_path(tmp_path)
+    estimate = {"Call": 0.55, "Raise": 0.45}
+    target = {"Call": 0.65, "Raise": 0.35}
+    with TrainingHistory(path) as first:
+        first.record(answer(frequency_estimate=estimate, target_frequencies=target))
+
+    with TrainingHistory(path) as second:
+        stored = second.answers()[0]
+        snapshot = second.frequency_brier()
+
+    assert dict(stored.frequency_estimate or ()) == estimate
+    assert dict(stored.target_frequencies) == target
+    assert stored.frequency_brier == pytest.approx(0.02)
+    assert snapshot.scored_answers == 1
+    assert snapshot.mean_loss == pytest.approx(0.02)
+
+
+def test_mix_fidelity_uses_only_repeated_same_hand_and_strategy_context(history):
+    target = {"Call": 0.5, "Raise": 0.5}
+    context = {"target_frequencies": target, "strategy_revision": "policy-a", "economic_context_id": "context-a"}
+    history.record(answer(chosen="Call", **context))
+
+    assert history.mix_fidelity().mean_total_variation is None
+    assert history.mix_fidelity().contexts == 0
+
+    history.record(answer(chosen="Call", **context))
+    snapshot = history.mix_fidelity()
+    assert snapshot.contexts == 1
+    assert snapshot.mean_total_variation == pytest.approx(0.5)
+
+    history.record(answer(chosen="Raise", **context))
+    snapshot = history.mix_fidelity()
+    assert snapshot.contexts == 1
+    assert snapshot.mean_total_variation == pytest.approx(1 / 6)
+
+    history.record(answer(chosen="Call", **(context | {"strategy_revision": "policy-b"})))
+    assert history.mix_fidelity().contexts == 1, "a different policy must not reuse prior choices"
 
 
 def test_the_session_of_an_answer_is_written_with_it(tmp_path):
@@ -229,6 +270,7 @@ def test_the_indexes_the_queries_lean_on_exist(tmp_path):
         "idx_answers_simulation_id_node",
         "idx_answers_context",
         "idx_answers_training_context",
+        "idx_answers_mix_context",
     } <= names
 
 
