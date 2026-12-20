@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import theme
+from .card_art import CardLabel, Deck
 from .settings import ConfigSource
 from .tree_reader import TreeReader
 from .types import Grid, Result
@@ -367,7 +368,7 @@ class OutputFrame(QWidget):
         self.info_layout = QGridLayout(self.info_frame)
         self.info_layout.setContentsMargins(4, 4, 4, 4)
 
-        self.card_labels_list: list[QLabel] = []
+        self.card_labels_list: list[CardLabel] = []
         self.card_labels()
         self.info_layout.addWidget(self.general_infos_label, 0, len(self.card_labels_list))
         self.info_layout.setColumnStretch(len(self.card_labels_list), 1)
@@ -410,23 +411,19 @@ class OutputFrame(QWidget):
     def card_labels(self) -> None:
         self.card_labels_list = []
         for i in range(5):
-            label = QLabel("", self.info_frame)
+            label = CardLabel(self.info_frame)
             label.setFont(QFont(theme.FONT_FAMILY, 20, QFont.Weight.Bold))
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.card_labels_list.append(label)
             self.info_layout.addWidget(label, 0, i)
 
     def set_card_label(self, hand: str) -> None:
-        hand_remaining = hand
+        for index, label in enumerate(self.card_labels_list):
+            label.set_card(hand[index * 2 : index * 2 + 2])
+
+    def set_deck(self, deck: Deck | None) -> None:
         for label in self.card_labels_list:
-            if not hand_remaining:
-                label.setText("")
-                label.setStyleSheet("")
-                continue
-            card, hand_remaining = hand_remaining[0:2], hand_remaining[2:]
-            suit = card[1]
-            label.setStyleSheet(f"color: {theme.SUIT_COLORS[suit]};")
-            label.setText(card[0] + theme.SUIT_SYMBOLS[suit])
+            label.set_deck(deck)
 
     def update_info_frame(self, hand: str, position: str, treeinfo: str) -> None:
         self.set_card_label(hand)

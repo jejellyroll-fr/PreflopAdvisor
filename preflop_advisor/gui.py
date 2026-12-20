@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from . import sqlite_store
 from .analytics_panel import AnalyticsPanel
+from .card_art import load_deck
 from .card_selector import CardSelector
 from .config_store import LayeredConfig, user_config_path
 from .config_tab import ConfigTab
@@ -256,7 +257,10 @@ class MainWindow(QMainWindow):
         # The configuration tab edits the user layer of the config and, on save, asks the
         # window to redraw with the new values and rebuild the sim list if it changed.
         self.config_tab = ConfigTab(self.configs)
-        self.config_tab.configChanged.connect(self.on_configuration_changed)
+        self.config_tab.configChanged.connect(self.on_config_tab_saved)
+        self._appearance_path = self.configs.get("Appearance", "DeckFolder", "") or ""
+        self._nonappearance = self.nonappearance_config()
+        self.apply_appearance()
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self.advisor, "Advisor")
@@ -479,6 +483,34 @@ class MainWindow(QMainWindow):
             self.tree_selector.dropdown.setCurrentIndex(index)
         self.statusBar().showMessage(f"Imported {wizard.imported_key}.", 10000)
 
+    def nonappearance_config(self) -> dict[str, dict[str, str | None]]:
+        values = {name: self.configs.section(name) for name in self.configs.sections() if name != "Appearance"}
+        # The existing Configuration editors canonicalize boolean case and whitespace
+        # around tree fields on every save. These are not changes to a simulation.
+        choices = values.get("TreeSelector", {})
+        if choices.get("tooltips") is not None:
+            choices["tooltips"] = str(choices["tooltips"]).lower()
+        trees = values.get("TreeInfos", {})
+        for key in self.configs.tree_keys():
+            value = trees.get(key)
+            if value is not None:
+                trees[key] = ",".join(part.strip() for part in value.split(",", 4))
+        return values
+
+    def apply_appearance(self) -> None:
+        self._appearance_path = self.configs.get("Appearance", "DeckFolder", "") or ""
+        deck = load_deck(self._appearance_path)
+        self.trainer.table.set_deck(deck)
+        self.explorer.table.set_deck(deck)
+        self.output.set_deck(deck)
+
+    def on_config_tab_saved(self) -> None:
+        path_changed = (self.configs.get("Appearance", "DeckFolder", "") or "") != self._appearance_path
+        only_appearance = path_changed and self.nonappearance_config() == self._nonappearance
+        self.apply_appearance()
+        if not only_appearance:
+            self.on_configuration_changed()
+
     def on_configuration_changed(self) -> None:
         """A setting was saved in the Configuration tab.
 
@@ -487,6 +519,7 @@ class MainWindow(QMainWindow):
         takes effect on the next render, which is this call. Cache and database settings
         apply to the next sim load, which is also covered here.
         """
+        self._nonappearance = self.nonappearance_config()
         self.tree_selector.refresh_trees(self.configs.section("TreeInfos"), self.configs.section("TreeToolTips"))
         # A survey is remembered by the folder it read, and a saved setting can change what
         # that folder means -- another stack, another kind, another column mapping. Forgotten
