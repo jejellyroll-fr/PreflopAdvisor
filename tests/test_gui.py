@@ -296,6 +296,8 @@ def test_a_trainer_study_uses_a_shared_assignment_and_resumes_the_pending_item(m
 def test_a_completed_study_comparison_stays_visible_when_resumed(monkeypatch, main_window):
     trainer = main_window.trainer
     trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.question is not None
     dealt: list[bool] = []
     monkeypatch.setattr(trainer, "study_comparison_summary", lambda _key: "Observed delayed comparison")
     monkeypatch.setattr(trainer, "next_hand", lambda: dealt.append(True))
@@ -304,6 +306,38 @@ def test_a_completed_study_comparison_stays_visible_when_resumed(monkeypatch, ma
 
     assert trainer.study_status_label.text() == "Observed delayed comparison"
     assert dealt == []
+    assert trainer.question is None
+    assert trainer.question_study_item_id is None
+
+
+def test_blind_assessment_feedback_waits_until_all_arms_finish(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.question is not None
+    assert trainer.study_progress is not None
+    monkeypatch.setattr(type(trainer.study_progress), "record_assessment", lambda self, *_args, **_kwargs: None)
+    monkeypatch.setattr(trainer, "study_comparison_summary", lambda _key: "")
+    remembered: list[tuple[str, str | None, str | None]] = []
+    revealed: list[bool] = []
+    monkeypatch.setattr(
+        trainer,
+        "remember",
+        lambda *_args: remembered.append(
+            (trainer.study_question_phase, trainer.question_study_item_id, trainer.study_key)
+        ),
+    )
+    monkeypatch.setattr(trainer, "reveal", lambda *_args, **_kwargs: revealed.append(True))
+    trainer.study_question_phase = "assessment"
+    trainer.question_study_item_id = trainer.study_item_id(trainer.question)
+    assert trainer.study_question_phase == "assessment"
+    assert trainer.question_study_item_id is not None
+
+    type(trainer).answer(trainer, trainer.question.actions()[0])
+
+    assert remembered == [], remembered
+    assert revealed == []
+    assert "withheld" in trainer.verdict_label.text()
 
 
 def test_study_candidate_generation_uses_its_seed_not_the_trainers_prior_rng(qtbot, main_window, tmp_path):

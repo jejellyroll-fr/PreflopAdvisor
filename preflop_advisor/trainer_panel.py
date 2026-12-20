@@ -1012,6 +1012,14 @@ class TrainerPanel(QWidget):
         )
         comparison = self.study_comparison_summary(key)
         if comparison:
+            self.clear_answer()
+            self.question = None
+            self.question_study_item_id = None
+            self.pending_study_item_id = None
+            self.study_question_phase = "training"
+            self.table.show_state(None)
+            self.spot_label.setText("Study comparison complete.")
+            self.next_button.setText("Deal a hand")
             self.study_status_label.setText(comparison)
             return
         self.next_hand()
@@ -1427,6 +1435,7 @@ class TrainerPanel(QWidget):
         question = self.question
         if question is None:  # pragma: no cover - the buttons only exist with a question
             return
+        blind_assessment = self.study_question_phase == "assessment" and self.question_study_item_id is not None
 
         verdict = grade(
             question.results,
@@ -1443,6 +1452,7 @@ class TrainerPanel(QWidget):
             self.session.record_mix(self.mix_context_key(question), target_frequencies, action)
         if self.frequency_estimate is not None and target_frequencies:
             self.session.record_frequency(self.frequency_estimate, target_frequencies)
+        comparison = ""
         study_item_id = self.question_study_item_id
         if (
             study_item_id is not None
@@ -1480,6 +1490,12 @@ class TrainerPanel(QWidget):
             comparison = self.study_comparison_summary(self.study_key)
             if comparison:
                 self.study_status_label.setText(comparison)
+        if blind_assessment and not comparison:
+            for button in self.buttons:
+                button.setEnabled(False)
+            self.verdict_label.setText("Assessment recorded; feedback is withheld until all study arms finish.")
+            self.next_button.setText("Next hand")
+            return
         self.remember(question, verdict)
 
         for button in self.buttons:
