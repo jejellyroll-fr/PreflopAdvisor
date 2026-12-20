@@ -6,6 +6,7 @@ exactly where the interesting regressions live. These tests click real buttons w
 """
 
 import json
+import random
 import sys
 import threading
 import time
@@ -290,6 +291,42 @@ def test_a_trainer_study_uses_a_shared_assignment_and_resumes_the_pending_item(m
     assert trainer.study_progress is not None
     assert trainer.study_progress.policy == "random"
     assert trainer.study_progress.assignment == stored.assignment
+
+
+def test_study_candidate_generation_uses_its_seed_not_the_trainers_prior_rng(qtbot, main_window, tmp_path):
+    first = main_window.trainer
+    second_window = MainWindow(history_path=default_path(tmp_path / "second"))
+    qtbot.addWidget(second_window)
+    second = second_window.trainer
+    for trainer, state in ((first, 7), (second, 901)):
+        trainer.study_budget.setValue(3)
+        trainer.study_seed.setValue(610)
+        trainer.rng = random.Random(state)
+        trainer.start_study()
+        assert trainer.study_progress is not None, trainer.study_status_label.text()
+
+    assert first.study_progress is not None
+    assert second.study_progress is not None
+    assert first.study_progress.assignment == second.study_progress.assignment
+
+
+def test_leaving_a_study_for_an_external_question_cannot_score_its_pending_item(main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.question is not None
+    assert trainer.study_progress is not None
+    study_key = trainer.study_key
+    pending = trainer.study_progress.presented_ids[-1]
+
+    trainer.pause_study("Exact replay opened.")
+    trainer.answer(trainer.question.actions()[0])
+
+    stored = trainer.history.load_study(f"{study_key}:fixed")
+    assert stored is not None
+    assert stored.completed == 0
+    assert stored.presented_ids[-1] == pending
+    assert trainer.study_progress is None
 
 
 def test_selecting_a_hand_populates_the_grid(qtbot, main_window):

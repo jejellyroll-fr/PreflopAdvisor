@@ -135,6 +135,8 @@ class TrainerPanel(QWidget):
         self.study_progress: StudyProgress | None = None
         self.study_key: str | None = None
         self.study_question_phase: str = "training"
+        self.pending_study_item_id: str | None = None
+        self.question_study_item_id: str | None = None
 
         # What the table is worth, replaced by whichever tree the next hand comes from.
         # Held from the start rather than only once a hand has been dealt: a panel whose
@@ -372,6 +374,7 @@ class TrainerPanel(QWidget):
 
         :param source_decision_id: Opaque source-decision ID, kept with each resulting answer.
         """
+        self.pause_study("A different training spot was selected.")
         self.pinned_spot = spot
         self.session_spots = []
         self.session_source_decision_ids = []
@@ -400,6 +403,7 @@ class TrainerPanel(QWidget):
         The filter keeps no exact line: the queue is what narrows the session, and a filter
         pinned to one node would refuse the other four.
         """
+        self.pause_study("A different training queue was selected.")
         self.session_spots = list(spots)
         ids = list(source_decision_ids or ())
         self.session_source_decision_ids = (ids + [None] * len(spots))[: len(spots)]
@@ -507,6 +511,7 @@ class TrainerPanel(QWidget):
         """
         if self._filling_choice or (self.pinned_spot is None and not self.session_spots):
             return
+        self.pause_study("The selected situation changed.")
         self.pinned_spot = None
         self.session_spots = []
         self.session_source_decision_ids = []
@@ -528,6 +533,8 @@ class TrainerPanel(QWidget):
         # go on offering the previous hand to grade, and asking whether there is a question
         # is how everything else in here -- and in the tests -- reads the panel's state.
         self.question = None
+        self.question_study_item_id = None
+        self.pending_study_item_id = None
         self.selection_reason = ""
         self.selection_reason_label.clear()
         self.selection_reason_label.hide()
@@ -550,6 +557,8 @@ class TrainerPanel(QWidget):
             return
 
         self.question = question
+        self.question_study_item_id = self.pending_study_item_id
+        self.pending_study_item_id = None
         self.question_source = self.source
         self.question_exercise_mode = self.exercise_mode
         self.question_source_decision_id = self.source_decision_id
@@ -563,6 +572,7 @@ class TrainerPanel(QWidget):
 
     def replay_decision(self, reviewed: ReviewedDecision) -> bool:
         """Ask one matched decision with its original cards and pre-action context."""
+        self.pause_study("Exact replay opened.")
         self.clear_answer()
         self.question = None
         decision = reviewed.decision
@@ -586,6 +596,7 @@ class TrainerPanel(QWidget):
 
     def present_exact_replay(self, question: Question | None, spot: Spot | None, decision: RealDecision) -> bool:
         """Display one validated replay and attach its provenance to the next answer."""
+        self.pause_study("Exact replay opened.")
         if question is None or spot is None or question.table is None:
             return self.exact_replay_unavailable("the source table state cannot be displayed")
         if decision.pot_bb is None or decision.taken.to_call_bb is None:
@@ -611,6 +622,8 @@ class TrainerPanel(QWidget):
         self.offer_spots(self.seats)
         self.filter = replace(self.filter, exact_line=tuple(spot.line))
         self.question = question
+        self.question_study_item_id = None
+        self.pending_study_item_id = None
         self.question_source = ""
         self.question_exercise_mode = "exact-replay"
         self.question_source_decision_id = self.source_decision_id
@@ -888,6 +901,7 @@ class TrainerPanel(QWidget):
                 self.study_status_label.setText("The saved study item is no longer available in this tree.")
             elif self.study_question_phase == "assessment":
                 self.selection_reason = "Delayed blind assessment item"
+            self.pending_study_item_id = item_id if question is not None else None
             return question
         pool = list(self.candidates(provider, spots, cards, self.pool_size()))
         if not pool:
@@ -976,7 +990,14 @@ class TrainerPanel(QWidget):
         self.offer_spots(list(metadata.seats))
         self.update_filter_options(list(metadata.seats), metadata.game)
         spots = self.chosen_spots(list(metadata.seats))
-        questions = list(self.candidates(provider, spots, CARDS_PER_GAME.get(metadata.game.upper(), 4), len(spots)))
+        seed = self.study_seed.value()
+        budget = self.study_budget.value()
+        previous_rng = self.rng
+        self.rng = random.Random(seed)
+        try:
+            questions = list(self.candidates(provider, spots, CARDS_PER_GAME.get(metadata.game.upper(), 4), len(spots)))
+        finally:
+            self.rng = previous_rng
         unique: dict[str, StudyCandidate] = {}
         for question in questions:
             if question.node is None:
@@ -985,8 +1006,6 @@ class TrainerPanel(QWidget):
             family = family_of(list(question.node.path), question.node.hero)
             if family != "unknown":
                 unique[item_id] = StudyCandidate(item_id, family)
-        seed = self.study_seed.value()
-        budget = self.study_budget.value()
         key = self.study_context_key(seed, budget)
         try:
             arms = {policy: self.history.load_study(f"{key}:{policy}") for policy in POLICIES}
@@ -1032,6 +1051,18 @@ class TrainerPanel(QWidget):
         self.study_dialog.show()
         self.study_dialog.raise_()
         self.study_dialog.activateWindow()
+
+    def pause_study(self, reason: str) -> None:
+        """Stop study scoring while preserving its unanswered item for resumption."""
+        if self.study_progress is None or self.study_key is None or self.history is None:
+            return
+        progress = self.study_progress
+        self.history.save_study(f"{self.study_key}:{progress.policy}", progress)
+        self.study_progress = None
+        self.study_key = None
+        self.question_study_item_id = None
+        self.pending_study_item_id = None
+        self.study_status_label.setText(f"Study paused: {reason} Open Study to resume the pending item.")
 
     def study_comparison_summary(self, study_key: str) -> str:
         """Show a measured comparison only after all arms finish the shared holdout."""
@@ -1375,7 +1406,14 @@ class TrainerPanel(QWidget):
             self.session.record_mix(self.mix_context_key(question), target_frequencies, action)
         if self.frequency_estimate is not None and target_frequencies:
             self.session.record_frequency(self.frequency_estimate, target_frequencies)
-        if self.study_progress is not None and self.study_key is not None and self.history is not None:
+        study_item_id = self.question_study_item_id
+        if (
+            study_item_id is not None
+            and study_item_id == self.study_item_id(question)
+            and self.study_progress is not None
+            and self.study_key is not None
+            and self.history is not None
+        ):
             answered_at = datetime.now(timezone.utc)
             brier = (
                 brier_loss(self.frequency_estimate, target_frequencies)
@@ -1383,18 +1421,14 @@ class TrainerPanel(QWidget):
                 else None
             )
             if self.study_question_phase == "assessment":
-                item_id = self.study_progress.next_assessment_item_id(datetime.now(timezone.utc))
-                if item_id is None:
-                    self.study_status_label.setText("The delayed assessment item is no longer available.")
-                    return
                 self.study_progress.record_assessment(
-                    item_id, verdict.loss, frequency_brier=brier, answered_at=answered_at
+                    study_item_id, verdict.loss, frequency_brier=brier, answered_at=answered_at
                 )
             else:
                 self.study_progress.record(
                     verdict.loss,
                     frequency_brier=brier,
-                    item_id=self.study_progress.presented_ids[-1],
+                    item_id=study_item_id,
                     chosen_action=action if target_frequencies else None,
                     target_frequencies=target_frequencies or None,
                     answered_at=answered_at,
