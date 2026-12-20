@@ -176,9 +176,7 @@ def test_producer_scoring_capabilities_are_preserved_without_enabling_grading(tm
 
 def test_producer_can_disable_weighted_aggregation_for_verified_reach(tmp_path):
     item = exact_reach_row(0, "0x000000000000000f", 1.0, [0.2, 0.3, 0.5])
-    item["eligibility"] = producer_eligibility(
-        weighted_aggregation=False, refusal_reasons=["reach_not_complete"]
-    )
+    item["eligibility"] = producer_eligibility(weighted_aggregation=False, refusal_reasons=["reach_not_complete"])
 
     summary = inspect_analysis_jsonl(write_rows(tmp_path, [item])).weighted_summary()
 
@@ -342,7 +340,13 @@ def test_analytics_renders_imported_analysis_as_diagnostic_rows(tmp_path, qtbot)
     from preflop_advisor.analytics_panel import AnalyticsPanel
 
     inspection = inspect_analysis_jsonl(
-        write_rows(tmp_path, [row(0, eligibility=producer_eligibility()), row(1, hand_id="0x0000000000000002", eligibility=producer_eligibility())])
+        write_rows(
+            tmp_path,
+            [
+                row(0, eligibility=producer_eligibility()),
+                row(1, hand_id="0x0000000000000002", eligibility=producer_eligibility()),
+            ],
+        )
     )
     summary = inspection.weighted_summary()
     preview = tuple(inspection.iter_rows())
