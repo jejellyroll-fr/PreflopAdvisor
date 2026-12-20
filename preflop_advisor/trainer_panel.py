@@ -999,6 +999,20 @@ class TrainerPanel(QWidget):
             return
         assignment, arms = study_state
         policy = cast(StudyPolicy, self.study_policy_choice.currentData())
+        self.activate_study(key, assignment, arms, policy, budget, seed)
+
+    def activate_study(
+        self,
+        key: str,
+        assignment: StudyAssignment,
+        arms: dict[StudyPolicy, StudyProgress | None],
+        policy: StudyPolicy,
+        budget: int,
+        seed: int,
+    ) -> None:
+        """Set the selected policy state and show its comparison or next question."""
+        if self.history is None:
+            return
         progress = arms.get(policy)
         if progress is None:
             progress = StudyProgress.start(assignment, policy)
