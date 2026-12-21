@@ -1,9 +1,10 @@
 # Trainer and Advisor artwork
 
-Open **Configuration → Appearance**, choose a local card deck folder, and
-inspect the five-card preview. **Save** applies it to the Trainer, Explorer
-and Advisor's selected-hand header. **Revert** abandons the staged choice;
-**Use text cards** returns to the built-in appearance on the next save.
+Open **Configuration → Appearance**, choose built-in text cards, the bundled
+White deck, or a local card deck folder, and inspect the five-card preview.
+**Save** applies it to the Trainer, Explorer and Advisor's selected-hand
+header. **Revert** abandons the staged choice; **Use text cards** returns to
+the built-in appearance on the next save.
 The compact 52-card selection grid deliberately keeps its rank/suit buttons
 for readability and keyboard focus. No training data is reloaded when the
 artwork alone changes.
@@ -14,11 +15,14 @@ All faces must be valid SVG. Invalid or missing artwork falls back to rank
 and suit text. The user path is retained if a removable drive is absent.
 Card backs are not needed in a preflop decision and are not displayed.
 
-No FPDB-3 code or artwork is distributed by this change. Local packs are
-user-supplied. Before bundling any artwork, record its author, original
-source, licence and modifications beside the pack, including any rights
-required to redistribute a modified version. See #108 and #114. A shared
-package is not required for format interoperability (#117).
+The bundled White pack contains 52 face SVGs by Nicu Buculei, copied without
+modification from the FPDB-3 `gfx/cards/white` folder. The artist's own
+playing-card page states the original public-domain dedication and permits
+use under CC0; the pack carries a machine-readable provenance manifest.
+Uncleared four-colour packs and the Obsidian skin are not bundled. Local packs
+remain user-supplied. Before bundling other artwork, record its author, source,
+licence and modifications beside the pack. A shared package is not required
+for format interoperability (#117).
 
 ## Table skins
 

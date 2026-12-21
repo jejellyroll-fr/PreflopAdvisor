@@ -54,7 +54,7 @@ exclude = ["pics", "ranges", "tests", "tests.*"]
 [tool.setuptools.package-data]
 # Declared explicitly rather than relying on include-package-data: config.ini is loaded
 # unconditionally at startup, and the tooltip overviews are looked up under popup-pics/.
-preflop_advisor = ["config.ini", "popup-pics/*"]
+preflop_advisor = ["config.ini", "popup-pics/*", "card-decks/white/*.svg", "card-decks/white/manifest.json"]
 
 [tool.mypy]
 # Strict: every function annotated, no implicit Any, no calls into untyped code. The

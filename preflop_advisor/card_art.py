@@ -18,6 +18,8 @@ SUITS = "shdc"
 CARDS = tuple(rank + suit for suit in SUITS for rank in RANKS)
 CACHE_LIMIT = 128
 MAX_PHYSICAL_SIDE = 512
+BUILTIN_WHITE_DECK = "builtin:white"
+BUILTIN_DECKS = {BUILTIN_WHITE_DECK: "White cards (Nicu Buculei, CC0)"}
 
 
 def card_text(card: str) -> str:
@@ -112,7 +114,14 @@ class Deck:
 def load_deck(folder: str) -> Deck | None:
     if not folder:
         return None
-    deck = Deck(Path(folder))
+    if folder == BUILTIN_WHITE_DECK:
+        path = Path(__file__).resolve().parent / "card-decks" / "white"
+    elif folder.startswith("builtin:"):
+        logger.warning("Unknown bundled card deck %s", folder)
+        return None
+    else:
+        path = Path(folder)
+    deck = Deck(path)
     return deck if deck.valid else None
 
 

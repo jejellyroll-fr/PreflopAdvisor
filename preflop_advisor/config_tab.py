@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .card_art import CardLabel, Deck, load_deck
+from .card_art import BUILTIN_DECKS, BUILTIN_WHITE_DECK, CardLabel, Deck, load_deck
 from .config_store import LayeredConfig, next_table_key
 from .paths import inspect_range_folder, resolve_range_folder, validate_tree
 from .sizings import sizing_for_code
@@ -392,21 +392,52 @@ class _Panel(QWidget):
 
 
 class AppearancePanel(_Panel):
-    """Choose local artwork without editing any simulation or shipped asset."""
+    """Choose text, licensed bundled, or local card artwork."""
 
     def __init__(self, config: LayeredConfig) -> None:
         super().__init__(config, "Appearance")
 
     def build(self) -> None:
+        self._load_deck_choice()
+        self._build_deck_picker()
+        self._build_deck_preview()
+        self._build_skin_picker()
+        self._build_chip_picker()
+        self._build_table_preview()
+        self.body.addStretch(1)
+        self.update_deck_label()
+        self.preview_deck()
+        self.preview_skin()
+
+    def _load_deck_choice(self) -> None:
+        stored = self.config.get("Appearance", "DeckFolder", "") or ""
+        if stored in BUILTIN_DECKS:
+            self._deck_choice_source = stored
+            self._custom_deck_folder = ""
+        elif stored:
+            self._deck_choice_source = "custom"
+            self._custom_deck_folder = stored
+        else:
+            self._deck_choice_source = "text"
+            self._custom_deck_folder = ""
+
+    def _build_deck_picker(self) -> None:
         self.body.addWidget(QLabel("Card faces"))
-        self.deck_folder = QLineEdit(self.config.get("Appearance", "DeckFolder", "") or "")
+        self.deck_choice = QComboBox()
+        self.deck_choice.setAccessibleName("Card deck")
+        self.deck_choice.addItem("Built-in text cards", "text")
+        self.deck_choice.addItem(BUILTIN_DECKS[BUILTIN_WHITE_DECK], BUILTIN_WHITE_DECK)
+        self.deck_choice.addItem("Choose a local folder…", "custom")
+        self.deck_choice.setCurrentIndex(self.deck_choice.findData(self._deck_choice_source))
+        self.deck_choice.currentIndexChanged.connect(self.change_deck_choice)
+        self.deck_folder = QLineEdit()
         self.deck_folder.setReadOnly(True)
-        self.deck_folder.setPlaceholderText("Built-in text cards")
-        self.deck_folder.setAccessibleName("Card deck folder")
+        self.deck_folder.setAccessibleName("Selected card deck")
         row = QHBoxLayout()
+        row.addWidget(self.deck_choice)
         row.addWidget(self.deck_folder, 1)
         browse = QPushButton("Choose deck folder…")
-        browse.clicked.connect(self.browse_deck)
+        browse.clicked.connect(lambda _checked=False: self.browse_deck())
         reset = QPushButton("Use text cards")
         reset.clicked.connect(self.reset_deck)
         row.addWidget(browse)
@@ -415,6 +446,8 @@ class AppearancePanel(_Panel):
         self.deck_feedback = QLabel()
         self.deck_feedback.setWordWrap(True)
         self.body.addWidget(self.deck_feedback)
+
+    def _build_deck_preview(self) -> None:
         preview = QHBoxLayout()
         self.preview_cards: list[CardLabel] = []
         for card in ("As", "Kh", "Qd", "Jc", "Ts"):
@@ -432,6 +465,8 @@ class AppearancePanel(_Panel):
         )
         note.setWordWrap(True)
         self.body.addWidget(note)
+
+    def _build_skin_picker(self) -> None:
         self.body.addWidget(QLabel("Table skin"))
         self.skin_folder = QLineEdit(self.config.get("Appearance", "SkinFolder", "") or "")
         self.skin_folder.setReadOnly(True)
@@ -449,6 +484,8 @@ class AppearancePanel(_Panel):
         self.skin_feedback = QLabel()
         self.skin_feedback.setWordWrap(True)
         self.body.addWidget(self.skin_feedback)
+
+    def _build_chip_picker(self) -> None:
         chip_row = QHBoxLayout()
         chip_row.addWidget(QLabel("Chips"))
         self.chip_display = QComboBox()
@@ -459,6 +496,8 @@ class AppearancePanel(_Panel):
         self.chip_display.setCurrentIndex(index if index >= 0 else 1)
         chip_row.addWidget(self.chip_display, 1)
         self.body.addLayout(chip_row)
+
+    def _build_table_preview(self) -> None:
         self.table_preview = TrainerTable()
         self.table_preview.set_chip_mode(self.chip_display.currentData())
         self.chip_display.currentIndexChanged.connect(self.preview_chips)
@@ -479,9 +518,8 @@ class AppearancePanel(_Panel):
             "AsKhQdJcTs",
         )
         self.body.addWidget(self.table_preview)
-        self.body.addStretch(1)
-        self.preview_deck()
-        self.preview_skin()
+        self.table_preview.set_chip_mode(self.chip_display.currentData())
+        self.chip_display.currentIndexChanged.connect(self.preview_chips)
 
     def preview_chips(self, _index: int) -> None:
         self.table_preview.set_chip_mode(self.chip_display.currentData())
@@ -512,40 +550,107 @@ class AppearancePanel(_Panel):
         else:
             self.skin_feedback.setText("Built-in table")
 
-    def browse_deck(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Choose card deck", self.deck_folder.text())
+    def selected_deck_value(self) -> str:
+        if self._deck_choice_source == "custom":
+            return self._custom_deck_folder
+        return "" if self._deck_choice_source == "text" else self._deck_choice_source
+
+    def update_deck_label(self) -> None:
+        if self._deck_choice_source == "custom":
+            self.deck_folder.setText(self._custom_deck_folder)
+        elif self._deck_choice_source == "text":
+            self.deck_folder.clear()
+        else:
+            self.deck_folder.setText(BUILTIN_DECKS.get(self._deck_choice_source, "Unknown bundled deck"))
+
+    def set_deck_choice(self, source: str) -> None:
+        blocked = self.deck_choice.blockSignals(True)
+        self.deck_choice.setCurrentIndex(self.deck_choice.findData(source))
+        self.deck_choice.blockSignals(blocked)
+        self._deck_choice_source = source
+        self.update_deck_label()
+        self.preview_deck()
+
+    def change_deck_choice(self, index: int) -> None:
+        source = str(self.deck_choice.itemData(index))
+        if source == "custom":
+            if self._custom_deck_folder:
+                self._deck_choice_source = "custom"
+                self.update_deck_label()
+                self.preview_deck()
+            else:
+                previous = self._deck_choice_source
+                self.set_deck_choice(previous)
+                self.deck_feedback.setText("Use Choose deck folder… to select local SVG faces.")
+            return
+        self._deck_choice_source = source
+        self.update_deck_label()
+        self.preview_deck()
+
+    def browse_deck(self, previous: str | None = None) -> None:
+        start = self._custom_deck_folder or str(Path.home())
+        folder = QFileDialog.getExistingDirectory(self, "Choose card deck", start)
         if folder:
             deck = Deck(Path(folder))
             if not deck.valid:
+                self.set_deck_choice(previous or self._deck_choice_source)
                 self.deck_feedback.setText("Deck rejected: " + ", ".join(deck.invalid))
                 return
-            self.deck_folder.setText(folder)
+            self._custom_deck_folder = folder
+            self._deck_choice_source = "custom"
+            blocked = self.deck_choice.blockSignals(True)
+            self.deck_choice.setCurrentIndex(self.deck_choice.findData("custom"))
+            self.deck_choice.blockSignals(blocked)
+            self.update_deck_label()
             self.preview_deck(deck)
+        elif previous is not None:
+            self.set_deck_choice(previous)
 
     def reset_deck(self) -> None:
-        self.deck_folder.clear()
+        self._custom_deck_folder = ""
+        self._deck_choice_source = "text"
+        blocked = self.deck_choice.blockSignals(True)
+        self.deck_choice.setCurrentIndex(self.deck_choice.findData("text"))
+        self.deck_choice.blockSignals(blocked)
+        self.update_deck_label()
         self.preview_deck()
 
     def preview_deck(self, deck: Deck | None = None) -> None:
-        folder = self.deck_folder.text()
+        folder = self.selected_deck_value()
         deck = deck or load_deck(folder)
         for label in self.preview_cards:
             label.set_deck(deck)
         self.table_preview.set_deck(deck)
-        if folder and deck is None:
+        if self._deck_choice_source == "custom" and deck is None:
             self.deck_feedback.setText("Saved deck unavailable; using text cards. The saved path is retained.")
+        elif self._deck_choice_source in BUILTIN_DECKS and deck is None:
+            self.deck_feedback.setText("Bundled deck unavailable; using text cards.")
+        elif self._deck_choice_source in BUILTIN_DECKS:
+            self.deck_feedback.setText(BUILTIN_DECKS[self._deck_choice_source])
         else:
             self.deck_feedback.setText("Local SVG deck" if deck else "Built-in text cards")
 
     def collect(self, config: LayeredConfig) -> None:
-        folder = self.deck_folder.text()
+        self._collect_deck(config)
+        self._collect_skin(config)
+        self._collect_chip_display(config)
+
+    def _collect_deck(self, config: LayeredConfig) -> None:
+        folder = self.selected_deck_value()
         if folder:
-            # Previously saved missing folders survive unrelated saves.
+            # Previously saved missing local folders survive unrelated saves.
             if folder != config.get("Appearance", "DeckFolder", "") and load_deck(folder) is None:
-                raise ValueError("Selected deck is no longer available or complete.")
+                message = (
+                    "The bundled White card deck is not available."
+                    if folder in BUILTIN_DECKS
+                    else ("Selected deck is no longer available or complete.")
+                )
+                raise ValueError(message)
             config.set("Appearance", "DeckFolder", folder)
         else:
             config.reset("Appearance", "DeckFolder")
+
+    def _collect_skin(self, config: LayeredConfig) -> None:
         folder = self.skin_folder.text()
         if folder:
             if folder != config.get("Appearance", "SkinFolder", "") and load_skin(folder) is None:
@@ -553,6 +658,8 @@ class AppearancePanel(_Panel):
             config.set("Appearance", "SkinFolder", folder)
         else:
             config.reset("Appearance", "SkinFolder")
+
+    def _collect_chip_display(self, config: LayeredConfig) -> None:
         mode = self.chip_display.currentData()
         if mode == "pot":
             config.reset("Appearance", "ChipDisplay")
