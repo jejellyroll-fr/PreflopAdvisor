@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600">
+  <defs>
+    <radialGradient id="felt" cx="45%" cy="38%" r="78%">
+      <stop stop-color="#267c78"/>
+      <stop offset="1" stop-color="#123d47"/>
+    </radialGradient>
+    <pattern id="grain" width="9" height="9" patternUnits="userSpaceOnUse">
+      <path d="M0 8L8 0" stroke="#b6ddd0" stroke-opacity=".08"/>
+    </pattern>
+  </defs>
+  <rect x="3" y="3" width="994" height="594" rx="100" fill="url(#felt)"/>
+  <rect x="3" y="3" width="994" height="594" rx="100" fill="url(#grain)"/>
+</svg>

@@ -1,4 +1,6 @@
+import json
 from itertools import combinations
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QRectF
@@ -8,7 +10,7 @@ from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.config_tab import AppearancePanel
 from preflop_advisor.paths import package_file
 from preflop_advisor.table_layout import TableLayout
-from preflop_advisor.table_skin import TableSkin, load_skin
+from preflop_advisor.table_skin import BUILTIN_AURORA_SKIN, TableSkin, load_skin
 
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><rect width="80" height="40" fill="#e1c765"/></svg>'
 
@@ -115,3 +117,43 @@ def test_amount_labels_keep_all_significant_digits():
     assert amount_text(123456.78) == "123456.78"
     assert amount_text(100.0) == "100"
     assert amount_text(0.125) == "0.125"
+
+
+def test_bundled_aurora_has_provenance_and_all_layers(qapp):
+    folder = Path(package_file("table-skins/aurora"))
+    manifest = json.loads((folder / "skin.json").read_text(encoding="utf-8"))
+    assert {"author", "source", "license", "changes"} <= manifest.keys()
+    assert manifest["license"] == "MIT"
+    skin = load_skin(str(folder))
+    assert skin is not None
+    assert skin.layers == {"background", "table_felt", "table_frame", "player_frame", "player_active_frame"}
+    assert skin.shape == "stadium"
+
+
+def test_bundled_skin_choice_and_local_folder_choice(qtbot, tmp_path):
+    config = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
+    local = tmp_path / "local"
+    local.mkdir()
+    (local / "table_felt.svg").write_text(SVG)
+    config.set("Appearance", "SkinFolder", str(local))
+    panel = AppearancePanel(config)
+    qtbot.addWidget(panel)
+    bundled = str(package_file("table-skins/aurora"))
+    assert panel.skin_choice.count() == 3
+    panel.skin_choice.setCurrentIndex(1)
+    assert panel.skin_folder.text() == BUILTIN_AURORA_SKIN
+    assert panel.table_preview.skin is not None
+    assert panel.table_preview.skin.path == Path(bundled)
+    panel.collect(config)
+    assert config.get("Appearance", "SkinFolder") == BUILTIN_AURORA_SKIN
+    config.save()
+    reopened = AppearancePanel(LayeredConfig(package_file("config.ini"), tmp_path / "user.ini"))
+    qtbot.addWidget(reopened)
+    assert reopened.skin_choice.currentData() == BUILTIN_AURORA_SKIN
+    assert reopened.table_preview.skin is not None
+    panel.skin_choice.setCurrentIndex(2)
+    assert panel.skin_folder.text() == str(local)
+    assert panel.table_preview.skin is not None
+    panel.reset_skin()
+    assert panel.skin_folder.text() == ""
+    assert panel.table_preview.skin is None
