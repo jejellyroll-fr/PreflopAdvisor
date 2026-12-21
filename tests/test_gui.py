@@ -642,14 +642,19 @@ def test_a_taller_window_goes_to_the_results(qtbot, main_window):
     main_window.show()
     main_window.resize(1360, 720)
     qtbot.wait(20)
+    initial_window_height = main_window.height()
     band_height = main_window.input_frame.height()
     output_height = main_window.output_frame.height()
 
     main_window.resize(1360, 1040)
     qtbot.wait(20)
 
+    window_growth = main_window.height() - initial_window_height
+    output_growth = main_window.output_frame.height() - output_height
+    assert window_growth > 0
     assert main_window.input_frame.height() == band_height
-    assert main_window.output_frame.height() > output_height + 250
+    assert output_growth > 0
+    assert output_growth >= window_growth - 40
 
 
 @pytest.mark.parametrize("players", [7, 8, 9])
