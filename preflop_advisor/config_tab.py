@@ -398,7 +398,14 @@ class AppearancePanel(_Panel):
         super().__init__(config, "Appearance")
 
     def build(self) -> None:
-        self.body.addWidget(QLabel("Card faces"))
+        self._load_deck_choice()
+        self._build_deck_picker()
+        self._build_deck_preview()
+        self.body.addStretch(1)
+        self.update_deck_label()
+        self.preview_deck()
+
+    def _load_deck_choice(self) -> None:
         stored = self.config.get("Appearance", "DeckFolder", "") or ""
         if stored in BUILTIN_DECKS:
             self._deck_choice_source = stored
@@ -409,6 +416,9 @@ class AppearancePanel(_Panel):
         else:
             self._deck_choice_source = "text"
             self._custom_deck_folder = ""
+
+    def _build_deck_picker(self) -> None:
+        self.body.addWidget(QLabel("Card faces"))
         self.deck_choice = QComboBox()
         self.deck_choice.setAccessibleName("Card deck")
         self.deck_choice.addItem("Built-in text cards", "text")
@@ -432,6 +442,8 @@ class AppearancePanel(_Panel):
         self.deck_feedback = QLabel()
         self.deck_feedback.setWordWrap(True)
         self.body.addWidget(self.deck_feedback)
+
+    def _build_deck_preview(self) -> None:
         preview = QHBoxLayout()
         self.preview_cards: list[CardLabel] = []
         for card in ("As", "Kh", "Qd", "Jc", "Ts"):
@@ -529,7 +541,6 @@ class AppearancePanel(_Panel):
             self.skin_feedback.setText("Local skin: " + ", ".join(sorted(skin.layers)) + suffix)
         else:
             self.skin_feedback.setText("Built-in table")
-
     def selected_deck_value(self) -> str:
         if self._deck_choice_source == "custom":
             return self._custom_deck_folder
