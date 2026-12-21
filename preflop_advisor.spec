@@ -38,6 +38,10 @@ VERSION = project_version()
 datas = [
     (os.path.join(base_dir, 'preflop_advisor', 'config.ini'), 'preflop_advisor'),
     (os.path.join(base_dir, 'preflop_advisor', 'popup-pics'), os.path.join('preflop_advisor', 'popup-pics')),
+    (
+        os.path.join(base_dir, 'preflop_advisor', 'card-decks', 'white'),
+        os.path.join('preflop_advisor', 'card-decks', 'white'),
+    ),
 ]
 
 # The demonstration tree, and only it. `ranges/` is whatever the build machine happens to
@@ -55,6 +59,7 @@ hiddenimports = [
     'PySide6.QtCore',
     'PySide6.QtGui',
     'PySide6.QtWidgets',
+    'PySide6.QtSvg',
     'configparser',
     'preflop_advisor',
     'preflop_advisor.gui',

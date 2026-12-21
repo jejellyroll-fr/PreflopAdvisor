@@ -1,8 +1,11 @@
+import json
+from pathlib import Path
+
 import pytest
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QImage, QPainter
 
-from preflop_advisor.card_art import CARDS, CardLabel, Deck, face_filename, load_deck, paint_card
+from preflop_advisor.card_art import BUILTIN_WHITE_DECK, CARDS, CardLabel, Deck, face_filename, load_deck, paint_card
 from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.config_tab import AppearancePanel
 from preflop_advisor.paths import package_file
@@ -31,6 +34,21 @@ def test_names_and_complete_inventory(qapp, deck_folder):
     assert set(Deck(deck_folder).invalid) == {"c_a.svg", "s_10.svg"}
     assert load_deck(str(deck_folder)) is None
     assert load_deck("") is None
+    assert load_deck("builtin:missing") is None
+
+
+def test_bundled_white_deck_has_complete_provenance_and_path_faces(qapp):
+    pack = Path(__file__).parent.parent / "preflop_advisor" / "card-decks" / "white"
+    manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["artist"] == "Nicu Buculei"
+    assert manifest["source"] == "https://nicubunu.ro/graphics%3Aplayingcards"
+    assert manifest["license"] == "CC0-1.0"
+    assert manifest["license_url"] == "https://creativecommons.org/publicdomain/zero/1.0/"
+    assert manifest["changes"]
+    assert len(list(pack.glob("[shdc]_*.svg"))) == 52
+    assert all("<text" not in path.read_text(encoding="utf-8").lower() for path in pack.glob("[shdc]_*.svg"))
+    deck = load_deck(BUILTIN_WHITE_DECK)
+    assert deck is not None and deck.valid
 
 
 @pytest.mark.parametrize("dpr", [1.0, 1.5, 2.0])
@@ -74,12 +92,12 @@ def test_fallback_and_accessible_card(qtbot):
     assert image.pixelColor(15, 5).alpha() > 0
 
 
-def test_appearance_preview_and_persistence(qtbot, tmp_path, deck_folder):
+def test_appearance_preview_and_persistence(qtbot, tmp_path, deck_folder, monkeypatch):
     config = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
     panel = AppearancePanel(config)
     qtbot.addWidget(panel)
-    panel.deck_folder.setText(str(deck_folder))
-    panel.preview_deck()
+    monkeypatch.setattr("preflop_advisor.config_tab.QFileDialog.getExistingDirectory", lambda *args: str(deck_folder))
+    panel.deck_choice.setCurrentIndex(panel.deck_choice.findData("custom"))
     assert all(card.deck is not None for card in panel.preview_cards)
     panel.collect(config)
     config.save()
@@ -95,6 +113,25 @@ def test_appearance_preview_and_persistence(qtbot, tmp_path, deck_folder):
     assert config.get("Appearance", "DeckFolder") is None
 
 
+def test_bundled_deck_selection_is_previewed_and_persisted(qtbot, tmp_path):
+    config = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
+    panel = AppearancePanel(config)
+    qtbot.addWidget(panel)
+    panel.deck_choice.setCurrentIndex(panel.deck_choice.findData(BUILTIN_WHITE_DECK))
+    assert all(card.deck is not None and card.deck.valid for card in panel.preview_cards)
+    panel.collect(config)
+    config.save()
+
+    restored = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
+    restored_panel = AppearancePanel(restored)
+    qtbot.addWidget(restored_panel)
+    assert restored_panel.deck_choice.currentData() == BUILTIN_WHITE_DECK
+    assert all(card.deck is not None and card.deck.valid for card in restored_panel.preview_cards)
+    restored_panel.reset_deck()
+    restored_panel.collect(restored)
+    assert restored.get("Appearance", "DeckFolder") is None
+
+
 def test_deck_applies_to_all_open_views_without_redealing(qtbot, tmp_path, deck_folder, monkeypatch):
     from preflop_advisor.gui import MainWindow
 
@@ -108,7 +145,8 @@ def test_deck_applies_to_all_open_views_without_redealing(qtbot, tmp_path, deck_
     refreshed = []
     monkeypatch.setattr(window, "on_configuration_changed", lambda: refreshed.append(True))
     panel = window.config_tab.panels["Appearance"]
-    panel.deck_folder.setText(str(deck_folder))
+    monkeypatch.setattr("preflop_advisor.config_tab.QFileDialog.getExistingDirectory", lambda *args: str(deck_folder))
+    panel.deck_choice.setCurrentIndex(panel.deck_choice.findData("custom"))
     window.config_tab.save()
     assert window.trainer.table.deck is window.explorer.table.deck is window.output.card_labels_list[0].deck
     assert window.trainer.table.deck is not None
