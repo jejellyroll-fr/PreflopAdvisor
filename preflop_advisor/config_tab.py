@@ -545,6 +545,7 @@ class AppearancePanel(_Panel):
                 self.skin_feedback.setText("Skin rejected: no usable SVG layers.")
                 return
             self._custom_skin_folder = folder
+            self.skin_folder.setVisible(True)
             self.skin_folder.setText(folder)
             self.skin_choice.blockSignals(True)
             self.skin_choice.setCurrentIndex(2)

@@ -167,3 +167,19 @@ def test_bundled_skin_choice_and_local_folder_choice(qtbot, tmp_path):
     panel.skin_choice.setCurrentIndex(2)
     assert panel.skin_folder.text() == ""
     assert "Choose a local folder" in panel.skin_feedback.text()
+
+
+def test_browsing_for_a_skin_shows_the_selected_local_path(qtbot, tmp_path, monkeypatch):
+    base = tmp_path / "base.ini"
+    base.write_text("[Appearance]\n", encoding="utf-8")
+    folder = tmp_path / "local"
+    folder.mkdir()
+    (folder / "table_felt.svg").write_text(SVG, encoding="utf-8")
+    panel = AppearancePanel(LayeredConfig(str(base), tmp_path / "user.ini"))
+    qtbot.addWidget(panel)
+    panel.skin_choice.setCurrentIndex(1)
+    assert panel.skin_folder.isHidden()
+    monkeypatch.setattr("preflop_advisor.config_tab.QFileDialog.getExistingDirectory", lambda *_args: str(folder))
+    panel.browse_skin()
+    assert not panel.skin_folder.isHidden()
+    assert panel.skin_folder.text() == str(folder)
