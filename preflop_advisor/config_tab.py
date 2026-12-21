@@ -16,7 +16,7 @@ file, which is why the preset keeps its comments and its sample trees.
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -1400,9 +1400,7 @@ class ConfigTab(QWidget):
             QMessageBox.critical(self, "Cannot save", str(error))
             return
         self.config.save()
-        sims_panel = self.panels["Sims"]
-        assert isinstance(sims_panel, SimsPanel)
-        sims_panel.remember_current_entries()
+        cast(SimsPanel, self.panels["Sims"]).remember_current_entries()
         self.configChanged.emit()
         self.status_label.setText("✓ Configuration saved successfully.")
         self.reload()
