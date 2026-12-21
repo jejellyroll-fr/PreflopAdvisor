@@ -16,7 +16,7 @@ file, which is why the preset keeps its comments and its sample trees.
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -1064,6 +1064,13 @@ class SimsPanel(_Panel):
 
     def __init__(self, config: LayeredConfig) -> None:
         self._current_meta_key: str | None = None
+        self._loaded_tree_entries = {
+            key: (
+                config.get("TreeInfos", key, "") or "",
+                config.tree_metadata("TreeInfos", key).get("ante", ""),
+            )
+            for key in config.tree_keys("TreeInfos")
+        }
         super().__init__(config, "Sims")
 
     def build(self) -> None:
@@ -1135,6 +1142,16 @@ class SimsPanel(_Panel):
 
     def _tree_rows(self) -> list[str]:
         return self.config.tree_keys("TreeInfos")
+
+    def remember_current_entries(self) -> None:
+        """Treat the saved simulation entries as the baseline for the next edit."""
+        self._loaded_tree_entries = {
+            key: (
+                self.config.get("TreeInfos", key, "") or "",
+                self.config.tree_metadata("TreeInfos", key).get("ante", ""),
+            )
+            for key in self._tree_rows()
+        }
 
     def populate(self) -> None:
         assert self.table is not None
@@ -1270,10 +1287,22 @@ class SimsPanel(_Panel):
             # Saving the tab must not be the thing that refuses an entry the application
             # reads: a table's folder is asked for tables, exactly as the selector asks.
             kind = kind_of(key, config.section("TreeInfos"))
-            ok, reason = validate_tree(value, ante_declared, config.section("TreeReader"), kind)
-            if not ok:
-                raise ValueError(f"{key}: {reason}")
-            config.set("TreeInfos", key, value)
+            loaded_value, loaded_ante = self._loaded_tree_entries.get(key, (None, None))
+            loaded_parts = [part.strip() for part in (loaded_value or "").split(",")]
+            while len(loaded_parts) < 5:
+                loaded_parts.append("")
+            normalized_loaded_value = (
+                f"{loaded_parts[0]},{loaded_parts[1]},{loaded_parts[2]},{loaded_parts[3]},"
+                f"{','.join(loaded_parts[4:]).strip()}"
+            )
+            unchanged_row = value == normalized_loaded_value
+            unchanged_ante = config.tree_metadata("TreeInfos", key).get("ante", "") == loaded_ante
+            value_to_save = loaded_value if unchanged_row and loaded_value is not None else value
+            if not (unchanged_row and unchanged_ante):
+                ok, reason = validate_tree(value_to_save, ante_declared, config.section("TreeReader"), kind)
+                if not ok:
+                    raise ValueError(f"{key}: {reason}")
+            config.set("TreeInfos", key, value_to_save)
 
         for key in self._tree_rows():
             if key not in seen:
@@ -1371,6 +1400,7 @@ class ConfigTab(QWidget):
             QMessageBox.critical(self, "Cannot save", str(error))
             return
         self.config.save()
+        cast(SimsPanel, self.panels["Sims"]).remember_current_entries()
         self.configChanged.emit()
         self.status_label.setText("✓ Configuration saved successfully.")
         self.reload()
