@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 #: visible in the log rather than silently shadowing a value that no longer exists.
 KNOWN_KEYS: dict[str, set[str]] = {
     "CardSelector": {"NumCards", "ButtonPad"},
-    "Appearance": {"DeckFolder"},
+    "Appearance": {"DeckFolder", "SkinFolder", "ChipDisplay"},
     "TreeSelector": {"FontSize", "Font", "ToolTips", "DefaultTree"},
     "TreeReader": {
         "Fold",
