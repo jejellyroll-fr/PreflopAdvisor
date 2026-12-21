@@ -568,6 +568,7 @@ class AppearancePanel(_Panel):
         self.preview_skin()
 
     def reset_skin(self) -> None:
+        self._custom_skin_folder = ""
         self.skin_choice.setCurrentIndex(0)
         self.skin_folder.clear()
         self.preview_skin()

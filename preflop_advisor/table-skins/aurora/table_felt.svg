@@ -8,6 +8,6 @@
       <path d="M0 8L8 0" stroke="#b6ddd0" stroke-opacity=".08"/>
     </pattern>
   </defs>
-  <rect x="3" y="3" width="994" height="594" rx="100" fill="url(#felt)"/>
-  <rect x="3" y="3" width="994" height="594" rx="100" fill="url(#grain)"/>
+  <ellipse cx="500" cy="300" rx="498" ry="298" fill="url(#felt)"/>
+  <ellipse cx="500" cy="300" rx="498" ry="298" fill="url(#grain)"/>
 </svg>

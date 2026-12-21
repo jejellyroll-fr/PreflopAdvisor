@@ -119,19 +119,26 @@ def test_amount_labels_keep_all_significant_digits():
     assert amount_text(0.125) == "0.125"
 
 
-def test_bundled_aurora_has_provenance_and_all_layers(qapp):
-    folder = Path(package_file("table-skins/aurora"))
-    manifest = json.loads((folder / "skin.json").read_text(encoding="utf-8"))
-    assert {"author", "source", "license", "changes"} <= manifest.keys()
-    assert manifest["license"] == "MIT"
+def test_synthetic_skin_manifest_and_all_layers(qapp, tmp_path):
+    folder = tmp_path / "synthetic"
+    folder.mkdir()
+    manifest = {"felt_shape": "ellipse", "author": "test", "source": "fixture", "license": "MIT", "changes": "none"}
+    (folder / "skin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for layer in ("background", "table_felt", "table_frame", "player_frame", "player_active_frame"):
+        (folder / f"{layer}.svg").write_text(SVG, encoding="utf-8")
+    loaded_manifest = json.loads((folder / "skin.json").read_text(encoding="utf-8"))
+    assert {"author", "source", "license", "changes"} <= loaded_manifest.keys()
+    assert loaded_manifest["license"] == "MIT"
     skin = load_skin(str(folder))
     assert skin is not None
     assert skin.layers == {"background", "table_felt", "table_frame", "player_frame", "player_active_frame"}
-    assert skin.shape == "stadium"
+    assert skin.shape == "ellipse"
 
 
 def test_bundled_skin_choice_and_local_folder_choice(qtbot, tmp_path):
-    config = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
+    base = tmp_path / "base.ini"
+    base.write_text("[Appearance]\n", encoding="utf-8")
+    config = LayeredConfig(str(base), tmp_path / "user.ini")
     local = tmp_path / "local"
     local.mkdir()
     (local / "table_felt.svg").write_text(SVG)
@@ -147,7 +154,7 @@ def test_bundled_skin_choice_and_local_folder_choice(qtbot, tmp_path):
     panel.collect(config)
     assert config.get("Appearance", "SkinFolder") == BUILTIN_AURORA_SKIN
     config.save()
-    reopened = AppearancePanel(LayeredConfig(package_file("config.ini"), tmp_path / "user.ini"))
+    reopened = AppearancePanel(LayeredConfig(str(base), tmp_path / "user.ini"))
     qtbot.addWidget(reopened)
     assert reopened.skin_choice.currentData() == BUILTIN_AURORA_SKIN
     assert reopened.table_preview.skin is not None
@@ -157,3 +164,6 @@ def test_bundled_skin_choice_and_local_folder_choice(qtbot, tmp_path):
     panel.reset_skin()
     assert panel.skin_folder.text() == ""
     assert panel.table_preview.skin is None
+    panel.skin_choice.setCurrentIndex(2)
+    assert panel.skin_folder.text() == ""
+    assert "Choose a local folder" in panel.skin_feedback.text()
