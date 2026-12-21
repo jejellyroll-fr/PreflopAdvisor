@@ -833,10 +833,11 @@ def test_frequency_estimate_is_collected_before_reveal_and_saved_separately(main
     assert question is not None
     from dataclasses import replace
 
-    total = sum(result.frequency for result in question.results)
+    assert question.results
+    estimate = 1.0 / len(question.results)
     question = replace(
         question,
-        results=tuple(replace(result, frequency=result.frequency / total) for result in question.results),
+        results=tuple(replace(result, frequency=estimate) for result in question.results),
     )
     trainer.question = question
     target = {result.action: result.frequency for result in question.results}
