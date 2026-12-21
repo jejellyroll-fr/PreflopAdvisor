@@ -210,6 +210,17 @@ def test_saved_missing_bundled_deck_does_not_block_other_settings(qtbot, tmp_pat
     assert config.get("Appearance", "ChipDisplay") == "off"
 
 
+def test_newly_selected_unavailable_bundled_deck_is_rejected(qtbot, tmp_path, monkeypatch):
+    config = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
+    panel = AppearancePanel(config)
+    qtbot.addWidget(panel)
+    monkeypatch.setattr("preflop_advisor.config_tab.load_deck", lambda _folder: None)
+    panel.set_deck_choice(BUILTIN_WHITE_DECK)
+
+    with pytest.raises(ValueError, match="bundled White card deck"):
+        panel.collect(config)
+
+
 def test_custom_combo_entry_never_opens_dialog_and_restores_known_folder(qtbot, tmp_path, deck_folder, monkeypatch):
     config = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
     panel = AppearancePanel(config)

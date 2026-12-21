@@ -401,9 +401,13 @@ class AppearancePanel(_Panel):
         self._load_deck_choice()
         self._build_deck_picker()
         self._build_deck_preview()
+        self._build_skin_picker()
+        self._build_chip_picker()
+        self._build_table_preview()
         self.body.addStretch(1)
         self.update_deck_label()
         self.preview_deck()
+        self.preview_skin()
 
     def _load_deck_choice(self) -> None:
         stored = self.config.get("Appearance", "DeckFolder", "") or ""
@@ -461,6 +465,8 @@ class AppearancePanel(_Panel):
         )
         note.setWordWrap(True)
         self.body.addWidget(note)
+
+    def _build_skin_picker(self) -> None:
         self.body.addWidget(QLabel("Table skin"))
         self.skin_folder = QLineEdit(self.config.get("Appearance", "SkinFolder", "") or "")
         self.skin_folder.setReadOnly(True)
@@ -478,6 +484,8 @@ class AppearancePanel(_Panel):
         self.skin_feedback = QLabel()
         self.skin_feedback.setWordWrap(True)
         self.body.addWidget(self.skin_feedback)
+
+    def _build_chip_picker(self) -> None:
         chip_row = QHBoxLayout()
         chip_row.addWidget(QLabel("Chips"))
         self.chip_display = QComboBox()
@@ -488,6 +496,8 @@ class AppearancePanel(_Panel):
         self.chip_display.setCurrentIndex(index if index >= 0 else 1)
         chip_row.addWidget(self.chip_display, 1)
         self.body.addLayout(chip_row)
+
+    def _build_table_preview(self) -> None:
         self.table_preview = TrainerTable()
         self.table_preview.set_chip_mode(self.chip_display.currentData())
         self.chip_display.currentIndexChanged.connect(self.preview_chips)
@@ -508,10 +518,8 @@ class AppearancePanel(_Panel):
             "AsKhQdJcTs",
         )
         self.body.addWidget(self.table_preview)
-        self.body.addStretch(1)
-        self.update_deck_label()
-        self.preview_deck()
-        self.preview_skin()
+        self.table_preview.set_chip_mode(self.chip_display.currentData())
+        self.chip_display.currentIndexChanged.connect(self.preview_chips)
 
     def preview_chips(self, _index: int) -> None:
         self.table_preview.set_chip_mode(self.chip_display.currentData())
@@ -623,24 +631,26 @@ class AppearancePanel(_Panel):
             self.deck_feedback.setText("Local SVG deck" if deck else "Built-in text cards")
 
     def collect(self, config: LayeredConfig) -> None:
+        self._collect_deck(config)
+        self._collect_skin(config)
+        self._collect_chip_display(config)
+
+    def _collect_deck(self, config: LayeredConfig) -> None:
         folder = self.selected_deck_value()
         if folder:
             # Previously saved missing local folders survive unrelated saves.
-            if (
-                folder in BUILTIN_DECKS
-                and folder != config.get("Appearance", "DeckFolder", "")
-                and load_deck(folder) is None
-            ):
-                raise ValueError("The bundled White card deck is not available.")
-            if (
-                folder not in BUILTIN_DECKS
-                and folder != config.get("Appearance", "DeckFolder", "")
-                and load_deck(folder) is None
-            ):
-                raise ValueError("Selected deck is no longer available or complete.")
+            if folder != config.get("Appearance", "DeckFolder", "") and load_deck(folder) is None:
+                message = (
+                    "The bundled White card deck is not available."
+                    if folder in BUILTIN_DECKS
+                    else ("Selected deck is no longer available or complete.")
+                )
+                raise ValueError(message)
             config.set("Appearance", "DeckFolder", folder)
         else:
             config.reset("Appearance", "DeckFolder")
+
+    def _collect_skin(self, config: LayeredConfig) -> None:
         folder = self.skin_folder.text()
         if folder:
             if folder != config.get("Appearance", "SkinFolder", "") and load_skin(folder) is None:
@@ -648,6 +658,8 @@ class AppearancePanel(_Panel):
             config.set("Appearance", "SkinFolder", folder)
         else:
             config.reset("Appearance", "SkinFolder")
+
+    def _collect_chip_display(self, config: LayeredConfig) -> None:
         mode = self.chip_display.currentData()
         if mode == "pot":
             config.reset("Appearance", "ChipDisplay")
