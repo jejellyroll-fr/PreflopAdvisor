@@ -49,7 +49,10 @@ from .card_art import CardLabel, Deck, load_deck
 from .config_store import LayeredConfig, next_table_key
 from .paths import inspect_range_folder, resolve_range_folder, validate_tree
 from .sizings import sizing_for_code
+from .table_skin import TableSkin, load_skin
+from .table_state import Seat, TableState
 from .theme import ACCENT, EV_NEGATIVE, EV_POSITIVE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
+from .trainer_table import TrainerTable
 from .tree_selector import kind_of
 
 logger = logging.getLogger(__name__)
@@ -429,8 +432,70 @@ class AppearancePanel(_Panel):
         )
         note.setWordWrap(True)
         self.body.addWidget(note)
+        self.body.addWidget(QLabel("Table skin"))
+        self.skin_folder = QLineEdit(self.config.get("Appearance", "SkinFolder", "") or "")
+        self.skin_folder.setReadOnly(True)
+        self.skin_folder.setPlaceholderText("Built-in table")
+        self.skin_folder.setAccessibleName("Table skin folder")
+        skin_row = QHBoxLayout()
+        skin_row.addWidget(self.skin_folder, 1)
+        browse_skin = QPushButton("Choose skin folder…")
+        browse_skin.clicked.connect(self.browse_skin)
+        reset_skin = QPushButton("Use built-in table")
+        reset_skin.clicked.connect(self.reset_skin)
+        skin_row.addWidget(browse_skin)
+        skin_row.addWidget(reset_skin)
+        self.body.addLayout(skin_row)
+        self.skin_feedback = QLabel()
+        self.skin_feedback.setWordWrap(True)
+        self.body.addWidget(self.skin_feedback)
+        self.table_preview = TrainerTable()
+        self.table_preview.setMaximumHeight(300)
+        self.table_preview.show_state(
+            TableState(
+                [
+                    Seat("UTG", 100, 0, "Fold", folded=True),
+                    Seat("MP", 96.5, 3.5, "Raise"),
+                    Seat("CO", 100, 0, "", hero=True),
+                    Seat("BU", 100, 0, "", button=True),
+                    Seat("SB", 99.5, 0.5, ""),
+                    Seat("BB", 99, 1, ""),
+                ],
+                5,
+                3.5,
+            ),
+            "AsKhQdJcTs",
+        )
+        self.body.addWidget(self.table_preview)
         self.body.addStretch(1)
         self.preview_deck()
+        self.preview_skin()
+
+    def browse_skin(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Choose table skin", self.skin_folder.text())
+        if folder:
+            skin = load_skin(folder)
+            if skin is None:
+                self.skin_feedback.setText("Skin rejected: no usable SVG layers.")
+                return
+            self.skin_folder.setText(folder)
+            self.preview_skin(skin)
+
+    def reset_skin(self) -> None:
+        self.skin_folder.clear()
+        self.preview_skin()
+
+    def preview_skin(self, skin: TableSkin | None = None) -> None:
+        folder = self.skin_folder.text()
+        skin = skin or load_skin(folder)
+        self.table_preview.set_skin(skin)
+        if folder and skin is None:
+            self.skin_feedback.setText("Saved skin unavailable; using built-in table. The saved path is retained.")
+        elif skin:
+            suffix = "; invalid: " + ", ".join(skin.invalid) if skin.invalid else ""
+            self.skin_feedback.setText("Local skin: " + ", ".join(sorted(skin.layers)) + suffix)
+        else:
+            self.skin_feedback.setText("Built-in table")
 
     def browse_deck(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Choose card deck", self.deck_folder.text())
@@ -451,6 +516,7 @@ class AppearancePanel(_Panel):
         deck = deck or load_deck(folder)
         for label in self.preview_cards:
             label.set_deck(deck)
+        self.table_preview.set_deck(deck)
         if folder and deck is None:
             self.deck_feedback.setText("Saved deck unavailable; using text cards. The saved path is retained.")
         else:
@@ -465,6 +531,13 @@ class AppearancePanel(_Panel):
             config.set("Appearance", "DeckFolder", folder)
         else:
             config.reset("Appearance", "DeckFolder")
+        folder = self.skin_folder.text()
+        if folder:
+            if folder != config.get("Appearance", "SkinFolder", "") and load_skin(folder) is None:
+                raise ValueError("Selected skin is no longer available.")
+            config.set("Appearance", "SkinFolder", folder)
+        else:
+            config.reset("Appearance", "SkinFolder")
 
 
 class DisplayPanel(_Panel):

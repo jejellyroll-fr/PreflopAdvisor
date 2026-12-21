@@ -45,6 +45,7 @@ from .settings import ConfigSource, Settings, normalize
 from .simulation_catalog import candidates_of, catalog_of, read_profiles
 from .simulation_catalog_panel import CatalogPanel
 from .strategy import Node, node_identity
+from .table_skin import load_skin
 from .trainer import Spot
 from .trainer_panel import TrainerPanel
 from .tree_reader import TreeReader
@@ -258,7 +259,7 @@ class MainWindow(QMainWindow):
         # window to redraw with the new values and rebuild the sim list if it changed.
         self.config_tab = ConfigTab(self.configs)
         self.config_tab.configChanged.connect(self.on_config_tab_saved)
-        self._appearance_path = self.configs.get("Appearance", "DeckFolder", "") or ""
+        self._appearance = self.configs.section("Appearance")
         self._nonappearance = self.nonappearance_config()
         self.apply_appearance()
 
@@ -498,14 +499,17 @@ class MainWindow(QMainWindow):
         return values
 
     def apply_appearance(self) -> None:
-        self._appearance_path = self.configs.get("Appearance", "DeckFolder", "") or ""
-        deck = load_deck(self._appearance_path)
+        self._appearance = self.configs.section("Appearance")
+        deck = load_deck(self.configs.get("Appearance", "DeckFolder", "") or "")
+        skin = load_skin(self.configs.get("Appearance", "SkinFolder", "") or "")
+        self.trainer.table.set_skin(skin)
+        self.explorer.table.set_skin(skin)
         self.trainer.table.set_deck(deck)
         self.explorer.table.set_deck(deck)
         self.output.set_deck(deck)
 
     def on_config_tab_saved(self) -> None:
-        path_changed = (self.configs.get("Appearance", "DeckFolder", "") or "") != self._appearance_path
+        path_changed = self.configs.section("Appearance") != self._appearance
         only_appearance = path_changed and self.nonappearance_config() == self._nonappearance
         self.apply_appearance()
         if not only_appearance:
