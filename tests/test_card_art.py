@@ -6,7 +6,16 @@ from PySide6.QtCore import QRectF
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QPushButton
 
-from preflop_advisor.card_art import BUILTIN_WHITE_DECK, CARDS, CardLabel, Deck, face_filename, load_deck, paint_card
+from preflop_advisor.card_art import (
+    BUILTIN_DECKS,
+    BUILTIN_WHITE_DECK,
+    CARDS,
+    CardLabel,
+    Deck,
+    face_filename,
+    load_deck,
+    paint_card,
+)
 from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.config_tab import AppearancePanel
 from preflop_advisor.paths import package_file
@@ -50,6 +59,30 @@ def test_bundled_white_deck_has_complete_provenance_and_path_faces(qapp):
     assert all("<text" not in path.read_text(encoding="utf-8").lower() for path in pack.glob("[shdc]_*.svg"))
     deck = load_deck(BUILTIN_WHITE_DECK)
     assert deck is not None and deck.valid
+
+
+@pytest.mark.parametrize(
+    "pack_name",
+    sorted(
+        path.name
+        for path in (Path(__file__).parent.parent / "preflop_advisor" / "card-decks").iterdir()
+        if path.is_dir()
+    ),
+)
+def test_every_bundled_deck_has_provenance_and_complete_inventory(qapp, pack_name):
+    deck_root = Path(__file__).parent.parent / "preflop_advisor" / "card-decks"
+    pack_names = {path.name for path in deck_root.iterdir() if path.is_dir()}
+    assert {key.removeprefix("builtin:") for key in BUILTIN_DECKS} == pack_names
+    assert f"builtin:{pack_name}" in BUILTIN_DECKS
+    pack = deck_root / pack_name
+    manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
+    for field in ("artist", "source", "license", "license_url", "changes"):
+        assert isinstance(manifest.get(field), str) and manifest[field].strip(), (pack_name, field)
+    faces = list(pack.glob("[shdc]_*.svg"))
+    assert len(faces) == 52, pack_name
+    assert all("<text" not in path.read_text(encoding="utf-8").lower() for path in faces), pack_name
+    deck = load_deck(f"builtin:{pack_name}")
+    assert deck is not None and deck.valid, pack_name
 
 
 @pytest.mark.parametrize("dpr", [1.0, 1.5, 2.0])
@@ -98,7 +131,8 @@ def test_appearance_preview_and_persistence(qtbot, tmp_path, deck_folder, monkey
     panel = AppearancePanel(config)
     qtbot.addWidget(panel)
     monkeypatch.setattr("preflop_advisor.config_tab.QFileDialog.getExistingDirectory", lambda *args: str(deck_folder))
-    panel.deck_choice.setCurrentIndex(panel.deck_choice.findData("custom"))
+    button = next(item for item in panel.findChildren(QPushButton) if item.text() == "Choose deck folder…")
+    button.click()
     assert all(card.deck is not None for card in panel.preview_cards)
     panel.collect(config)
     config.save()
@@ -155,10 +189,60 @@ def test_rejected_folder_keeps_its_diagnostic_visible(qtbot, tmp_path, deck_fold
     qtbot.addWidget(panel)
     monkeypatch.setattr("preflop_advisor.config_tab.QFileDialog.getExistingDirectory", lambda *args: str(deck_folder))
 
-    panel.deck_choice.setCurrentIndex(panel.deck_choice.findData("custom"))
+    button = next(item for item in panel.findChildren(QPushButton) if item.text() == "Choose deck folder…")
+    button.click()
 
     assert panel.deck_choice.currentData() == "text"
     assert panel.deck_feedback.text() == "Deck rejected: c_a.svg"
+
+
+def test_saved_missing_bundled_deck_does_not_block_other_settings(qtbot, tmp_path, monkeypatch):
+    config = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
+    config.set("Appearance", "DeckFolder", BUILTIN_WHITE_DECK)
+    panel = AppearancePanel(config)
+    qtbot.addWidget(panel)
+    monkeypatch.setattr("preflop_advisor.config_tab.load_deck", lambda _folder: None)
+
+    panel.chip_display.setCurrentIndex(panel.chip_display.findData("off"))
+    panel.collect(config)
+
+    assert config.get("Appearance", "DeckFolder") == BUILTIN_WHITE_DECK
+    assert config.get("Appearance", "ChipDisplay") == "off"
+
+
+def test_custom_combo_entry_never_opens_dialog_and_restores_known_folder(qtbot, tmp_path, deck_folder, monkeypatch):
+    config = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
+    panel = AppearancePanel(config)
+    qtbot.addWidget(panel)
+    monkeypatch.setattr("preflop_advisor.config_tab.QFileDialog.getExistingDirectory", lambda *args: str(deck_folder))
+    button = next(item for item in panel.findChildren(QPushButton) if item.text() == "Choose deck folder…")
+    button.click()
+    panel.deck_choice.setCurrentIndex(panel.deck_choice.findData("text"))
+
+    def unexpected_dialog(*_args):
+        raise AssertionError("Browsing the combo entry must not open a folder dialog")
+
+    monkeypatch.setattr("preflop_advisor.config_tab.QFileDialog.getExistingDirectory", unexpected_dialog)
+    panel.deck_choice.setCurrentIndex(panel.deck_choice.findData("custom"))
+
+    assert panel.deck_choice.currentData() == "custom"
+    assert panel.selected_deck_value() == str(deck_folder)
+    assert all(card.deck is not None and card.deck.valid for card in panel.preview_cards)
+
+
+def test_custom_combo_entry_without_folder_keeps_current_choice_and_explains_button(qtbot, tmp_path, monkeypatch):
+    config = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
+    panel = AppearancePanel(config)
+    qtbot.addWidget(panel)
+
+    def unexpected_dialog(*_args):
+        raise AssertionError("Browsing the combo entry must not open a folder dialog")
+
+    monkeypatch.setattr("preflop_advisor.config_tab.QFileDialog.getExistingDirectory", unexpected_dialog)
+    panel.deck_choice.setCurrentIndex(panel.deck_choice.findData("custom"))
+
+    assert panel.deck_choice.currentData() == "text"
+    assert "Choose deck folder" in panel.deck_feedback.text()
 
 
 def test_deck_applies_to_all_open_views_without_redealing(qtbot, tmp_path, deck_folder, monkeypatch):
@@ -175,7 +259,8 @@ def test_deck_applies_to_all_open_views_without_redealing(qtbot, tmp_path, deck_
     monkeypatch.setattr(window, "on_configuration_changed", lambda: refreshed.append(True))
     panel = window.config_tab.panels["Appearance"]
     monkeypatch.setattr("preflop_advisor.config_tab.QFileDialog.getExistingDirectory", lambda *args: str(deck_folder))
-    panel.deck_choice.setCurrentIndex(panel.deck_choice.findData("custom"))
+    button = next(item for item in panel.findChildren(QPushButton) if item.text() == "Choose deck folder…")
+    button.click()
     window.config_tab.save()
     assert window.trainer.table.deck is window.explorer.table.deck is window.output.card_labels_list[0].deck
     assert window.trainer.table.deck is not None

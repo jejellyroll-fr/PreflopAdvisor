@@ -566,8 +566,14 @@ class AppearancePanel(_Panel):
     def change_deck_choice(self, index: int) -> None:
         source = str(self.deck_choice.itemData(index))
         if source == "custom":
-            previous = self._deck_choice_source
-            self.browse_deck(previous)
+            if self._custom_deck_folder:
+                self._deck_choice_source = "custom"
+                self.update_deck_label()
+                self.preview_deck()
+            else:
+                previous = self._deck_choice_source
+                self.set_deck_choice(previous)
+                self.deck_feedback.setText("Use Choose deck folder… to select local SVG faces.")
             return
         self._deck_choice_source = source
         self.update_deck_label()
@@ -620,7 +626,11 @@ class AppearancePanel(_Panel):
         folder = self.selected_deck_value()
         if folder:
             # Previously saved missing local folders survive unrelated saves.
-            if folder == BUILTIN_WHITE_DECK and load_deck(folder) is None:
+            if (
+                folder in BUILTIN_DECKS
+                and folder != config.get("Appearance", "DeckFolder", "")
+                and load_deck(folder) is None
+            ):
                 raise ValueError("The bundled White card deck is not available.")
             if (
                 folder not in BUILTIN_DECKS
