@@ -541,6 +541,7 @@ class AppearancePanel(_Panel):
             self.skin_feedback.setText("Local skin: " + ", ".join(sorted(skin.layers)) + suffix)
         else:
             self.skin_feedback.setText("Built-in table")
+
     def selected_deck_value(self) -> str:
         if self._deck_choice_source == "custom":
             return self._custom_deck_folder
