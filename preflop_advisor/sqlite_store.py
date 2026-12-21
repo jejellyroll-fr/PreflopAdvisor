@@ -24,6 +24,7 @@ import hashlib
 import logging
 import os
 import sqlite3
+import threading
 from collections.abc import Iterable, Iterator
 from typing import Any, Protocol
 
@@ -236,6 +237,9 @@ class TreeStore:
         self.db_path = os.path.join(folder, DB_NAME)
         self.fingerprint: str | None = None
         self._conn: sqlite3.Connection | None = None
+        # Stores are process-wide and can be read by GUI worker threads. Keep one
+        # connection per store, but serialize its use and lifecycle explicitly.
+        self._conn_lock = threading.RLock()
         self._filenames: frozenset[str] = frozenset()
 
     # ------------------------------------------------------------------
@@ -246,7 +250,7 @@ class TreeStore:
         """Build the database if it is missing or no longer matches the range files."""
         self.fingerprint = self._build_if_needed()
 
-        self._conn = sqlite3.connect(self.db_path)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.execute("PRAGMA query_only=ON")
         cursor = self._conn.execute("SELECT DISTINCT filename FROM hands")
         self._filenames = frozenset(row[0] for row in cursor)
@@ -372,9 +376,10 @@ class TreeStore:
 
     def close(self) -> None:
         """Release the connection."""
-        if self._conn is not None:
-            self._conn.close()
-            self._conn = None
+        with self._conn_lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
 
     # ------------------------------------------------------------------
     # Queries
@@ -390,15 +395,16 @@ class TreeStore:
         :return: ``(frequency, ev)`` with ``ev`` possibly ``None``, or ``None`` when the
             file does not hold that hand.
         """
-        if self._conn is None:
-            # Closed under the caller: a processor holds its store, and another one
-            # rebuilding the same folder drops it. Raised as the database error it is, so
-            # the reader falls back to the range files rather than seeing an attribute
-            # error it does not catch.
-            raise sqlite3.ProgrammingError(f"The store of {self.folder} is closed")
-        cursor = self._conn.execute(
-            "SELECT freq, ev FROM hands WHERE filename = ? AND hand = ?",
-            (basename, hand),
-        )
-        row = cursor.fetchone()
-        return (row[0], row[1]) if row else None
+        with self._conn_lock:
+            if self._conn is None:
+                # Closed under the caller: a processor holds its store, and another one
+                # rebuilding the same folder drops it. Raised as the database error it
+                # is, so the reader falls back to the range files rather than seeing an
+                # attribute error it does not catch.
+                raise sqlite3.ProgrammingError(f"The store of {self.folder} is closed")
+            cursor = self._conn.execute(
+                "SELECT freq, ev FROM hands WHERE filename = ? AND hand = ?",
+                (basename, hand),
+            )
+            row = cursor.fetchone()
+            return (row[0], row[1]) if row else None
