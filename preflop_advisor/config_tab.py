@@ -433,7 +433,7 @@ class AppearancePanel(_Panel):
         row.addWidget(self.deck_choice)
         row.addWidget(self.deck_folder, 1)
         browse = QPushButton("Choose deck folder…")
-        browse.clicked.connect(self.browse_deck)
+        browse.clicked.connect(lambda _checked=False: self.browse_deck())
         reset = QPushButton("Use text cards")
         reset.clicked.connect(self.reset_deck)
         row.addWidget(browse)
@@ -578,8 +578,8 @@ class AppearancePanel(_Panel):
         if folder:
             deck = Deck(Path(folder))
             if not deck.valid:
-                self.deck_feedback.setText("Deck rejected: " + ", ".join(deck.invalid))
                 self.set_deck_choice(previous or self._deck_choice_source)
+                self.deck_feedback.setText("Deck rejected: " + ", ".join(deck.invalid))
                 return
             self._custom_deck_folder = folder
             self._deck_choice_source = "custom"

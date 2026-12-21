@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QPushButton
 
 from preflop_advisor.card_art import BUILTIN_WHITE_DECK, CARDS, CardLabel, Deck, face_filename, load_deck, paint_card
 from preflop_advisor.config_store import LayeredConfig
@@ -130,6 +131,34 @@ def test_bundled_deck_selection_is_previewed_and_persisted(qtbot, tmp_path):
     restored_panel.reset_deck()
     restored_panel.collect(restored)
     assert restored.get("Appearance", "DeckFolder") is None
+
+
+def test_canceling_folder_button_preserves_the_selected_deck(qtbot, tmp_path, monkeypatch):
+    config = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
+    panel = AppearancePanel(config)
+    qtbot.addWidget(panel)
+    panel.set_deck_choice(BUILTIN_WHITE_DECK)
+    monkeypatch.setattr("preflop_advisor.config_tab.QFileDialog.getExistingDirectory", lambda *args: "")
+
+    button = next(item for item in panel.findChildren(QPushButton) if item.text() == "Choose deck folder…")
+    button.click()
+
+    assert panel.deck_choice.currentData() == BUILTIN_WHITE_DECK
+    panel.collect(config)
+    assert config.get("Appearance", "DeckFolder") == BUILTIN_WHITE_DECK
+
+
+def test_rejected_folder_keeps_its_diagnostic_visible(qtbot, tmp_path, deck_folder, monkeypatch):
+    (deck_folder / "c_a.svg").unlink()
+    config = LayeredConfig(package_file("config.ini"), tmp_path / "user.ini")
+    panel = AppearancePanel(config)
+    qtbot.addWidget(panel)
+    monkeypatch.setattr("preflop_advisor.config_tab.QFileDialog.getExistingDirectory", lambda *args: str(deck_folder))
+
+    panel.deck_choice.setCurrentIndex(panel.deck_choice.findData("custom"))
+
+    assert panel.deck_choice.currentData() == "text"
+    assert panel.deck_feedback.text() == "Deck rejected: c_a.svg"
 
 
 def test_deck_applies_to_all_open_views_without_redealing(qtbot, tmp_path, deck_folder, monkeypatch):
