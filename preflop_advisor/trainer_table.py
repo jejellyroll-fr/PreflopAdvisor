@@ -142,15 +142,32 @@ class TrainerTable(QWidget):
             return
         for seat, centre in zip(self.state.seats, centres):
             self.paint_seat(painter, seat, layout.plate(centre))
-            if self.chip_mode == "commitments" and seat.committed is not None and seat.committed > 0:
-                marker = layout.commitment_marker(centre, centres, occupied)
-                if marker is not None:
-                    draw_chip_symbol(painter, marker)
-                    occupied += (marker,)
-            if seat.hero and self.hand:
-                cards = [self.hand[i : i + 2] for i in range(0, len(self.hand), 2)]
-                for card, rect in zip(cards, layout.cards(centre, len(cards))):
-                    paint_card(painter, rect, card, self.deck)
+            occupied = self.paint_commitment_marker(painter, layout, seat, centre, centres, occupied)
+            self.paint_hero_cards(painter, layout, seat, centre)
+
+    def paint_commitment_marker(
+        self,
+        painter: QPainter,
+        layout: TableLayout,
+        seat: Seat,
+        centre: QPointF,
+        centres: tuple[QPointF, ...],
+        occupied: tuple[QRectF, ...],
+    ) -> tuple[QRectF, ...]:
+        if self.chip_mode != "commitments" or seat.committed is None or seat.committed <= 0:
+            return occupied
+        marker = layout.commitment_marker(centre, centres, occupied)
+        if marker is not None:
+            draw_chip_symbol(painter, marker)
+            return occupied + (marker,)
+        return occupied
+
+    def paint_hero_cards(self, painter: QPainter, layout: TableLayout, seat: Seat, centre: QPointF) -> None:
+        if not seat.hero or not self.hand:
+            return
+        cards = [self.hand[i : i + 2] for i in range(0, len(self.hand), 2)]
+        for card, rect in zip(cards, layout.cards(centre, len(cards))):
+            paint_card(painter, rect, card, self.deck)
 
     def paint_felt(self, painter: QPainter, layout: TableLayout) -> None:
         skin = self.skin

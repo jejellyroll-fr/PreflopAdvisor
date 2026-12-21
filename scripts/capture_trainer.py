@@ -6,10 +6,11 @@ import json
 import multiprocessing
 import os
 import platform
+from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import qVersion
-from PySide6.QtGui import QFont, QFontInfo
+from PySide6.QtGui import QFont, QFontInfo, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from preflop_advisor import theme
@@ -22,6 +23,25 @@ from preflop_advisor.trainer_table import TrainerTable
 SIZINGS = {"fold": Sizing("fold"), "all_in": Sizing("allin"), "raisepot": Sizing("pot", 1)}
 HANDS = {2: "AsKh", 4: "AsKhQdJc", 5: "AsKhQdJcTs"}
 POSITIONS = ["UTG", "UTG1", "MP", "LJ", "HJ", "CO", "BU", "SB", "BB"]
+
+
+@dataclass(frozen=True)
+class CaptureContext:
+    output: Path
+    table: TrainerTable
+    app: QApplication
+
+
+@dataclass(frozen=True)
+class RenderRequest:
+    name: str
+    state: TableState | None
+    hand: str
+    size: tuple[int, int]
+    appearance: str
+    deck: Deck | None
+    skin: TableSkin | None
+    modes: tuple[str, ...]
 
 
 def scenarios() -> list[tuple[str, TableState | None, str]]:
@@ -95,53 +115,43 @@ def render_cases(
     records: list[dict[str, object]] = []
     sizes = [(460, 260)] if quick else [(460, 260), (900, 480)]
     modes = ("pot",) if quick else ("pot", "commitments", "off")
+    context = CaptureContext(output, table, app)
     for name, state, hand in cases:
         for size in sizes:
             for appearance, faces, artwork in appearances:
-                records.extend(
-                    render_modes(output, table, app, name, state, hand, size, appearance, faces, artwork, modes)
-                )
+                request = RenderRequest(name, state, hand, size, appearance, faces, artwork, modes)
+                records.extend(render_modes(context, request))
     return records
 
 
-def render_modes(
-    output: Path,
-    table: TrainerTable,
-    app: QApplication,
-    name: str,
-    state: TableState | None,
-    hand: str,
-    size: tuple[int, int],
-    appearance: str,
-    deck: Deck | None,
-    skin: TableSkin | None,
-    modes: tuple[str, ...],
-) -> list[dict[str, object]]:
+def render_modes(context: CaptureContext, request: RenderRequest) -> list[dict[str, object]]:
     records = []
-    for mode in modes:
-        table.resize(*size)
-        table.set_deck(deck)
-        table.set_skin(skin)
-        table.set_chip_mode(mode)
-        table.show_state(state, hand)
-        app.processEvents()
-        image = table.grab()
-        filename = f"{name}-{size[0]}x{size[1]}-{appearance}-{mode}.png"
-        if not image.save(str(output / filename)):
+    for mode in request.modes:
+        context.table.resize(*request.size)
+        context.table.set_deck(request.deck)
+        context.table.set_skin(request.skin)
+        context.table.set_chip_mode(mode)
+        context.table.show_state(request.state, request.hand)
+        context.app.processEvents()
+        image = context.table.grab()
+        filename = f"{request.name}-{request.size[0]}x{request.size[1]}-{request.appearance}-{mode}.png"
+        if not image.save(str(context.output / filename)):
             raise OSError(f"Could not save {filename}")
-        records.append(
-            {
-                "image": filename,
-                "scenario": name,
-                "logical_size": list(size),
-                "physical_size": [image.width(), image.height()],
-                "actual_dpr": image.devicePixelRatioF(),
-                "appearance": appearance,
-                "chip_mode": mode,
-                "felt_shape": skin.shape if skin else "ellipse",
-            }
-        )
+        records.append(render_record(request, mode, filename, image))
     return records
+
+
+def render_record(request: RenderRequest, mode: str, filename: str, image: QPixmap) -> dict[str, object]:
+    return {
+        "image": filename,
+        "scenario": request.name,
+        "logical_size": list(request.size),
+        "physical_size": [image.width(), image.height()],
+        "actual_dpr": image.devicePixelRatioF(),
+        "appearance": request.appearance,
+        "chip_mode": mode,
+        "felt_shape": request.skin.shape if request.skin else "ellipse",
+    }
 
 
 def capture_manifest(
