@@ -203,7 +203,8 @@ def _capture_process(args: tuple[str, str, str, str, bool]) -> None:
 def capture_all(args: argparse.Namespace) -> None:
     context = multiprocessing.get_context("spawn")
     for scale in ("1", "1.5", "2"):
-        process_args = (str(args.out), scale, args.deck, args.skin, args.quick)
+        output = args.out / f"dpr-{scale}"
+        process_args = (str(output), scale, args.deck, args.skin, args.quick)
         process = context.Process(target=_capture_process, args=(process_args,))
         process.start()
         process.join()

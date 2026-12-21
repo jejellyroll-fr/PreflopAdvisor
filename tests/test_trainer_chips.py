@@ -82,3 +82,16 @@ def test_capture_recipe_records_real_dpr(tmp_path):
     assert row["actual_dpr"] == 1.5
     assert row["physical_size"] == [690, 390]
     assert (tmp_path / "dpr-1.5" / row["image"]).is_file()
+
+
+def test_capture_all_keeps_each_dpr_in_its_own_directory(tmp_path):
+    subprocess.run(
+        [sys.executable, "scripts/capture_trainer.py", "--out", str(tmp_path), "--dpr", "all", "--quick"],
+        check=True,
+        timeout=60,
+    )
+    for scale in ("1", "1.5", "2"):
+        directory = tmp_path / f"dpr-{scale}"
+        manifest = json.loads((directory / "manifest.json").read_text())
+        assert manifest["requested_dpr"] == float(scale)
+        assert (directory / manifest["captures"][0]["image"]).is_file()
