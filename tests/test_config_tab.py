@@ -269,11 +269,9 @@ def test_an_existing_invalid_sim_does_not_block_saving_other_settings(tmp_path, 
     assert config.user_path.exists()
 
 
-def test_saving_other_settings_preserves_an_existing_folder_path_with_trailing_space(tmp_path, qtbot):
+def test_saving_other_settings_preserves_a_folder_path_with_trailing_space(tmp_path, qtbot):
     """The table widget must not rewrite a path it trims for display."""
     folder = tmp_path / "ranges "
-    folder.mkdir()
-    (folder / "SB.rng").write_text("existing range", encoding="utf-8")
     config = _temp_config(tmp_path)
     value = f"2,100,PLO,{folder},legacy sim"
     config.set("TreeInfos", "Table13", value)
