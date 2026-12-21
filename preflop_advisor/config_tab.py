@@ -1295,14 +1295,14 @@ class SimsPanel(_Panel):
                 f"{loaded_parts[0]},{loaded_parts[1]},{loaded_parts[2]},{loaded_parts[3]},"
                 f"{','.join(loaded_parts[4:]).strip()}"
             )
-            if (
-                value != normalized_loaded_value
-                or config.tree_metadata("TreeInfos", key).get("ante", "") != loaded_ante
-            ):
-                ok, reason = validate_tree(value, ante_declared, config.section("TreeReader"), kind)
+            unchanged_row = value == normalized_loaded_value
+            unchanged_ante = config.tree_metadata("TreeInfos", key).get("ante", "") == loaded_ante
+            value_to_save = loaded_value if unchanged_row and loaded_value is not None else value
+            if not (unchanged_row and unchanged_ante):
+                ok, reason = validate_tree(value_to_save, ante_declared, config.section("TreeReader"), kind)
                 if not ok:
                     raise ValueError(f"{key}: {reason}")
-            config.set("TreeInfos", key, value)
+            config.set("TreeInfos", key, value_to_save)
 
         for key in self._tree_rows():
             if key not in seen:

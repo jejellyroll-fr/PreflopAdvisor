@@ -269,6 +269,21 @@ def test_an_existing_invalid_sim_does_not_block_saving_other_settings(tmp_path, 
     assert config.user_path.exists()
 
 
+def test_saving_other_settings_preserves_an_existing_folder_path_with_trailing_space(tmp_path, qtbot):
+    """The table widget must not rewrite a path it trims for display."""
+    folder = tmp_path / "ranges "
+    folder.mkdir()
+    (folder / "SB.rng").write_text("existing range", encoding="utf-8")
+    config = _temp_config(tmp_path)
+    value = f"2,100,PLO,{folder},legacy sim"
+    config.set("TreeInfos", "Table13", value)
+    tab = ConfigTab(config)
+
+    tab.save()
+
+    assert config.get("TreeInfos", "table13") == value
+
+
 def test_editing_an_existing_invalid_sim_is_still_refused(tmp_path, qtbot):
     """A changed tree must pass validation even when its old value was already invalid."""
     from unittest.mock import patch
