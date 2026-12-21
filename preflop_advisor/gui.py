@@ -504,6 +504,9 @@ class MainWindow(QMainWindow):
         skin = load_skin(self.configs.get("Appearance", "SkinFolder", "") or "")
         self.trainer.table.set_skin(skin)
         self.explorer.table.set_skin(skin)
+        mode = self.configs.get("Appearance", "ChipDisplay", "pot") or "pot"
+        self.trainer.table.set_chip_mode(mode)
+        self.explorer.table.set_chip_mode(mode)
         self.trainer.table.set_deck(deck)
         self.explorer.table.set_deck(deck)
         self.output.set_deck(deck)
