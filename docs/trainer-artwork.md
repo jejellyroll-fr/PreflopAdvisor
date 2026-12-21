@@ -26,10 +26,12 @@ for format interoperability (#117).
 
 ## Table skins
 
-The same Appearance panel accepts a local skin folder, independent of the deck.
-The preview uses a synthetic six-seat decision. Layer names match the FPDB-3
-format: `background.svg`, `table_felt.svg`, `table_frame.svg`, `player_frame.svg`,
-and `player_active_frame.svg`. Missing or invalid layers use built-in drawing.
+The same Appearance panel offers the built-in table, the bundled Aurora skin,
+and a local skin folder, independent of the deck. Aurora is original SVG artwork
+created for PreflopAdvisor and licensed under MIT; its adjacent `skin.json`
+records provenance. The preview uses a synthetic six-seat decision. Layer names
+match the FPDB-3 format: `background.svg`, `table_felt.svg`, `table_frame.svg`,
+`player_frame.svg`, and `player_active_frame.svg`. Missing or invalid layers use built-in drawing.
 An optional `skin.json` declares `{"felt_shape":"stadium"}`; the default is
 `ellipse`. Both surfaces use the same coordinates for felt and rail.
 The active frame is the **hero**, not the previous actor. Live amounts, pot,

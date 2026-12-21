@@ -42,6 +42,10 @@ datas = [
         os.path.join(base_dir, 'preflop_advisor', 'card-decks', 'white'),
         os.path.join('preflop_advisor', 'card-decks', 'white'),
     ),
+    (
+        os.path.join(base_dir, 'preflop_advisor', 'table-skins', 'aurora'),
+        os.path.join('preflop_advisor', 'table-skins', 'aurora'),
+    ),
 ]
 
 # The demonstration tree, and only it. `ranges/` is whatever the build machine happens to

@@ -49,7 +49,7 @@ from .card_art import BUILTIN_DECKS, BUILTIN_WHITE_DECK, CardLabel, Deck, load_d
 from .config_store import LayeredConfig, next_table_key
 from .paths import inspect_range_folder, resolve_range_folder, validate_tree
 from .sizings import sizing_for_code
-from .table_skin import TableSkin, load_skin
+from .table_skin import BUILTIN_AURORA_SKIN, TableSkin, load_skin
 from .table_state import Seat, TableState
 from .theme import ACCENT, EV_NEGATIVE, EV_POSITIVE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY
 from .trainer_table import CHIP_MODES, TrainerTable
@@ -473,6 +473,19 @@ class AppearancePanel(_Panel):
         self.skin_folder.setPlaceholderText("Built-in table")
         self.skin_folder.setAccessibleName("Table skin folder")
         skin_row = QHBoxLayout()
+        self.skin_choice = QComboBox()
+        self.skin_choice.setAccessibleName("Table skin choice")
+        self.skin_choice.addItem("Built-in table", "")
+        bundled_skin = BUILTIN_AURORA_SKIN
+        self.skin_choice.addItem("Aurora (bundled)", bundled_skin)
+        self.skin_choice.addItem("Local folder…", "custom")
+        selected_skin = self.skin_folder.text()
+        self._custom_skin_folder = selected_skin if selected_skin and selected_skin != bundled_skin else ""
+        selected_index = 1 if selected_skin == bundled_skin else 2 if selected_skin else 0
+        self.skin_choice.setCurrentIndex(selected_index)
+        self.skin_folder.setVisible(selected_index == 2)
+        self.skin_choice.currentIndexChanged.connect(self.change_skin_choice)
+        skin_row.addWidget(self.skin_choice, 1)
         skin_row.addWidget(self.skin_folder, 1)
         browse_skin = QPushButton("Choose skin folder…")
         browse_skin.clicked.connect(self.browse_skin)
@@ -531,10 +544,33 @@ class AppearancePanel(_Panel):
             if skin is None:
                 self.skin_feedback.setText("Skin rejected: no usable SVG layers.")
                 return
+            self._custom_skin_folder = folder
+            self.skin_folder.setVisible(True)
             self.skin_folder.setText(folder)
+            self.skin_choice.blockSignals(True)
+            self.skin_choice.setCurrentIndex(2)
+            self.skin_choice.blockSignals(False)
             self.preview_skin(skin)
 
+    def change_skin_choice(self, _index: int) -> None:
+        selected = str(self.skin_choice.currentData() or "")
+        if selected == "custom":
+            self.skin_folder.setVisible(True)
+            if self._custom_skin_folder:
+                self.skin_folder.setText(self._custom_skin_folder)
+                self.preview_skin()
+            else:
+                self.skin_folder.clear()
+                self.preview_skin()
+                self.skin_feedback.setText("Choose a local folder with the separate folder button.")
+            return
+        self.skin_folder.setVisible(False)
+        self.skin_folder.setText(selected)
+        self.preview_skin()
+
     def reset_skin(self) -> None:
+        self._custom_skin_folder = ""
+        self.skin_choice.setCurrentIndex(0)
         self.skin_folder.clear()
         self.preview_skin()
 
@@ -546,7 +582,8 @@ class AppearancePanel(_Panel):
             self.skin_feedback.setText("Saved skin unavailable; using built-in table. The saved path is retained.")
         elif skin:
             suffix = "; invalid: " + ", ".join(skin.invalid) if skin.invalid else ""
-            self.skin_feedback.setText("Local skin: " + ", ".join(sorted(skin.layers)) + suffix)
+            source = "Aurora bundled skin" if self.skin_folder.text() == BUILTIN_AURORA_SKIN else "Local skin"
+            self.skin_feedback.setText(source + ": " + ", ".join(sorted(skin.layers)) + suffix)
         else:
             self.skin_feedback.setText("Built-in table")
 

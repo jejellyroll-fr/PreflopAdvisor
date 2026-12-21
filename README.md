@@ -52,8 +52,9 @@ MonkerSolver and clicking through long action sequences.
 
 ## Screenshots
 
-Every screenshot below is taken from the heads-up 100bb tree bundled in `ranges/`, so every
-number on them can be reproduced from a fresh clone.
+The application screenshots are taken from the heads-up 100bb tree bundled in `ranges/`,
+so every number on them can be reproduced from a fresh clone. The focused artwork capture
+uses the synthetic visual QA case and shows the bundled White deck with Aurora.
 
 ### Advisor — the whole table at once
 
@@ -78,6 +79,13 @@ declares; a hand whose line of play went through a sizing that cannot be read is
 without them rather than with invented ones.
 
 ![Trainer, a hand to answer](pics/trainer-question.png)
+
+### Trainer — bundled artwork
+
+The same seat, card and pot layout with the licensed White faces and original Aurora skin.
+The capture is produced by `scripts/capture_trainer.py` and uses no solver data.
+
+![Trainer using the White deck and Aurora table skin](pics/trainer-artwork-aurora.png)
 
 ### Trainer — the answer
 

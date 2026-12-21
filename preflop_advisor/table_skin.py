@@ -9,6 +9,7 @@ from PySide6.QtCore import QRectF
 from PySide6.QtGui import QPainter, QPixmap
 
 from .card_art import rasterize, svg_renderer
+from .paths import package_file
 from .table_layout import SHAPES
 
 logger = logging.getLogger(__name__)
@@ -16,6 +17,7 @@ LAYERS = ("background", "table_felt", "table_frame", "player_frame", "player_act
 CACHE_LIMIT = 12
 MAX_SIDE = 4096
 MAX_PIXELS = 8_000_000
+BUILTIN_AURORA_SKIN = "builtin:aurora"
 
 
 class TableSkin:
@@ -88,7 +90,8 @@ class TableSkin:
 def load_skin(folder: str) -> TableSkin | None:
     if not folder:
         return None
-    skin = TableSkin(Path(folder))
+    path = Path(package_file("table-skins/aurora")) if folder == BUILTIN_AURORA_SKIN else Path(folder)
+    skin = TableSkin(path)
     if not skin.layers:
         logger.warning("No usable table skin layers in %s", folder)
         return None
