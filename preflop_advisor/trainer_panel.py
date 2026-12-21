@@ -1362,14 +1362,6 @@ class TrainerPanel(QWidget):
             return f"{chosen} has no ranges in this tree."
         return "No situation in this tree answered; try another tree."
 
-    def render_hand(self, hand: str) -> str:
-        """The dealt hand, with each suit in its own colour."""
-        cards = [hand[index : index + 2] for index in range(0, len(hand), 2)]
-        return "  ".join(
-            f'<span style="color: {theme.SUIT_COLORS[card[1]]}">{card[0]}{theme.SUIT_SYMBOLS[card[1]]}</span>'
-            for card in cards
-        )
-
     def show_answers(self, question: Question) -> None:
         """One button per action the node offers, and no others."""
         for action in question.actions():

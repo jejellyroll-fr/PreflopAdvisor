@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .card_art import CardLabel, Deck, load_deck
 from .config_store import LayeredConfig, next_table_key
 from .paths import inspect_range_folder, resolve_range_folder, validate_tree
 from .sizings import sizing_for_code
@@ -385,6 +386,85 @@ class _Panel(QWidget):
 
     def build(self) -> None:  # pragma: no cover
         raise NotImplementedError
+
+
+class AppearancePanel(_Panel):
+    """Choose local artwork without editing any simulation or shipped asset."""
+
+    def __init__(self, config: LayeredConfig) -> None:
+        super().__init__(config, "Appearance")
+
+    def build(self) -> None:
+        self.body.addWidget(QLabel("Card faces"))
+        self.deck_folder = QLineEdit(self.config.get("Appearance", "DeckFolder", "") or "")
+        self.deck_folder.setReadOnly(True)
+        self.deck_folder.setPlaceholderText("Built-in text cards")
+        self.deck_folder.setAccessibleName("Card deck folder")
+        row = QHBoxLayout()
+        row.addWidget(self.deck_folder, 1)
+        browse = QPushButton("Choose deck folder…")
+        browse.clicked.connect(self.browse_deck)
+        reset = QPushButton("Use text cards")
+        reset.clicked.connect(self.reset_deck)
+        row.addWidget(browse)
+        row.addWidget(reset)
+        self.body.addLayout(row)
+        self.deck_feedback = QLabel()
+        self.deck_feedback.setWordWrap(True)
+        self.body.addWidget(self.deck_feedback)
+        preview = QHBoxLayout()
+        self.preview_cards: list[CardLabel] = []
+        for card in ("As", "Kh", "Qd", "Jc", "Ts"):
+            label = CardLabel()
+            label.setFixedSize(30, 42)
+            label.set_card(card)
+            self.preview_cards.append(label)
+            preview.addWidget(label)
+        preview.addStretch(1)
+        self.body.addLayout(preview)
+        note = QLabel(
+            "Select a complete FPDB-format folder containing 52 SVG faces. "
+            "The five-card preview uses the same renderer as the table. "
+            "Save applies the choice; Revert discards it."
+        )
+        note.setWordWrap(True)
+        self.body.addWidget(note)
+        self.body.addStretch(1)
+        self.preview_deck()
+
+    def browse_deck(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Choose card deck", self.deck_folder.text())
+        if folder:
+            deck = Deck(Path(folder))
+            if not deck.valid:
+                self.deck_feedback.setText("Deck rejected: " + ", ".join(deck.invalid))
+                return
+            self.deck_folder.setText(folder)
+            self.preview_deck(deck)
+
+    def reset_deck(self) -> None:
+        self.deck_folder.clear()
+        self.preview_deck()
+
+    def preview_deck(self, deck: Deck | None = None) -> None:
+        folder = self.deck_folder.text()
+        deck = deck or load_deck(folder)
+        for label in self.preview_cards:
+            label.set_deck(deck)
+        if folder and deck is None:
+            self.deck_feedback.setText("Saved deck unavailable; using text cards. The saved path is retained.")
+        else:
+            self.deck_feedback.setText("Local SVG deck" if deck else "Built-in text cards")
+
+    def collect(self, config: LayeredConfig) -> None:
+        folder = self.deck_folder.text()
+        if folder:
+            # Previously saved missing folders survive unrelated saves.
+            if folder != config.get("Appearance", "DeckFolder", "") and load_deck(folder) is None:
+                raise ValueError("Selected deck is no longer available or complete.")
+            config.set("Appearance", "DeckFolder", folder)
+        else:
+            config.reset("Appearance", "DeckFolder")
 
 
 class DisplayPanel(_Panel):
@@ -996,6 +1076,7 @@ class ConfigTab(QWidget):
             ("Seats", SeatsPanel(config)),
             ("Reading", ReadingPanel(config)),
             ("Display", DisplayPanel(config)),
+            ("Appearance", AppearancePanel(config)),
         ):
             item = QListWidgetItem(title)
             self.nav.addItem(item)

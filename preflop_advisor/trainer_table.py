@@ -15,6 +15,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from . import theme
+from .card_art import Deck, card_text, paint_card
 from .table_state import Seat, TableState
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ class TrainerTable(QWidget):
         super().__init__(parent)
         self.state: TableState | None = None
         self.hand: str = ""
+        self.deck: Deck | None = None
         self.setMinimumSize(MIN_WIDTH, MIN_HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
@@ -46,6 +48,11 @@ class TrainerTable(QWidget):
         """Draw a new situation, or clear the table."""
         self.state = state
         self.hand = hand
+        self.setAccessibleName("Hero hand: " + " ".join(card_text(hand[i : i + 2]) for i in range(0, len(hand), 2)))
+        self.update()
+
+    def set_deck(self, deck: Deck | None) -> None:
+        self.deck = deck
         self.update()
 
     # ------------------------------------------------------------------
@@ -187,18 +194,15 @@ class TrainerTable(QWidget):
         which is the one thing written there.
         """
         cards = [self.hand[index : index + 2] for index in range(0, len(self.hand), 2)]
-        total = len(cards) * (CARD_WIDTH + 3) - 3
-        left = centre.x() - total / 2
+        # Scale the cards with the canvas, capped by the room below the hero.
         top = centre.y() + SEAT_HEIGHT / 2 + 6
-
+        height = min(58, max(CARD_HEIGHT, self.height() / 9), self.height() - top - 4)
+        width = height * CARD_WIDTH / CARD_HEIGHT
+        total = len(cards) * (width + 3) - 3
+        left = centre.x() - total / 2
         for position, card in enumerate(cards):
-            rect = QRectF(left + position * (CARD_WIDTH + 3), top, CARD_WIDTH, CARD_HEIGHT)
-            painter.setBrush(QBrush(QColor(theme.SURFACE_RAISED)))
-            painter.setPen(QPen(QColor(theme.BORDER), 1))
-            painter.drawRoundedRect(rect, 4, 4)
-            painter.setPen(QPen(QColor(theme.SUIT_COLORS.get(card[1], theme.TEXT_PRIMARY))))
-            painter.setFont(QFont(theme.FONT_FAMILY, 11, QFont.Weight.Bold))
-            painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), f"{card[0]}{theme.SUIT_SYMBOLS.get(card[1], '')}")
+            rect = QRectF(left + position * (width + 3), top, width, height)
+            paint_card(painter, rect, card, self.deck)
 
     def paint_pot(self, painter: QPainter, state: TableState) -> None:
         """The pot, in the middle -- and nothing there when it could not be read."""
