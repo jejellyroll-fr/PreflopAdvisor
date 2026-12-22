@@ -212,6 +212,13 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
         answered_at = _timestamp(row.get("answered_at"))
         prompted_at = _timestamp(row.get("prompted_at"))
         feedback_at = _timestamp(row.get("feedback_at"))
+        for field, raw_value, parsed in (
+            ("prompted_at", row.get("prompted_at"), prompted_at),
+            ("answered_at", row.get("answered_at"), answered_at),
+            ("feedback_at", row.get("feedback_at"), feedback_at),
+        ):
+            if raw_value and parsed is None:
+                errors.append(f"{prefix}: {field} must be a timezone-aware ISO-8601 timestamp")
         if not eligible and not row.get("exclusion_reason"):
             errors.append(f"{prefix}: ineligible item requires exclusion_reason")
         if eligible and row.get("exclusion_reason"):
@@ -224,9 +231,13 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
                 errors.append(f"{prefix}: chosen_action is not legal for the manifest item")
             if prompted_at and answered_at < prompted_at:
                 errors.append(f"{prefix}: answered_at precedes prompted_at")
-            if phase == "training":
+            if phase == "delayed_assessment" and prompted_at is None:
+                errors.append(f"{prefix}: delayed assessment requires prompted_at")
+            if phase == "training" and eligible:
                 answered_training[(arm, str(item.get("scenario_id")))] += 1
-                answered_by_training_item[(arm, str(item.get("scenario_id")), item_id)] += 1
+                actions = {str(action) for action in item.get("legal_actions", [])}
+                if _truth(row.get("frequency_verified")) and _probabilities(row.get("reference_frequencies"), actions):
+                    answered_by_training_item[(arm, str(item.get("scenario_id")), item_id)] += 1
         elif row.get("chosen_action"):
             errors.append(f"{prefix}: chosen_action present without answered_at")
         feedback_shown = _truth(row.get("feedback_shown"))
@@ -261,12 +272,16 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
             delay = manifest.get("assessment_delay_seconds")
             if completed is None or not isinstance(delay, int) or delay < 0:
                 errors.append("manifest requires training_completed_at and non-negative assessment_delay_seconds")
-            elif prompted_at and prompted_at < completed + timedelta(seconds=delay):
+            elif prompted_at is None:
+                errors.append(f"{prefix}: delayed assessment requires prompted_at")
+            elif prompted_at < completed + timedelta(seconds=delay):
                 errors.append(f"{prefix}: delayed assessment began before configured delay")
 
     if not rows:
         errors.append("response export is empty")
     budget = manifest.get("budget")
+    if not training_count_by_arm:
+        errors.append("completed study requires training presentations")
     for arm, count in training_count_by_arm.items():
         if isinstance(budget, int) and count != budget:
             errors.append(f"arm {arm} has {count} training presentations; manifest budget is {budget}")

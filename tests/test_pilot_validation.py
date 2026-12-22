@@ -157,3 +157,44 @@ def test_validator_enforces_blind_assessments_feedback_order_and_equal_budget():
     assert any("strictly after answered_at" in error for error in result.errors)
     assert any("blind baseline cannot show feedback" in error for error in result.errors)
     assert any("training presentations; manifest budget is 1" in error for error in result.errors)
+
+
+def test_validator_rejects_malformed_timestamps_with_row_field():
+    manifest, rows = pilot_data()
+    rows[0]["prompted_at"] = "garbage"
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("row 2: prompted_at must be a timezone-aware ISO-8601 timestamp" in error for error in result.errors)
+
+
+def test_validator_rejects_exports_with_no_training_presentations():
+    manifest, rows = pilot_data()
+    rows = [row for row in rows if row["phase"] != "training"]
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert "completed study requires training presentations" in result.errors
+
+
+def test_validator_requires_delayed_prompt_timestamp_before_answer():
+    manifest, rows = pilot_data()
+    rows[2]["prompted_at"] = ""
+    rows[2]["answered_at"] = (datetime.fromisoformat(manifest["training_completed_at"]) + timedelta(seconds=1)).isoformat()
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("delayed assessment requires prompted_at" in error for error in result.errors)
+
+
+def test_validator_excludes_ineligible_frequency_rows_from_mix_contexts():
+    manifest, rows = pilot_data()
+    rows[0]["eligible"] = "false"
+    rows[0]["exclusion_reason"] = "unverified scenario"
+    result = validate_pilot_data(manifest, rows)
+
+    assert result.valid
+    assert result.counts["mix_tv_eligible_item_contexts"] == 0

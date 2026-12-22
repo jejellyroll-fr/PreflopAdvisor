@@ -207,3 +207,15 @@ reach.
 Each arm must have exactly the manifest's training budget. Baseline and delayed
 assessment rows must remain blind (`feedback_shown=false`, no `feedback_at`).
 When training feedback is shown, `feedback_at` must be later than `answered_at`.
+All supplied timestamps must be timezone-aware ISO-8601 values. Delayed
+assessment rows require an explicit `prompted_at`; an answer timestamp cannot
+stand in for a missing prompt time. A completed export must contain at least one
+training presentation per recorded arm, and incomplete exports should be marked
+partial and are not valid for completed-study scoring.
+
+Mix-fidelity denominators include only answered, eligible training responses
+with a complete, verified frequency reference. Excluded or unverified responses
+cannot make a context eligible for total-variation analysis. Structural
+validation checks the export's declarations; it does not independently certify
+the underlying strategy references or the truth of `ev_verified` and
+`reach_verified` claims.
