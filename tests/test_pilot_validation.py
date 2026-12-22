@@ -182,7 +182,9 @@ def test_validator_rejects_exports_with_no_training_presentations():
 def test_validator_requires_delayed_prompt_timestamp_before_answer():
     manifest, rows = pilot_data()
     rows[2]["prompted_at"] = ""
-    rows[2]["answered_at"] = (datetime.fromisoformat(manifest["training_completed_at"]) + timedelta(seconds=1)).isoformat()
+    rows[2]["answered_at"] = (
+        datetime.fromisoformat(manifest["training_completed_at"]) + timedelta(seconds=1)
+    ).isoformat()
 
     result = validate_pilot_data(manifest, rows)
 
