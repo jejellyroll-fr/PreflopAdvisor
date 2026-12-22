@@ -242,7 +242,6 @@ def _result_payload(
 ) -> dict[str, Any]:
     source_files = sorted(source.glob("*.rng"))
     range_bytes = sum(path.stat().st_size for path in source_files)
-    rss_after = rss_peak_bytes()
     return {
         "schema": "preflopadvisor-strategy-benchmark/v1",
         "revision": os.environ.get("GITHUB_SHA", "local"),
@@ -259,35 +258,40 @@ def _result_payload(
             "range_bytes": range_bytes,
             "fingerprint": sqlite_store.tree_fingerprint(str(source), ".rng"),
         },
-        "samples": {
-            "cold_build_ms": summarize(samples["cold_build"]),
-            "cold_build_cpu_ms": summarize(samples["cold_cpu"]),
-            "warm_lookup_ms": summarize(samples["warm_lookup"]),
-            "complete_decision_ms": summarize(samples["decisions"]),
-            "parallel_decision_ms": summarize(samples["parallel_decisions"]),
-            "parallel_latency_ms": summarize(samples["parallel_latency"]),
-            "parallel_throughput_decisions_per_second": summarize(samples["parallel_throughput"])
-            | {"unit": "decisions/second"},
-            "parallel_cpu_ms_per_repetition": summarize(samples["parallel_cpu"]),
-            "invalidation_ms": summarize(samples["invalidation"]),
-            "rebuild_ms": summarize(samples["rebuild"]),
-            "decision_cpu_ms_per_repetition": summarize(samples["decision_cpu"]),
-            "lock_wait_us": summarize(samples["lock_wait"]) | {"unit": "microseconds"},
-            "python_tracemalloc_peak_bytes": summarize(samples["python_peak"]) | {"unit": "bytes"},
-            "process_rss_peak_bytes": {
-                "value": rss_after,
-                "baseline_bytes": rss_before,
-                "delta_bytes": max(0, rss_after - rss_before),
-                "unit": "bytes",
-                "scope": "whole benchmark process peak; not attributed per phase",
-            },
-        },
+        "samples": _summarize_samples(samples, rss_before),
         "limitations": [
             "Only the supplied corpus is measured; unavailable size tiers are not synthesized.",
             "RSS high-water uses resource.getrusage and is supported on Linux/macOS, not Windows.",
             "P95/P99 are omitted for metrics with fewer than 100 samples.",
             "RSS is process-wide peak; tracemalloc excludes native SQLite allocations.",
         ],
+    }
+
+
+def _summarize_samples(samples: dict[str, list[float]], rss_before: int) -> dict[str, Any]:
+    rss_after = rss_peak_bytes()
+    return {
+        "cold_build_ms": summarize(samples["cold_build"]),
+        "cold_build_cpu_ms": summarize(samples["cold_cpu"]),
+        "warm_lookup_ms": summarize(samples["warm_lookup"]),
+        "complete_decision_ms": summarize(samples["decisions"]),
+        "parallel_decision_ms": summarize(samples["parallel_decisions"]),
+        "parallel_latency_ms": summarize(samples["parallel_latency"]),
+        "parallel_throughput_decisions_per_second": summarize(samples["parallel_throughput"])
+        | {"unit": "decisions/second"},
+        "parallel_cpu_ms_per_repetition": summarize(samples["parallel_cpu"]),
+        "invalidation_ms": summarize(samples["invalidation"]),
+        "rebuild_ms": summarize(samples["rebuild"]),
+        "decision_cpu_ms_per_repetition": summarize(samples["decision_cpu"]),
+        "lock_wait_us": summarize(samples["lock_wait"]) | {"unit": "microseconds"},
+        "python_tracemalloc_peak_bytes": summarize(samples["python_peak"]) | {"unit": "bytes"},
+        "process_rss_peak_bytes": {
+            "value": rss_after,
+            "baseline_bytes": rss_before,
+            "delta_bytes": max(0, rss_after - rss_before),
+            "unit": "bytes",
+            "scope": "whole benchmark process peak; not attributed per phase",
+        },
     }
 
 
