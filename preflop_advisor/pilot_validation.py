@@ -33,6 +33,16 @@ def _truth(value: Any) -> bool:
     return str(value).strip().lower() in {"true", "1", "yes"}
 
 
+def _validate_boolean_fields(row: dict[str, Any], prefix: str, errors: list[str]) -> None:
+    accepted = {"true", "false", "1", "0", "yes", "no"}
+    for field in ("eligible", "frequency_verified", "ev_verified", "reach_verified", "feedback_shown"):
+        value = row.get(field)
+        if isinstance(value, bool):
+            continue
+        if str(value).strip().lower() not in accepted:
+            errors.append(f"{prefix}: {field} must be a boolean value")
+
+
 def _timestamp(value: Any) -> datetime | None:
     if not value:
         return None
@@ -101,6 +111,12 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
 
 
 def _validate_manifest_header(manifest: dict[str, Any], errors: list[str]) -> dict[str, Any]:
+    _validate_manifest_identity(manifest, errors)
+    _validate_manifest_assignment(manifest, errors)
+    return _validate_manifest_context(manifest, errors)
+
+
+def _validate_manifest_identity(manifest: dict[str, Any], errors: list[str]) -> None:
     if manifest.get("schema") != SCHEMA:
         errors.append(f"manifest schema must be {SCHEMA}")
     if (
@@ -112,6 +128,9 @@ def _validate_manifest_header(manifest: dict[str, Any], errors: list[str]) -> di
     participant = manifest.get("participant_id")
     if not isinstance(participant, str) or not participant.strip():
         errors.append("manifest requires a pseudonymous participant_id")
+
+
+def _validate_manifest_assignment(manifest: dict[str, Any], errors: list[str]) -> None:
     arms = manifest.get("expected_arms")
     if not isinstance(arms, list) or not arms or any(not isinstance(arm, str) or not arm for arm in arms):
         errors.append("manifest expected_arms must be a non-empty list of arm IDs")
@@ -120,6 +139,13 @@ def _validate_manifest_header(manifest: dict[str, Any], errors: list[str]) -> di
     phases = manifest.get("expected_phases")
     if not isinstance(phases, list) or any(not isinstance(phase, str) for phase in phases) or set(phases) != PHASES:
         errors.append("manifest expected_phases must declare all required phases")
+    expected_scenarios = manifest.get("expected_scenarios")
+    if (
+        not isinstance(expected_scenarios, list)
+        or any(not isinstance(scenario, str) for scenario in expected_scenarios)
+        or set(expected_scenarios) != SCENARIOS
+    ):
+        errors.append("manifest expected_scenarios must declare all three pilot scenarios")
     if manifest.get("export_state") not in {"partial", "complete"}:
         errors.append("manifest export_state must be partial or complete")
     if (
@@ -128,6 +154,15 @@ def _validate_manifest_header(manifest: dict[str, Any], errors: list[str]) -> di
         or manifest.get("budget", 0) <= 0
     ):
         errors.append("manifest budget must be a positive integer")
+
+
+def _declared_string_set(value: Any) -> set[str]:
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        return set()
+    return set(value)
+
+
+def _validate_manifest_context(manifest: dict[str, Any], errors: list[str]) -> dict[str, Any]:
     context = manifest.get("context")
     if not isinstance(context, dict) or not all(
         context.get(key) for key in ("context_id", "source_id", "source_hash", "artifact_id")
@@ -195,6 +230,9 @@ def _new_row_state() -> dict[str, Any]:
         "seen": set(),
         "presentation_ids": set(),
         "phases_by_arm": set(),
+        "phase_scenarios": set(),
+        "latest_training_event": None,
+        "phase_bounds": {},
         "arm_training": Counter(),
         "training_by_arm": Counter(),
         "answered_training": Counter(),
@@ -216,6 +254,7 @@ def _validate_response_row(
     prefix = f"row {index}"
     if _missing_response_columns(row, prefix, errors):
         return
+    _validate_boolean_fields(row, prefix, errors)
     item_id = str(row.get("item_id", ""))
     item = items.get(item_id)
     if item is None:
@@ -226,7 +265,9 @@ def _validate_response_row(
     times = _validate_row_timestamps(row, prefix, errors)
     eligible = _validate_response_state(row, prefix, phase, item, times, state, errors)
     _validate_feedback(row, prefix, phase, times, errors)
-    _validate_economic_metrics(row, prefix, item, eligible, times["answered"], state["counts"], errors)
+    _validate_economic_metrics(
+        row, prefix, item, eligible and bool(times["answered"]), times["answered"], state["counts"], errors
+    )
     _validate_delayed_phase(manifest, prefix, phase, times["prompted"], errors)
 
 
@@ -256,6 +297,7 @@ def _missing_response_columns(row: dict[str, Any], prefix: str, errors: list[str
         "ev_verified",
         "reach_verified",
         "feedback_shown",
+        "response_status",
         "participant_id",
         "presentation_id",
         "artifact_id",
@@ -278,6 +320,14 @@ def _validate_row_identity(
     item: dict[str, Any],
     errors: list[str],
 ) -> tuple[str, str]:
+    phase, arm = _validate_row_assignment(row, prefix, manifest, item, errors)
+    _validate_row_item_context(row, prefix, context, item, errors)
+    return phase, arm
+
+
+def _validate_row_assignment(
+    row: dict[str, Any], prefix: str, manifest: dict[str, Any], item: dict[str, Any], errors: list[str]
+) -> tuple[str, str]:
     if str(row.get("run_id", "")) != str(manifest.get("run_id")):
         errors.append(f"{prefix}: run_id differs from manifest")
     if str(row.get("seed", "")) != str(manifest.get("seed")):
@@ -296,6 +346,12 @@ def _validate_row_identity(
     expected_split = "practice" if phase == "training" else "holdout"
     if phase in PHASES and item.get("split") != expected_split:
         errors.append(f"{prefix}: {phase} item is on the wrong family split")
+    return phase, arm
+
+
+def _validate_row_item_context(
+    row: dict[str, Any], prefix: str, context: dict[str, Any], item: dict[str, Any], errors: list[str]
+) -> None:
     if row.get("scenario_id") != item.get("scenario_id") or row.get("family_id") != item.get("family_id"):
         errors.append(f"{prefix}: scenario/family differs from manifest")
     if row.get("source_id") != context.get("source_id") or row.get("source_hash") != context.get("source_hash"):
@@ -304,7 +360,6 @@ def _validate_row_identity(
         errors.append(f"{prefix}: context_id differs from manifest")
     if row.get("artifact_id") != context.get("artifact_id"):
         errors.append(f"{prefix}: artifact_id differs from manifest")
-    return phase, arm
 
 
 def _record_presentation(
@@ -318,18 +373,33 @@ def _record_presentation(
 ) -> None:
     counts = state["counts"]
     counts["presented"] += 1
-    presentation_id = str(row.get("presentation_id", ""))
+    raw_presentation_id = row.get("presentation_id")
+    presentation_id = raw_presentation_id.strip() if isinstance(raw_presentation_id, str) else ""
     duplicate = (phase, arm, item_id, presentation_id)
     if not presentation_id:
-        errors.append(f"{prefix}: presentation_id is required")
+        errors.append(f"{prefix}: presentation_id must be a nonblank string")
     if duplicate in state["seen"] or presentation_id in state["presentation_ids"]:
         errors.append(f"{prefix}: duplicate presentation_id or record")
     state["seen"].add(duplicate)
     state["presentation_ids"].add(presentation_id)
     state["phases_by_arm"].add((arm, phase))
+    state["phase_scenarios"].add((arm, phase, str(row.get("scenario_id", ""))))
     if phase == "training" and arm:
         state["arm_training"][(arm, str(row.get("scenario_id")))] += 1
         state["training_by_arm"][arm] += 1
+        for field in ("prompted_at", "answered_at", "feedback_at"):
+            observed = _timestamp(row.get(field))
+            latest = state["latest_training_event"]
+            if observed is not None and (latest is None or observed > latest):
+                state["latest_training_event"] = observed
+    observed_times = [
+        value for field in ("prompted_at", "answered_at", "feedback_at") if (value := _timestamp(row.get(field)))
+    ]
+    if arm and phase in PHASES and observed_times:
+        key = (arm, phase)
+        bounds = state["phase_bounds"].setdefault(key, [min(observed_times), max(observed_times)])
+        bounds[0] = min(bounds[0], min(observed_times))
+        bounds[1] = max(bounds[1], max(observed_times))
 
 
 def _validate_row_timestamps(row: dict[str, Any], prefix: str, errors: list[str]) -> dict[str, datetime | None]:
@@ -337,7 +407,7 @@ def _validate_row_timestamps(row: dict[str, Any], prefix: str, errors: list[str]
     values = {key: _timestamp(row.get(field)) for key, field in fields.items()}
     for name, parsed in values.items():
         field = fields[name]
-        if name in {"prompted", "answered"} and not row.get(field):
+        if name == "prompted" and not row.get(field):
             errors.append(f"{prefix}: {field} is required")
         elif row.get(field) and parsed is None:
             errors.append(f"{prefix}: {field} must be a timezone-aware ISO-8601 timestamp")
@@ -360,20 +430,47 @@ def _validate_response_state(
         errors.append(f"{prefix}: eligible item cannot have exclusion_reason")
     answered = times["answered"]
     if answered:
-        state["counts"]["answered"] += 1
-        _validate_chosen_action(row, prefix, item, errors)
-        if times["prompted"] and answered < times["prompted"]:
-            errors.append(f"{prefix}: answered_at precedes prompted_at")
-        if phase == "delayed_assessment" and times["prompted"] is None:
-            errors.append(f"{prefix}: delayed assessment requires prompted_at")
-        if phase == "training" and eligible:
-            _record_training_answer(row, item, state, errors, prefix)
-    elif row.get("chosen_action"):
-        errors.append(f"{prefix}: chosen_action present without answered_at")
-    if eligible:
+        _validate_answered_state(row, prefix, phase, item, times, state, eligible, errors)
+    else:
+        _validate_unanswered_state(row, prefix, times, errors)
+    if eligible and answered:
         state["counts"]["eligible"] += 1
-    _validate_frequency_metrics(row, prefix, item, eligible, answered, state, errors)
+    _validate_frequency_metrics(row, prefix, item, eligible and bool(answered), answered, state, errors)
     return eligible
+
+
+def _validate_answered_state(
+    row: dict[str, Any],
+    prefix: str,
+    phase: str,
+    item: dict[str, Any],
+    times: dict[str, datetime | None],
+    state: dict[str, Any],
+    eligible: bool,
+    errors: list[str],
+) -> None:
+    answered = times["answered"]
+    if row.get("response_status") != "answered":
+        errors.append(f"{prefix}: answered_at requires response_status=answered")
+    state["counts"]["answered"] += 1
+    _validate_chosen_action(row, prefix, item, errors)
+    if times["prompted"] and answered and answered < times["prompted"]:
+        errors.append(f"{prefix}: answered_at precedes prompted_at")
+    if phase == "delayed_assessment" and times["prompted"] is None:
+        errors.append(f"{prefix}: delayed assessment requires prompted_at")
+    if phase == "training" and eligible:
+        _record_training_answer(row, item, state, errors, prefix)
+
+
+def _validate_unanswered_state(
+    row: dict[str, Any], prefix: str, times: dict[str, datetime | None], errors: list[str]
+) -> None:
+    if row.get("response_status") not in {"missing", "interrupted"}:
+        errors.append(f"{prefix}: missing answered_at requires missing or interrupted response_status")
+    has_answer = bool(row.get("chosen_action") or row.get("chosen_frequencies"))
+    has_feedback = bool(times["feedback"] or _truth(row.get("feedback_shown")))
+    if has_answer or has_feedback:
+        errors.append(f"{prefix}: unanswered presentation cannot include answer or feedback data")
 
 
 def _validate_chosen_action(row: dict[str, Any], prefix: str, item: dict[str, Any], errors: list[str]) -> None:
@@ -393,7 +490,11 @@ def _record_training_answer(
     arm, scenario, item_id = str(row.get("arm", "")), str(item.get("scenario_id")), str(row.get("item_id", ""))
     state["answered_training"][(arm, scenario)] += 1
     actions = {str(action) for action in item.get("legal_actions", [])}
-    if not _truth(row.get("frequency_verified")) or not _probabilities(row.get("reference_frequencies"), actions):
+    if (
+        not _truth(row.get("frequency_verified"))
+        or not row.get("frequency_evidence_id")
+        or not _probabilities(row.get("reference_frequencies"), actions)
+    ):
         return
     frequency_reference = _mapping(row.get("reference_frequencies"))
     if frequency_reference is None:
@@ -492,22 +593,56 @@ def _finalize_denominators(
     errors: list[str],
     warnings: list[str],
 ) -> None:
-    training = state["training_by_arm"]
-    budget = manifest.get("budget")
     if manifest.get("export_state") == "partial":
-        warnings.append("export is explicitly partial; completed-study metrics are unavailable")
-        for metric in (
-            "frequency_reference_claimed_with_evidence_ref",
-            "frequency_score_claimed",
-            "economic_claimed_with_evidence_refs",
-        ):
-            state["counts"].pop(metric, None)
-        state["counts"]["mix_tv_eligible_item_contexts"] = 0
+        _suppress_partial_metrics(state, warnings)
         return
-    expected_arms = set(manifest.get("expected_arms", []))
-    expected_phases = {(arm, phase) for arm in expected_arms for phase in manifest.get("expected_phases", [])}
-    if set(state["phases_by_arm"]) != expected_phases:
+    _validate_completion_coverage(manifest, state, errors)
+    _validate_completion_chronology(manifest, state, errors)
+    _finalize_training_budget(manifest, state, errors)
+    _finalize_mix_eligibility(context, state, warnings)
+
+
+def _suppress_partial_metrics(state: dict[str, Any], warnings: list[str]) -> None:
+    warnings.append("export is explicitly partial; completed-study metrics are unavailable")
+    for metric in (
+        "frequency_reference_claimed_with_evidence_ref",
+        "frequency_score_claimed",
+        "economic_claimed_with_evidence_refs",
+    ):
+        state["counts"].pop(metric, None)
+    state["counts"]["mix_tv_eligible_item_contexts"] = 0
+
+
+def _validate_completion_coverage(manifest: dict[str, Any], state: dict[str, Any], errors: list[str]) -> None:
+    expected_arms = _declared_string_set(manifest.get("expected_arms"))
+    expected_phases = _declared_string_set(manifest.get("expected_phases"))
+    expected_scenarios = _declared_string_set(manifest.get("expected_scenarios"))
+    phase_coverage = {(arm, phase) for arm in expected_arms for phase in expected_phases}
+    if state["phases_by_arm"] != phase_coverage:
         errors.append("complete export is missing an expected arm or phase")
+    scenario_coverage = {
+        (arm, phase, scenario) for arm in expected_arms for phase in expected_phases for scenario in expected_scenarios
+    }
+    if state["phase_scenarios"] != scenario_coverage:
+        errors.append("complete export is missing an expected arm/phase/scenario")
+
+
+def _validate_completion_chronology(manifest: dict[str, Any], state: dict[str, Any], errors: list[str]) -> None:
+    for arm in _declared_string_set(manifest.get("expected_arms")):
+        baseline = state["phase_bounds"].get((arm, "baseline"))
+        training_bounds = state["phase_bounds"].get((arm, "training"))
+        if baseline and training_bounds and baseline[1] > training_bounds[0]:
+            errors.append(f"arm {arm} training began before baseline assessment completed")
+    completed = _timestamp(manifest.get("training_completed_at"))
+    latest = state["latest_training_event"]
+    if completed is None or (latest is not None and completed < latest):
+        errors.append("training_completed_at must be timezone-aware and no earlier than the latest training event")
+
+
+def _finalize_training_budget(manifest: dict[str, Any], state: dict[str, Any], errors: list[str]) -> None:
+    training = state["training_by_arm"]
+    expected_arms = _declared_string_set(manifest.get("expected_arms"))
+    budget = manifest.get("budget")
     if set(training) != expected_arms:
         errors.append("complete export training arms differ from expected_arms")
     if not training:
@@ -515,10 +650,14 @@ def _finalize_denominators(
     for arm, count in training.items():
         if isinstance(budget, int) and not isinstance(budget, bool) and count != budget:
             errors.append(f"arm {arm} has {count} training presentations; manifest budget is {budget}")
-    eligible_items = state["answered_item"]
+    state["counts"]["training_presented"] = sum(state["arm_training"].values())
+    state["counts"]["training_answered"] = sum(state["answered_training"].values())
+
+
+def _finalize_mix_eligibility(context: dict[str, Any], state: dict[str, Any], warnings: list[str]) -> None:
     repeated = {
         (arm, scenario, item_id)
-        for (arm, scenario, item_id), count in eligible_items.items()
+        for (arm, scenario, item_id), count in state["answered_item"].items()
         if count >= 2 and (arm, str(context.get("context_id", "")), item_id) not in state["inconsistent"]
     }
     state["counts"]["mix_tv_eligible_item_contexts"] = len(repeated)
@@ -526,5 +665,3 @@ def _finalize_denominators(
     for key in state["arm_training"]:
         if key not in repeated_contexts:
             warnings.append(f"arm {key[0]} / {key[1]} has no item repeated twice; mix TV is not interpretable there")
-    state["counts"]["training_presented"] = sum(state["arm_training"].values())
-    state["counts"]["training_answered"] = sum(state["answered_training"].values())

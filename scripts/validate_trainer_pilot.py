@@ -57,11 +57,12 @@ def _synthetic_manifest(items: list[dict[str, Any]], now: datetime) -> dict[str,
         "participant_id": "synthetic-participant",
         "expected_arms": ["fixed"],
         "expected_phases": ["baseline", "training", "delayed_assessment"],
+        "expected_scenarios": sorted(SCENARIOS),
         "export_state": "complete",
         "seed": 19,
         "budget": 6,
         "assessment_delay_seconds": 7 * 24 * 60 * 60,
-        "training_completed_at": now.isoformat(),
+        "training_completed_at": (now + timedelta(seconds=40)).isoformat(),
         "context": {
             "context_id": "synthetic-context",
             "source_id": "synthetic-source",
@@ -120,6 +121,7 @@ def _synthetic_rows(
                     "ev_evidence_id": "",
                     "reach_evidence_id": "",
                     "feedback_shown": "true" if phase == "training" else "false",
+                    "response_status": "answered",
                 }
             )
     return rows

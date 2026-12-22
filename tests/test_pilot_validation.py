@@ -13,9 +13,10 @@ def pilot_data():
         "expected_phases": ["baseline", "training", "delayed_assessment"],
         "export_state": "complete",
         "seed": 7,
-        "budget": 1,
+        "budget": 3,
+        "expected_scenarios": sorted(SCENARIOS),
         "assessment_delay_seconds": 10,
-        "training_completed_at": now.isoformat(),
+        "training_completed_at": (now + timedelta(seconds=10)).isoformat(),
         "context": {
             "context_id": "ctx",
             "source_id": "source",
@@ -63,7 +64,7 @@ def pilot_data():
         "participant_id": "participant-pseudonym-1",
         "artifact_id": "artifact-1",
         "seed": "7",
-        "budget": "1",
+        "budget": "3",
         "arm": "fixed",
         "scenario_id": min(SCENARIOS),
         "source_id": "source",
@@ -84,6 +85,7 @@ def pilot_data():
         "ev_evidence_id": "ev-evidence-1",
         "reach_evidence_id": "reach-evidence-1",
         "feedback_shown": "true",
+        "response_status": "answered",
     }
     rows = [
         dict(
@@ -111,12 +113,54 @@ def pilot_data():
             phase="delayed_assessment",
             item_id="holdout-1",
             family_id="family-2",
-            prompted_at=(now + timedelta(seconds=10)).isoformat(),
-            answered_at=(now + timedelta(seconds=11)).isoformat(),
+            prompted_at=(now + timedelta(seconds=20)).isoformat(),
+            answered_at=(now + timedelta(seconds=21)).isoformat(),
             feedback_shown="false",
             feedback_at="",
         ),
     ]
+    for index, scenario in enumerate(sorted(SCENARIOS - {min(SCENARIOS)})):
+        practice_id = f"practice-extra-{index}"
+        holdout_id = f"holdout-extra-{index}"
+        rows.extend(
+            [
+                dict(
+                    base,
+                    presentation_id=f"present-training-extra-{index}",
+                    phase="training",
+                    item_id=practice_id,
+                    family_id=f"practice-extra-family-{index}",
+                    scenario_id=scenario,
+                    prompted_at=(now + timedelta(seconds=1 + index)).isoformat(),
+                    answered_at=(now + timedelta(seconds=2 + index)).isoformat(),
+                    feedback_at=(now + timedelta(seconds=3 + index)).isoformat(),
+                ),
+                dict(
+                    base,
+                    presentation_id=f"present-baseline-extra-{index}",
+                    phase="baseline",
+                    item_id=holdout_id,
+                    family_id=f"holdout-extra-family-{index}",
+                    scenario_id=scenario,
+                    prompted_at=(now - timedelta(days=1)).isoformat(),
+                    answered_at=(now - timedelta(days=1) + timedelta(seconds=1)).isoformat(),
+                    feedback_shown="false",
+                    feedback_at="",
+                ),
+                dict(
+                    base,
+                    presentation_id=f"present-delayed-extra-{index}",
+                    phase="delayed_assessment",
+                    item_id=holdout_id,
+                    family_id=f"holdout-extra-family-{index}",
+                    scenario_id=scenario,
+                    prompted_at=(now + timedelta(seconds=20)).isoformat(),
+                    answered_at=(now + timedelta(seconds=21)).isoformat(),
+                    feedback_shown="false",
+                    feedback_at="",
+                ),
+            ]
+        )
     return manifest, rows
 
 
@@ -125,8 +169,8 @@ def test_validator_accepts_versioned_provenance_and_keeps_metric_gates_separate(
     result = validate_pilot_data(manifest, rows)
 
     assert result.valid
-    assert result.counts["frequency_score_claimed"] == 3
-    assert result.counts["economic_claimed_with_evidence_refs"] == 3
+    assert result.counts["frequency_score_claimed"] == 9
+    assert result.counts["economic_claimed_with_evidence_refs"] == 9
 
 
 def test_validator_refuses_ev_without_verified_reach_and_complete_actions():
@@ -137,7 +181,7 @@ def test_validator_refuses_ev_without_verified_reach_and_complete_actions():
     result = validate_pilot_data(manifest, rows)
 
     assert result.valid is False
-    assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 1
+    assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 7
     assert any("verified EV must cover every legal action" in error for error in result.errors)
 
 
@@ -179,7 +223,7 @@ def test_validator_enforces_blind_assessments_feedback_order_and_equal_budget():
     assert result.valid is False
     assert any("strictly after answered_at" in error for error in result.errors)
     assert any("blind baseline cannot show feedback" in error for error in result.errors)
-    assert any("training presentations; manifest budget is 1" in error for error in result.errors)
+    assert any("training presentations; manifest budget is 3" in error for error in result.errors)
 
 
 def test_validator_rejects_malformed_timestamps_with_row_field():
@@ -280,7 +324,7 @@ def test_v2_requires_unique_presentation_id_and_evidence_references():
     assert not result.valid
     assert any("duplicate presentation_id" in error for error in result.errors)
     assert any("frequency verification requires an evidence reference" in error for error in result.errors)
-    assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 2
+    assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 8
 
 
 def test_v2_partial_export_suppresses_completed_study_metric_counts():
@@ -293,3 +337,77 @@ def test_v2_partial_export_suppresses_completed_study_metric_counts():
     assert any("explicitly partial" in warning for warning in result.warnings)
     assert result.counts.get("frequency_score_claimed", 0) == 0
     assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 0
+
+
+def test_v2_allows_explicit_unanswered_interruption_without_counting_it():
+    manifest, rows = pilot_data()
+    rows[0]["response_status"] = "interrupted"
+    rows[0]["answered_at"] = ""
+    rows[0]["chosen_action"] = ""
+    rows[0]["chosen_frequencies"] = ""
+    rows[0]["feedback_at"] = ""
+    rows[0]["feedback_shown"] = "false"
+    rows[0]["frequency_verified"] = "false"
+    rows[0]["ev_verified"] = "false"
+    rows[0]["reach_verified"] = "false"
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert result.valid
+    assert result.counts["presented"] == 9
+    assert result.counts["answered"] == 8
+    assert result.counts["eligible"] == 8
+
+
+def test_v2_rejects_malformed_boolean_and_training_before_baseline_completion():
+    manifest, rows = pilot_data()
+    rows[0]["eligible"] = "garbage"
+    rows[0]["prompted_at"] = rows[1]["prompted_at"]
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("eligible must be a boolean value" in error for error in result.errors)
+    assert any("training began before baseline assessment completed" in error for error in result.errors)
+
+
+def test_v2_requires_training_completion_after_latest_training_event():
+    manifest, rows = pilot_data()
+    manifest["training_completed_at"] = rows[0]["prompted_at"]
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("no earlier than the latest training event" in error for error in result.errors)
+
+
+def test_v2_complete_export_requires_each_arm_phase_scenario():
+    manifest, rows = pilot_data()
+    rows[:] = [row for row in rows if row["presentation_id"] != "present-delayed-extra-1"]
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("missing an expected arm/phase/scenario" in error for error in result.errors)
+
+
+def test_v2_requires_nonblank_string_presentation_id():
+    manifest, rows = pilot_data()
+    rows[0]["presentation_id"] = None
+    rows[1]["presentation_id"] = "   "
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert sum("presentation_id must be a nonblank string" in error for error in result.errors) == 2
+
+
+def test_v2_rejects_unhashable_manifest_assignment_values_without_crashing():
+    for field in ("expected_arms", "expected_phases", "expected_scenarios"):
+        manifest, rows = pilot_data()
+        manifest[field] = [{}]
+
+        result = validate_pilot_data(manifest, rows)
+
+        assert not result.valid
+        assert any(field in error for error in result.errors)
