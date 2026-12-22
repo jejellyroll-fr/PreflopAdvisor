@@ -411,3 +411,47 @@ def test_v2_rejects_unhashable_manifest_assignment_values_without_crashing():
 
         assert not result.valid
         assert any(field in error for error in result.errors)
+
+
+def test_v2_rejects_unhashable_export_state_and_nonstring_context_ids():
+    manifest, rows = pilot_data()
+    manifest["export_state"] = {}
+    manifest["context"]["source_hash"] = []
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("export_state must be partial or complete" in error for error in result.errors)
+    assert any("context requires context_id" in error for error in result.errors)
+
+
+def test_v2_rejects_duplicate_or_blank_legal_actions():
+    manifest, rows = pilot_data()
+    manifest["items"][0]["legal_actions"] = ["Fold", "Fold"]
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("requires at least two unique legal actions" in error for error in result.errors)
+
+
+def test_v2_rejects_unhashable_item_scenario_and_split_without_crashing():
+    manifest, rows = pilot_data()
+    manifest["items"][0]["scenario_id"] = {}
+    manifest["items"][0]["split"] = {}
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("unknown scenario_id" in error for error in result.errors)
+    assert any("split must be practice or holdout" in error for error in result.errors)
+
+
+def test_v2_rejects_overflowing_verified_ev_without_crashing():
+    manifest, rows = pilot_data()
+    rows[0]["reference_evs"] = {"Fold": 10**10000, "RaisePot": 1}
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("verified EV must cover every legal action" in error for error in result.errors)
