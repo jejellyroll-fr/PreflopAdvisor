@@ -1,0 +1,60 @@
+# Strategy read benchmarks
+
+Run the offline harness from the repository root:
+
+```sh
+uv run python scripts/benchmark_strategy_reads.py --tree ranges/HU-100bb-with-limp --repetitions 5 --warm-iterations 1000 --parallel-iterations 800 --threads 8 --output benchmark.json
+```
+
+The harness copies the selected tree into temporary directories before building
+or invalidating SQLite, so it never writes to the supplied range tree. It records
+the repository revision, OS, Python and SQLite versions, corpus fingerprint,
+range file count and bytes, repeated cold builds, warm point lookups, complete
+decisions, concurrent decisions, invalidation/rebuild, CPU time, lock wait,
+Python allocation peak and process RSS peak. For each metric it prints median
+and MAD. P95/P99 are reported only with at least 100 individual observations;
+metrics with fewer samples show `null` percentiles.
+
+RSS uses `getrusage` process high-water mark, so the reported increase is a
+change in whole-process peak, not live/incremental memory, and cannot be
+attributed to an individual phase. This metric is supported on Linux and macOS;
+Windows is not supported by the local harness. `tracemalloc` excludes native
+SQLite allocations. Corpus size is reported from the exact selected tree; the
+repository currently supplies only `ranges/HU-100bb-with-limp`, so absent
+dataset sizes are not synthesized or presented as equivalent production data.
+For comparisons, use the same tree fingerprint, parameters, host class and
+software environment. Do not compare unlike corpora or claim cross-machine
+thresholds from one run.
+
+GitHub Actions has a manual `workflow_dispatch` entry for this benchmark. It
+does not run on normal pull requests. The JSON result is uploaded as a workflow
+artifact for review.
+
+## Captured smoke run
+
+Five repetitions were run on the currently available 31-file HU tree (15,386,669
+bytes; fingerprint `31:9fbd1dac104d296cecc6816f2e9becb1f081270aa16e20add8f0f89ab1360db0`) on
+macOS 27 arm64, Python 3.12.14, SQLite 3.53.1, with 8 worker threads and 100
+warm/parallel observations per repetition. This is a harness smoke run, not a
+dataset-scale certification; only one tree size exists in this checkout.
+
+| Metric | Median | MAD | P95 | P99 | Samples |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold build | 3,789.55 ms | 22.72 ms | — | — | 5 |
+| Cold build CPU | 3,746.33 ms | 14.74 ms | — | — | 5 |
+| Warm lookup | 0.0038 ms | 0.0001 ms | 0.0048 ms | 0.0323 ms | 500 |
+| Complete decision | 0.0187 ms | 0.0003 ms | 0.0241 ms | 0.0488 ms | 500 |
+| 8-thread decision latency | 0.2750 ms | 0.0146 ms | 0.5124 ms | 0.5626 ms | 500 |
+| 8-thread throughput | 23,066 decisions/s | 956/s | — | — | 5 |
+| Invalidation | 0.0807 ms | 0.0115 ms | — | — | 5 |
+| Rebuild | 1,086.72 ms | 26.12 ms | — | — | 5 |
+| Decision CPU per 100 calls | 2.007 ms | 0.008 ms | — | — | 5 |
+| Parallel CPU per 100 calls | 5.476 ms | 0.210 ms | — | — | 5 |
+| Lock wait | 0.083 µs | 0.041 µs | 302.208 µs | 485.625 µs | 1,505 |
+| Python allocation peak | 35,781 bytes | 667 bytes | — | — | 5 |
+
+The process RSS high-water peak was 32,096,256 bytes, with a 4,849,664-byte
+increase over the measured starting high-water mark. This is process-wide
+`ru_maxrss`, not live or phase-attributed memory. Prior third-wave timings are
+not treated as directly comparable because their timing/sampling methodology
+and memory instrumentation differ.

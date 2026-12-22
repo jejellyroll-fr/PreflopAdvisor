@@ -1,0 +1,48 @@
+name: Strategy read benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      repetitions:
+        description: Independent cold build and rebuild repetitions
+        required: true
+        default: "5"
+        type: string
+      warm_iterations:
+        description: Warm lookup and decision observations per repetition
+        required: true
+        default: "1000"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
+      - name: Run benchmark
+        env:
+          REPETITIONS: ${{ inputs.repetitions }}
+          WARM_ITERATIONS: ${{ inputs.warm_iterations }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: >-
+          uv run python scripts/benchmark_strategy_reads.py
+          --tree ranges/HU-100bb-with-limp
+          --repetitions "$REPETITIONS"
+          --warm-iterations "$WARM_ITERATIONS"
+          --parallel-iterations 800
+          --threads 8
+          --output strategy-read-benchmark.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strategy-read-benchmark-${{ github.sha }}
+          path: strategy-read-benchmark.json
+          if-no-files-found: error
