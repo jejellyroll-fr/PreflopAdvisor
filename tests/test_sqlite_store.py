@@ -12,6 +12,7 @@ import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -29,9 +30,11 @@ HU_POSITIONS = ["SB", "BB"]
 def isolated_stores():
     """No store or cache survives into the next test."""
     sqlite_store.clear_stores()
+    sqlite_store.set_progress_factory(None)
     clear_cache()
     yield
     sqlite_store.clear_stores()
+    sqlite_store.set_progress_factory(None)
     clear_cache()
 
 
@@ -70,6 +73,36 @@ def test_a_hand_comes_back_with_its_frequency_and_ev(small_tree):
 
     assert store.lookup_hand("2.rng", REFERENCE_HAND_MONKER) == pytest.approx((0.75, 1500.0))
     assert store.lookup_hand("0.rng", normalize_monker_hand("AAAA")) == pytest.approx((1.0, 4000.0))
+
+
+def test_a_reader_dropping_an_old_store_keeps_the_new_generation(tmp_path, tree_configs):
+    """An old reader's fallback must not remove the store opened after re-export."""
+    import shutil
+
+    folder = tmp_path / "versioned-tree"
+    shutil.copytree(
+        "ranges/HU-100bb-with-limp",
+        folder,
+        ignore=shutil.ignore_patterns(sqlite_store.DB_NAME, f"{sqlite_store.DB_NAME}.*"),
+    )
+    files = {"folder": str(folder), "sb": 50, "bb": 100, "game": "PLO", "infos": "no Rake"}
+    processor_a = ActionProcessor(HU_POSITIONS, dict(files), dict(tree_configs) | {"usedatabase": "yes"})
+    store_v1 = processor_a.store
+    assert store_v1 is not None
+
+    range_file = folder / "0.rng"
+    range_file.write_text(range_file.read_text() + "\n")
+    processor_b = ActionProcessor(HU_POSITIONS, dict(files), dict(tree_configs) | {"usedatabase": "yes"})
+    store_v2 = processor_b.store
+    assert store_v2 is not None
+    assert store_v2 is not store_v1
+
+    # V1 was closed by the rebuild. Its reader falls back and must conditionally forget
+    # only V1; the current V2 stays registered and open.
+    processor_a.get_results(REFERENCE_HAND, [], "SB")
+
+    assert sqlite_store.get_store(str(folder), ".rng") is store_v2
+    assert store_v2.lookup_hand("0.rng", REFERENCE_HAND_MONKER) is not None
 
 
 def test_a_hand_the_file_does_not_hold_reads_as_missing(small_tree):
@@ -153,6 +186,170 @@ def test_close_waits_for_a_lookup_on_another_thread(small_tree):
     assert close_finished.is_set()
     with pytest.raises(sqlite3.ProgrammingError, match="store.*closed"):
         store.lookup_hand("2.rng", REFERENCE_HAND_MONKER)
+
+
+def test_simultaneous_open_for_one_folder_builds_one_store(small_tree, monkeypatch):
+    first_build_entered = threading.Event()
+    allow_first_build = threading.Event()
+    second_lock_attempted = threading.Event()
+    build_count = 0
+    count_lock = threading.Lock()
+    real_ensure_ready = sqlite_store.TreeStore.ensure_ready
+
+    def ensure_ready(store):
+        nonlocal build_count
+        with count_lock:
+            build_count += 1
+            first = build_count == 1
+        if first:
+            first_build_entered.set()
+            assert allow_first_build.wait(timeout=5)
+        real_ensure_ready(store)
+
+    class TrackingLock:
+        def __init__(self):
+            self.lock = threading.RLock()
+
+        def __enter__(self):
+            if threading.current_thread().name == "second-store-request":
+                second_lock_attempted.set()
+            self.lock.acquire()
+            return self
+
+        def __exit__(self, *args):
+            self.lock.release()
+
+    monkeypatch.setattr(sqlite_store.TreeStore, "ensure_ready", ensure_ready)
+    sqlite_store._FOLDER_LOCKS[small_tree] = TrackingLock()
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(sqlite_store.get_store, small_tree, ".rng")
+            assert first_build_entered.wait(timeout=5)
+
+            def open_second():
+                threading.current_thread().name = "second-store-request"
+                return sqlite_store.get_store(small_tree, ".rng")
+
+            second = executor.submit(open_second)
+            assert second_lock_attempted.wait(timeout=5)
+            assert build_count == 1
+            allow_first_build.set()
+            store_a = first.result(timeout=5)
+            store_b = second.result(timeout=5)
+    finally:
+        allow_first_build.set()
+        sqlite_store._FOLDER_LOCKS.pop(small_tree, None)
+
+    assert store_a is store_b
+    assert build_count == 1
+
+
+def test_simultaneous_builds_for_different_folders_do_not_serialize_globally(small_tree, tmp_path, monkeypatch):
+    import shutil
+
+    second_folder = tmp_path / "other-tree"
+    shutil.copytree(small_tree, second_folder)
+    both_building = threading.Barrier(2)
+    real_ensure_ready = sqlite_store.TreeStore.ensure_ready
+
+    def ensure_ready(store):
+        both_building.wait(timeout=5)
+        real_ensure_ready(store)
+
+    monkeypatch.setattr(sqlite_store.TreeStore, "ensure_ready", ensure_ready)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(sqlite_store.get_store, small_tree, ".rng")
+        second = executor.submit(sqlite_store.get_store, str(second_folder), ".rng")
+        store_a = first.result(timeout=10)
+        store_b = second.result(timeout=10)
+
+    assert store_a is not None
+    assert store_b is not None
+    assert store_a.folder != store_b.folder
+
+
+def test_clear_during_a_build_prevents_late_store_publication(small_tree, monkeypatch):
+    build_entered = threading.Event()
+    allow_build = threading.Event()
+    real_ensure_ready = sqlite_store.TreeStore.ensure_ready
+    built_stores = []
+
+    def ensure_ready(store):
+        built_stores.append(store)
+        build_entered.set()
+        assert allow_build.wait(timeout=5)
+        real_ensure_ready(store)
+
+    monkeypatch.setattr(sqlite_store.TreeStore, "ensure_ready", ensure_ready)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(sqlite_store.get_store, small_tree, ".rng")
+        assert build_entered.wait(timeout=5)
+        sqlite_store.clear_stores()
+        allow_build.set()
+        assert result.result(timeout=5) is None
+
+    assert len(built_stores) == 1
+    with pytest.raises(sqlite3.ProgrammingError, match="store.*closed"):
+        built_stores[0].lookup_hand("2.rng", REFERENCE_HAND_MONKER)
+
+
+def test_concurrent_direct_builds_use_distinct_temporary_files(small_tree, monkeypatch):
+    build_barrier = threading.Barrier(2)
+    ingested = set()
+    ingested_lock = threading.Lock()
+    temporary_paths = []
+    original_ingest = sqlite_store.TreeStore._ingest
+    original_mkstemp = sqlite_store.tempfile.mkstemp
+
+    def record_mkstemp(*args, **kwargs):
+        descriptor, path = original_mkstemp(*args, **kwargs)
+        temporary_paths.append(path)
+        return descriptor, path
+
+    def synchronize_first_ingest(store, conn, path):
+        with ingested_lock:
+            first_for_store = id(store) not in ingested
+            ingested.add(id(store))
+        if first_for_store:
+            build_barrier.wait(timeout=5)
+        original_ingest(store, conn, path)
+
+    monkeypatch.setattr(sqlite_store.tempfile, "mkstemp", record_mkstemp)
+    monkeypatch.setattr(sqlite_store.TreeStore, "_ingest", synchronize_first_ingest)
+    stores = [sqlite_store.TreeStore(small_tree, ".rng") for _ in range(2)]
+    fingerprint = sqlite_store.tree_fingerprint(small_tree, ".rng")
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = [executor.submit(store.build, fingerprint) for store in stores]
+        assert [result.result(timeout=10) for result in results] == [True, True]
+
+    assert len(temporary_paths) == 2
+    assert len(set(temporary_paths)) == 2
+    assert not os.path.exists(database_of(small_tree) + ".tmp")
+    assert not list(Path(small_tree).glob(".preflop.db.*.tmp"))
+
+
+def test_reentrant_store_request_during_progress_uses_file_fallback(small_tree):
+    nested_results = []
+
+    class ReentrantProgress:
+        def __init__(self, folder, total):
+            self.folder = folder
+
+        def update(self, done, total):
+            nested_results.append(sqlite_store.get_store(self.folder, ".rng"))
+
+        def close(self):
+            pass
+
+    sqlite_store.set_progress_factory(ReentrantProgress)
+    try:
+        store = sqlite_store.get_store(small_tree, ".rng")
+    finally:
+        sqlite_store.set_progress_factory(None)
+
+    assert store is not None
+    assert nested_results
+    assert all(result is None for result in nested_results)
 
 
 def test_every_range_file_is_ingested(small_tree):
@@ -425,8 +622,15 @@ def test_an_interrupted_build_leaves_no_database(small_tree, monkeypatch):
 # --------------------------------------------------------------------------------------
 
 
-def test_the_store_is_off_unless_the_configuration_asks_for_it(hu_tree, tree_configs):
-    processor = ActionProcessor(HU_POSITIONS, dict(hu_tree), dict(tree_configs))
+def test_the_store_is_off_unless_the_configuration_asks_for_it(tmp_path, hu_tree, tree_configs):
+    import shutil
+
+    folder = tmp_path / "hu-copy"
+    shutil.copytree(
+        hu_tree["folder"], folder, ignore=shutil.ignore_patterns(sqlite_store.DB_NAME, f"{sqlite_store.DB_NAME}.*")
+    )
+    files = dict(hu_tree, folder=str(folder))
+    processor = ActionProcessor(HU_POSITIONS, files, dict(tree_configs))
 
     assert processor.store is None
     assert not os.path.exists(database_of(processor.path))
