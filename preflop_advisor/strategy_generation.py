@@ -261,8 +261,9 @@ def publish_generation(
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         pointer_tmp.unlink(missing_ok=True)
-        if _current_points_to(repository_root, generation_id) is False:
-            shutil.rmtree(final, ignore_errors=True)
+        # A failed or interrupted pointer update cannot prove that no reader has
+        # observed this generation. Keep the immutable directory and defer
+        # garbage collection until reader-aware retention is available.
         raise
 
 
