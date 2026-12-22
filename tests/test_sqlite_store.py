@@ -68,6 +68,55 @@ def test_the_database_is_built_next_to_the_ranges_on_first_use(small_tree):
     assert not store.has_file("40100.rng")
 
 
+def test_equivalent_directory_spellings_share_store_and_invalidation(small_tree):
+    store = sqlite_store.get_store(small_tree, ".rng")
+
+    assert store is sqlite_store.get_store(small_tree + os.sep, ".rng")
+    assert len(sqlite_store._STORES) == 1
+    sqlite_store.forget(small_tree + os.sep, expected_store=store)
+    assert not store.is_open
+
+
+def test_idle_folder_locks_are_pruned_and_open_store_registry_is_bounded(small_tree, tmp_path, monkeypatch):
+    import shutil
+
+    monkeypatch.setattr(sqlite_store, "_MAX_OPEN_STORES", 2)
+    folders = [Path(small_tree)]
+    for index in range(2):
+        destination = tmp_path / f"tree-{index}"
+        shutil.copytree(small_tree, destination)
+        folders.append(destination)
+
+    stores = [sqlite_store.get_store(str(folder), ".rng") for folder in folders]
+
+    assert all(store is not None for store in stores)
+    assert len(sqlite_store._STORES) == 2
+    assert not stores[0].is_open
+    assert all(store.is_open for store in stores[1:])
+    assert sqlite_store._FOLDER_LOCKS == {}
+    assert sqlite_store._FOLDER_LOCK_USERS == {}
+
+
+def test_failed_folder_registry_is_bounded(small_tree, tmp_path, monkeypatch):
+    import shutil
+
+    monkeypatch.setattr(sqlite_store, "_MAX_FAILED_FOLDERS", 2)
+
+    def fail_build(_store):
+        raise OSError("synthetic build failure")
+
+    monkeypatch.setattr(sqlite_store.TreeStore, "ensure_ready", fail_build)
+    folders = [Path(small_tree)]
+    for index in range(2):
+        destination = tmp_path / f"failed-tree-{index}"
+        shutil.copytree(small_tree, destination)
+        folders.append(destination)
+
+    assert all(sqlite_store.get_store(str(folder), ".rng") is None for folder in folders)
+    assert len(sqlite_store._FAILED) == 2
+    assert sqlite_store._FOLDER_EPOCHS == {}
+
+
 def test_a_hand_comes_back_with_its_frequency_and_ev(small_tree):
     store = sqlite_store.get_store(small_tree, ".rng")
 
@@ -103,6 +152,239 @@ def test_a_reader_dropping_an_old_store_keeps_the_new_generation(tmp_path, tree_
 
     assert sqlite_store.get_store(str(folder), ".rng") is store_v2
     assert store_v2.lookup_hand("0.rng", REFERENCE_HAND_MONKER) is not None
+
+
+def test_one_decision_never_mixes_sqlite_and_file_generations(small_tree, tree_configs, monkeypatch):
+    """A rebuild between actions must not combine old SQLite rows with new files."""
+    (Path(small_tree) / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;-100\n")
+    (Path(small_tree) / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.75;1500\n")
+    files = {"folder": small_tree, "sb": 50, "bb": 100, "game": "PLO", "infos": "no Rake"}
+    configs = dict(tree_configs) | {"usedatabase": "yes"}
+    processor_a = ActionProcessor(HU_POSITIONS, dict(files), configs)
+    assert processor_a.store is not None
+    first_read_done = threading.Event()
+    continue_read = threading.Event()
+    store = processor_a.store
+    original_connection = store._conn
+    assert original_connection is not None
+
+    class PausingConnection:
+        def __init__(self):
+            self.reads = 0
+
+        def execute(self, statement, parameters=()):
+            self.reads += 1
+            if self.reads == 1:
+                first_read_done.set()
+                assert continue_read.wait(timeout=5)
+            return original_connection.execute(statement, parameters)
+
+        def close(self):
+            original_connection.close()
+
+    store._conn = PausingConnection()
+    close_started = threading.Event()
+    real_close = store.close
+
+    def observe_close():
+        close_started.set()
+        real_close()
+
+    monkeypatch.setattr(store, "close", observe_close)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        decision = executor.submit(processor_a.get_results, REFERENCE_HAND, [], "SB")
+        assert first_read_done.wait(timeout=5)
+        (Path(small_tree) / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.67;-1\n")
+        (Path(small_tree) / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n")
+        rebuild = executor.submit(ActionProcessor, HU_POSITIONS, dict(files), configs)
+        assert close_started.wait(timeout=5)
+        acquired = store._conn_lock.acquire(blocking=False)
+        if acquired:
+            store._conn_lock.release()
+        assert not acquired
+        continue_read.set()
+        result = decision.result(timeout=5)
+        processor_b = rebuild.result(timeout=5)
+        assert processor_b.store is not None
+
+    v1 = [["Fold", 0.25, -100.0], ["RaisePot", 0.75, 1500.0]]
+    assert result == v1
+
+
+def test_sqlite_node_index_uses_the_store_generation_after_actions_change(small_tree, tree_configs):
+    (Path(small_tree) / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;-100\n")
+    (Path(small_tree) / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.75;1500\n")
+    files = {"folder": small_tree, "sb": 50, "bb": 100, "game": "PLO", "infos": "no Rake"}
+    configs = dict(tree_configs) | {"usedatabase": "yes"}
+    old_processor = ActionProcessor(HU_POSITIONS, dict(files), configs)
+
+    (Path(small_tree) / "2.rng").unlink()
+    (Path(small_tree) / "1.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.5;400\n")
+    old_result = old_processor.get_results(REFERENCE_HAND, [], "SB")
+    new_processor = ActionProcessor(HU_POSITIONS, dict(files), configs)
+
+    assert old_result == [
+        ["Fold", 0.25, -100.0],
+        ["RaisePot", 0.75, 1500.0],
+    ]
+    assert new_processor.get_results(REFERENCE_HAND, [], "SB") == [
+        ["Fold", 0.25, -100.0],
+        ["Call", 0.5, 400.0],
+    ]
+
+
+def test_closed_store_fallback_discards_old_memory_cache_and_retries_whole_decision(
+    small_tree, tree_configs, monkeypatch
+):
+    """A cache warmed on V1 cannot leak into a V2 file fallback."""
+    (Path(small_tree) / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;-100\n")
+    (Path(small_tree) / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.75;1500\n")
+    files = {"folder": small_tree, "sb": 50, "bb": 100, "game": "PLO", "infos": "no Rake"}
+    file_processor = ActionProcessor(HU_POSITIONS, dict(files), tree_configs)
+    assert file_processor.get_results(REFERENCE_HAND, [], "SB") == [
+        ["Fold", 0.25, -100.0],
+        ["RaisePot", 0.75, 1500.0],
+    ]
+    processor = ActionProcessor(HU_POSITIONS, dict(files), dict(tree_configs) | {"usedatabase": "yes"})
+    assert processor.store is not None
+    store = processor.store
+
+    def closed_store(_requests):
+        raise sqlite3.ProgrammingError("synthetic closed generation")
+
+    monkeypatch.setattr(store, "lookup_hands", closed_store)
+    real_read = processor.read_hand_from_files
+    first_file_read = threading.Event()
+    export_v2 = threading.Event()
+    writes = 0
+
+    def replace_ranges_after_first_read(hand, action_sequence):
+        nonlocal writes
+        row = real_read(hand, action_sequence)
+        writes += 1
+        if writes == 1:
+            first_file_read.set()
+            assert export_v2.wait(timeout=5)
+            (Path(small_tree) / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.67;-1\n")
+            (Path(small_tree) / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n")
+        return row
+
+    monkeypatch.setattr(processor, "read_hand_from_files", replace_ranges_after_first_read)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        decision = executor.submit(processor.get_results, REFERENCE_HAND, [], "SB")
+        assert first_file_read.wait(timeout=5)
+        export_v2.set()
+        result = decision.result(timeout=5)
+
+    assert result == [["Fold", 0.67, -1.0], ["RaisePot", 0.33, 12.0]]
+
+
+def test_memory_cache_invalidates_ev_when_frequency_is_unchanged(small_tree, tree_configs):
+    from preflop_advisor.tree_reader_helpers import NORMALIZED_CACHE
+
+    monker2_hand = "(4A)(3K)"
+    (Path(small_tree) / "0.rng").write_text(f"{monker2_hand}\n0.25;-100\n")
+    (Path(small_tree) / "2.rng").write_text(f"{monker2_hand}\n0.75;1500\n")
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, tree_configs)
+
+    first = processor.get_results(REFERENCE_HAND, [], "SB")
+    assert NORMALIZED_CACHE
+    (Path(small_tree) / "0.rng").write_text(f"{monker2_hand}\n0.25;100\n")
+    second = processor.get_results(REFERENCE_HAND, [], "SB")
+
+    assert first[0] == ["Fold", 0.25, -100.0]
+    assert second[0] == ["Fold", 0.25, 100.0]
+
+
+def test_file_only_processor_refreshes_its_action_index_after_add_and_delete(small_tree, tree_configs):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, tree_configs)
+    assert [row[0] for row in processor.get_results(REFERENCE_HAND, [], "SB")] == ["Fold", "RaisePot"]
+
+    (Path(small_tree) / "1.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.5;400\n")
+    assert [row[0] for row in processor.get_results(REFERENCE_HAND, [], "SB")] == [
+        "Fold",
+        "Call",
+        "RaisePot",
+    ]
+    (Path(small_tree) / "2.rng").unlink()
+    assert [row[0] for row in processor.get_results(REFERENCE_HAND, [], "SB")] == ["Fold", "Call"]
+
+
+def test_concurrent_file_decisions_use_local_node_snapshots(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, tree_configs)
+    real_read = processor.read_hand_from_files
+    first_read_done = threading.Event()
+    continue_read = threading.Event()
+    pause_this_thread = threading.local()
+
+    def pause_one_decision(hand, action_sequence):
+        row = real_read(hand, action_sequence)
+        if getattr(pause_this_thread, "enabled", False):
+            pause_this_thread.enabled = False
+            first_read_done.set()
+            assert continue_read.wait(timeout=5)
+        return row
+
+    monkeypatch.setattr(processor, "read_hand_from_files", pause_one_decision)
+
+    def old_generation_decision():
+        pause_this_thread.enabled = True
+        return processor.get_results(REFERENCE_HAND, [], "SB")
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        old_decision = executor.submit(old_generation_decision)
+        assert first_read_done.wait(timeout=5)
+        (Path(small_tree) / "1.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.5;400\n")
+        new_generation = processor.get_results(REFERENCE_HAND, [], "SB")
+        continue_read.set()
+        old_generation = old_decision.result(timeout=5)
+
+    expected = [["Fold", 0.25, -100.0], ["Call", 0.5, 400.0], ["RaisePot", 0.75, 1500.0]]
+    assert new_generation == expected
+    assert old_generation == expected
+
+
+def test_concurrent_file_reads_and_cache_clears_are_safe(small_tree, tree_configs):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, tree_configs)
+    workers = 6
+    ready = threading.Barrier(workers + 1)
+
+    def read_repeatedly():
+        ready.wait(timeout=5)
+        return [processor.get_results(REFERENCE_HAND, [], "SB") for _ in range(20)]
+
+    def clear_repeatedly():
+        ready.wait(timeout=5)
+        for _ in range(20):
+            clear_cache()
+
+    with ThreadPoolExecutor(max_workers=workers + 1) as executor:
+        readers = [executor.submit(read_repeatedly) for _ in range(workers)]
+        clearer = executor.submit(clear_repeatedly)
+        assert clearer.result(timeout=10) is None
+        results = [future.result(timeout=10) for future in readers]
+
+    expected = [["Fold", 0.25, -100.0], ["RaisePot", 0.75, 1500.0]]
+    assert all(decision == expected for batch in results for decision in batch)
+
+
+def test_unstable_file_fallback_is_explicitly_unavailable(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, tree_configs)
+    real_read = processor.read_hand_from_files
+    reads = 0
+
+    def keep_changing_ranges(hand, action_sequence):
+        nonlocal reads
+        row = real_read(hand, action_sequence)
+        reads += 1
+        (Path(small_tree) / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;{-100 if reads % 2 else -200}\n")
+        return row
+
+    monkeypatch.setattr(processor, "read_hand_from_files", keep_changing_ranges)
+
+    assert processor.get_results(REFERENCE_HAND, [], "SB") == []
+    assert reads == 6
+    assert processor.last_diagnostic == "Range files did not stabilize; this decision is unavailable."
 
 
 def test_a_hand_the_file_does_not_hold_reads_as_missing(small_tree):
@@ -714,7 +996,7 @@ def test_a_database_failing_mid_session_falls_back_to_the_range_files(tmp_path, 
     def fail(*args, **kwargs):
         raise sqlite3.OperationalError("disk I/O error")
 
-    processor.store.lookup_hand = fail
+    processor.store.lookup_hands = fail
 
     assert processor.get_results(REFERENCE_HAND, [], "SB") == expected
     assert processor.store is None

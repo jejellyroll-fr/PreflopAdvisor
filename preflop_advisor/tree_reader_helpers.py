@@ -3,12 +3,14 @@
 import logging
 import os
 import sqlite3
+import threading
 from collections import OrderedDict
 from typing import Any
 
 from . import sqlite_store
 from .errors import InvalidRaiseSizing
 from .hand_convert_helper import convert_hand, normalize_monker_hand
+from .path_identity import canonical_resource_path
 from .paths import resolve_range_folder
 from .rng_format import parse_values
 from .settings import ConfigSource, normalize
@@ -17,19 +19,31 @@ from .types import ActionSequence, Result
 logger = logging.getLogger(__name__)
 
 #: Shared across processors that read the same tree, so switching position or hand does
-#: not re-read files. Keyed by absolute file path; entries are evicted least-recently
-#: inserted first. Call :func:`clear_cache` when the range files change on disk.
-CACHE: OrderedDict[str, dict[str, str]] = OrderedDict()
+#: not re-read files. Keyed by canonical file identity and checked against the file's
+#: device, inode, size, and nanosecond modification time before use.
+CACHE: OrderedDict[str, tuple[tuple[int, int, int, int], dict[str, str]]] = OrderedDict()
 
-#: Monker 2 view of the cached files, keyed the same way. Built per file only once a
-#: direct lookup has missed, and dropped with the file it indexes.
-NORMALIZED_CACHE: dict[str, dict[str, str]] = {}
+#: Monker 2 view of the cached files, keyed the same way and tagged with the same file
+#: version. Built once a direct lookup has missed; dropped on reload or eviction.
+NORMALIZED_CACHE: dict[str, tuple[tuple[int, int, int, int], dict[str, str]]] = {}
+_CACHE_LOCK = threading.RLock()
+_DECISION_READ_ATTEMPTS = 3
 
 
 def clear_cache() -> None:
     """Drop every cached range file."""
-    CACHE.clear()
-    NORMALIZED_CACHE.clear()
+    with _CACHE_LOCK:
+        CACHE.clear()
+        NORMALIZED_CACHE.clear()
+
+
+def _file_version(filename: str) -> tuple[int, int, int, int] | None:
+    """Identity of one range file version for cache validation."""
+    try:
+        stat = os.stat(filename)
+    except OSError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
 # Default Monker codes, used when the configuration does not supply them.
@@ -99,6 +113,8 @@ class ActionProcessor:
         # every cell reads as unavailable. TreeReader is the layer that refuses to build.
         self.path: str = resolve_range_folder(tree_infos["folder"]) or tree_infos["folder"]
         self.tree_infos["folder"] = self.path
+        self._snapshot_lock = threading.RLock()
+        self._diagnostic_local = threading.local()
 
         self._settings = normalize(configs)
 
@@ -111,11 +127,16 @@ class ActionProcessor:
         ]
         self.action_codes = self._build_action_codes()
         self.raise_size_keys = self._build_raise_size_keys()
-        self._nodes = self._index_tree_nodes()
         # Which line of play exists is still answered from the folder index: the range
         # files stay, and that lookup is already O(1). Only reading a hand out of one of
         # them is worth handing to a database.
         self.store = sqlite_store.get_store(self.path, self.ending) if self._use_database() else None
+        if self.store is not None:
+            self._nodes = self._index_tree_nodes(self.store.range_filenames)
+            self._nodes_fingerprint = self.store.fingerprint
+        else:
+            self._nodes = set()
+            self._nodes_fingerprint = self._refresh_nodes()
 
         logger.debug(
             "ActionProcessor ready: %s, sizings=%s, %d indexed nodes",
@@ -131,6 +152,15 @@ class ActionProcessor:
     def _setting(self, name: str, default: Any = None) -> Any:
         """Read a setting regardless of key casing."""
         return self._settings.get(name.lower(), default)
+
+    @property
+    def last_diagnostic(self) -> str | None:
+        """Diagnostic for the calling thread's most recent unavailable decision."""
+        return getattr(self._diagnostic_local, "message", None)
+
+    @last_diagnostic.setter
+    def last_diagnostic(self, message: str | None) -> None:
+        self._diagnostic_local.message = message
 
     def _use_database(self) -> bool:
         """Whether this tree should be read through its SQLite store."""
@@ -182,7 +212,18 @@ class ActionProcessor:
     # Tree index
     # ------------------------------------------------------------------
 
-    def _index_tree_nodes(self) -> set[str]:
+    def _range_file_names(self) -> frozenset[str]:
+        """Snapshot the range file names without retaining an alias-specific path key."""
+        try:
+            with os.scandir(self.path) as entries:
+                return frozenset(
+                    entry.name for entry in entries if entry.name.endswith(self.ending) and entry.is_file()
+                )
+        except OSError as error:
+            logger.warning("Range folder unreadable (%s): %s", self.path, error)
+            return frozenset()
+
+    def _index_tree_nodes(self, filenames: frozenset[str] | None = None) -> set[str]:
         """Index every reachable node of the tree.
 
         An intermediate node does not always own a file, but it always prefixes the
@@ -190,13 +231,8 @@ class ActionProcessor:
         of play an O(1) lookup instead of one disk access per displayed cell.
         """
         nodes: set[str] = set()
-        try:
-            entries = os.listdir(self.path)
-        except OSError as error:
-            logger.warning("Range folder unreadable (%s): %s", self.path, error)
-            return nodes
-
-        for name in entries:
+        names = self._range_file_names() if filenames is None else filenames
+        for name in names:
             if not name.endswith(self.ending):
                 continue
             parts = name[: -len(self.ending)].split(".")
@@ -204,14 +240,39 @@ class ActionProcessor:
                 nodes.add(".".join(parts[:depth]))
         return nodes
 
+    def _refresh_nodes(self) -> str | None:
+        """Publish a node index only when its folder fingerprint stayed stable."""
+        for _ in range(_DECISION_READ_ATTEMPTS):
+            try:
+                before = sqlite_store.tree_fingerprint(self.path, self.ending)
+            except OSError as error:
+                logger.warning("Cannot fingerprint range folder %s (%s)", self.path, error)
+                self._nodes = set()
+                return None
+            filenames = self._range_file_names()
+            nodes = self._index_tree_nodes(filenames)
+            try:
+                after = sqlite_store.tree_fingerprint(self.path, self.ending)
+            except OSError as error:
+                logger.warning("Cannot fingerprint range folder %s (%s)", self.path, error)
+                continue
+            if before == after:
+                with self._snapshot_lock:
+                    self._nodes = nodes
+                    self._nodes_fingerprint = after
+                return after
+        logger.warning("Range folder %s changed while its action index was being read", self.path)
+        return None
+
     def _stem(self, action_sequence: ActionSequence) -> str:
         """File name of a sequence, without the extension."""
         return ".".join(self.action_codes[action.lower()] for _, action in action_sequence)
 
-    def has_node(self, action_sequence: ActionSequence) -> bool:
+    def has_node(self, action_sequence: ActionSequence, node_index: set[str] | None = None) -> bool:
         """Whether an action sequence maps to a line that exists in the tree."""
         try:
-            return self._stem(action_sequence) in self._nodes
+            nodes = self._nodes if node_index is None else node_index
+            return self._stem(action_sequence) in nodes
         except KeyError:
             return False
 
@@ -291,20 +352,81 @@ class ActionProcessor:
             logger.error("%s is not a valid position in the selected tree.", position)
             return []
 
+        self.last_diagnostic = None
         hand = convert_hand(hand)
         logger.debug("Analyzing results for hand: %s and position: %s", hand, position)
-        results = []
+        for attempt in range(1, _DECISION_READ_ATTEMPTS + 1):
+            store = self.store
+            with self._snapshot_lock:
+                node_index = self._nodes
+                node_fingerprint = self._nodes_fingerprint
+            if store is not None and store.fingerprint == node_fingerprint:
+                sequences = self.action_sequences_at(
+                    action_before_list,
+                    position,
+                    node_index=node_index,
+                    range_filenames=store.range_filenames,
+                )
+                try:
+                    rows = store.lookup_hands((self.get_filename(sequence), hand) for sequence in sequences)
+                except sqlite3.Error as error:
+                    logger.warning(
+                        "SQLite decision read failed in %s (%s); retrying the complete decision from files",
+                        self.db_label(),
+                        error,
+                    )
+                    self.store = None
+                    sqlite_store.forget(self.path, expected_store=store)
+                else:
+                    results = [
+                        [sequence[-1][1], row[0], row[1]] if row is not None else ["", 0.0, 0.0]
+                        for sequence, row in zip(sequences, rows, strict=True)
+                    ]
+                    logger.debug("Results retrieved from one SQLite generation: %s", results)
+                    return results
 
-        for full_action_sequence in self.action_sequences_at(action_before_list, position):
-            if self.store is not None:
-                result = self.read_hand_from_store(hand, full_action_sequence)
-            else:
-                result = self.read_hand_from_files(hand, full_action_sequence)
-            results.append(result)
-        logger.debug("Results retrieved: %s", results)
-        return results
+            # File fallback is one decision-level snapshot. The fingerprint is checked
+            # around every action read; if any range moved, discard all rows and retry.
+            try:
+                before = sqlite_store.tree_fingerprint(self.path, self.ending)
+            except OSError as error:
+                logger.warning("Cannot read a stable range snapshot from %s (%s)", self.path, error)
+                continue
+            filenames = self._range_file_names()
+            nodes = self._index_tree_nodes(filenames)
+            sequences = self.action_sequences_at(
+                action_before_list, position, node_index=nodes, range_filenames=filenames
+            )
+            results = [self.read_hand_from_files(hand, sequence) for sequence in sequences]
+            try:
+                after = sqlite_store.tree_fingerprint(self.path, self.ending)
+            except OSError as error:
+                logger.warning("Cannot validate range snapshot from %s (%s)", self.path, error)
+                continue
+            if before == after:
+                with self._snapshot_lock:
+                    self._nodes = nodes
+                    self._nodes_fingerprint = after
+                logger.debug("Results retrieved from one stable file generation: %s", results)
+                return results
+            logger.warning(
+                "Range files of %s changed during decision read (attempt %d of %d); discarding partial rows",
+                self.path,
+                attempt,
+                _DECISION_READ_ATTEMPTS,
+            )
 
-    def action_sequences_at(self, action_before_list: ActionSequence, position: str) -> list[ActionSequence]:
+        self.last_diagnostic = "Range files did not stabilize; this decision is unavailable."
+        logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, self.last_diagnostic)
+        return []
+
+    def action_sequences_at(
+        self,
+        action_before_list: ActionSequence,
+        position: str,
+        node_index: set[str] | None = None,
+        range_filenames: frozenset[str] | None = None,
+    ) -> list[ActionSequence]:
         """Every action this decision offers, as complete action sequences.
 
         A generic ``Raise`` becomes one entry per declared sizing whose file is there,
@@ -321,7 +443,17 @@ class ActionProcessor:
         :param position: Current position.
         :return: One complete action sequence per action available here.
         """
-        prefix = self.find_valid_raise_sizes(self.get_action_sequence(action_before_list))
+        if node_index is None:
+            with self._snapshot_lock:
+                node_index = self._nodes
+                node_fingerprint = self._nodes_fingerprint
+            store = self.store
+            if store is not None and store.fingerprint == node_fingerprint:
+                range_filenames = store.range_filenames
+            else:
+                range_filenames = self._range_file_names()
+                node_index = self._index_tree_nodes(range_filenames)
+        prefix = self.find_valid_raise_sizes(self.get_action_sequence(action_before_list), node_index)
         candidates: ActionSequence = []
         for action in self.valid_actions:
             if action == "Raise":
@@ -332,11 +464,13 @@ class ActionProcessor:
         sequences = []
         for candidate in candidates:
             sequence = self.get_action_sequence([*prefix, candidate])
-            if self.test_action_sequence(sequence):
+            if self.test_action_sequence(sequence, range_filenames):
                 sequences.append(sequence)
         return sequences
 
-    def find_valid_raise_sizes(self, full_action_sequence: ActionSequence) -> ActionSequence:
+    def find_valid_raise_sizes(
+        self, full_action_sequence: ActionSequence, node_index: set[str] | None = None
+    ) -> ActionSequence:
         """
         Substitutes every generic 'Raise' by a sizing that exists in this tree.
 
@@ -348,6 +482,9 @@ class ActionProcessor:
         :param full_action_sequence: Complete action sequence.
         :return: New sequence with concrete raise sizings.
         """
+        if node_index is None:
+            with self._snapshot_lock:
+                node_index = self._nodes
         resolved = []
         for position, action in full_action_sequence:
             if action != "Raise":
@@ -355,7 +492,7 @@ class ActionProcessor:
                 continue
 
             for size_key in self.raise_size_keys:
-                if self.has_node(resolved + [(position, size_key)]):
+                if self.has_node(resolved + [(position, size_key)], node_index):
                     resolved.append((position, size_key))
                     break
             else:
@@ -367,13 +504,17 @@ class ActionProcessor:
         logger.debug("Sequence after sizing resolution: %s", resolved)
         return resolved
 
-    def test_action_sequence(self, action_sequence: ActionSequence) -> bool:
+    def test_action_sequence(
+        self, action_sequence: ActionSequence, range_filenames: frozenset[str] | None = None
+    ) -> bool:
         """
         Checks if a file for a given action sequence exists.
 
         :param action_sequence: Action sequence.
         :return: Boolean indicating file existence.
         """
+        if range_filenames is not None:
+            return self.get_filename(action_sequence) in range_filenames
         filename = os.path.join(self.path, self.get_filename(action_sequence))
         exists = os.path.isfile(filename)
         logger.debug("Testing existence of file %s: %s", filename, exists)
@@ -434,17 +575,25 @@ class ActionProcessor:
                 logger.debug("Skipping unreadable entry %r while indexing a range file", stored)
         return index
 
-    def _cached_normalized_entries(self, filename: str) -> dict[str, str]:
+    def _cached_normalized_entries(
+        self, filename: str, version: tuple[int, int, int, int], entries: dict[str, str]
+    ) -> dict[str, str]:
         """The Monker 2 index of a cached file, built on its first miss and kept.
 
         A Monker 2 tree misses the direct lookup every single time, so rebuilding the
         index per action and per hand would put that 18.5ms back on every one of them --
         seconds across a grid. It is kept next to the file it indexes and dropped with it.
         """
-        index = NORMALIZED_CACHE.get(filename)
-        if index is None:
-            index = self._normalized_entries(CACHE.get(filename, {}))
-            NORMALIZED_CACHE[filename] = index
+        key = canonical_resource_path(filename)
+        with _CACHE_LOCK:
+            cached = NORMALIZED_CACHE.get(key)
+            if cached is not None and cached[0] == version:
+                return cached[1]
+        index = self._normalized_entries(entries)
+        with _CACHE_LOCK:
+            cached_file = CACHE.get(key)
+            if cached_file is not None and cached_file[0] == version:
+                NORMALIZED_CACHE[key] = (version, index)
         return index
 
     def read_hand_from_files(self, hand: str, action_sequence: ActionSequence) -> Result:
@@ -516,21 +665,49 @@ class ActionProcessor:
         """
         filename = os.path.join(self.path, self.get_filename(action_sequence))
         logger.debug("Reading data for hand: %s with cache from file: %s", hand, filename)
+        key = canonical_resource_path(filename)
 
-        if filename not in CACHE:
-            if len(CACHE) >= self.cache_size:
-                evicted, _ = CACHE.popitem(last=False)
-                NORMALIZED_CACHE.pop(evicted, None)
-            CACHE[filename] = self.read_file_into_hash(filename)
+        for _ in range(_DECISION_READ_ATTEMPTS):
+            version = _file_version(filename)
+            if version is None:
+                return ["", 0.0, 0.0]
+            with _CACHE_LOCK:
+                cached = CACHE.get(key)
+                if cached is not None and cached[0] == version:
+                    CACHE.move_to_end(key)
+                    entries = cached[1]
+                else:
+                    entries = None
 
-        hand_info = CACHE[filename].get(hand)
-        if hand_info is None:
-            hand_info = self._cached_normalized_entries(filename).get(hand)
-        if hand_info is None:
-            logger.debug("Hand %s not found in file %s", hand, filename)
-            return ["", 0.0, 0.0]
+            if entries is None:
+                entries = self.read_file_into_hash(filename)
+                if _file_version(filename) != version:
+                    continue
+                with _CACHE_LOCK:
+                    current = CACHE.get(key)
+                    if current is None and self.cache_size > 0:
+                        while len(CACHE) >= self.cache_size:
+                            evicted, _ = CACHE.popitem(last=False)
+                            NORMALIZED_CACHE.pop(evicted, None)
+                    if current is None or current[0] != version:
+                        CACHE[key] = (version, entries)
+                        CACHE.move_to_end(key)
+                        NORMALIZED_CACHE.pop(key, None)
+                    else:
+                        entries = current[1]
 
-        return self._parse_entry(hand_info, action_sequence, filename)
+            hand_info = entries.get(hand)
+            if hand_info is None:
+                hand_info = self._cached_normalized_entries(filename, version, entries).get(hand)
+            if _file_version(filename) != version:
+                continue
+            if hand_info is None:
+                logger.debug("Hand %s not found in file %s", hand, filename)
+                return ["", 0.0, 0.0]
+            return self._parse_entry(hand_info, action_sequence, filename)
+
+        logger.warning("Range file %s changed during lookup; the hand is unavailable", filename)
+        return ["", 0.0, 0.0]
 
     def get_filename(self, action_sequence: ActionSequence) -> str:
         """

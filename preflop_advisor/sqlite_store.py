@@ -26,11 +26,14 @@ import os
 import sqlite3
 import tempfile
 import threading
+from collections import OrderedDict
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any, Protocol
 
 from .errors import RangeFilesChanging
 from .hand_convert_helper import normalize_monker_hand
+from .path_identity import canonical_resource_path
 from .rng_format import parse_values
 
 logger = logging.getLogger(__name__)
@@ -82,11 +85,13 @@ CREATE TABLE IF NOT EXISTS meta (
 """
 
 #: Open stores, keyed by folder. One database per tree folder, one connection per process.
-_STORES: dict[str, "TreeStore"] = {}
+_MAX_OPEN_STORES = 64
+_MAX_FAILED_FOLDERS = 256
+_STORES: OrderedDict[str, "TreeStore"] = OrderedDict()
 
 #: Folders whose build failed, and the fingerprint it failed on. Keeps a failure from
 #: being re-lived on every grid refresh.
-_FAILED: dict[str, str] = {}
+_FAILED: OrderedDict[str, str] = OrderedDict()
 
 # The registry lock protects only the dictionaries and generation counters below. A
 # per-folder lock serializes fingerprint checks and store construction without holding a
@@ -96,6 +101,7 @@ _FAILED: dict[str, str] = {}
 # only after removing them from the registry and releasing its lock.
 _REGISTRY_LOCK = threading.RLock()
 _FOLDER_LOCKS: dict[str, threading.RLock] = {}
+_FOLDER_LOCK_USERS: dict[str, int] = {}
 _BUILDING: dict[str, int] = {}
 _FOLDER_EPOCHS: dict[str, int] = {}
 _REGISTRY_EPOCH = 0
@@ -104,6 +110,26 @@ _REGISTRY_EPOCH = 0
 #: ``update(done, total)`` and ``close()``. Left unset everywhere else, so this module
 #: never imports a toolkit and stays usable from tests and scripts.
 _PROGRESS_FACTORY: ProgressFactory | None = None
+
+
+@contextmanager
+def _folder_lock(folder: str) -> Iterator[None]:
+    """Share one lock among active callers, then prune the idle registry entry."""
+    with _REGISTRY_LOCK:
+        lock = _FOLDER_LOCKS.setdefault(folder, threading.RLock())
+        _FOLDER_LOCK_USERS[folder] = _FOLDER_LOCK_USERS.get(folder, 0) + 1
+    try:
+        with lock:
+            yield
+    finally:
+        with _REGISTRY_LOCK:
+            users = _FOLDER_LOCK_USERS[folder] - 1
+            if users:
+                _FOLDER_LOCK_USERS[folder] = users
+            else:
+                _FOLDER_LOCK_USERS.pop(folder, None)
+                if _FOLDER_LOCKS.get(folder) is lock:
+                    _FOLDER_LOCKS.pop(folder, None)
 
 
 def set_progress_factory(factory: ProgressFactory | None) -> None:
@@ -121,6 +147,7 @@ def clear_stores() -> None:
         _FAILED.clear()
         # Builds already in progress may not publish after this clear completes.
         _REGISTRY_EPOCH += 1
+        _FOLDER_EPOCHS.clear()
     for store in stores:
         store.close()
 
@@ -133,15 +160,17 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
     :return: A ready :class:`TreeStore`, or ``None`` if one could not be provided -- in
         which case the caller reads the range files as before.
     """
+    # Registry identity must not depend on path spelling. Keep caller-facing paths in
+    # ActionProcessor; the store and all internal registry keys use this physical key.
+    folder = canonical_resource_path(folder)
     thread_id = threading.get_ident()
     with _REGISTRY_LOCK:
         # DatabaseProgress pumps Qt events on the building thread. A reentrant request
         # must fall back to range files instead of starting another build on the same path.
         if _BUILDING.get(folder) == thread_id:
             return None
-        folder_lock = _FOLDER_LOCKS.setdefault(folder, threading.RLock())
 
-    with folder_lock:
+    with _folder_lock(folder):
         try:
             fingerprint = tree_fingerprint(folder, ending)
         except OSError as error:
@@ -151,6 +180,8 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
 
         with _REGISTRY_LOCK:
             store = _STORES.get(folder)
+            if store is not None:
+                _STORES.move_to_end(folder)
         if store is not None:
             # Compared on every use: a re-export while the application is open must not
             # keep serving the previous generation.
@@ -168,6 +199,7 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
         # A failed build is retried only after the input fingerprint changes.
         with _REGISTRY_LOCK:
             if _FAILED.get(folder) == fingerprint:
+                _FAILED.move_to_end(folder)
                 return None
             registry_epoch = _REGISTRY_EPOCH
             folder_epoch = _FOLDER_EPOCHS.get(folder, 0)
@@ -181,18 +213,24 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
             with _REGISTRY_LOCK:
                 if _BUILDING.get(folder) == thread_id:
                     _BUILDING.pop(folder, None)
-                if registry_epoch == _REGISTRY_EPOCH and folder_epoch == _FOLDER_EPOCHS.get(folder, 0):
+                not_invalidated = registry_epoch == _REGISTRY_EPOCH and folder_epoch == _FOLDER_EPOCHS.get(folder, 0)
+                _FOLDER_EPOCHS.pop(folder, None)
+                if not_invalidated:
                     logger.warning("No SQLite store for %s (%s); reading range files instead", folder, error)
                     _FAILED[folder] = fingerprint
+                    _FAILED.move_to_end(folder)
+                    while len(_FAILED) > _MAX_FAILED_FOLDERS:
+                        _FAILED.popitem(last=False)
             return None
         except BaseException:
             store.close()
             with _REGISTRY_LOCK:
                 if _BUILDING.get(folder) == thread_id:
                     _BUILDING.pop(folder, None)
+                    _FOLDER_EPOCHS.pop(folder, None)
             raise
 
-        retired: TreeStore | None = None
+        retired: list[TreeStore] = []
         with _REGISTRY_LOCK:
             if _BUILDING.get(folder) == thread_id:
                 _BUILDING.pop(folder, None)
@@ -200,18 +238,29 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
             if registry_epoch != _REGISTRY_EPOCH or folder_epoch != _FOLDER_EPOCHS.get(folder, 0):
                 published = None
             elif current is None:
+                _FOLDER_EPOCHS.pop(folder, None)
                 _STORES[folder] = store
+                _STORES.move_to_end(folder)
                 _FAILED.pop(folder, None)
                 published = store
             elif current.fingerprint == fingerprint:
+                _FOLDER_EPOCHS.pop(folder, None)
                 published = current
+                _STORES.move_to_end(folder)
             else:
-                retired = current
+                _FOLDER_EPOCHS.pop(folder, None)
+                retired.append(current)
                 _STORES[folder] = store
+                _STORES.move_to_end(folder)
                 _FAILED.pop(folder, None)
                 published = store
-        if retired is not None:
-            retired.close()
+            while len(_STORES) > _MAX_OPEN_STORES:
+                evicted_folder, evicted_store = _STORES.popitem(last=False)
+                if evicted_folder == folder and published is evicted_store:
+                    published = None
+                retired.append(evicted_store)
+        for old_store in retired:
+            old_store.close()
         if published is not store:
             store.close()
         return published
@@ -223,13 +272,17 @@ def forget(folder: str, expected_store: "TreeStore | None" = None) -> None:
     Registry identity checks and removal are atomic. An old reader can therefore never
     evict a newer generation that replaced the store it originally held.
     """
+    folder = canonical_resource_path(folder)
     with _REGISTRY_LOCK:
         current = _STORES.get(folder)
         if expected_store is not None and current is not expected_store:
             return
         store = _STORES.pop(folder, None)
         _FAILED.pop(folder, None)
-        _FOLDER_EPOCHS[folder] = _FOLDER_EPOCHS.get(folder, 0) + 1
+        if folder in _BUILDING:
+            _FOLDER_EPOCHS[folder] = _FOLDER_EPOCHS.get(folder, 0) + 1
+        else:
+            _FOLDER_EPOCHS.pop(folder, None)
     if store is not None:
         store.close()
 
@@ -244,15 +297,17 @@ def tree_fingerprint(folder: str, ending: str) -> str:
 
     :return: An opaque string to compare against the one stored in the database.
     """
+    folder = canonical_resource_path(folder)
     with os.scandir(folder) as entries:
-        files = sorted(
-            (entry.name, entry.stat().st_size, entry.stat().st_mtime_ns)
-            for entry in entries
-            if entry.name.endswith(ending) and entry.is_file()
-        )
+        files = []
+        for entry in entries:
+            if entry.name.endswith(ending) and entry.is_file():
+                stat = entry.stat()
+                files.append((entry.name, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns))
+    files.sort()
     digest = hashlib.sha256()
-    for name, size, mtime in files:
-        digest.update(f"{name}:{size}:{mtime}\n".encode())
+    for name, device, inode, size, mtime in files:
+        digest.update(f"{name}:{device}:{inode}:{size}:{mtime}\n".encode())
     return f"{len(files)}:{digest.hexdigest()}"
 
 
@@ -306,7 +361,7 @@ class TreeStore:
     BUILD_ATTEMPTS = 3
 
     def __init__(self, folder: str, ending: str) -> None:
-        self.folder = folder
+        self.folder = canonical_resource_path(folder)
         self.ending = ending
         self.db_path = os.path.join(folder, DB_NAME)
         self.fingerprint: str | None = None
@@ -315,6 +370,7 @@ class TreeStore:
         # connection per store, but serialize its use and lifecycle explicitly.
         self._conn_lock = threading.RLock()
         self._filenames: frozenset[str] = frozenset()
+        self._range_filenames: frozenset[str] = frozenset()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -328,6 +384,17 @@ class TreeStore:
         self._conn.execute("PRAGMA query_only=ON")
         cursor = self._conn.execute("SELECT DISTINCT filename FROM hands")
         self._filenames = frozenset(row[0] for row in cursor)
+        try:
+            with os.scandir(self.folder) as entries:
+                self._range_filenames = frozenset(
+                    entry.name for entry in entries if entry.name.endswith(self.ending) and entry.is_file()
+                )
+        except OSError:
+            self.close()
+            raise
+        if tree_fingerprint(self.folder, self.ending) != self.fingerprint:
+            self.close()
+            raise RangeFilesChanging(f"Range files of {self.folder} changed while opening the database")
         logger.debug("SQLite store ready: %s, %d files indexed", self.db_path, len(self._filenames))
 
     def _build_if_needed(self) -> str:
@@ -468,6 +535,11 @@ class TreeStore:
         """Whether the database holds any hand of that range file."""
         return basename in self._filenames
 
+    @property
+    def range_filenames(self) -> frozenset[str]:
+        """Names of all range files in this immutable database generation."""
+        return self._range_filenames
+
     def lookup_hand(self, basename: str, hand: str) -> tuple[float, float | None] | None:
         """Look a hand up in one range file.
 
@@ -487,3 +559,22 @@ class TreeStore:
             )
             row = cursor.fetchone()
             return (row[0], row[1]) if row else None
+
+    def lookup_hands(self, requests: Iterable[tuple[str, str]]) -> list[tuple[float, float | None] | None]:
+        """Look up all requested hands while one connection generation is pinned.
+
+        The connection lock spans the complete decision, so clear/rebuild cannot close
+        this store between two action rows. On any SQLite error the caller discards the
+        whole result and retries from another coherent source.
+        """
+        with self._conn_lock:
+            if self._conn is None:
+                raise sqlite3.ProgrammingError(f"The store of {self.folder} is closed")
+            rows = []
+            for basename, hand in requests:
+                row = self._conn.execute(
+                    "SELECT freq, ev FROM hands WHERE filename = ? AND hand = ?",
+                    (basename, hand),
+                ).fetchone()
+                rows.append((row[0], row[1]) if row else None)
+            return rows
