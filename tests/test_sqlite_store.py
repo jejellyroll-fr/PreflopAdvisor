@@ -9,7 +9,10 @@ being half-written.
 import inspect
 import os
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from typing import cast
 
 import pytest
 
@@ -74,6 +77,69 @@ def test_a_hand_the_file_does_not_hold_reads_as_missing(small_tree):
 
     assert store.lookup_hand("2.rng", "AAAA") is None
     assert store.lookup_hand("nope.rng", REFERENCE_HAND_MONKER) is None
+
+
+def test_simultaneous_readers_can_share_the_cached_connection(small_tree):
+    """The process-wide store is also read by worker threads."""
+    store = sqlite_store.get_store(small_tree, ".rng")
+    reader_count = 8
+    ready = threading.Barrier(reader_count + 1)
+
+    def read():
+        ready.wait(timeout=5)
+        return store.lookup_hand("2.rng", REFERENCE_HAND_MONKER)
+
+    with ThreadPoolExecutor(max_workers=reader_count) as executor:
+        readers = [executor.submit(read) for _ in range(reader_count)]
+        ready.wait(timeout=5)
+        results = [reader.result(timeout=5) for reader in readers]
+    assert results == [(0.75, 1500.0)] * reader_count
+
+
+def test_close_waits_for_a_lookup_on_another_thread(small_tree):
+    """Invalidation cannot close SQLite while a worker is using its connection."""
+    store = sqlite_store.get_store(small_tree, ".rng")
+    connection = store._conn
+    lookup_entered = threading.Event()
+    allow_lookup = threading.Event()
+    close_started = threading.Event()
+    close_finished = threading.Event()
+    results = []
+
+    class BlockingConnection:
+        def execute(self, *args, **kwargs):
+            lookup_entered.set()
+            assert allow_lookup.wait(timeout=5)
+            return connection.execute(*args, **kwargs)
+
+        def close(self):
+            connection.close()
+
+    store._conn = cast(sqlite3.Connection, BlockingConnection())
+    reader = threading.Thread(target=lambda: results.append(store.lookup_hand("2.rng", REFERENCE_HAND_MONKER)))
+    reader.start()
+    assert lookup_entered.wait(timeout=5)
+
+    def close_store():
+        close_started.set()
+        store.close()
+        close_finished.set()
+
+    closer = threading.Thread(target=close_store)
+    closer.start()
+    assert close_started.wait(timeout=5)
+    assert not close_finished.is_set()
+
+    allow_lookup.set()
+    reader.join(timeout=5)
+    closer.join(timeout=5)
+
+    assert not reader.is_alive()
+    assert not closer.is_alive()
+    assert results == [(0.75, 1500.0)]
+    assert close_finished.is_set()
+    with pytest.raises(sqlite3.ProgrammingError, match="store.*closed"):
+        store.lookup_hand("2.rng", REFERENCE_HAND_MONKER)
 
 
 def test_every_range_file_is_ingested(small_tree):
