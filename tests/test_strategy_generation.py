@@ -173,6 +173,77 @@ def test_pointer_replace_failure_removes_unpublished_generation(tmp_path, monkey
     assert not (repository / CURRENT_NAME).exists()
 
 
+def test_interruption_after_pointer_replace_keeps_selected_generation(tmp_path, monkeypatch):
+    import preflop_advisor.strategy_generation as generations
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "published"
+    original_replace = generations._replace_current
+
+    def replace_then_interrupt(root, generation_id, pointer_tmp):
+        original_replace(root, generation_id, pointer_tmp)
+        raise KeyboardInterrupt("synthetic interruption after pointer switch")
+
+    monkeypatch.setattr(generations, "_replace_current", replace_then_interrupt)
+    with pytest.raises(KeyboardInterrupt, match="pointer switch"):
+        _publish(source, repository)
+
+    generation = current_generation(repository)
+    assert generation.is_dir()
+
+
+def test_unreadable_current_keeps_generation_during_interruption_cleanup(tmp_path, monkeypatch):
+    import preflop_advisor.strategy_generation as generations
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "published"
+    original_replace = generations._replace_current
+    original_read_text = Path.read_text
+
+    def replace_then_make_pointer_unreadable(root, generation_id, pointer_tmp):
+        original_replace(root, generation_id, pointer_tmp)
+
+        def fail_pointer_read(path, *args, **kwargs):
+            if path == repository / CURRENT_NAME:
+                raise OSError("synthetic pointer read failure")
+            return original_read_text(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", fail_pointer_read)
+        raise KeyboardInterrupt("synthetic interruption after pointer switch")
+
+    monkeypatch.setattr(generations, "_replace_current", replace_then_make_pointer_unreadable)
+    with pytest.raises(KeyboardInterrupt, match="pointer switch"):
+        _publish(source, repository)
+    monkeypatch.setattr(Path, "read_text", original_read_text)
+
+    assert current_generation(repository).is_dir()
+
+
+def test_malformed_current_keeps_generation_during_interruption_cleanup(tmp_path, monkeypatch):
+    import preflop_advisor.strategy_generation as generations
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "published"
+    original_replace = generations._replace_current
+
+    def replace_then_corrupt_pointer(root, generation_id, pointer_tmp):
+        original_replace(root, generation_id, pointer_tmp)
+        (root / CURRENT_NAME).write_bytes(b"\xff\xfe")
+        raise KeyboardInterrupt("synthetic interruption after malformed pointer")
+
+    monkeypatch.setattr(generations, "_replace_current", replace_then_corrupt_pointer)
+    with pytest.raises(KeyboardInterrupt, match="malformed pointer"):
+        _publish(source, repository)
+
+    assert len(list((repository / "generations").iterdir())) == 1
+
+
 def test_publisher_rejects_source_changes_without_replacing_current(tmp_path, monkeypatch):
     import preflop_advisor.strategy_generation as generations
 

@@ -52,18 +52,17 @@ def _inventory(root: Path) -> list[dict[str, Any]]:
     return files
 
 
-def verify_generation(directory: str | os.PathLike[str]) -> dict[str, Any]:
-    """Verify a generation manifest and all listed files; return its document."""
-    root = Path(directory).resolve(strict=True)
-    if not root.is_dir():
-        raise GenerationError("generation path is not a directory")
-    manifest_path = root / MANIFEST_NAME
+def _read_manifest(root: Path) -> dict[str, Any]:
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        document = json.loads((root / MANIFEST_NAME).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise GenerationError(f"cannot read generation manifest: {error}") from error
-    if not isinstance(manifest, dict):
+    if not isinstance(document, dict):
         raise GenerationError("generation manifest must be an object")
+    return document
+
+
+def _validate_schema_and_generation_id(manifest: dict[str, Any]) -> None:
     schema_version = manifest.get("schema_version")
     if isinstance(schema_version, bool) or not isinstance(schema_version, int) or schema_version != SCHEMA_VERSION:
         raise GenerationError("unsupported generation manifest schema")
@@ -75,10 +74,20 @@ def verify_generation(directory: str | os.PathLike[str]) -> dict[str, Any]:
             raise ValueError
     except ValueError as error:
         raise GenerationError("invalid generation_id") from error
+
+
+def _validate_context(manifest: dict[str, Any]) -> dict[str, Any]:
     context = manifest.get("context")
-    provenance = manifest.get("provenance")
     if not isinstance(context, dict) or not context or not all(isinstance(key, str) and key for key in context):
         raise GenerationError("manifest context must be a non-empty object with string keys")
+    context_id = manifest.get("context_id")
+    if not isinstance(context_id, str) or context_id != _context_id(context):
+        raise GenerationError("manifest context_id does not match context")
+    return context
+
+
+def _validate_provenance(manifest: dict[str, Any]) -> None:
+    provenance = manifest.get("provenance")
     if (
         not isinstance(provenance, dict)
         or not provenance
@@ -87,47 +96,123 @@ def verify_generation(directory: str | os.PathLike[str]) -> dict[str, Any]:
         raise GenerationError("manifest provenance must be a non-empty object with string keys")
     if not all(isinstance(provenance.get(field), str) and provenance[field].strip() for field in ("format", "source")):
         raise GenerationError("manifest provenance requires non-empty format and source identities")
-    context_id = manifest.get("context_id")
-    if not isinstance(context_id, str) or context_id != _context_id(context):
-        raise GenerationError("manifest context_id does not match context")
+
+
+def _validate_manifest_claims(manifest: dict[str, Any]) -> None:
     if manifest.get("confidence") != "artifact-integrity-verified":
         raise GenerationError("unsupported generation confidence label")
     if manifest.get("source_completion") != "not-established-by-this-manifest":
         raise GenerationError("unsupported source completion claim")
+
+
+def _validate_manifest_identity(manifest: dict[str, Any]) -> None:
+    _validate_schema_and_generation_id(manifest)
+    _validate_context(manifest)
+    _validate_provenance(manifest)
+    _validate_manifest_claims(manifest)
+
+
+def _safe_relative_path(relative: Any) -> str:
+    posix_path = PurePosixPath(relative) if isinstance(relative, str) else None
+    windows_path = PureWindowsPath(relative) if isinstance(relative, str) else None
+    if (
+        not isinstance(relative, str)
+        or not relative
+        or "\\" in relative
+        or ":" in relative
+        or posix_path is None
+        or posix_path.is_absolute()
+        or posix_path.as_posix() != relative
+        or windows_path is None
+        or windows_path.is_absolute()
+        or windows_path.drive
+        or any(part in ("", ".", "..") for part in posix_path.parts)
+    ):
+        raise GenerationError(f"unsafe manifest path: {relative!r}")
+    return relative
+
+
+def _manifest_file_record(row: Any, expected: dict[str, tuple[int, str]]) -> tuple[str, tuple[int, str]]:
+    if not isinstance(row, dict):
+        raise GenerationError("manifest file entries must be objects")
+    relative = _safe_relative_path(row.get("path"))
+    size, digest = row.get("size"), row.get("sha256")
+    if relative in expected or isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        raise GenerationError(f"invalid or duplicate manifest entry: {relative}")
+    if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+        raise GenerationError(f"invalid sha256 for {relative}")
+    return relative, (size, digest)
+
+
+def _expected_files(manifest: dict[str, Any]) -> dict[str, tuple[int, str]]:
     files = manifest.get("files")
     if not isinstance(files, list) or not files:
         raise GenerationError("manifest files must be a non-empty list")
     expected: dict[str, tuple[int, str]] = {}
     for row in files:
-        if not isinstance(row, dict):
-            raise GenerationError("manifest file entries must be objects")
-        relative, size, digest = row.get("path"), row.get("size"), row.get("sha256")
-        posix_path = PurePosixPath(relative) if isinstance(relative, str) else None
-        windows_path = PureWindowsPath(relative) if isinstance(relative, str) else None
-        if (
-            not isinstance(relative, str)
-            or not relative
-            or "\\" in relative
-            or ":" in relative
-            or posix_path is None
-            or posix_path.is_absolute()
-            or posix_path.as_posix() != relative
-            or windows_path is None
-            or windows_path.is_absolute()
-            or windows_path.drive
-            or any(part in ("", ".", "..") for part in posix_path.parts)
-        ):
-            raise GenerationError(f"unsafe manifest path: {relative!r}")
-        if relative in expected or isinstance(size, bool) or not isinstance(size, int) or size < 0:
-            raise GenerationError(f"invalid or duplicate manifest entry: {relative}")
-        if not isinstance(digest, str) or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
-            raise GenerationError(f"invalid sha256 for {relative}")
-        expected[relative] = (size, digest)
+        relative, metadata = _manifest_file_record(row, expected)
+        expected[relative] = metadata
+    return expected
+
+
+def _validate_inventory(root: Path, manifest: dict[str, Any]) -> None:
+    expected = _expected_files(manifest)
     actual = _inventory(root)
     actual_map = {row["path"]: (row["size"], row["sha256"]) for row in actual}
     if actual_map != expected:
         raise GenerationError("generation files do not match the manifest inventory")
+
+
+def verify_generation(directory: str | os.PathLike[str]) -> dict[str, Any]:
+    """Verify a generation manifest and all listed files; return its document."""
+    root = Path(directory).resolve(strict=True)
+    if not root.is_dir():
+        raise GenerationError("generation path is not a directory")
+    manifest = _read_manifest(root)
+    _validate_manifest_identity(manifest)
+    _validate_inventory(root, manifest)
     return manifest
+
+
+def _copy_stable_source(source_root: Path, staging: Path) -> list[dict[str, Any]]:
+    source_before = _inventory(source_root)
+    for row in source_before:
+        relative = Path(row["path"])
+        destination = staging / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source_root / relative, destination)
+    source_after = _inventory(source_root)
+    staged_inventory = _inventory(staging)
+    if source_before != source_after or source_before != staged_inventory:
+        raise GenerationError("source changed while generation was staged")
+    return staged_inventory
+
+
+def _write_manifest(staging: Path, manifest: dict[str, Any]) -> None:
+    manifest_tmp = staging / f".{MANIFEST_NAME}.tmp"
+    with manifest_tmp.open("w", encoding="utf-8", newline="\n") as output:
+        json.dump(manifest, output, sort_keys=True, separators=(",", ":"))
+        output.write("\n")
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(manifest_tmp, staging / MANIFEST_NAME)
+
+
+def _replace_current(repository_root: Path, generation_id: str, pointer_tmp: Path) -> None:
+    with pointer_tmp.open("w", encoding="ascii", newline="\n") as output:
+        output.write(generation_id + "\n")
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(pointer_tmp, repository_root / CURRENT_NAME)
+
+
+def _current_points_to(repository_root: Path, generation_id: str) -> bool | None:
+    try:
+        return (repository_root / CURRENT_NAME).read_text(encoding="ascii").strip() == generation_id
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeError):
+        return None
 
 
 def publish_generation(
@@ -154,18 +239,8 @@ def publish_generation(
     staging = Path(tempfile.mkdtemp(prefix=f".{generation_id}.", suffix=".staging", dir=generations))
     final = generations / generation_id
     pointer_tmp = repository_root / f".{CURRENT_NAME}.{generation_id}.tmp"
-    published = False
     try:
-        source_before = _inventory(source_root)
-        for row in source_before:
-            relative = Path(row["path"])
-            destination = staging / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source_root / relative, destination)
-        source_after = _inventory(source_root)
-        staged_inventory = _inventory(staging)
-        if source_before != source_after or source_before != staged_inventory:
-            raise GenerationError("source changed while generation was staged")
+        staged_inventory = _copy_stable_source(source_root, staging)
         manifest = {
             "schema_version": SCHEMA_VERSION,
             "generation_id": generation_id,
@@ -176,26 +251,15 @@ def publish_generation(
             "provenance": provenance,
             "files": staged_inventory,
         }
-        manifest_tmp = staging / f".{MANIFEST_NAME}.tmp"
-        with manifest_tmp.open("w", encoding="utf-8", newline="\n") as output:
-            json.dump(manifest, output, sort_keys=True, separators=(",", ":"))
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(manifest_tmp, staging / MANIFEST_NAME)
+        _write_manifest(staging, manifest)
         verify_generation(staging)
         os.replace(staging, final)
-        with pointer_tmp.open("w", encoding="ascii", newline="\n") as output:
-            output.write(generation_id + "\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(pointer_tmp, repository_root / CURRENT_NAME)
-        published = True
+        _replace_current(repository_root, generation_id, pointer_tmp)
         return generation_id
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         pointer_tmp.unlink(missing_ok=True)
-        if not published:
+        if _current_points_to(repository_root, generation_id) is False:
             shutil.rmtree(final, ignore_errors=True)
         raise
 
