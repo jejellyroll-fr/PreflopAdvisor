@@ -200,3 +200,21 @@ def test_validator_excludes_ineligible_frequency_rows_from_mix_contexts():
 
     assert result.valid
     assert result.counts["mix_tv_eligible_item_contexts"] == 0
+
+
+def test_validator_rejects_conflicting_valid_references_for_repeated_training_item():
+    manifest, rows = pilot_data()
+    manifest["budget"] = 2
+    for row in rows:
+        row["budget"] = "2"
+    repeated = dict(rows[0])
+    repeated["prompted_at"] = (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat()
+    repeated["answered_at"] = (datetime.now(timezone.utc) + timedelta(seconds=6)).isoformat()
+    repeated["reference_frequencies"] = '{"Fold":0.7,"RaisePot":0.3}'
+    rows.append(repeated)
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("verified frequency reference contradicts prior responses" in error for error in result.errors)
+    assert result.counts["mix_tv_eligible_item_contexts"] == 0

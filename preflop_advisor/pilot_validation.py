@@ -141,6 +141,8 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
     training_count_by_arm: Counter[str] = Counter()
     answered_training: Counter[tuple[str, str]] = Counter()
     answered_by_training_item: Counter[tuple[str, str, str]] = Counter()
+    training_frequency_reference: dict[tuple[str, str, str], tuple[tuple[str, float], ...]] = {}
+    inconsistent_frequency_items: set[tuple[str, str, str]] = set()
     for index, row in enumerate(rows, start=2):
         prefix = f"row {index}"
         required_columns = {
@@ -237,7 +239,18 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
                 answered_training[(arm, str(item.get("scenario_id")))] += 1
                 actions = {str(action) for action in item.get("legal_actions", [])}
                 if _truth(row.get("frequency_verified")) and _probabilities(row.get("reference_frequencies"), actions):
-                    answered_by_training_item[(arm, str(item.get("scenario_id")), item_id)] += 1
+                    frequency_reference = _mapping(row.get("reference_frequencies"))
+                    reference_key = (arm, str(row.get("context_id", "")), item_id)
+                    if frequency_reference is not None:
+                        canonical_reference = tuple(sorted(frequency_reference.items()))
+                        previous_reference = training_frequency_reference.setdefault(reference_key, canonical_reference)
+                        if previous_reference != canonical_reference:
+                            inconsistent_frequency_items.add(reference_key)
+                            errors.append(
+                                f"{prefix}: verified frequency reference contradicts prior responses for this arm/context/item"
+                            )
+                        else:
+                            answered_by_training_item[(arm, str(item.get("scenario_id")), item_id)] += 1
         elif row.get("chosen_action"):
             errors.append(f"{prefix}: chosen_action present without answered_at")
         feedback_shown = _truth(row.get("feedback_shown"))
@@ -294,7 +307,7 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
         {
             (arm, scenario, item_id)
             for (arm, scenario, item_id), count in answered_by_training_item.items()
-            if count >= 2
+            if count >= 2 and (arm, str(context.get("context_id", "")), item_id) not in inconsistent_frequency_items
         }
     )
     for key in arm_training_counts:
