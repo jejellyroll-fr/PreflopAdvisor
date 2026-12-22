@@ -293,6 +293,44 @@ def test_clear_during_a_build_prevents_late_store_publication(small_tree, monkey
         built_stores[0].lookup_hand("2.rng", REFERENCE_HAND_MONKER)
 
 
+def test_cache_hit_after_clear_does_not_return_the_detached_store(small_tree, monkeypatch):
+    """A cache hit revalidates registry identity after a concurrent clear."""
+    cached = sqlite_store.get_store(small_tree, ".rng")
+    assert cached is not None
+    fingerprint_read = threading.Event()
+    allow_fingerprint = threading.Event()
+
+    class PausingStore:
+        @property
+        def fingerprint(self):
+            fingerprint_read.set()
+            assert allow_fingerprint.wait(timeout=5)
+            return cached.fingerprint
+
+        @property
+        def is_open(self):
+            return cached.is_open
+
+        def close(self):
+            cached.close()
+
+    detached = PausingStore()
+    with sqlite_store._REGISTRY_LOCK:
+        sqlite_store._STORES[small_tree] = detached
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(sqlite_store.get_store, small_tree, ".rng")
+        assert fingerprint_read.wait(timeout=5)
+        sqlite_store.clear_stores()
+        allow_fingerprint.set()
+        replacement = result.result(timeout=5)
+
+    assert replacement is not None
+    assert replacement is not detached
+    assert replacement.is_open
+    assert replacement.lookup_hand("2.rng", REFERENCE_HAND_MONKER) is not None
+
+
 def test_concurrent_direct_builds_use_distinct_temporary_files(small_tree, monkeypatch):
     build_barrier = threading.Barrier(2)
     ingested = set()

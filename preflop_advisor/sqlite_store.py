@@ -154,8 +154,14 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
         if store is not None:
             # Compared on every use: a re-export while the application is open must not
             # keep serving the previous generation.
-            if store.fingerprint == fingerprint:
-                return store
+            if store.fingerprint == fingerprint and store.is_open:
+                # clear_stores()/forget() may have detached and closed this instance
+                # after the first registry snapshot. Validate identity once more; a
+                # concurrent invalidation after this point is ordered after this cache
+                # hit, and readers still handle a later close through file fallback.
+                with _REGISTRY_LOCK:
+                    if _STORES.get(folder) is store:
+                        return store
             logger.info("Range files of %s changed; rebuilding its database", folder)
             forget(folder, expected_store=store)
 
@@ -447,6 +453,12 @@ class TreeStore:
             if self._conn is not None:
                 self._conn.close()
                 self._conn = None
+
+    @property
+    def is_open(self) -> bool:
+        """Whether this store still owns a live connection."""
+        with self._conn_lock:
+            return self._conn is not None
 
     # ------------------------------------------------------------------
     # Queries
