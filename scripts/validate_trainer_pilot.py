@@ -12,15 +12,21 @@ from pathlib import Path
 from typing import Any
 
 from preflop_advisor.pilot_validation import SCENARIOS, SCHEMA, validate_pilot_data
-from preflop_advisor.practice_study import POLICIES, StudyAssignment, StudyComparison, StudyProgress
+from preflop_advisor.practice_study import POLICIES, StudyAssignment, StudyComparison, StudyPolicy, StudyProgress
 
 
 def _synthetic_rehearsal() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Produce contract-shaped fixture data only; never saved as human outcomes."""
-    items = []
-    rows = []
     now = datetime.now(timezone.utc).replace(microsecond=0)
     scenarios = sorted(SCENARIOS)
+    items = _synthetic_items(scenarios)
+    manifest = _synthetic_manifest(items, now)
+    rows = _synthetic_rows(items, scenarios, now, manifest)
+    return manifest, rows
+
+
+def _synthetic_items(scenarios: list[str]) -> list[dict[str, Any]]:
+    items = []
     for index, scenario in enumerate(scenarios):
         for repetition in range(2):
             items.append(
@@ -41,7 +47,11 @@ def _synthetic_rehearsal() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 "legal_actions": ["Fold", "RaisePot"],
             }
         )
-    manifest = {
+    return items
+
+
+def _synthetic_manifest(items: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
+    return {
         "schema": SCHEMA,
         "run_id": "synthetic-rehearsal",
         "seed": 19,
@@ -57,6 +67,12 @@ def _synthetic_rehearsal() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         },
         "items": items,
     }
+
+
+def _synthetic_rows(
+    items: list[dict[str, Any]], scenarios: list[str], now: datetime, manifest: dict[str, Any]
+) -> list[dict[str, Any]]:
+    rows = []
     for index, scenario in enumerate(scenarios):
         phase_items = [
             ("training", f"synthetic-practice-{index}-0", now + timedelta(seconds=repetition * 20))
@@ -95,7 +111,7 @@ def _synthetic_rehearsal() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                     "feedback_shown": "true" if phase == "training" else "false",
                 }
             )
-    return manifest, rows
+    return rows
 
 
 def _rehearse_trainer_plan() -> None:
@@ -106,36 +122,44 @@ def _rehearse_trainer_plan() -> None:
         seed=19, budget=6, practice_ids=practice, holdout_ids=holdout, assessment_delay_seconds=60
     )
     moment = datetime.now(timezone.utc).replace(microsecond=0)
-    arms = {}
-    for policy in POLICIES:
-        progress = StudyProgress.start(assignment, policy)
-        for attempt in range(assignment.budget):
-            item_id = progress.next_item_id()
-            if item_id is None:
-                raise RuntimeError(f"{policy} ended before its budget")
-            progress.record(
-                0.0,
-                frequency_brier=0.0,
-                item_id=item_id,
-                chosen_action="Fold",
-                target_frequencies={"Fold": 0.5, "RaisePot": 0.5},
-                answered_at=moment + timedelta(seconds=attempt + 1),
-            )
-            if attempt == 0:
-                progress = StudyProgress.from_json(progress.to_json())
-        if progress.completed != assignment.budget or not progress.completed_at:
-            raise RuntimeError(f"{policy} did not complete its equal budget")
-        if progress.assessment_ids(moment + timedelta(seconds=59)):
-            raise RuntimeError("held-out assessment opened before the configured delay")
-        available = datetime.fromisoformat(progress.completed_at) + timedelta(seconds=60)
-        if progress.assessment_ids(available) != assignment.holdout_ids:
-            raise RuntimeError("held-out assessment did not open after the configured delay")
-        for item_id in assignment.holdout_ids:
-            progress.record_assessment(item_id, 0.0, frequency_brier=0.0, answered_at=available)
-        arms[policy] = progress
+    arms = {policy: _complete_policy_assignment(assignment, policy, moment) for policy in POLICIES}
     comparison = StudyComparison.from_delayed_assessments(arms)
     if comparison.budget != assignment.budget or comparison.holdout_ids != assignment.holdout_ids:
         raise RuntimeError("delayed comparison did not preserve the shared assignment")
+
+
+def _complete_policy_assignment(assignment: StudyAssignment, policy: StudyPolicy, moment: datetime) -> StudyProgress:
+    progress = StudyProgress.start(assignment, policy)
+    for attempt in range(assignment.budget):
+        item_id = progress.next_item_id()
+        if item_id is None:
+            raise RuntimeError(f"{policy} ended before its budget")
+        progress.record(
+            0.0,
+            frequency_brier=0.0,
+            item_id=item_id,
+            chosen_action="Fold",
+            target_frequencies={"Fold": 0.5, "RaisePot": 0.5},
+            answered_at=moment + timedelta(seconds=attempt + 1),
+        )
+        if attempt == 0:
+            progress = StudyProgress.from_json(progress.to_json())
+    _complete_blind_assessment(progress, assignment, policy, moment)
+    return progress
+
+
+def _complete_blind_assessment(
+    progress: StudyProgress, assignment: StudyAssignment, policy: StudyPolicy, moment: datetime
+) -> None:
+    if progress.completed != assignment.budget or not progress.completed_at:
+        raise RuntimeError(f"{policy} did not complete its equal budget")
+    if progress.assessment_ids(moment + timedelta(seconds=59)):
+        raise RuntimeError("held-out assessment opened before the configured delay")
+    available = datetime.fromisoformat(progress.completed_at) + timedelta(seconds=60)
+    if progress.assessment_ids(available) != assignment.holdout_ids:
+        raise RuntimeError("held-out assessment did not open after the configured delay")
+    for item_id in assignment.holdout_ids:
+        progress.record_assessment(item_id, 0.0, frequency_brier=0.0, answered_at=available)
 
 
 def main(argv: list[str] | None = None) -> int:
