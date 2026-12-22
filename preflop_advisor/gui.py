@@ -2,6 +2,8 @@
 
 import logging
 import sqlite3
+from collections.abc import Callable
+from copy import deepcopy
 from typing import Any
 
 from PySide6.QtCore import QByteArray, QRect, QSettings, Qt
@@ -25,10 +27,12 @@ from PySide6.QtWidgets import (
 
 from . import sqlite_store
 from .analytics_panel import AnalyticsPanel
+from .card_art import load_deck
 from .card_selector import CardSelector
 from .config_store import LayeredConfig, user_config_path
 from .config_tab import ConfigTab
 from .errors import PreflopAdvisorError
+from .hand_review import NodeMatcher, ReviewedDecision
 from .hand_review_panel import HandReviewPanel
 from .history import TrainingHistory, default_path
 from .import_dialog import ImportWizard
@@ -38,9 +42,10 @@ from .paths import package_file
 from .position_selector import PositionSelector
 from .randomizer import RandomButton
 from .settings import ConfigSource, Settings, normalize
-from .simulation_catalog import read_profiles
+from .simulation_catalog import candidates_of, catalog_of, read_profiles
 from .simulation_catalog_panel import CatalogPanel
 from .strategy import Node, node_identity
+from .table_skin import load_skin
 from .trainer import Spot
 from .trainer_panel import TrainerPanel
 from .tree_reader import TreeReader
@@ -230,6 +235,7 @@ class MainWindow(QMainWindow):
             lambda: read_profiles(self.configs.section("RakeProfiles")),
         )
         self.review.trainRequested.connect(self.train_spots)
+        self.review.replayRequested.connect(self.replay_exact_decision)
 
         # The dashboard reads the selected tree the way the Explorer does, one bounded survey
         # of it, and reads the history the way the trainer writes it. Both handoffs are the
@@ -238,6 +244,7 @@ class MainWindow(QMainWindow):
             self.tree_selector.get_tree_infos,
             tree_reader_settings,
             history=self.history,
+            matcher_source=self.opportunity_matcher,
         )
         self.analytics.trainRequested.connect(self.train_spots)
         self.analytics.openRequested.connect(self.open_node)
@@ -251,7 +258,10 @@ class MainWindow(QMainWindow):
         # The configuration tab edits the user layer of the config and, on save, asks the
         # window to redraw with the new values and rebuild the sim list if it changed.
         self.config_tab = ConfigTab(self.configs)
-        self.config_tab.configChanged.connect(self.on_configuration_changed)
+        self.config_tab.configChanged.connect(self.on_config_tab_saved)
+        self._appearance = self.configs.section("Appearance")
+        self._nonappearance = self.nonappearance_config()
+        self.apply_appearance()
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self.advisor, "Advisor")
@@ -277,6 +287,19 @@ class MainWindow(QMainWindow):
         self._ready = True
         self.simulations.refresh()
         self.update_output_frame()
+
+    def opportunity_matcher(self) -> Callable[[], NodeMatcher]:
+        """Snapshot GUI configuration and return a worker-safe matcher builder."""
+        trees = deepcopy(self.tree_selector.trees)
+        configs = deepcopy(self._get_section_config("TreeReader"))
+        profiles = read_profiles(self.configs.section("RakeProfiles"))
+
+        def build_matcher() -> NodeMatcher:
+            candidates = candidates_of(trees, configs)
+            catalog = catalog_of(candidates, profiles=profiles)
+            return NodeMatcher(candidates, catalog=catalog)
+
+        return build_matcher
 
     def open_history(self, path: str | None = None) -> TrainingHistory | None:
         """Open the training history, or run without one.
@@ -358,15 +381,14 @@ class MainWindow(QMainWindow):
         """Slot for the component signals, which each carry a payload we do not need."""
         self.update_output_frame()
 
-    def train_node(self, spot: object, source: str = "") -> None:
+    def train_node(self, spot: object, _source: object = None) -> None:
         """Drill one decision the Explorer or the hand review asked for.
 
-        :param source: The reviewed hand it came from, kept with the answers the session
-            produces, so a real mistake and what was drilled for it stay linked.
+        Explorer drills do not carry source-hand provenance.
         """
         if not isinstance(spot, Spot):  # pragma: no cover - the signal only ever carries one
             return
-        self.trainer.train_spot(spot, source=source)
+        self.trainer.train_spot(spot)
         self.tabs.setCurrentWidget(self.trainer)
 
     def open_review(self, path: str) -> None:
@@ -393,7 +415,7 @@ class MainWindow(QMainWindow):
         if not self.explorer.reveal(node):
             self.report_error(f"The selected tree holds no decision at {node_identity(node)}.")
 
-    def train_spots(self, spots: object, simulation: str = "", source: str = "") -> None:
+    def train_spots(self, spots: object, simulation: str = "", provenance: object = None) -> None:
         """Drill one decision the review asked for, or several in turn.
 
         One spot is pinned to its node -- the session then says which decision it is drilling
@@ -415,10 +437,25 @@ class MainWindow(QMainWindow):
             )
             self.tabs.setCurrentWidget(self.trainer)
             return
+        source_ids = provenance if isinstance(provenance, list) else []
         if len(spots) == 1:
-            self.trainer.train_spot(spots[0], source=source)
+            source_id = source_ids[0] if source_ids and isinstance(source_ids[0], str) else None
+            self.trainer.train_spot(spots[0], source_decision_id=source_id)
         else:
-            self.trainer.train_spots(spots, source=source)
+            self.trainer.train_spots(spots, source_decision_ids=source_ids)
+        self.tabs.setCurrentWidget(self.trainer)
+
+    def replay_exact_decision(self, reviewed: ReviewedDecision, simulation: str = "") -> None:
+        """Send one reviewed source decision to the trainer without resampling it."""
+        if simulation and not self.tree_selector.select(simulation):
+            self.trainer.spot_label.setText(
+                f"{simulation} is not configured any more, so this decision cannot be replayed."
+            )
+            self.tabs.setCurrentWidget(self.trainer)
+            return
+        if not self.trainer.replay_decision(reviewed):
+            self.tabs.setCurrentWidget(self.trainer)
+            return
         self.tabs.setCurrentWidget(self.trainer)
 
     def import_simulation(self) -> None:
@@ -447,6 +484,40 @@ class MainWindow(QMainWindow):
             self.tree_selector.dropdown.setCurrentIndex(index)
         self.statusBar().showMessage(f"Imported {wizard.imported_key}.", 10000)
 
+    def nonappearance_config(self) -> dict[str, dict[str, str | None]]:
+        values = {name: self.configs.section(name) for name in self.configs.sections() if name != "Appearance"}
+        # The existing Configuration editors canonicalize boolean case and whitespace
+        # around tree fields on every save. These are not changes to a simulation.
+        choices = values.get("TreeSelector", {})
+        if choices.get("tooltips") is not None:
+            choices["tooltips"] = str(choices["tooltips"]).lower()
+        trees = values.get("TreeInfos", {})
+        for key in self.configs.tree_keys():
+            value = trees.get(key)
+            if value is not None:
+                trees[key] = ",".join(part.strip() for part in value.split(",", 4))
+        return values
+
+    def apply_appearance(self) -> None:
+        self._appearance = self.configs.section("Appearance")
+        deck = load_deck(self.configs.get("Appearance", "DeckFolder", "") or "")
+        skin = load_skin(self.configs.get("Appearance", "SkinFolder", "") or "")
+        self.trainer.table.set_skin(skin)
+        self.explorer.table.set_skin(skin)
+        mode = self.configs.get("Appearance", "ChipDisplay", "pot") or "pot"
+        self.trainer.table.set_chip_mode(mode)
+        self.explorer.table.set_chip_mode(mode)
+        self.trainer.table.set_deck(deck)
+        self.explorer.table.set_deck(deck)
+        self.output.set_deck(deck)
+
+    def on_config_tab_saved(self) -> None:
+        path_changed = self.configs.section("Appearance") != self._appearance
+        only_appearance = path_changed and self.nonappearance_config() == self._nonappearance
+        self.apply_appearance()
+        if not only_appearance:
+            self.on_configuration_changed()
+
     def on_configuration_changed(self) -> None:
         """A setting was saved in the Configuration tab.
 
@@ -455,6 +526,7 @@ class MainWindow(QMainWindow):
         takes effect on the next render, which is this call. Cache and database settings
         apply to the next sim load, which is also covered here.
         """
+        self._nonappearance = self.nonappearance_config()
         self.tree_selector.refresh_trees(self.configs.section("TreeInfos"), self.configs.section("TreeToolTips"))
         # A survey is remembered by the folder it read, and a saved setting can change what
         # that folder means -- another stack, another kind, another column mapping. Forgotten
@@ -595,6 +667,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.save_layout()
+        self.analytics.stop_background_job()
+        self.review.stop_background_job()
         # Closed rather than left to the process: an answer written as the window goes
         # away would otherwise be lost with the interpreter, and the connection is ours.
         if self.history is not None:

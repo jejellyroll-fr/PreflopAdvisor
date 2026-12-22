@@ -83,7 +83,7 @@ def test_the_worst_nodes_are_the_ones_shown_first(qtbot, history):
 def test_the_breakdown_can_be_read_by_position_family_or_hand_class(dialog, history):
     record(history, hand="AhKs4h3s", hero="BB")
 
-    for index, key in ((1, "BB"), (2, "defend"), (3, "double-suited")):
+    for index, key in ((1, "BB"), (2, "vs open"), (3, "double-suited")):
         dialog.breakdown_choice.setCurrentIndex(index)
         assert dialog.worst.item(0, 0).text() == key
         assert dialog.worst.horizontalHeaderItem(0).text() in ("Group", "Node")

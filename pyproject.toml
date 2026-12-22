@@ -18,6 +18,7 @@ preflop_advisor = "preflop_advisor.__main__:main"
 [project.optional-dependencies]
 test = ["pytest>=8.3.2", "pytest-qt>=4.0.2", "pytest-cov>=5.0.0"]
 dev = ["pytest>=8.3.2", "pytest-qt>=4.0.2", "pytest-cov>=5.0.0", "ruff>=0.6.0", "mypy>=1.11"]
+poker-eval = ["pypoker-eval @ git+https://github.com/jejellyroll-fr/poker-eval.git@v1.3.6 ; python_version >= '3.11'"]
 # Everything scripts/build.py needs, on every platform: PySide6 ships the Qt libraries
 # themselves, and PyInstaller collects them. No per-OS extra is required.
 build = ["pyinstaller>=6.9.0", "wheel>=0.40.0"]
@@ -53,7 +54,7 @@ exclude = ["pics", "ranges", "tests", "tests.*"]
 [tool.setuptools.package-data]
 # Declared explicitly rather than relying on include-package-data: config.ini is loaded
 # unconditionally at startup, and the tooltip overviews are looked up under popup-pics/.
-preflop_advisor = ["config.ini", "popup-pics/*"]
+preflop_advisor = ["config.ini", "popup-pics/*", "card-decks/white/*.svg", "card-decks/white/manifest.json", "table-skins/aurora/*"]
 
 [tool.mypy]
 # Strict: every function annotated, no implicit Any, no calls into untyped code. The

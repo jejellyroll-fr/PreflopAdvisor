@@ -1,0 +1,596 @@
+"""Import-boundary tests for poker-eval's versioned analysis rows."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from preflop_advisor.poker_eval_analysis import (
+    AnalysisImportError,
+    inspect_analysis_jsonl,
+)
+
+
+def digest(number: int) -> str:
+    return f"{number:064x}"
+
+
+def context(context_hash: str | None = None) -> dict:
+    return {
+        "schema": "pe-strategy-context/v1",
+        "decision_context_hash": context_hash or digest(1),
+        "game_id": 1,
+        "variant_id": 1,
+        "deck_card_count": 52,
+        "street_id": 0,
+        "acting_seat": 0,
+        "seat_count": 2,
+        "board_card_count": 0,
+        "board_mask": "0x0000000000000000",
+        "legal_action_count": 3,
+        "hashes": {
+            name: digest(index + 2)
+            for index, name in enumerate(
+                (
+                    "canonical_game",
+                    "game_tree",
+                    "frozen_policy",
+                    "ordered_history",
+                    "seat_state",
+                    "pot_commitments_stacks",
+                    "rules",
+                    "payoff",
+                    "rake",
+                    "antes",
+                    "legal_actions",
+                    "range_provenance",
+                    "chance_provenance",
+                )
+            )
+        },
+    }
+
+
+def row(ordinal: int, **overrides) -> dict:
+    result = {
+        "schema": "pe-strategy-analysis-row/v1",
+        "decision_context": context(),
+        "context_identity_status": "complete_references_unverified",
+        "source_sha256": digest(30),
+        "hand_mapping_sha256": digest(31),
+        "weight_provenance_sha256": digest(32),
+        "ordinal": ordinal,
+        "hand_mapping": "abstraction_key",
+        "hand_id": f"0x{ordinal + 1:016x}",
+        "weight_kind": "unit_fallback_unverified",
+        "weight_semantics_status": "synthetic_unverified_fallback",
+        "reach_weight": 1.0,
+        "conditional_action_ev_available": False,
+        "conditional_action_ev_status": "not_provided_for_row",
+        "action_probabilities": [
+            {"action": "fold", "probability": 0.1},
+            {"action": "call", "probability": 0.2},
+            {"action": "raise_to:2bb", "probability": 0.7},
+        ],
+    }
+    result.update(overrides)
+    return result
+
+
+def write_rows(tmp_path, rows) -> str:
+    path = tmp_path / "analysis.jsonl"
+    path.write_text("".join(json.dumps(item, separators=(",", ":")) + "\n" for item in rows))
+    return str(path)
+
+
+def exact_reach_row(ordinal: int, hand_id: str, reach_weight: float, probabilities: list[float], *, with_ev=False):
+    result = row(
+        ordinal,
+        context_identity_status="component_artifacts_verified",
+        context_artifact_manifest_sha256=digest(33),
+        hand_mapping="concrete_mask",
+        hand_card_count=4,
+        hand_id=hand_id,
+        weight_kind="realization_reach",
+        weight_semantics_status="exact_traversal_for_supplied_game_and_context_artifacts_verified",
+        reach_weight=reach_weight,
+        conditional_action_ev_available=with_ev,
+        conditional_action_ev_status=("bound_to_source_context_and_actions" if with_ev else "not_provided_for_row"),
+        action_probabilities=[
+            {"action": action, "probability": probability}
+            for action, probability in zip(("fold", "call", "raise_to:2bb"), probabilities)
+        ],
+    )
+    if with_ev:
+        result["conditional_action_ev_provenance_sha256"] = digest(40)
+        result["conditional_action_ev_units"] = "bb"
+        result["ev_source_digest_verified"] = True
+        for action_row, value in zip(result["action_probabilities"], (1.0, 2.0, 3.0)):
+            action_row["conditional_action_ev"] = value
+    return result
+
+
+def producer_eligibility(**overrides) -> dict:
+    result = {
+        "schema": "pe-strategy-analysis-eligibility/v1",
+        "display": True,
+        "weighted_aggregation": True,
+        "economic_grading": False,
+        "full_tree_navigation": False,
+        "refusal_reasons": ["partial_conditional_ev", "full_tree_transitions_unverified"],
+    }
+    result.update(overrides)
+    return result
+
+
+def test_streams_one_context_and_keeps_unverified_unit_weights_diagnostic(tmp_path):
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0), row(1)]))
+
+    assert inspection.row_count == 2
+    assert inspection.hand_mapping == "abstraction_key"
+    assert inspection.context_artifacts_verified is False
+    assert inspection.weight_kind == "unit_fallback_unverified"
+    assert inspection.trainer_compatible is False
+    assert inspection.scoring_state == "diagnostic-only"
+    streamed = list(inspection.iter_rows())
+    assert [item.ordinal for item in streamed] == [0, 1]
+    assert streamed[0].reach_usable is False
+    assert streamed[0].ev_diagnostic_only is False
+    assert streamed[0].conditional_ev_units is None
+
+
+def test_imports_independently_checked_native_plo4_profile_as_diagnostic_rows():
+    fixture = Path(__file__).parent / "fixtures" / "poker-eval" / "plo4_profile_native_v1.jsonl"
+
+    inspection = inspect_analysis_jsonl(fixture)
+
+    assert inspection.row_count == 1
+    assert inspection.source_sha256 == inspection.frozen_policy_hash
+    assert inspection.hand_mapping == "concrete_mask"
+    assert inspection.hand_card_count == 4
+    assert inspection.context_identity_status == "complete_references_unverified"
+    assert inspection.context_artifacts_verified is False
+    assert inspection.weight_kind == "realization_reach"
+    assert inspection.weight_semantics_status == "caller_declared_unverified"
+    assert inspection.trainer_compatible is False
+    assert inspection.scoring_state == "diagnostic-only"
+
+    row = next(inspection.iter_rows())
+    assert row.hand_id == "0x000c001800000000"
+    assert row.reach_usable is False
+    assert row.ev_diagnostic_only is True
+    assert row.conditional_ev_units == "chips"
+    assert [(action.descriptor, action.probability) for action in row.actions] == [
+        ("bet:5chips", 0.0),
+        ("check", 1.0),
+    ]
+    assert [action.conditional_ev for action in row.actions] == [6.25, 1.8125000000000009]
+
+    summary = inspection.weighted_summary()
+    assert summary.weighted_status == "unavailable_unverified_reach"
+    assert summary.weighted_action_probabilities is None
+    assert summary.weighted_conditional_action_evs is None
+    assert summary.row_mean_action_probabilities == (("bet:5chips", 0.0), ("check", 1.0))
+
+
+def test_frequency_only_concrete_rows_do_not_invent_action_values(tmp_path):
+    item = exact_reach_row(0, "0x000000000000000f", 1.0, [0.2, 0.3, 0.5])
+
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+    imported = next(inspection.iter_rows())
+    summary = inspection.weighted_summary()
+
+    assert imported.hand_mapping == "concrete_mask"
+    assert imported.reach_usable is True
+    assert imported.ev_diagnostic_only is False
+    assert all(action.conditional_ev is None for action in imported.actions)
+    assert summary.weighted_action_probabilities == (
+        ("fold", 0.2),
+        ("call", 0.3),
+        ("raise_to:2bb", 0.5),
+    )
+    assert summary.weighted_ev_coverage == 0.0
+    assert summary.weighted_conditional_action_evs == (
+        ("fold", None),
+        ("call", None),
+        ("raise_to:2bb", None),
+    )
+
+
+def test_weighted_summary_uses_only_verified_exact_reach_and_reports_ev_coverage(tmp_path):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 1.0, [1.0, 0.0, 0.0]),
+        exact_reach_row(1, "0x000000000000001e", 3.0, [0.0, 1.0, 0.0], with_ev=True),
+    ]
+
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+
+    assert summary.weighted_status == "verified_exact_reach_over_supplied_rows"
+    assert summary.coverage_scope == "supplied_rows_only"
+    assert summary.weight_kind == "realization_reach"
+    assert summary.positive_reach_rows == 2
+    assert summary.zero_reach_rows == 0
+    assert summary.row_mean_action_probabilities == (("fold", 0.5), ("call", 0.5), ("raise_to:2bb", 0.0))
+    assert summary.weighted_action_probabilities == (("fold", 0.25), ("call", 0.75), ("raise_to:2bb", 0.0))
+    assert summary.weighted_ev_coverage == 0.75
+    assert summary.weighted_conditional_action_evs == (("fold", 1.0), ("call", 2.0), ("raise_to:2bb", 3.0))
+    assert summary.conditional_ev_status == "diagnostic-only"
+
+
+def test_producer_scoring_capabilities_are_preserved_without_enabling_grading(tmp_path):
+    item = row(0, eligibility=producer_eligibility())
+
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+    assert inspection.producer_eligibility is not None
+    assert inspection.producer_eligibility.display is True
+    assert inspection.producer_eligibility.weighted_aggregation is True
+    assert inspection.producer_eligibility.economic_grading is False
+    assert inspection.producer_eligibility.full_tree_navigation is False
+    assert inspection.trainer_compatible is False
+    assert inspection.scoring_state == "diagnostic-only"
+
+
+def test_producer_can_disable_weighted_aggregation_for_verified_reach(tmp_path):
+    item = exact_reach_row(0, "0x000000000000000f", 1.0, [0.2, 0.3, 0.5])
+    item["eligibility"] = producer_eligibility(weighted_aggregation=False, refusal_reasons=["reach_not_complete"])
+
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, [item])).weighted_summary()
+
+    assert summary.weighted_action_probabilities is None
+    assert summary.weighted_status == "producer_marks_weighted_aggregation_unsupported"
+
+
+def test_analysis_rows_must_agree_on_producer_scoring_capabilities(tmp_path):
+    first = row(0, eligibility=producer_eligibility())
+    second = row(
+        1,
+        hand_id="0x0000000000000002",
+        eligibility=producer_eligibility(economic_grading=True, refusal_reasons=[]),
+    )
+
+    with pytest.raises(AnalysisImportError, match="mixed scoring eligibility"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [first, second]))
+
+
+@pytest.mark.parametrize(
+    "eligibility_value, message",
+    [
+        ({"schema": "pe-strategy-analysis-eligibility/v2"}, "unsupported or malformed"),
+        ({"schema": "pe-strategy-analysis-eligibility/v1", "display": 1}, "capabilities must be booleans"),
+        ({**producer_eligibility(), "refusal_reasons": ["duplicate", "duplicate"]}, "refusal reasons are invalid"),
+    ],
+)
+def test_rejects_malformed_producer_scoring_capabilities(tmp_path, eligibility_value, message):
+    item = row(0, eligibility=eligibility_value)
+
+    with pytest.raises(AnalysisImportError, match=message):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+def test_weighted_summary_does_not_promote_unverified_unit_fallback(tmp_path):
+    rows = [row(0), row(1, hand_id="0x0000000000000002")]
+
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+
+    assert summary.weighted_status == "unavailable_unverified_reach"
+    assert summary.weighted_action_probabilities is None
+    assert summary.weighted_ev_coverage is None
+    assert summary.row_mean_action_probabilities == (("fold", 0.1), ("call", 0.2), ("raise_to:2bb", 0.7))
+
+
+def test_weighted_summary_reports_zero_reach_mass_without_dividing_by_zero(tmp_path):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 0.0, [1.0, 0.0, 0.0]),
+        exact_reach_row(1, "0x000000000000001e", 0.0, [0.0, 1.0, 0.0]),
+    ]
+
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+
+    assert summary.weighted_status == "zero_reach_mass"
+    assert summary.positive_reach_rows == 0
+    assert summary.zero_reach_rows == 2
+    assert summary.weighted_action_probabilities is None
+    assert summary.weighted_ev_coverage is None
+
+
+def test_weighted_conditional_ev_mean_stays_finite_for_large_finite_rows(tmp_path):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 1.0, [1.0, 0.0, 0.0], with_ev=True),
+        exact_reach_row(1, "0x000000000000001e", 1.0, [0.0, 1.0, 0.0], with_ev=True),
+    ]
+    for item in rows:
+        for action in item["action_probabilities"]:
+            action["conditional_action_ev"] = 1e308
+
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+
+    assert summary.weighted_conditional_action_evs == (
+        ("fold", 1e308),
+        ("call", 1e308),
+        ("raise_to:2bb", 1e308),
+    )
+
+
+def test_bound_conditional_ev_is_preserved_but_never_becomes_a_grade(tmp_path):
+    item = row(
+        0,
+        conditional_action_ev_available=True,
+        conditional_action_ev_status="bound_to_source_context_and_actions",
+        conditional_action_ev_provenance_sha256=digest(40),
+        conditional_action_ev_units="bb",
+        ev_source_digest_verified=True,
+        action_probabilities=[
+            {"action": "fold", "probability": 0.1, "conditional_action_ev": 3.0},
+            {"action": "call", "probability": 0.2, "conditional_action_ev": 3.0},
+            {"action": "raise_to:2bb", "probability": 0.7, "conditional_action_ev": 3.0},
+        ],
+    )
+
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+    parsed = next(inspection.iter_rows())
+
+    assert inspection.rows_with_ev == 1
+    assert inspection.conditional_ev_units == "bb"
+    assert [action.conditional_ev for action in parsed.actions] == [3.0, 3.0, 3.0]
+    assert parsed.ev_diagnostic_only is True
+    assert parsed.conditional_ev_units == "bb"
+    assert inspection.trainer_compatible is False
+
+
+def test_conditional_ev_units_must_be_uniform_for_one_context(tmp_path):
+    first = row(
+        0,
+        conditional_action_ev_available=True,
+        conditional_action_ev_status="bound_to_source_context_and_actions",
+        conditional_action_ev_provenance_sha256=digest(40),
+        conditional_action_ev_units="bb",
+        ev_source_digest_verified=True,
+        action_probabilities=[
+            {"action": "fold", "probability": 0.1, "conditional_action_ev": 3.0},
+            {"action": "call", "probability": 0.2, "conditional_action_ev": 3.0},
+            {"action": "raise_to:2bb", "probability": 0.7, "conditional_action_ev": 3.0},
+        ],
+    )
+    second = json.loads(json.dumps(first))
+    second["ordinal"] = 1
+    second["hand_id"] = "0x0000000000000002"
+    second["conditional_action_ev_units"] = "chips"
+
+    with pytest.raises(AnalysisImportError, match="conditional-EV units"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [first, second]))
+
+
+def test_analysis_inspection_can_be_cancelled_at_the_row_boundary(tmp_path):
+    path = write_rows(tmp_path, [row(0), row(1)])
+
+    with pytest.raises(InterruptedError, match="cancelled"):
+        inspect_analysis_jsonl(path, cancelled=lambda: True)
+
+
+def test_weighted_summary_can_be_cancelled_before_aggregating_rows(tmp_path):
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0), row(1)]))
+
+    with pytest.raises(InterruptedError, match="cancelled"):
+        inspection.weighted_summary(cancelled=lambda: True)
+
+
+def test_analysis_import_worker_returns_diagnostic_inspection(tmp_path, qtbot):
+    from preflop_advisor.background_jobs import StrategyAnalysisImportJob
+
+    path = write_rows(tmp_path, [row(0), row(1)])
+    job = StrategyAnalysisImportJob(7, path)
+    with qtbot.waitSignal(job.completed, timeout=5000) as result:
+        job.start()
+
+    request_id, inspection, summary, preview = result.args
+    assert request_id == 7
+    assert inspection.row_count == 2
+    assert summary.weighted_status == "unavailable_unverified_reach"
+    assert inspection.trainer_compatible is False
+    assert len(preview) == 2
+
+
+def test_analytics_renders_imported_analysis_as_diagnostic_rows(tmp_path, qtbot):
+    from PySide6.QtWidgets import QLabel, QTableWidget
+
+    from preflop_advisor.analytics_panel import AnalyticsPanel
+
+    inspection = inspect_analysis_jsonl(
+        write_rows(
+            tmp_path,
+            [
+                row(0, eligibility=producer_eligibility()),
+                row(1, hand_id="0x0000000000000002", eligibility=producer_eligibility()),
+            ],
+        )
+    )
+    summary = inspection.weighted_summary()
+    preview = tuple(inspection.iter_rows())
+    panel = AnalyticsPanel(lambda: None, {})
+    qtbot.addWidget(panel)
+    panel.show()
+    dialog = panel.show_strategy_analysis(inspection, summary, preview)
+    qtbot.addWidget(dialog)
+
+    tables = dialog.findChildren(QTableWidget)
+    text = "\n".join(label.text() for label in dialog.findChildren(QLabel))
+    assert dialog.isVisible()
+    assert len(tables) == 2
+    assert tables[0].rowCount() == 3
+    assert tables[1].rowCount() == 2
+    assert "diagnostic-only" in text
+    assert "No economic grade" in text
+    assert "economic grading=False" in text
+
+    dialog.close()
+    panel.close()
+
+
+def test_analytics_does_not_render_a_producer_refused_context(tmp_path, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from preflop_advisor.analytics_panel import AnalyticsPanel
+
+    eligibility = producer_eligibility(display=False, refusal_reasons=["unsupported_action_mapping"])
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0, eligibility=eligibility)]))
+    panel = AnalyticsPanel(lambda: None, {})
+    qtbot.addWidget(panel)
+    panel._analysis_request_id = 7
+    messages = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, title, text: messages.append((title, text)),
+    )
+    monkeypatch.setattr(
+        panel,
+        "show_strategy_analysis",
+        lambda *_args: pytest.fail("a producer-refused context must not be rendered"),
+    )
+
+    panel.finish_strategy_analysis_import(7, inspection, inspection.weighted_summary(), tuple(inspection.iter_rows()))
+
+    assert messages == [
+        (
+            "Analysis is not display-eligible",
+            "Poker-eval marked this context as not eligible for display: unsupported_action_mapping.",
+        )
+    ]
+    panel.close()
+
+
+def test_optional_ev_rows_can_share_a_context_with_ev_rows(tmp_path):
+    with_ev = row(
+        1,
+        conditional_action_ev_available=True,
+        conditional_action_ev_status="bound_to_source_context_and_actions",
+        conditional_action_ev_provenance_sha256=digest(40),
+        conditional_action_ev_units="bb",
+        ev_source_digest_verified=True,
+        action_probabilities=[
+            {"action": "fold", "probability": 0.1, "conditional_action_ev": 3.0},
+            {"action": "call", "probability": 0.2, "conditional_action_ev": 3.0},
+            {"action": "raise_to:2bb", "probability": 0.7, "conditional_action_ev": 3.0},
+        ],
+    )
+    with_ev["hand_id"] = "0x0000000000000002"
+
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0), with_ev]))
+
+    assert inspection.conditional_ev_units == "bb"
+    assert [item.conditional_ev_units for item in inspection.iter_rows()] == [None, "bb"]
+
+
+def test_hand_mapping_digest_must_be_uniform_for_one_context(tmp_path):
+    second = row(1, hand_mapping_sha256=digest(99), hand_id="0x0000000000000002")
+
+    with pytest.raises(AnalysisImportError, match="hand mapping identity"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [row(0), second]))
+
+
+@pytest.mark.parametrize(
+    "mutate, message",
+    [
+        (lambda item: item.update(schema="pe-strategy-analysis-row/v2"), "schema"),
+        (lambda item: item.update(source_sha256="unknown"), "SHA-256"),
+        (lambda item: item.update(ordinal=4), "sequential ordinal"),
+        (
+            lambda item: item.update(
+                weight_kind="unit_fallback_unverified",
+                weight_semantics_status="exact_traversal_for_supplied_game_and_context_artifacts_verified",
+            ),
+            "exact reach",
+        ),
+        (
+            lambda item: item.update(
+                action_probabilities=[
+                    {"action": "fold", "probability": 0.2},
+                    {"action": "call", "probability": 0.2},
+                    {"action": "raise_to:2bb", "probability": 0.2},
+                ]
+            ),
+            "sum to one",
+        ),
+    ],
+)
+def test_rejects_malformed_or_unsupported_rows(tmp_path, mutate, message):
+    item = row(0)
+    mutate(item)
+
+    with pytest.raises(AnalysisImportError, match=message):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+def test_rejects_swapped_action_columns_between_rows(tmp_path):
+    second = row(1)
+    second["action_probabilities"][0], second["action_probabilities"][1] = (
+        second["action_probabilities"][1],
+        second["action_probabilities"][0],
+    )
+
+    with pytest.raises(AnalysisImportError, match="ordered action descriptors"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [row(0), second]))
+
+
+def test_rejects_context_drift_duplicate_mapping_and_nonfinite_values(tmp_path):
+    stale = row(1, decision_context=context(digest(99)))
+    with pytest.raises(AnalysisImportError, match="decision context"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [row(0), stale]))
+
+    repeated = row(1, hand_id=row(0)["hand_id"])
+    with pytest.raises(AnalysisImportError, match="duplicate hand ID"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [row(0), repeated]))
+
+    invalid = row(0)
+    invalid["reach_weight"] = float("nan")
+    with pytest.raises(AnalysisImportError, match="non-standard numeric constant"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [invalid]))
+
+
+def test_concrete_mask_must_match_card_count_and_not_overlap_board(tmp_path):
+    item = row(0, hand_mapping="concrete_mask", hand_card_count=4, hand_id="0x0000000000000001")
+
+    with pytest.raises(AnalysisImportError, match="wrong number of cards"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+    board_context = context()
+    board_context["board_card_count"] = 1
+    board_context["board_mask"] = "0x0000000000000001"
+    overlapping = row(
+        0,
+        decision_context=board_context,
+        hand_mapping="concrete_mask",
+        hand_card_count=4,
+        hand_id="0x000000000000000f",
+    )
+    with pytest.raises(AnalysisImportError, match="overlaps the board"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [overlapping]))
+
+
+@pytest.mark.parametrize("descriptor", ["raise_to:0bb", "raise_to:2", "all_in_bet:2bb", "raise_to:2bb:reopens"])
+def test_rejects_malformed_or_ambiguous_action_sizes(tmp_path, descriptor):
+    item = row(0)
+    item["action_probabilities"][2]["action"] = descriptor
+
+    with pytest.raises(AnalysisImportError, match="action descriptor"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+def test_stream_uses_the_validated_snapshot_after_the_source_changes(tmp_path):
+    path = write_rows(tmp_path, [row(0)])
+    inspection = inspect_analysis_jsonl(path)
+    with open(path, "a", encoding="utf-8") as source:
+        source.write(json.dumps(row(1)) + "\n")
+
+    assert [item.ordinal for item in inspection.iter_rows()] == [0]
+
+
+def test_rejects_an_oversized_line_with_a_bounded_read(tmp_path):
+    path = tmp_path / "oversized.jsonl"
+    path.write_bytes(b" " * (1024 * 1024 + 8))
+
+    with pytest.raises(AnalysisImportError, match="1 MiB"):
+        inspect_analysis_jsonl(path)

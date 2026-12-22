@@ -30,43 +30,65 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .hand_classes import classes_for, classify
+from .hand_features import PLO4_FILTERS, matches_plo4_filter
+from .simulation_catalog import kind_of_action
 from .trainer import Spot, spots_for
 from .types import ActionSequence
 
-#: The line families, from nothing before the hero to a five-bet, plus the limped line.
-FAMILIES = ("open", "defend", "vs 3bet", "vs 4bet", "squeeze", "limp")
+#: Version of the opportunity labels written to training history.
+FAMILY_VERSION = 4
+#: Opportunity families. The action the hero took is stored separately from this context.
+FAMILIES = (
+    "unopened",
+    "vs limpers",
+    "bb option",
+    "vs open",
+    "vs iso-raise",
+    "squeeze opportunity",
+    "vs squeeze",
+    "vs 3bet",
+    "vs 4bet",
+    "vs 5bet",
+    "unknown",
+)
 #: What "mixed" means by default: an action played at least this often is really played.
 MIXED_THRESHOLD = 0.10
 
 
 def family_of(line: ActionSequence, hero: str) -> str:
-    """The family a line of play belongs to, from the hero's side of it.
-
-    Read off the shape of the line: the raises that came before the hero, and whether the
-    hand was limped into. Nothing before them is an open; one raise is defending it; two
-    is facing a three-bet, and so on. A call between the raises is a squeeze: somebody
-    came along before the last raise, which is what makes it one.
-    """
-    raises = [
-        index for index, (_, action) in enumerate(line) if action.lower().startswith("raise") or action == "All_In"
-    ]
+    """Classify the opportunity before the hero acts, independent of their response."""
+    kinds = [kind_of_action(action) for _, action in line]
+    if any(kind in ("Unknown", "AllIn") for kind in kinds):
+        return "unknown"
+    raises = [index for index, kind in enumerate(kinds) if kind == "Raise"]
     if not raises:
-        return "open" if not line else "limp"
+        if "Call" not in kinds:
+            return "unopened"
+        return "bb option" if hero == "BB" else "vs limpers"
     if len(raises) == 1:
-        return "defend"
+        first_raise = raises[0]
+        hero_already_acted = any(seat == hero for seat, _ in line)
+        if "Call" in kinds[first_raise + 1 :] and not hero_already_acted:
+            return "squeeze opportunity"
+        if "Call" in kinds[:first_raise]:
+            return "vs iso-raise"
+        return "vs open"
     between = line[raises[-2] + 1 : raises[-1]]
-    if any(action == "Call" for _, action in between):
-        return "squeeze"
+    if any(kind_of_action(action) == "Call" for _, action in between):
+        return "vs squeeze"
     return {2: "vs 3bet", 3: "vs 4bet"}.get(len(raises), "vs 5bet")
 
 
 def villain_of(line: ActionSequence) -> str | None:
     """The seat the hero is up against: whoever made the last aggressive action."""
     for seat, action in reversed(line):
-        if action.lower().startswith("raise") or action == "All_In":
+        kind = kind_of_action(action)
+        if kind in ("Unknown", "AllIn"):
+            return None
+        if kind == "Raise":
             return seat
     for seat, action in reversed(line):
-        if action == "Call":
+        if kind_of_action(action) == "Call":
             return seat
     return None
 
@@ -79,6 +101,7 @@ class TrainerFilter:
     villain: str | None = None
     family: str | None = None
     hand_class: str | None = None
+    native_feature: str | None = None
     mixed_only: bool = False
     min_frequency: float = 0.0
     #: One exact decision, as the node model spells it. Set by the Explorer's node.
@@ -95,6 +118,7 @@ class TrainerFilter:
                 self.villain,
                 self.family,
                 self.hand_class,
+                self.native_feature,
                 self.exact_line,
                 self.mixed_only,
                 self.min_frequency > 0,
@@ -112,6 +136,9 @@ class TrainerFilter:
             parts.append(f"{self.family} spots")
         if self.hand_class:
             parts.append(f"{self.hand_class} hands")
+        if self.native_feature:
+            label = dict(PLO4_FILTERS).get(self.native_feature, self.native_feature)
+            parts.append(f"PLO4 {label.lower()}")
         if self.mixed_only:
             parts.append(f"mixed strategies (two actions at {self.threshold:.0%} or more)")
         if self.min_frequency:
@@ -137,9 +164,21 @@ class TrainerFilter:
 
     def allows_hand(self, hand: str) -> bool:
         """Whether a hand is of the class asked for."""
-        if not self.hand_class:
+        if self.hand_class and self.hand_class not in classify(hand, self.game):
+            return False
+        if not self.native_feature:
             return True
-        return self.hand_class in classify(hand, self.game)
+        if self.game.upper() != "PLO":
+            return False
+        cards_text = hand.replace(" ", "")
+        if len(cards_text) != 8:
+            return False
+        try:
+            return matches_plo4_filter(
+                tuple(cards_text[index : index + 2] for index in range(0, 8, 2)), self.native_feature
+            )
+        except (RuntimeError, ValueError):
+            return False
 
     def allows_strategy(self, results: tuple[object, ...]) -> bool:
         """Whether a node's answer is the kind of decision asked for.

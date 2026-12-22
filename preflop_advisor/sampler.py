@@ -58,9 +58,14 @@ import math
 import random
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
+from .scoring import strategy_issue
 from .strategy import StrategyResult, node_for, node_identity
 from .trainer import Question
+
+if TYPE_CHECKING:
+    from .history import HistoryFilter
 
 logger = logging.getLogger(__name__)
 
@@ -105,9 +110,9 @@ DEFAULT_POOL = 12
 class Difficulty:
     """What makes a decision hard, read off the node's own strategy."""
 
-    #: Best action over second best, in big blinds, or ``None`` when fewer than two
-    #: actions carry a value. A forced move has no gap, and defaulting it to zero would
-    #: make it indistinguishable from a real tie.
+    #: Best action over second best, in big blinds, or ``None`` when the complete finite
+    #: EV vector cannot be scored. A forced move has no gap, and defaulting it to zero
+    #: would make it indistinguishable from a real tie.
     gap: float | None
     viable: int
     spread: float
@@ -119,21 +124,26 @@ def difficulty(results: Sequence[StrategyResult], chips_per_bb: float = 1.0) -> 
     """Measure one node's strategy for one hand.
 
     :param results: The provider's entries for the hand: an action, how often it is taken,
-        and what it is worth. Entries without an EV are left out of the EV reading and
-        still counted for the frequency one, since a source that omits an EV is saying it
-        cannot value that hand, not that nothing happens.
+        and what it is worth. Frequencies are retained when the EV vector is incomplete;
+        gap and viable-action readings are withheld because a missing EV could change them.
     :param chips_per_bb: What the EVs are counted in, so the gap comes out in big blinds --
         the same unit the trainer grades in.
     """
-    evs = sorted((result.ev / chips_per_bb for result in results if result.ev is not None), reverse=True)
+    gradeable = not strategy_issue(results, chips_per_bb=chips_per_bb)
+    evs = (
+        sorted((result.ev / chips_per_bb for result in results if result.ev is not None), reverse=True)
+        if gradeable
+        else []
+    )
     # A gap is the distance between two actions. One action carrying a value is one
     # action to compare against, so there is no distance to report -- and writing zero
-    # here would say the solver is indifferent when it simply had no alternative.
+    # here would say the solver is indifferent when it simply had no alternative. The
+    # shared policy also withholds these readings for an incomplete or invalid EV vector.
     gap = evs[0] - evs[1] if len(evs) > 1 else None
     frequencies = sorted((result.frequency for result in results), reverse=True)
     spread = 1.0 - frequencies[0] if frequencies else 0.0
     played = len([share for share in frequencies if share >= MATERIAL_SHARE])
-    viable = len([value for value in evs if evs[0] - value <= VIABLE_GAP_BB])
+    viable = len([value for value in evs if evs[0] - value <= VIABLE_GAP_BB]) if evs else 0
     return Difficulty(gap=gap, viable=viable, spread=spread, played=played, entropy=entropy_of(frequencies))
 
 
@@ -176,7 +186,12 @@ class TrackRecord:
     by: str = "node"
 
     @classmethod
-    def of(cls, history: object | None, by: str = "node") -> TrackRecord | None:
+    def of(
+        cls,
+        history: object | None,
+        by: str = "node",
+        filters: HistoryFilter | None = None,
+    ) -> TrackRecord | None:
         """Read a history's record by one grouping, or ``None`` when there is no history.
 
         ``None`` rather than an empty record, because the two mean different things: no
@@ -186,7 +201,7 @@ class TrackRecord:
         """
         if history is None:
             return None
-        tally = history.tally(by)  # type: ignore[attr-defined]
+        tally = history.tally(by, filters)  # type: ignore[attr-defined]
         return cls(
             losses={key: entry.per_hand for key, entry in tally.items()},
             hands={key: entry.hands for key, entry in tally.items()},
@@ -227,6 +242,70 @@ def weight_of(mode: str, question: Question, chips_per_bb: float = 1.0, record: 
     ask, never a filter that could leave a session with nothing at all to ask.
     """
     return max(FLOOR, _weight_of(mode, question, chips_per_bb, record))
+
+
+def explain_weighting(
+    mode: str,
+    question: Question,
+    chips_per_bb: float = 1.0,
+    record: TrackRecord | None = None,
+) -> str:
+    """Explain the evidence that made a sampling mode favor this candidate.
+
+    The sentence describes the mode's weight, not a claim that this candidate was
+    guaranteed to be selected. A weighted draw still depends on the other candidates in
+    the pool and the session's random seed.
+    """
+    if mode not in MODES:
+        raise ValueError(f"{mode!r} is not one of {', '.join(MODES)}")
+    if mode == "random":
+        return "Random sampling: this situation was drawn from the filtered practice pool."
+    if mode in HISTORY_MODES:
+        return _explain_history_weighting(mode, question, record)
+
+    measured = difficulty(question.results, chips_per_bb)
+    if mode == "frequency":
+        return (
+            f"Frequency weighting: this strategy has {measured.entropy:.2f} nats of action-mix entropy; "
+            "more evenly mixed decisions receive more weight."
+        )
+    if mode == "close":
+        if measured.gap is None:
+            return "Close-decision weighting: the EV gap is unavailable, so this item received the minimum weight."
+        return (
+            f"Close-decision weighting: the best two actions differ by {measured.gap:.2f} bb; "
+            "smaller gaps receive more weight."
+        )
+    if mode == "mixed":
+        return (
+            f"Mixed-strategy weighting: {measured.played} actions are played materially and the "
+            f"strategy spread is {measured.spread:.0%}; broader mixes receive more weight."
+        )
+    raise ValueError(f"{mode!r} is not one of {', '.join(MODES)}")
+
+
+def _explain_history_weighting(mode: str, question: Question, record: TrackRecord | None) -> str:
+    if record is None:
+        label = "Weakness" if mode == "weakness" else "Least-trained"
+        return f"{label} weighting: no history is available, so candidates receive equal weight."
+
+    key = record.key_of(question)
+    hands = record.hands.get(key, 0)
+    if mode == "weakness":
+        loss = record.losses.get(key)
+        if loss is None:
+            return (
+                f"Weakness weighting: {key} has no recorded answers; it keeps an exploration weight "
+                "until there is evidence of a leak."
+            )
+        return (
+            f"Weakness weighting: {key} averaged {loss:.2f} bb of EV loss across {hands} recorded "
+            "answers; higher loss receives more weight."
+        )
+    return (
+        f"Least-trained weighting: {key} has {hands} recorded answers; groupings with fewer "
+        "answers receive more weight."
+    )
 
 
 def _weight_of(mode: str, question: Question, chips_per_bb: float, record: TrackRecord | None) -> float:

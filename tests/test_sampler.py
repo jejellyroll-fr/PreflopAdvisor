@@ -11,7 +11,7 @@ import random
 
 import pytest
 
-from preflop_advisor.history import TrainingAnswer, TrainingHistory, default_path
+from preflop_advisor.history import HistoryFilter, TrainingAnswer, TrainingHistory, default_path
 from preflop_advisor.sampler import (
     EPSILON,
     FLOOR,
@@ -24,6 +24,7 @@ from preflop_advisor.sampler import (
     TrackRecord,
     difficulty,
     entropy_of,
+    explain_weighting,
     pick,
     reads_history,
     weight_of,
@@ -103,7 +104,7 @@ def test_the_gap_comes_out_in_big_blinds_whatever_the_export_counts_in():
 
 
 def test_an_action_without_an_ev_is_counted_for_its_frequency_and_not_its_value():
-    """A hand the source cannot value is still a hand somebody plays; it is not a zero."""
+    """Keep the mix, while refusing an EV gap when one action is unpriced."""
     results = (
         StrategyResult("Raise", 0.7, 130.0),
         StrategyResult("Call", 0.2, None),
@@ -112,8 +113,8 @@ def test_an_action_without_an_ev_is_counted_for_its_frequency_and_not_its_value(
 
     measured = difficulty(results, CHIPS_PER_BB)
 
-    assert measured.gap == pytest.approx(0.01)
-    assert measured.viable == 2
+    assert measured.gap is None
+    assert measured.viable == 0
     assert measured.played == 3
 
 
@@ -152,6 +153,19 @@ def test_an_action_the_source_cannot_value_leaves_no_gap_to_measure():
     )
 
     assert measured.gap is None
+    assert measured.viable == 0
+    assert measured.spread == pytest.approx(0.4)
+
+
+@pytest.mark.parametrize("chips_per_bb", [0.0, -1.0, float("inf"), float("nan")])
+def test_invalid_ev_units_leave_difficulty_unpriced(chips_per_bb):
+    measured = difficulty(
+        (StrategyResult("Raise", 0.6, 130.0), StrategyResult("Call", 0.4, 120.0)),
+        chips_per_bb,
+    )
+
+    assert measured.gap is None
+    assert measured.viable == 0
     assert measured.spread == pytest.approx(0.4)
 
 
@@ -349,6 +363,31 @@ def test_without_a_history_the_history_aware_modes_are_the_random_one():
         assert weight_of(mode, candidate, CHIPS_PER_BB, None) == 1.0
 
 
+def test_selection_explanations_name_the_evidence_used_by_each_mode():
+    candidate = question(("Raise", 0.5, 130.0), ("Call", 0.5, 120.0))
+    key = identity_of(candidate)
+    record = TrackRecord(losses={key: 0.8}, hands={key: 4})
+
+    assert "Random sampling" in explain_weighting("random", candidate)
+    assert "action-mix entropy" in explain_weighting("frequency", candidate)
+    assert "best two actions differ by 0.10 bb" in explain_weighting("close", candidate, CHIPS_PER_BB)
+    assert "actions are played materially" in explain_weighting("mixed", candidate)
+    assert "averaged 0.80 bb" in explain_weighting("weakness", candidate, CHIPS_PER_BB, record)
+    assert "4 recorded answers" in explain_weighting("rare", candidate, CHIPS_PER_BB, record)
+
+
+def test_selection_explanation_does_not_invent_history_or_an_ev_gap():
+    candidate = question(("Raise", 1.0, None))
+
+    assert "no history is available" in explain_weighting("weakness", candidate)
+    assert "EV gap is unavailable" in explain_weighting("close", candidate, CHIPS_PER_BB)
+
+
+def test_selection_explanation_rejects_an_unknown_mode():
+    with pytest.raises(ValueError, match="not one of"):
+        explain_weighting("lucky", question(("Fold", 1.0, 0.0)))
+
+
 def test_a_record_reads_the_history_by_the_grouping_it_was_asked_for(history):
     asked = question(line=SINGLE_RAISE)
     answered(history, asked, hands=4, loss=0.25)
@@ -363,6 +402,58 @@ def test_a_record_reads_the_history_by_the_grouping_it_was_asked_for(history):
     assert by_position.key_of(asked) == "BB"
 
 
+def test_a_record_can_be_scoped_to_the_selected_simulation(history):
+    asked = question(line=SINGLE_RAISE)
+    for stack_bb, loss in ((40.0, 0.0), (100.0, 1.0)):
+        history.record(
+            TrainingAnswer(
+                hero=asked.spot.hero,
+                line=list(asked.spot.line),
+                hand=asked.hand,
+                chosen="Call",
+                best="Raise",
+                ev_loss=loss,
+                verdict="Mistake",
+                simulation="HU",
+                simulation_id="Table1",
+                game="PLO",
+                stack_bb=stack_bb,
+                strategy_revision=f"strategy-{stack_bb:g}bb",
+                economic_context_id="cash-rake-5",
+                identity_status="verified",
+            )
+        )
+
+    selected = TrackRecord.of(
+        history,
+        filters=HistoryFilter(
+            simulation_id="Table1",
+            game="PLO",
+            stack_bb=100.0,
+            strategy_revision="strategy-100bb",
+            economic_context_id="cash-rake-5",
+            identity_status="verified",
+        ),
+    )
+    shallow = TrackRecord.of(
+        history,
+        filters=HistoryFilter(
+            simulation_id="Table1",
+            game="PLO",
+            stack_bb=40.0,
+            strategy_revision="strategy-40bb",
+            economic_context_id="cash-rake-5",
+            identity_status="verified",
+        ),
+    )
+
+    assert selected is not None and shallow is not None
+    assert selected.hands == {identity_of(asked): 1}
+    assert selected.losses[identity_of(asked)] == pytest.approx(1.0)
+    assert shallow.hands == {identity_of(asked): 1}
+    assert shallow.losses[identity_of(asked)] == pytest.approx(0.0)
+
+
 def test_a_record_weighs_a_candidate_under_the_grouping_it_was_read_with(history):
     """A record and the answer it weighs are filed under the same key, or not at all."""
     candidate = question(line=SINGLE_RAISE)
@@ -373,7 +464,7 @@ def test_a_record_weighs_a_candidate_under_the_grouping_it_was_read_with(history
 
     assert by_position is not None and by_family is not None
     assert by_position.key_of(candidate) == "BB"
-    assert by_family.key_of(candidate) == "defend"
+    assert by_family.key_of(candidate) == "vs open"
     assert weight_of("weakness", candidate, CHIPS_PER_BB, by_position) == pytest.approx(1.60)
 
 

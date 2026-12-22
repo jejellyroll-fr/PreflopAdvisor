@@ -6,36 +6,48 @@ Qt in it and is tested on its own; this is the part that shows a question and re
 answer.
 """
 
+import hashlib
+import json
 import logging
 import random
 import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, cast
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
     QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from . import sampler, theme
 from .errors import PreflopAdvisorError
-from .history import TrainingAnswer, TrainingHistory
+from .frequency_estimate_dialog import FrequencyEstimateDialog
+from .hand_convert_helper import looks_like_cards
+from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_status
+from .hand_review import Match, RealDecision, ReviewedDecision
+from .history import HistoryFilter, TrainingAnswer, TrainingHistory, canonical_hand_key
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
+from .practice_scoring import brier_loss
+from .practice_study import POLICIES, StudyAssignment, StudyCandidate, StudyComparison, StudyPolicy, StudyProgress
+from .scoring import SCORING_VERSION
 from .settings import ConfigSource, get
 from .sizings import Sizing
-from .strategy import StrategyProvider, StrategyResult, node_for, provider_for
+from .strategy import StrategyProvider, StrategyResult, node_for, node_identity, provider_for
 from .table_state import table_state
 from .trainer import Question, Session, Spot, Verdict, deal, gradable, grade, hand_for_key
 from .trainer_filters import FilterOptions, TrainerFilter, filtered_spots
@@ -88,6 +100,9 @@ class TrainerPanel(QWidget):
         #: the tree being drilled, so an answer is filed under what it was answered on.
         self.simulation = ""
         self.simulation_id = ""
+        self.strategy_revision: str | None = None
+        self.economic_context_id: str | None = None
+        self.identity_status = "unverified"
         #: One decision to drill, when the Explorer asked for it. Set instead of the
         #: catalogue, and dropped as soon as the user picks a situation for themselves.
         self.pinned_spot: Spot | None = None
@@ -104,11 +119,24 @@ class TrainerPanel(QWidget):
         self._filling_filters = False
         #: How the next question is chosen out of what the filters leave.
         self.sampling = sampler.MODES[0]
+        self.selection_reason = ""
         #: The reviewed hand this session was started from, when it was started from one.
         self.source = ""
+        self.exercise_mode = "node-practice"
+        self.source_decision_id: str | None = None
+        self.question_source = ""
+        self.question_exercise_mode = "node-practice"
+        self.question_source_decision_id: str | None = None
+        self.question_hand_feature_taxonomy: str | None = None
         #: The decisions a session made of several nodes works through, in order. Empty for
         #: every ordinary session, where the spots come from the catalogue and the filter.
         self.session_spots: list[Spot] = []
+        self.session_source_decision_ids: list[str | None] = []
+        self.study_progress: StudyProgress | None = None
+        self.study_key: str | None = None
+        self.study_question_phase: str = "training"
+        self.pending_study_item_id: str | None = None
+        self.question_study_item_id: str | None = None
 
         # What the table is worth, replaced by whichever tree the next hand comes from.
         # Held from the start rather than only once a hand has been dealt: a panel whose
@@ -151,6 +179,12 @@ class TrainerPanel(QWidget):
         self.villain_filter = QComboBox()
         self.family_filter = QComboBox()
         self.class_filter = QComboBox()
+        self.native_feature_filter = QComboBox()
+        self.native_feature_filter.setToolTip(
+            "Optional poker-eval PLO4 filters; they require concrete cards and the compatible native engine."
+        )
+        self.native_feature_status = QLabel("")
+        self.native_feature_status.setStyleSheet(f"color: {theme.TEXT_MUTED};")
         self.mixed_filter = QCheckBox("Mixed only")
         self.mixed_filter.setToolTip("Ask only decisions the solver plays two ways or more.")
         self.frequency_filter = QDoubleSpinBox()
@@ -162,6 +196,8 @@ class TrainerPanel(QWidget):
             widget.setMinimumWidth(width)
             filters.addWidget(widget)
         filters.addWidget(self.class_filter)
+        filters.addWidget(self.native_feature_filter)
+        filters.addWidget(self.native_feature_status)
         filters.addWidget(self.mixed_filter)
         filters.addWidget(QLabel("Min freq:"))
         filters.addWidget(self.frequency_filter)
@@ -170,7 +206,13 @@ class TrainerPanel(QWidget):
         self.filter_label.setStyleSheet(f"color: {theme.TEXT_MUTED};")
         filters.addWidget(self.filter_label)
         layout.addLayout(filters)
-        for widget in (self.hero_filter, self.villain_filter, self.family_filter, self.class_filter):
+        for widget in (
+            self.hero_filter,
+            self.villain_filter,
+            self.family_filter,
+            self.class_filter,
+            self.native_feature_filter,
+        ):
             widget.currentIndexChanged.connect(self.on_filter_changed)
         self.mixed_filter.toggled.connect(self.on_filter_changed)
         self.frequency_filter.valueChanged.connect(self.on_filter_changed)
@@ -179,6 +221,12 @@ class TrainerPanel(QWidget):
         self.spot_label.setFont(QFont(theme.FONT_FAMILY, 15, QFont.Weight.Bold))
         self.spot_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.spot_label)
+        self.selection_reason_label = QLabel("")
+        self.selection_reason_label.setWordWrap(True)
+        self.selection_reason_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.selection_reason_label.setStyleSheet(f"color: {theme.TEXT_MUTED};")
+        self.selection_reason_label.hide()
+        layout.addWidget(self.selection_reason_label)
 
         self.table = TrainerTable(self)
         layout.addWidget(self.table, stretch=1)
@@ -186,6 +234,13 @@ class TrainerPanel(QWidget):
         self.answers = QHBoxLayout()
         self.answers.setSpacing(8)
         layout.addLayout(self.answers)
+
+        self.frequency_button = QPushButton("Estimate action mix…")
+        self.frequency_button.setEnabled(False)
+        self.frequency_button.setToolTip(
+            "Before revealing the solver strategy, allocate 100 percentage points across the legal actions."
+        )
+        self.frequency_button.clicked.connect(self.estimate_frequencies)
 
         self.strategy = QHBoxLayout()
         self.strategy.setSpacing(6)
@@ -203,6 +258,11 @@ class TrainerPanel(QWidget):
         self.history_button.setMinimumHeight(38)
         self.history_button.clicked.connect(self.show_history)
         actions.addWidget(self.history_button)
+        actions.addWidget(self.frequency_button)
+        self.study_button = QPushButton("Study…")
+        self.study_button.setToolTip("Create or resume a seeded, equal-budget practice study.")
+        self.study_button.clicked.connect(self.show_study_dialog)
+        actions.addWidget(self.study_button)
         self.next_button = QPushButton("Deal a hand")
         self.next_button.setStyleSheet(theme.position_button_qss(selected=True, font_size=14))
         self.next_button.setMinimumHeight(38)
@@ -210,13 +270,45 @@ class TrainerPanel(QWidget):
         actions.addWidget(self.next_button, stretch=1)
         layout.addLayout(actions)
 
+        self.study_dialog = QDialog(self)
+        self.study_dialog.setWindowTitle("Trainer study")
+        self.study_dialog.setMinimumWidth(420)
+        study_controls = QVBoxLayout(self.study_dialog)
+        study_controls.addWidget(QLabel("Choose a schedule arm. The three arms share one seeded family holdout."))
+        settings_row = QHBoxLayout()
+        settings_row.addWidget(QLabel("Arm:"))
+        self.study_policy_choice = QComboBox()
+        for policy, label in (("fixed", "Fixed"), ("random", "Random"), ("adaptive", "Adaptive")):
+            self.study_policy_choice.addItem(label, policy)
+        settings_row.addWidget(self.study_policy_choice)
+        settings_row.addWidget(QLabel("Budget:"))
+        self.study_budget = QSpinBox()
+        self.study_budget.setRange(1, 10000)
+        self.study_budget.setValue(30)
+        self.study_budget.setToolTip("Questions in each equally budgeted schedule arm.")
+        settings_row.addWidget(self.study_budget)
+        settings_row.addWidget(QLabel("Seed:"))
+        self.study_seed = QSpinBox()
+        self.study_seed.setRange(0, 2_147_483_647)
+        self.study_seed.setValue(61)
+        settings_row.addWidget(self.study_seed)
+        study_controls.addLayout(settings_row)
+        self.start_study_button = QPushButton("Start / resume selected arm")
+        self.start_study_button.clicked.connect(self.start_study)
+        study_controls.addWidget(self.start_study_button)
+        self.study_status_label = QLabel("")
+        self.study_status_label.setWordWrap(True)
+        study_controls.addWidget(self.study_status_label, stretch=1)
+
         self.stats = QGridLayout()
         layout.addLayout(self.stats)
         self.stat_labels: dict[str, QLabel] = {}
-        for column, name in enumerate(("Hands", "Accuracy", "EV lost (bb)", "EV lost / pot")):
+        for column, name in enumerate(
+            ("Hands", "Accuracy", "EV lost (bb)", "EV lost / pot", "Frequency Brier", "Mix TV")
+        ):
             caption = QLabel(name)
             caption.setStyleSheet(f"color: {theme.TEXT_SECONDARY};")
-            value = QLabel("0")
+            value = QLabel("—" if name in {"Frequency Brier", "Mix TV"} else "0")
             value.setFont(QFont(theme.FONT_FAMILY, 14, QFont.Weight.Bold))
             self.stats.addWidget(caption, 0, column)
             self.stats.addWidget(value, 1, column)
@@ -224,6 +316,8 @@ class TrainerPanel(QWidget):
 
         self.tiles: list[ActionTile] = []
         self.buttons: list[QPushButton] = []
+        self.frequency_estimate: dict[str, float] | None = None
+        self.update_stats()
 
     # ------------------------------------------------------------------
     # Asking
@@ -265,7 +359,7 @@ class TrainerPanel(QWidget):
         """
         return 1 if self.sampling == "random" else sampler.DEFAULT_POOL
 
-    def train_spot(self, spot: Spot, source: str = "") -> None:
+    def train_spot(self, spot: Spot, source_decision_id: str | None = None) -> None:
         """Drill one exact decision, asked for from the node explorer or a reviewed hand.
 
         The spot carries the node's own line of play, already explicit, so the provider
@@ -278,19 +372,27 @@ class TrainerPanel(QWidget):
         behind a chooser that reads "Any situation" leaves no way out of it: the entry it
         already displays emits nothing when picked again.
 
-        :param source: The reviewed hand the session was started from, kept with every
-            answer it produces, so what a real mistake cost can be read back later.
+        :param source_decision_id: Opaque source-decision ID, kept with each resulting answer.
         """
+        self.pause_study("A different training spot was selected.")
         self.pinned_spot = spot
         self.session_spots = []
-        self.source = source
+        self.session_source_decision_ids = []
+        self.source = "reviewed" if source_decision_id else ""
+        self.exercise_mode = "source-retraining" if source_decision_id else "node-practice"
+        self.source_decision_id = source_decision_id
         self.filter = replace(self.filter, exact_line=tuple(spot.line))
         # Remembered by its label, so the entry the chooser shows keeps meaning the same
         # decision after the pin is released and the catalogue is asked for again.
         self.extra_spots[spot.label] = spot
         self.next_hand()
 
-    def train_spots(self, spots: Sequence[Spot], source: str = "") -> None:
+    def train_spots(
+        self,
+        spots: Sequence[Spot],
+        source: str = "",
+        source_decision_ids: Sequence[str | None] | None = None,
+    ) -> None:
         """Drill several decisions in turn -- what "train my mistakes" asks for.
 
         Deliberately not a second trainer: the queue only decides *which* decision the next
@@ -301,9 +403,15 @@ class TrainerPanel(QWidget):
         The filter keeps no exact line: the queue is what narrows the session, and a filter
         pinned to one node would refuse the other four.
         """
+        self.pause_study("A different training queue was selected.")
         self.session_spots = list(spots)
+        ids = list(source_decision_ids or ())
+        self.session_source_decision_ids = (ids + [None] * len(spots))[: len(spots)]
         self.pinned_spot = None
-        self.source = source
+        has_provenance = bool(source) or any(self.session_source_decision_ids)
+        self.source = "reviewed" if has_provenance else ""
+        self.exercise_mode = "source-retraining" if has_provenance else "node-practice"
+        self.source_decision_id = None
         self.filter = replace(self.filter, exact_line=(), mixed_only=False, min_frequency=0.0)
         self.next_hand()
 
@@ -320,6 +428,7 @@ class TrainerPanel(QWidget):
             villain=self.villain_filter.currentData(),
             family=self.family_filter.currentData(),
             hand_class=self.class_filter.currentData(),
+            native_feature=self.native_feature_filter.currentData(),
             mixed_only=self.mixed_filter.isChecked(),
             min_frequency=self.frequency_filter.value(),
             exact_line=tuple(self.pinned_spot.line) if self.pinned_spot else (),
@@ -350,6 +459,10 @@ class TrainerPanel(QWidget):
                 (self.villain_filter, [(ANY_VILLAIN, None), *((seat, seat) for seat in options.seats)]),
                 (self.family_filter, [(ANY_FAMILY, None), *((name, name) for name in options.families)]),
                 (self.class_filter, [(ANY_CLASS, None), *((name, name) for name in options.classes)]),
+                (
+                    self.native_feature_filter,
+                    [("Any PLO4 feature", None), *((label, value) for value, label in PLO4_FILTERS)],
+                ),
             ):
                 chosen = combo.currentData()
                 combo.clear()
@@ -359,6 +472,25 @@ class TrainerPanel(QWidget):
                 combo.setCurrentIndex(max(index, 0))
         finally:
             self._filling_filters = False
+        is_plo4 = game.upper() == "PLO"
+        status = hand_features_status()
+        native_filter_enabled = is_plo4 and status.available
+        self.native_feature_filter.setEnabled(native_filter_enabled)
+        self.native_feature_status.setText(
+            ""
+            if not is_plo4
+            else (
+                f"{HAND_FEATURES_TAXONOMY} available"
+                if status.available
+                else f"Native features {status.state}: {status.reason}"
+            )
+        )
+        if not native_filter_enabled and self.native_feature_filter.currentData() is not None:
+            self._filling_filters = True
+            try:
+                self.native_feature_filter.setCurrentIndex(0)
+            finally:
+                self._filling_filters = False
         # The bar just changed under the filter: a selection this table or this game does
         # not offer has been reset to "any", and suppressing the change signal left the
         # filter holding the value the bar no longer shows -- a PLO hand class applied to
@@ -379,21 +511,33 @@ class TrainerPanel(QWidget):
         """
         if self._filling_choice or (self.pinned_spot is None and not self.session_spots):
             return
+        self.pause_study("The selected situation changed.")
         self.pinned_spot = None
         self.session_spots = []
+        self.session_source_decision_ids = []
         # Nothing is being drilled *for* any more: the session is the user's own choice, and
         # a reviewed hand left attached would claim the answers came from it.
         self.source = ""
+        self.exercise_mode = "node-practice"
+        self.source_decision_id = None
         self.filter = replace(self.filter, exact_line=())
         self.show_filter()
 
     def next_hand(self) -> None:
         """Deal a new spot and hand, or say why it could not be done."""
+        if self.exercise_mode == "exact-replay":
+            self.exercise_mode = "node-practice"
+            self.source_decision_id = None
         self.clear_answer()
         # Held until a question actually comes back: a panel that failed to draw must not
         # go on offering the previous hand to grade, and asking whether there is a question
         # is how everything else in here -- and in the tests -- reads the panel's state.
         self.question = None
+        self.question_study_item_id = None
+        self.pending_study_item_id = None
+        self.selection_reason = ""
+        self.selection_reason_label.clear()
+        self.selection_reason_label.hide()
         tree = self.tree_source()
         if tree is None:
             self.spot_label.setText(EMPTY_STATE)
@@ -413,10 +557,257 @@ class TrainerPanel(QWidget):
             return
 
         self.question = question
+        self.question_study_item_id = self.pending_study_item_id
+        self.pending_study_item_id = None
+        self.question_source = self.source
+        self.question_exercise_mode = self.exercise_mode
+        self.question_source_decision_id = self.source_decision_id
+        self.question_hand_feature_taxonomy = HAND_FEATURES_TAXONOMY if self.filter.native_feature is not None else None
         self.spot_label.setText(question.spot.label)
+        self.selection_reason_label.setText(self.selection_reason)
+        self.selection_reason_label.setVisible(bool(self.selection_reason))
         self.table.show_state(question.table, question.hand)
         self.show_answers(question)
         self.next_button.setText("Deal a hand")
+
+    def replay_decision(self, reviewed: ReviewedDecision) -> bool:
+        """Ask one matched decision with its original cards and pre-action context."""
+        self.pause_study("Exact replay opened.")
+        self.clear_answer()
+        self.question = None
+        decision = reviewed.decision
+        match = reviewed.match
+        reason = self.exact_replay_context_error(decision, match)
+        if reason:
+            return self.exact_replay_unavailable(reason)
+        hand = str(decision.hand.hero_cards).replace(" ", "")
+        if not decision.hand.hand_key or not looks_like_cards(decision.hand.hero_cards):
+            return self.exact_replay_unavailable("the source cards are absent or invalid")
+        tree = self.tree_source()
+        if tree is None:
+            return self.exact_replay_unavailable("no compatible simulation is selected")
+        try:
+            question, spot, reason = self.build_exact_replay_question(reviewed, decision, match, hand, tree)
+        except (PreflopAdvisorError, ValueError) as error:
+            return self.exact_replay_unavailable(str(error))
+        if reason:
+            return self.exact_replay_unavailable(reason)
+        return self.present_exact_replay(question, spot, decision)
+
+    def present_exact_replay(self, question: Question | None, spot: Spot | None, decision: RealDecision) -> bool:
+        """Display one validated replay and attach its provenance to the next answer."""
+        self.pause_study("Exact replay opened.")
+        if question is None or spot is None or question.table is None:
+            return self.exact_replay_unavailable("the source table state cannot be displayed")
+        if decision.pot_bb is None or decision.taken.to_call_bb is None:
+            return self.exact_replay_unavailable("the source pot or amount owed is unknown")
+        context_error = self.exact_replay_table_facts_error(question, decision)
+        if context_error:
+            return self.exact_replay_unavailable(context_error)
+        question = replace(
+            question,
+            table=replace(
+                question.table,
+                pot=float(decision.pot_bb),
+                to_call=float(decision.taken.to_call_bb),
+            ),
+        )
+        self.source_decision_id = decision.source_decision_id
+        self.source = ""
+        self.exercise_mode = "exact-replay"
+        self.pinned_spot = spot
+        self.session_spots = []
+        self.session_source_decision_ids = []
+        self.extra_spots[spot.label] = spot
+        self.offer_spots(self.seats)
+        self.filter = replace(self.filter, exact_line=tuple(spot.line))
+        self.question = question
+        self.question_study_item_id = None
+        self.pending_study_item_id = None
+        self.question_source = ""
+        self.question_exercise_mode = "exact-replay"
+        self.question_source_decision_id = self.source_decision_id
+        self.question_hand_feature_taxonomy = None
+        self.spot_label.setText(f"Exact replay — {spot.label}")
+        self.selection_reason_label.setText(
+            "Exact replay: the original cards and decision are fixed; no sampling was used."
+        )
+        self.selection_reason_label.show()
+        self.table.show_state(question.table, question.hand)
+        self.show_answers(question)
+        self.next_button.setText("Train another hand at this node")
+        return True
+
+    @staticmethod
+    def exact_replay_table_facts_error(question: Question, decision: RealDecision) -> str:
+        """Require the chosen provider to reconstruct the source pot and amount owed."""
+        table = question.table
+        if table is None or table.pot is None:
+            return "the selected simulation cannot establish the source pot"
+        if decision.pot_bb is None or round(table.pot, 2) != round(decision.pot_bb, 2):
+            return "the source pot does not match the selected simulation"
+        if table.to_call is None or decision.taken.to_call_bb is None:
+            return "the selected simulation cannot establish the amount owed"
+        if round(table.to_call, 2) != round(decision.taken.to_call_bb, 2):
+            return "the source amount owed does not match the selected simulation"
+        return ""
+
+    @staticmethod
+    def exact_replay_context_error(decision: RealDecision | None, match: Match | None) -> str:
+        """Validate the source facts that must be known before a provider is read."""
+        for reason in (
+            TrainerPanel.replay_match_error(match),
+            TrainerPanel.replay_source_error(decision),
+            TrainerPanel.replay_reconstruction_error(decision),
+        ):
+            if reason:
+                return reason
+        return ""
+
+    @staticmethod
+    def replay_match_error(match: Match | None) -> str:
+        """Explain why a source decision is not backed by a matched reference."""
+        if match is None or match.status != "exact":
+            return "the selected source decision is not an exact match"
+        if not match.comparable or match.node is None:
+            return "the matched strategy or node is unavailable"
+        return ""
+
+    @staticmethod
+    def replay_source_error(decision: RealDecision | None) -> str:
+        """Explain which source decision facts are missing."""
+        if decision is None or decision.pot_bb is None or decision.taken.to_call_bb is None:
+            return "the source pot, amount owed or effective stack is unknown"
+        return ""
+
+    @staticmethod
+    def replay_reconstruction_error(decision: RealDecision | None) -> str:
+        """Reject disagreements between recorded and independently rebuilt source facts."""
+        if decision is None:
+            return "the selected source decision is unavailable"
+        if decision.pot_discrepancy_bb is not None and abs(decision.pot_discrepancy_bb) > 1e-6:
+            return "the source pot does not match the reconstructed pot"
+        if decision.effective_stack_discrepancy_bb is not None and abs(decision.effective_stack_discrepancy_bb) > 1e-6:
+            return "the source effective stack does not match the reconstructed stack"
+        return ""
+
+    def exact_replay_unavailable(self, reason: str) -> bool:
+        """Clear the stale answer and explain why exact replay cannot be shown."""
+        self.selection_reason_label.clear()
+        self.selection_reason_label.hide()
+        self.spot_label.setText(f"Exact replay is unavailable: {reason}")
+        self.table.show_state(None)
+        return False
+
+    def build_exact_replay_question(
+        self, reviewed: ReviewedDecision, decision: RealDecision, match: Match, hand: str, tree: dict[str, Any]
+    ) -> tuple[Question | None, Spot | None, str]:
+        """Read the selected provider and validate a replay against its current strategy."""
+        provider = provider_for(tree, self.tree_reader_configs)
+        metadata = provider.metadata()
+        context_error = self.replay_economic_context_error(decision, metadata)
+        if context_error:
+            return None, None, context_error
+        self.note_simulation(tree)
+        self.chips_per_bb = metadata.chips_per_bb
+        self.stack = metadata.stack_bb
+        self.game = metadata.game
+        self.ante = metadata.ante_bb
+        self.seats = list(metadata.seats)
+        self.sizings = provider.sizings()
+        source_stack, stack_reconstructed, reason = self.exact_replay_stack(decision, metadata.stack_bb)
+        if reason:
+            return None, None, reason
+        node_ref = match.node
+        if node_ref is None:
+            return None, None, "the matched strategy or node is unavailable"
+        spot = decision.spot(node_ref)
+        node = provider.resolve(node_for(spot.hero, spot.line))
+        if node is None or node_identity(node) != node_identity(node_ref):
+            return None, None, "the selected simulation no longer holds the source decision"
+        question, reason = self.question_from_exact_node(provider, node, reviewed, hand, spot)
+        if reason:
+            return None, None, reason
+        if question is None:
+            return None, None, "the source table state cannot be displayed"
+        if source_stack is None:
+            return None, None, "the source effective stack is unknown for this action"
+        reason = self.replay_stack_mismatch(question, decision, source_stack, stack_reconstructed)
+        return (None, spot, reason) if reason else (question, spot, "")
+
+    @staticmethod
+    def exact_replay_stack(decision: RealDecision, simulation_stack: float) -> tuple[float | None, bool, str]:
+        """Find a source effective stack and require an unstated reconstruction to match depth."""
+        source_stack = decision.reconstructed_effective_stack_bb
+        reconstructed = source_stack is not None
+        if source_stack is None and decision.hand.stack_stated:
+            prior = decision.hand.actions[: decision.index]
+            if all(action.betting_kind == "Fold" for action in prior):
+                source_stack = decision.hand.stack_bb
+        if source_stack is None:
+            return None, reconstructed, "the source effective stack is unknown for this action"
+        if not reconstructed and abs(decision.hand.stack_bb - simulation_stack) > 1e-6:
+            return None, reconstructed, "the source starting stack does not match the selected simulation"
+        return source_stack, reconstructed, ""
+
+    def question_from_exact_node(
+        self, provider: StrategyProvider, node: Any, reviewed: ReviewedDecision, hand: str, spot: Spot
+    ) -> tuple[Question | None, str]:
+        """Build a question only when the current node still has the reviewed strategy."""
+        legal_actions = provider.legal_actions(node)
+        results = provider.strategy(node, hand)
+        if not gradable(results, self.chips_per_bb, legal_actions):
+            return None, "the selected simulation has no complete priced action set for these cards"
+        reviewed_results = reviewed.mix
+        if not reviewed_results or results != reviewed_results:
+            return None, "the selected strategy changed since this hand was reviewed"
+        question = self.question_for(provider, spot, hand, results, legal_actions)
+        if question.table is None:
+            return None, "the source table state cannot be displayed"
+        return question, ""
+
+    @staticmethod
+    def replay_economic_context_error(decision: RealDecision, metadata: Any) -> str:
+        """Require the current provider to retain the hand's stated economic assumptions."""
+        hand = decision.hand
+        if not hand.game_stated or hand.game.upper() != metadata.game.upper():
+            return "the source game context does not match the selected simulation"
+        if not hand.table_size_stated or hand.table_size != len(metadata.seats):
+            return "the source table size does not match the selected simulation"
+        if not hand.stack_stated or abs(hand.stack_bb - metadata.stack_bb) > 1e-6:
+            return "the source starting stack does not match the selected simulation"
+        if not hand.ante_stated or metadata.ante_bb is None:
+            return "the source ante context is unknown for the selected simulation"
+        if abs(hand.ante_bb - metadata.ante_bb) > 1e-6:
+            return "the source ante does not match the selected simulation"
+        return ""
+
+    @staticmethod
+    def replay_stack_mismatch(
+        question: Question, decision: RealDecision, source_stack: float, stack_reconstructed: bool
+    ) -> str:
+        """Refuse replay if the source effective stack cannot be reproduced by the tree."""
+        if not stack_reconstructed:
+            return ""
+        effective_stack = TrainerPanel.effective_stack_at_node(question, decision)
+        if effective_stack is None:
+            return "the selected simulation cannot establish the effective stack"
+        if round(effective_stack, 2) != round(source_stack, 2):
+            return "the source effective stack does not match the selected simulation"
+        return ""
+
+    @staticmethod
+    def effective_stack_at_node(question: Question, decision: RealDecision) -> float | None:
+        """Get the effective stack from the table state used to construct the question."""
+        if question.table is None:
+            return None
+        hero_seat = question.table.seat(decision.hand.hero)
+        opponents = [
+            seat.stack for seat in question.table.seats if not seat.hero and not seat.folded and seat.stack is not None
+        ]
+        if hero_seat is None or hero_seat.stack is None or not opponents:
+            return None
+        return min(hero_seat.stack, max(opponents))
 
     def draw(self, tree: dict[str, Any]) -> Question | None:
         """Pick a spot and a hand the selected tree can answer.
@@ -457,6 +848,10 @@ class TrainerPanel(QWidget):
             # The next decision of a session of several, rotated so the pass repeats.
             spots = [self.session_spots.pop(0)]
             self.session_spots.append(spots[0])
+            self.source_decision_id = self.session_source_decision_ids.pop(0)
+            self.session_source_decision_ids.append(self.source_decision_id)
+            self.source = "reviewed" if self.source_decision_id else ""
+            self.exercise_mode = "source-retraining" if self.source_decision_id else "node-practice"
         else:
             spots = self.chosen_spots(list(metadata.seats))
             self.rng.shuffle(spots)
@@ -470,6 +865,44 @@ class TrainerPanel(QWidget):
         self.game = metadata.game
         self.ante = metadata.ante_bb
         self.seats = list(metadata.seats)
+        if self.study_progress is not None:
+            expected_key = self.study_context_key(self.study_seed.value(), self.study_budget.value())
+            if expected_key != self.study_key:
+                self.study_progress = None
+                self.study_key = None
+                self.study_status_label.setText(
+                    "Study paused because the tree or filters changed. Resume it from the same context."
+                )
+                return None
+            item_id = self.study_progress.next_item_id()
+            self.study_question_phase = "training"
+            now = datetime.now(timezone.utc)
+            if item_id is None:
+                item_id = self.study_progress.next_assessment_item_id(now)
+                self.study_question_phase = "assessment"
+            if item_id is None:
+                if self.study_progress.completed < self.study_progress.assignment.budget:
+                    status = "training in progress"
+                elif len(self.study_progress.assessment_results) == len(self.study_progress.assignment.holdout_ids):
+                    status = "delayed assessment complete"
+                else:
+                    status = "training complete; delayed holdout is not open yet"
+                self.study_status_label.setText(
+                    f"{self.study_progress.policy.title()} arm · {status} · "
+                    f"training {self.study_progress.completed}/{self.study_progress.assignment.budget} · "
+                    f"assessment {len(self.study_progress.assessment_results)}/"
+                    f"{len(self.study_progress.assignment.holdout_ids)}"
+                )
+                self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)  # type: ignore[union-attr]
+                return None
+            self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)  # type: ignore[union-attr]
+            question = self.question_from_study_id(provider, item_id)
+            if question is None:
+                self.study_status_label.setText("The saved study item is no longer available in this tree.")
+            elif self.study_question_phase == "assessment":
+                self.selection_reason = "Delayed blind assessment item"
+            self.pending_study_item_id = item_id if question is not None else None
+            return question
         pool = list(self.candidates(provider, spots, cards, self.pool_size()))
         if not pool:
             logger.warning("No spot of %s answered", tree.get("folder"))
@@ -478,7 +911,278 @@ class TrainerPanel(QWidget):
         # answer ever given, and the plain draw -- what the trainer has always done, and
         # what a session starts on -- never looks at it.
         record = self.track_record() if sampler.reads_history(self.sampling) else None
-        return sampler.pick(pool, self.sampling, self.chips_per_bb, record, self.rng)
+        selected = sampler.pick(pool, self.sampling, self.chips_per_bb, record, self.rng)
+        self.selection_reason = (
+            "" if selected is None else sampler.explain_weighting(self.sampling, selected, self.chips_per_bb, record)
+        )
+        return selected
+
+    def study_context_key(self, seed: int, budget: int) -> str:
+        """Key one shared three-arm assignment to the selected tree and trainer filters."""
+        context = {
+            "simulation_id": self.simulation_id,
+            "strategy_revision": self.strategy_revision,
+            "economic_context_id": self.economic_context_id,
+            "identity_status": self.identity_status,
+            "game": self.game,
+            "stack_bb": self.stack,
+            "seats": self.seats,
+            "ante_bb": self.ante,
+            "filter": repr(self.filter),
+            "spot": self.spot_choice.currentText(),
+            "seed": seed,
+            "budget": budget,
+        }
+        digest = hashlib.sha256(json.dumps(context, sort_keys=True).encode("utf-8")).hexdigest()
+        return f"trainer-study-v1:{digest}"
+
+    @staticmethod
+    def study_item_id(question: Question) -> str:
+        """Name the exact node and concrete holding so a saved item can be replayed."""
+        node = question.node
+        hero = question.spot.hero if node is None else node.hero
+        line = question.spot.line if node is None else node.path
+        return json.dumps(
+            {"hero": hero, "line": list(line), "hand": question.hand},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    def question_from_study_id(self, provider: StrategyProvider, item_id: str) -> Question | None:
+        """Resolve one persisted exact item against the current strategy provider."""
+        try:
+            raw = json.loads(item_id)
+            hero = str(raw["hero"])
+            line = [(str(seat), str(action)) for seat, action in raw["line"]]
+            hand = str(raw["hand"])
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            return None
+        spot = Spot(" → ".join([hero, *(f"{seat} {action}" for seat, action in line)]), hero, line)
+        node = provider.resolve(node_for(hero, line))
+        if node is None or not provider.has_node(node) or not self.filter.allows_spot(spot):
+            return None
+        if not self.filter.allows_hand(hand):
+            return None
+        legal_actions = provider.legal_actions(node)
+        results = provider.strategy(node, hand)
+        if not self.asks(results, hand, legal_actions):
+            return None
+        return self.question_for(provider, spot, hand, results, legal_actions)
+
+    def start_study(self) -> None:
+        """Create or resume one arm in a shared, equal-budget study assignment."""
+        if self.history is None:
+            self.study_status_label.setText("Study plans need a writable training history to resume safely.")
+            return
+        self.prepare_study_context()
+        tree = self.tree_source()
+        if tree is None:
+            self.study_status_label.setText(EMPTY_STATE)
+            return
+        provider = provider_for(tree, self.tree_reader_configs)
+        metadata = provider.metadata()
+        self.note_simulation(tree)
+        self.game = metadata.game
+        self.stack = metadata.stack_bb
+        self.ante = metadata.ante_bb
+        self.seats = list(metadata.seats)
+        self.sizings = provider.sizings()
+        self.chips_per_bb = metadata.chips_per_bb
+        self.offer_spots(list(metadata.seats))
+        self.update_filter_options(list(metadata.seats), metadata.game)
+        spots = self.chosen_spots(list(metadata.seats))
+        seed = self.study_seed.value()
+        budget = self.study_budget.value()
+        unique = self.study_candidates(provider, spots, metadata.game, seed)
+        key = self.study_context_key(seed, budget)
+        study_state = self.load_study_assignment(key, unique, seed, budget)
+        if study_state is None:
+            return
+        assignment, arms = study_state
+        policy = cast(StudyPolicy, self.study_policy_choice.currentData())
+        self.activate_study(key, assignment, arms, policy, budget, seed)
+
+    def prepare_study_context(self) -> None:
+        """Clear the previous question and review provenance before changing tree context."""
+        self.pause_study("A new study is starting.")
+        self.study_progress = None
+        self.study_key = None
+        self.study_question_phase = "training"
+        self.session_spots = []
+        self.session_source_decision_ids = []
+        self.source = ""
+        self.exercise_mode = "node-practice"
+        self.source_decision_id = None
+        self.question_source = ""
+        self.question_exercise_mode = "node-practice"
+        self.question_source_decision_id = None
+        self.question_hand_feature_taxonomy = None
+        self.clear_answer()
+        self.question = None
+        self.question_study_item_id = None
+        self.pending_study_item_id = None
+        self.table.show_state(None)
+        self.spot_label.setText("Study setup in progress.")
+        self.next_button.setText("Deal a hand")
+
+    def activate_study(
+        self,
+        key: str,
+        assignment: StudyAssignment,
+        arms: dict[StudyPolicy, StudyProgress | None],
+        policy: StudyPolicy,
+        budget: int,
+        seed: int,
+    ) -> None:
+        """Set the selected policy state and show its comparison or next question."""
+        if self.history is None:
+            return
+        progress = arms.get(policy)
+        if progress is None:
+            progress = StudyProgress.start(assignment, policy)
+            arms[policy] = progress
+            self.history.save_study(f"{key}:{policy}", progress)
+        self.study_progress = progress
+        self.study_key = key
+        self.study_status_label.setText(
+            f"{policy.title()} arm · {progress.completed}/{budget} answers · "
+            f"shared family holdout: {len(assignment.holdout_ids)} items · seed {seed}"
+        )
+        comparison = self.study_comparison_summary(key)
+        if comparison:
+            self.clear_answer()
+            self.question = None
+            self.question_study_item_id = None
+            self.pending_study_item_id = None
+            self.study_question_phase = "training"
+            self.table.show_state(None)
+            self.spot_label.setText("Study comparison complete.")
+            self.next_button.setText("Deal a hand")
+            self.study_status_label.setText(comparison)
+            return
+        self.next_hand()
+
+    def study_candidates(
+        self, provider: StrategyProvider, spots: list[Spot], game: str, seed: int
+    ) -> dict[str, StudyCandidate]:
+        """Build a stable cohort without changing the trainer's regular random stream."""
+        previous_rng = self.rng
+        self.rng = random.Random(seed)  # nosec B311 -- deterministic study assignment only
+        try:
+            questions = self.study_candidate_questions(provider, spots, CARDS_PER_GAME.get(game.upper(), 4))
+        finally:
+            self.rng = previous_rng
+        unique: dict[str, StudyCandidate] = {}
+        for question in questions:
+            if question.node is None:
+                continue
+            item_id = self.study_item_id(question)
+            unique[item_id] = StudyCandidate(item_id, canonical_hand_key(question.hand))
+
+        return unique
+
+    def study_candidate_questions(self, provider: StrategyProvider, spots: list[Spot], cards: int) -> list[Question]:
+        """Sample a bounded set of concrete holdings from every selected situation."""
+        attempts = min(16, max(2, 32 // max(1, len(spots))))
+        questions = []
+        for spot in spots:
+            for _ in range(attempts):
+                question = self.candidate(provider, spot, cards)
+                if question is not None:
+                    questions.append(question)
+        return questions
+
+    def load_study_assignment(
+        self, key: str, candidates: dict[str, StudyCandidate], seed: int, budget: int
+    ) -> tuple[StudyAssignment, dict[StudyPolicy, StudyProgress | None]] | None:
+        """Restore consistent arms or create the shared assignment and its three states."""
+        if self.history is None:
+            return None
+        try:
+            arms = {policy: self.history.load_study(f"{key}:{policy}") for policy in POLICIES}
+        except ValueError as error:
+            self.study_status_label.setText(f"Saved study state is invalid: {error}")
+            return None
+        existing = [progress for progress in arms.values() if progress is not None]
+        if existing:
+            assignment = existing[0].assignment
+            if any(progress.assignment != assignment for progress in existing):
+                self.study_status_label.setText("Saved study arms disagree on their shared assignment.")
+                return None
+        else:
+            return self.create_study_arms(key, candidates, seed, budget)
+        return assignment, arms
+
+    def create_study_arms(
+        self, key: str, candidates: dict[str, StudyCandidate], seed: int, budget: int
+    ) -> tuple[StudyAssignment, dict[StudyPolicy, StudyProgress | None]] | None:
+        """Create and persist the shared assignment plus all policy states."""
+        if self.history is None:
+            return None
+        try:
+            assignment = StudyAssignment.create(tuple(candidates.values()), seed=seed, budget=budget)
+        except ValueError as error:
+            self.study_status_label.setText(str(error))
+            return None
+        arms: dict[StudyPolicy, StudyProgress | None] = {}
+        for policy in POLICIES:
+            progress = StudyProgress.start(assignment, policy)
+            arms[policy] = progress
+            self.history.save_study(f"{key}:{policy}", progress)
+        return assignment, arms
+
+    def show_study_dialog(self) -> None:
+        """Open the study controls without increasing the trainer's minimum height."""
+        self.study_dialog.show()
+        self.study_dialog.raise_()
+        self.study_dialog.activateWindow()
+
+    def pause_study(self, reason: str) -> None:
+        """Stop study scoring while preserving its unanswered item for resumption."""
+        if self.study_progress is None or self.study_key is None or self.history is None:
+            return
+        progress = self.study_progress
+        self.history.save_study(f"{self.study_key}:{progress.policy}", progress)
+        self.study_progress = None
+        self.study_key = None
+        self.question_study_item_id = None
+        self.pending_study_item_id = None
+        self.study_status_label.setText(f"Study paused: {reason} Open Study to resume the pending item.")
+
+    def study_comparison_summary(self, study_key: str) -> str:
+        """Show a measured comparison only after all arms finish the shared holdout."""
+        if self.history is None:
+            return ""
+        arms = {policy: self.history.load_study(f"{study_key}:{policy}") for policy in POLICIES}
+        if any(progress is None for progress in arms.values()):
+            return ""
+        complete_arms = {policy: progress for policy, progress in arms.items() if progress is not None}
+        try:
+            comparison = StudyComparison.from_delayed_assessments(complete_arms)
+        except ValueError:
+            return ""
+        rows = [
+            f"Observed delayed assessment · {comparison.budget} training items · {len(comparison.holdout_ids)} shared holdout items"
+        ]
+        rows.extend(self.study_metric_rows(comparison.metrics_by_policy))
+        return "\n".join(rows)
+
+    @staticmethod
+    def study_metric_rows(metrics_by_policy: dict[StudyPolicy, dict[str, tuple[int, float | None]]]) -> list[str]:
+        """Format the separately denominated observed study metrics."""
+        rows = []
+        for metric, label in (
+            ("economic_loss_bb", "EV loss bb"),
+            ("frequency_brier", "Brier"),
+            ("mix_total_variation", "mix TV"),
+        ):
+            values = []
+            for policy in POLICIES:
+                count, mean = metrics_by_policy[policy][metric]
+                value = "—" if mean is None else f"{mean:.3f}"
+                values.append(f"{policy}: {value} ({count})")
+            rows.append(f"{label}: " + " · ".join(values))
+        return rows
 
     def candidates(self, provider: StrategyProvider, spots: list[Spot], cards: int, limit: int) -> Iterator[Question]:
         """Up to ``limit`` questions this table can answer, every spot walked once.
@@ -505,7 +1209,19 @@ class TrainerPanel(QWidget):
         query at all. ``None`` when there is no history, which the modes that weigh it
         read as "nothing known" and sample at random.
         """
-        return sampler.TrackRecord.of(self.history)
+        filters = HistoryFilter(
+            simulation_id=self.simulation_id or None,
+            game=self.game or None,
+            stack_bb=self.stack,
+            table_size=len(self.seats) or None,
+            ante_bb=self.ante,
+            grading_version=SCORING_VERSION,
+            exercise_mode="source-retraining" if self.source else "node-practice",
+            strategy_revision=self.strategy_revision,
+            economic_context_id=self.economic_context_id,
+            identity_status="verified",
+        )
+        return sampler.TrackRecord.of(self.history, filters=filters)
 
     def candidate(self, provider: StrategyProvider, spot: Spot, cards: int) -> Question | None:
         """A question this spot can answer, or ``None`` when the filters leave it nothing.
@@ -525,9 +1241,10 @@ class TrainerPanel(QWidget):
             return None
 
         hand = deal(cards, self.rng)
+        legal_actions = provider.legal_actions(node)
         results = provider.strategy(node, hand)
-        if self.asks(results, hand):
-            return self.question_for(provider, spot, hand, results)
+        if self.asks(results, hand, legal_actions):
+            return self.question_for(provider, spot, hand, results, legal_actions)
 
         keys = provider.hands_at(node)
         if not keys:
@@ -543,13 +1260,17 @@ class TrainerPanel(QWidget):
             if held is None or not self.filter.allows_hand(held):
                 continue
             results = provider.strategy(node, held)
-            if self.asks(results, held):
-                return self.question_for(provider, spot, held, results)
+            if self.asks(results, held, legal_actions):
+                return self.question_for(provider, spot, held, results, legal_actions)
         return None
 
-    def asks(self, results: tuple[StrategyResult, ...], hand: str) -> bool:
+    def asks(self, results: tuple[StrategyResult, ...], hand: str, legal_actions: Sequence[str] = ()) -> bool:
         """Whether this node's answer to this hand is gradable and within the filter."""
-        return self.gradable(results) and self.filter.allows_strategy(results) and self.filter.allows_hand(hand)
+        return (
+            self.gradable(results, legal_actions)
+            and self.filter.allows_strategy(results)
+            and self.filter.allows_hand(hand)
+        )
 
     def question_for(
         self,
@@ -557,6 +1278,7 @@ class TrainerPanel(QWidget):
         spot: Spot,
         hand: str,
         results: tuple[StrategyResult, ...],
+        legal_actions: Sequence[str] = (),
     ) -> Question:
         """A question, with the table the line of play left."""
         # The provider fills the line in through the hero -- the folds that had to happen
@@ -574,12 +1296,14 @@ class TrainerPanel(QWidget):
             game=self.game,
             ante=self.ante,
         )
-        return Question(spot, hand, results, state, node)
+        return Question(spot, hand, results, state, node, tuple(legal_actions))
 
     #: The trainer's own reading of "this node can be graded", which the node explorer
     #: gates its Train button on. Kept as an attribute of the panel as well because a
     #: spot is passed over here like one that answered nothing.
-    gradable = staticmethod(gradable)
+    def gradable(self, results: Sequence[StrategyResult], legal_actions: Sequence[str] | None = None) -> bool:
+        """Whether the answer is priceable in this simulation's declared EV unit."""
+        return gradable(results, self.chips_per_bb, legal_actions)
 
     def offer_spots(self, seats: list[str]) -> None:
         """Fill the chooser with the situations a table of these seats has.
@@ -638,14 +1362,6 @@ class TrainerPanel(QWidget):
             return f"{chosen} has no ranges in this tree."
         return "No situation in this tree answered; try another tree."
 
-    def render_hand(self, hand: str) -> str:
-        """The dealt hand, with each suit in its own colour."""
-        cards = [hand[index : index + 2] for index in range(0, len(hand), 2)]
-        return "  ".join(
-            f'<span style="color: {theme.SUIT_COLORS[card[1]]}">{card[0]}{theme.SUIT_SYMBOLS[card[1]]}</span>'
-            for card in cards
-        )
-
     def show_answers(self, question: Question) -> None:
         """One button per action the node offers, and no others."""
         for action in question.actions():
@@ -656,6 +1372,12 @@ class TrainerPanel(QWidget):
             button.clicked.connect(self.answer_handler(action))
             self.answers.addWidget(button)
             self.buttons.append(button)
+        target = self.target_frequencies(question)
+        self.frequency_button.setEnabled(len(question.results) > 1 and target is not None)
+        if target is None:
+            self.frequency_button.setToolTip(
+                "Frequency scoring is unavailable because the strategy frequencies are incomplete or invalid."
+            )
 
     def answer_handler(self, action: str) -> Callable[[], None]:
         def handler() -> None:
@@ -675,6 +1397,18 @@ class TrainerPanel(QWidget):
         """
         self.simulation = str(tree.get("folder") or tree.get("name") or "")
         self.simulation_id = str(tree.get("table_key") or self.simulation)
+        revision = tree.get("strategy_revision") or tree.get("policy_id")
+        economic_context = tree.get("economic_context_id") or tree.get("context_id")
+        self.strategy_revision = str(revision) if revision else None
+        self.economic_context_id = str(economic_context) if economic_context else None
+        declared_status = str(tree.get("identity_status", "")).lower()
+        self.identity_status = (
+            "verified"
+            if self.strategy_revision
+            and self.economic_context_id
+            and declared_status in {"verified", "complete_references_verified"}
+            else "unverified"
+        )
 
     def remember(self, question: Question, verdict: Verdict) -> None:
         """Write an answer down, when the application has a history to write it in.
@@ -687,6 +1421,7 @@ class TrainerPanel(QWidget):
         if self.history is None:
             return
         evs = {result.action: result.ev for result in question.results}
+        targets = self.target_frequencies(question)
         # The line the node was *read* by, not the spot's implicit one: a decision reached
         # from the catalogue and the same decision reached from the Explorer have to be
         # one row of a report, and the explicit line is the identity they share.
@@ -710,7 +1445,18 @@ class TrainerPanel(QWidget):
                     pot=question.table.pot if question.table else None,
                     game=self.game,
                     chips_per_bb=self.chips_per_bb,
-                    source=self.source,
+                    source=self.question_source,
+                    stack_bb=self.stack,
+                    table_size=len(self.seats),
+                    ante_bb=self.ante,
+                    exercise_mode=self.question_exercise_mode,
+                    strategy_revision=self.strategy_revision,
+                    economic_context_id=self.economic_context_id,
+                    source_decision_id=self.question_source_decision_id,
+                    identity_status=self.identity_status,
+                    hand_feature_taxonomy=self.question_hand_feature_taxonomy,
+                    frequency_estimate=self.frequency_estimate if targets else None,
+                    target_frequencies=targets or {},
                 )
             )
         except (sqlite3.Error, ValueError) as error:
@@ -728,12 +1474,67 @@ class TrainerPanel(QWidget):
         question = self.question
         if question is None:  # pragma: no cover - the buttons only exist with a question
             return
+        blind_assessment = self.study_question_phase == "assessment" and self.question_study_item_id is not None
 
-        verdict = grade(question.results, action, self.chips_per_bb)
+        verdict = grade(
+            question.results,
+            action,
+            self.chips_per_bb,
+            legal_actions=question.legal_actions,
+        )
         # The real pot, now that the line of play can be costed. It used to be guessed
         # from how many actions preceded, which made "EV lost / pot" a ratio of a real
         # number to an invented one.
+        target_frequencies = self.target_frequencies(question)
         self.session.record(verdict, question.table.pot if question.table else None)
+        if target_frequencies:
+            self.session.record_mix(self.mix_context_key(question), target_frequencies, action)
+        if self.frequency_estimate is not None and target_frequencies:
+            self.session.record_frequency(self.frequency_estimate, target_frequencies)
+        comparison = ""
+        study_item_id = self.question_study_item_id
+        if (
+            study_item_id is not None
+            and study_item_id == self.study_item_id(question)
+            and self.study_progress is not None
+            and self.study_key is not None
+            and self.history is not None
+        ):
+            answered_at = datetime.now(timezone.utc)
+            brier = (
+                brier_loss(self.frequency_estimate, target_frequencies)
+                if self.frequency_estimate is not None and target_frequencies
+                else None
+            )
+            if self.study_question_phase == "assessment":
+                self.study_progress.record_assessment(
+                    study_item_id, verdict.loss, frequency_brier=brier, answered_at=answered_at
+                )
+            else:
+                self.study_progress.record(
+                    verdict.loss,
+                    frequency_brier=brier,
+                    item_id=study_item_id,
+                    chosen_action=action if target_frequencies else None,
+                    target_frequencies=target_frequencies or None,
+                    answered_at=answered_at,
+                )
+            self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)
+            self.study_status_label.setText(
+                f"{self.study_progress.policy.title()} arm · "
+                f"training {self.study_progress.completed}/{self.study_progress.assignment.budget} · "
+                f"delayed assessment {len(self.study_progress.assessment_results)}/"
+                f"{len(self.study_progress.assignment.holdout_ids)}"
+            )
+            comparison = self.study_comparison_summary(self.study_key)
+            if comparison:
+                self.study_status_label.setText(comparison)
+        if blind_assessment and not comparison:
+            for button in self.buttons:
+                button.setEnabled(False)
+            self.verdict_label.setText("Assessment recorded; feedback is withheld until all study arms finish.")
+            self.next_button.setText("Next hand")
+            return
         self.remember(question, verdict)
 
         for button in self.buttons:
@@ -767,6 +1568,16 @@ class TrainerPanel(QWidget):
         self.stat_labels["Accuracy"].setText(f"{self.session.accuracy * 100:.0f}%")
         self.stat_labels["EV lost (bb)"].setText(f"{self.session.ev_loss:.2f}")
         self.stat_labels["EV lost / pot"].setText(f"{self.session.average_pot_loss * 100:.1f}%")
+        brier_snapshot = self.history.frequency_brier() if self.history is not None else None
+        brier = brier_snapshot.mean_loss if brier_snapshot is not None else self.session.average_frequency_brier
+        brier_count = brier_snapshot.scored_answers if brier_snapshot is not None else self.session.frequency_estimates
+        self.stat_labels["Frequency Brier"].setText("—" if brier is None else f"{brier:.3f} ({brier_count})")
+        mix_snapshot = self.history.mix_fidelity() if self.history is not None else None
+        mix_tv = (
+            mix_snapshot.mean_total_variation if mix_snapshot is not None else self.session.average_mix_total_variation
+        )
+        mix_contexts = mix_snapshot.contexts if mix_snapshot is not None else self.session.repeated_mix_contexts
+        self.stat_labels["Mix TV"].setText("—" if mix_tv is None else f"{mix_tv:.3f} ({mix_contexts})")
 
     def clear_answer(self) -> None:
         """Take down the previous question's buttons and strategy."""
@@ -775,4 +1586,51 @@ class TrainerPanel(QWidget):
             widget.deleteLater()
         self.buttons.clear()
         self.tiles.clear()
+        self.frequency_button.setEnabled(False)
+        self.frequency_estimate = None
+        self.frequency_button.setText("Estimate action mix…")
+        self.frequency_button.setToolTip(
+            "Before revealing the solver strategy, allocate 100 percentage points across the legal actions."
+        )
         self.verdict_label.setText("")
+
+    def estimate_frequencies(self) -> None:
+        """Collect a mix estimate before the strategy is revealed."""
+        question = self.question
+        if question is None or self.verdict_label.text() or self.target_frequencies(question) is None:
+            return
+        dialog = FrequencyEstimateDialog(tuple(result.action for result in question.results), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.frequency_estimate = dialog.estimate()
+        self.frequency_button.setText("Edit action mix estimate…")
+        self.frequency_button.setToolTip("Estimate saved; answer to score it separately from EV loss.")
+
+    def mix_context_key(self, question: Question) -> tuple[str, ...]:
+        """Keep repeated-choice comparisons inside the same hand and strategy context."""
+        node = question.node
+        hero = question.spot.hero if node is None else node.hero
+        line = list(question.spot.line) if node is None else [(seat, move) for seat, move in node.path]
+        identity = node_identity(node_for(hero, line))
+        return (
+            self.simulation,
+            self.simulation_id,
+            self.game,
+            str(self.stack),
+            str(len(self.seats)),
+            str(self.ante),
+            self.strategy_revision or "",
+            self.economic_context_id or "",
+            identity,
+            canonical_hand_key(question.hand),
+        )
+
+    @staticmethod
+    def target_frequencies(question: Question) -> dict[str, float] | None:
+        """Use a target only if it is a complete probability vector over legal actions."""
+        frequencies = {result.action: result.frequency for result in question.results}
+        try:
+            brier_loss(frequencies, frequencies)
+        except ValueError:
+            return None
+        return frequencies

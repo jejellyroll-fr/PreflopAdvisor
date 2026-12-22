@@ -28,24 +28,29 @@ lost", rather than each averaging a list of rows its own way.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from .hand_classes import classify
 from .hand_convert_helper import convert_hand, normalize_monker_hand
+from .practice_scoring import brier_loss, mix_total_variation
+from .practice_study import StudyProgress
+from .scoring import SCORING_VERSION
 from .strategy import node_for, node_identity
 from .trainer import VERDICTS
-from .trainer_filters import family_of
+from .trainer_filters import FAMILY_VERSION, family_of
 from .types import ActionSequence
 
 logger = logging.getLogger(__name__)
 
 #: Bumped for every migration below. Stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 9
 
 #: One entry per version, applied in order to a database that is behind. Append-only:
 #: an existing file is upgraded in place, never dropped and rebuilt, because the rows in
@@ -100,6 +105,75 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE answers ADD COLUMN source TEXT;
     CREATE INDEX idx_answers_source ON answers(source);
     """,
+    # -- 3 ------------------------------------------------------------------------
+    # Existing rows keep their old label version; new answers explicitly use version 2.
+    """
+    ALTER TABLE answers ADD COLUMN family_version INTEGER NOT NULL DEFAULT 1;
+    CREATE INDEX idx_answers_family_version ON answers(family_version, family);
+    """,
+    # -- 4 ------------------------------------------------------------------------
+    # Adaptive sampling must only learn from the selected table. simulation_id is the
+    # stable table key supplied by the catalogue; old rows with no such key remain
+    # readable through the explicitly unfiltered history views.
+    """
+    CREATE INDEX idx_answers_simulation_id_node ON answers(simulation_id, node_id);
+    """,
+    # -- 5 ------------------------------------------------------------------------
+    # Preserve the economic and grading context available when an answer is recorded.
+    # Content revision identifiers remain NULL until providers expose stable identities;
+    # legacy rows are explicitly unverified rather than guessed from paths or table keys.
+    """
+    ALTER TABLE answers ADD COLUMN game TEXT;
+    ALTER TABLE answers ADD COLUMN stack_bb REAL;
+    ALTER TABLE answers ADD COLUMN table_size INTEGER;
+    ALTER TABLE answers ADD COLUMN ante_bb REAL;
+    ALTER TABLE answers ADD COLUMN grading_version INTEGER;
+    ALTER TABLE answers ADD COLUMN exercise_mode TEXT;
+    ALTER TABLE answers ADD COLUMN strategy_revision TEXT;
+    ALTER TABLE answers ADD COLUMN economic_context_id TEXT;
+    ALTER TABLE answers ADD COLUMN source_decision_id TEXT;
+    ALTER TABLE answers ADD COLUMN identity_status TEXT NOT NULL DEFAULT 'unverified';
+    CREATE INDEX idx_answers_context ON answers(strategy_revision, economic_context_id, node_id);
+    """,
+    # -- 6 ------------------------------------------------------------------------
+    # Weakness sampling filters by the selected tree and every available structural
+    # context dimension. Keep that common predicate ordered ahead of the decision key.
+    """
+    CREATE INDEX idx_answers_training_context ON answers(
+        simulation_id, game, stack_bb, table_size, ante_bb,
+        strategy_revision, economic_context_id, node_id
+    );
+    """,
+    # -- 7 ------------------------------------------------------------------------
+    # Answers made while a versioned native feature filter is active carry that taxonomy.
+    # Earlier rows stay NULL and are never assigned a classification they did not store.
+    """
+    ALTER TABLE answers ADD COLUMN hand_feature_taxonomy TEXT;
+    CREATE INDEX idx_answers_hand_feature_taxonomy ON answers(hand_feature_taxonomy, node_id);
+    """,
+    # -- 8 ------------------------------------------------------------------------
+    # Preserve the learner's pre-reveal frequency estimate, its exact target mix and the
+    # separately scored Brier loss. This also supplies the target needed to compare
+    # repeated choices for the same hand without reopening a strategy file.
+    """
+    ALTER TABLE answers ADD COLUMN target_frequencies_json TEXT;
+    ALTER TABLE answers ADD COLUMN frequency_estimate_json TEXT;
+    ALTER TABLE answers ADD COLUMN frequency_brier REAL;
+    CREATE INDEX idx_answers_mix_context ON answers(
+        simulation, simulation_id, game, stack_bb, table_size, ante_bb,
+        strategy_revision, economic_context_id, node_id, hand_key, chosen
+    );
+    """,
+    # -- 9 ------------------------------------------------------------------------
+    # A study arm is resumable state, distinct from answer history: persist its shared
+    # split, schedule cursor and score denominators as one validated versioned payload.
+    """
+    CREATE TABLE study_progress (
+        study_key  TEXT PRIMARY KEY,
+        payload    TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    ) WITHOUT ROWID;
+    """,
 )
 
 #: What the table of groupings is called in SQL, so ``weaknesses(by=...)`` can only name
@@ -107,7 +181,12 @@ MIGRATIONS: tuple[str, ...] = (
 GROUPINGS: dict[str, str] = {
     "node": "a.node_id",
     "position": "a.hero",
-    "family": "a.family",
+    "family": (
+        "CASE WHEN a.family_version = "
+        f"{FAMILY_VERSION} THEN a.family "
+        "WHEN a.family_version = 1 THEN 'Legacy family: ' || a.family "
+        "ELSE 'Legacy family v' || a.family_version || ': ' || a.family END"
+    ),
     "hand": "a.hand_key",
     "simulation": "a.simulation",
     "hand_class": "c.name",
@@ -124,6 +203,36 @@ def now() -> str:
     what the timestamps meant.
     """
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _encode_frequencies(values: Mapping[str, float] | None) -> str | None:
+    if not values:
+        return None
+    brier_loss(values, values)  # shared strict validation; never normalize silently
+    return json.dumps(dict(sorted(values.items())), separators=(",", ":"), allow_nan=False)
+
+
+def _decode_frequencies(value: str | None) -> tuple[tuple[str, float], ...] | None:
+    if not value:
+        return None
+    try:
+        decoded = json.loads(value)
+        if not isinstance(decoded, dict):
+            return None
+        brier_loss(decoded, decoded)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        logger.warning("Ignoring malformed training frequency distribution")
+        return None
+    return tuple(sorted((str(action), float(probability)) for action, probability in decoded.items()))
+
+
+def canonical_hand_key(hand: str) -> str:
+    """Return the solver's suit-isomorphic key, keeping malformed input readable."""
+    try:
+        return normalize_monker_hand(convert_hand(hand))
+    except (AttributeError, IndexError, KeyError):
+        logger.debug("Storing %r without a canonical key", hand)
+        return hand
 
 
 def new_session_id() -> str:
@@ -160,6 +269,20 @@ class TrainingAnswer:
     #: What this answer was drilled *for*, when it was: the reviewed hand a "train my
     #: mistakes" session was started from. Empty for an answer the trainer drew itself.
     source: str = ""
+    stack_bb: float | None = None
+    table_size: int | None = None
+    ante_bb: float | None = None
+    grading_version: int = SCORING_VERSION
+    exercise_mode: str = "node-practice"
+    strategy_revision: str | None = None
+    economic_context_id: str | None = None
+    source_decision_id: str | None = None
+    identity_status: str = "unverified"
+    hand_feature_taxonomy: str | None = None
+    #: The user's estimate captured before the solver mix is revealed.
+    frequency_estimate: Mapping[str, float] | None = None
+    #: Strategy probabilities at this exact hand and node, stored by legal action.
+    target_frequencies: Mapping[str, float] = field(default_factory=dict)
 
     # ------------------------------------------------------------------
     # What follows from the above
@@ -172,8 +295,18 @@ class TrainingAnswer:
 
     @property
     def family(self) -> str:
-        """The line family the answer belongs to, read off the shape of the line."""
+        """The opportunity before the hero acts, independent of the chosen response."""
         return family_of(list(self.line), self.hero)
+
+    @property
+    def family_version(self) -> int:
+        """The classifier version that defines :attr:`family`."""
+        return FAMILY_VERSION
+
+    @property
+    def response(self) -> str:
+        """The action the user chose, kept separate from the opportunity family."""
+        return self.chosen
 
     @property
     def hand_key(self) -> str:
@@ -182,11 +315,7 @@ class TrainingAnswer:
         The *concrete* hand is stored too: the two answer different questions, and the
         key is what a node or a range folder can be looked up by months later.
         """
-        try:
-            return normalize_monker_hand(convert_hand(self.hand))
-        except (AttributeError, IndexError, KeyError):
-            logger.debug("Storing %r without a canonical key", self.hand)
-            return self.hand
+        return canonical_hand_key(self.hand)
 
     @property
     def hand_classes(self) -> tuple[str, ...]:
@@ -204,6 +333,7 @@ class HistoryFilter:
     """Which answers to read. Every field left out means "all of them"."""
 
     simulation: str | None = None
+    simulation_id: str | None = None
     session_id: str | None = None
     since: str | None = None
     until: str | None = None
@@ -211,6 +341,17 @@ class HistoryFilter:
     #: The reviewed hand the answers were drilled for, which is how a session started from a
     #: real mistake is read back later: what it cost, and whether it stuck.
     source: str | None = None
+    game: str | None = None
+    stack_bb: float | None = None
+    table_size: int | None = None
+    ante_bb: float | None = None
+    grading_version: int | None = None
+    exercise_mode: str | None = None
+    strategy_revision: str | None = None
+    economic_context_id: str | None = None
+    source_decision_id: str | None = None
+    identity_status: str | None = None
+    hand_feature_taxonomy: str | None = None
 
     def where(self) -> tuple[str, list[object]]:
         """The SQL predicate and its parameters, which is also where injection cannot happen."""
@@ -219,6 +360,9 @@ class HistoryFilter:
         if self.simulation:
             clauses.append("a.simulation = ?")
             parameters.append(self.simulation)
+        if self.simulation_id:
+            clauses.append("a.simulation_id = ?")
+            parameters.append(self.simulation_id)
         if self.session_id:
             clauses.append("a.session_id = ?")
             parameters.append(self.session_id)
@@ -234,6 +378,23 @@ class HistoryFilter:
         if self.source:
             clauses.append("a.source = ?")
             parameters.append(self.source)
+        for column in (
+            "game",
+            "stack_bb",
+            "table_size",
+            "ante_bb",
+            "grading_version",
+            "exercise_mode",
+            "strategy_revision",
+            "economic_context_id",
+            "source_decision_id",
+            "identity_status",
+            "hand_feature_taxonomy",
+        ):
+            value = getattr(self, column)
+            if value is not None:
+                clauses.append(f"a.{column} = ?")
+                parameters.append(value)
         return (" AND ".join(clauses) if clauses else "1 = 1"), parameters
 
 
@@ -310,6 +471,7 @@ class StoredAnswer:
     line: str
     hero: str
     family: str | None
+    family_version: int
     hand: str
     hand_key: str
     chosen: str
@@ -321,6 +483,36 @@ class StoredAnswer:
     verdict: str
     #: The reviewed hand this answer was drilled for, when a session was started from one.
     source: str | None = None
+    game: str | None = None
+    stack_bb: float | None = None
+    table_size: int | None = None
+    ante_bb: float | None = None
+    grading_version: int | None = None
+    exercise_mode: str | None = None
+    strategy_revision: str | None = None
+    economic_context_id: str | None = None
+    source_decision_id: str | None = None
+    identity_status: str = "unverified"
+    hand_feature_taxonomy: str | None = None
+    frequency_estimate: tuple[tuple[str, float], ...] | None = None
+    target_frequencies: tuple[tuple[str, float], ...] = ()
+    frequency_brier: float | None = None
+
+
+@dataclass(frozen=True)
+class MixFidelitySnapshot:
+    """Mean empirical mix deviation across repeated, identical practice contexts."""
+
+    contexts: int
+    mean_total_variation: float | None
+
+
+@dataclass(frozen=True)
+class FrequencyBrierSnapshot:
+    """Mean Brier loss over answered frequency estimates with its denominator."""
+
+    scored_answers: int
+    mean_loss: float | None
 
 
 def default_path(directory: str | os.PathLike[str]) -> str:
@@ -410,6 +602,13 @@ class TrainingHistory:
         """
         if answer.verdict not in VERDICTS:
             raise ValueError(f"{answer.verdict!r} is not one of {', '.join(VERDICTS)}")
+        target_json = _encode_frequencies(answer.target_frequencies)
+        estimate_json = _encode_frequencies(answer.frequency_estimate)
+        frequency_brier = (
+            brier_loss(answer.frequency_estimate, answer.target_frequencies)
+            if answer.frequency_estimate is not None
+            else None
+        )
 
         conn = self.connection
         with conn:
@@ -417,9 +616,12 @@ class TrainingHistory:
                 """
                 INSERT INTO answers(
                     answered_at, session_id, simulation, simulation_id, node_id, line, hero,
-                    family, hand, hand_key, chosen, best, chosen_ev, best_ev, ev_loss, pot,
-                    verdict, chips_per_bb, source
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    family, family_version, hand, hand_key, chosen, best, chosen_ev, best_ev,
+                    ev_loss, pot, verdict, chips_per_bb, source, game, stack_bb, table_size,
+                    ante_bb, grading_version, exercise_mode, strategy_revision,
+                    economic_context_id, source_decision_id, identity_status, hand_feature_taxonomy,
+                    target_frequencies_json, frequency_estimate_json, frequency_brier
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     answer.answered_at or now(),
@@ -430,6 +632,7 @@ class TrainingHistory:
                     answer.line_text,
                     answer.hero,
                     answer.family,
+                    answer.family_version,
                     answer.hand,
                     answer.hand_key,
                     answer.chosen,
@@ -441,6 +644,20 @@ class TrainingHistory:
                     answer.verdict,
                     answer.chips_per_bb,
                     answer.source or None,
+                    answer.game,
+                    answer.stack_bb,
+                    answer.table_size,
+                    answer.ante_bb,
+                    answer.grading_version,
+                    answer.exercise_mode,
+                    answer.strategy_revision,
+                    answer.economic_context_id,
+                    answer.source_decision_id,
+                    answer.identity_status,
+                    answer.hand_feature_taxonomy,
+                    target_json,
+                    estimate_json,
+                    frequency_brier,
                 ),
             )
             rowid = int(cursor.lastrowid or 0)
@@ -449,6 +666,36 @@ class TrainingHistory:
                 ((rowid, name) for name in answer.hand_classes),
             )
         return rowid
+
+    def save_study(self, study_key: str, progress: StudyProgress) -> None:
+        """Persist one resumable study arm under its stable context key."""
+        key = study_key.strip()
+        if not key:
+            raise ValueError("A study key cannot be empty")
+        payload = progress.to_json()
+        StudyProgress.from_json(payload)
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO study_progress(study_key, payload, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(study_key) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at
+                """,
+                (key, payload, now()),
+            )
+
+    def load_study(self, study_key: str) -> StudyProgress | None:
+        """Read and validate a saved study arm, if one exists."""
+        row = self.connection.execute(
+            "SELECT payload FROM study_progress WHERE study_key=?", (study_key.strip(),)
+        ).fetchone()
+        if row is None:
+            return None
+        return StudyProgress.from_json(str(row["payload"]))
+
+    def delete_study(self, study_key: str) -> None:
+        """Forget a study arm without changing the learner's answer history."""
+        with self.connection:
+            self.connection.execute("DELETE FROM study_progress WHERE study_key=?", (study_key.strip(),))
 
     def clear(self, filters: HistoryFilter | None = None) -> int:
         """Forget the answers a filter selects -- everything, unfiltered -- and count them.
@@ -632,6 +879,7 @@ class TrainingHistory:
                 line=row["line"],
                 hero=row["hero"],
                 family=row["family"],
+                family_version=row["family_version"],
                 hand=row["hand"],
                 hand_key=row["hand_key"],
                 chosen=row["chosen"],
@@ -642,9 +890,94 @@ class TrainingHistory:
                 pot=row["pot"],
                 verdict=row["verdict"],
                 source=row["source"],
+                game=row["game"],
+                stack_bb=row["stack_bb"],
+                table_size=row["table_size"],
+                ante_bb=row["ante_bb"],
+                grading_version=row["grading_version"],
+                exercise_mode=row["exercise_mode"],
+                strategy_revision=row["strategy_revision"],
+                economic_context_id=row["economic_context_id"],
+                source_decision_id=row["source_decision_id"],
+                identity_status=row["identity_status"],
+                hand_feature_taxonomy=row["hand_feature_taxonomy"],
+                frequency_estimate=_decode_frequencies(row["frequency_estimate_json"]),
+                target_frequencies=_decode_frequencies(row["target_frequencies_json"]) or (),
+                frequency_brier=row["frequency_brier"],
             )
             for row in rows
         ]
+
+    def mix_fidelity(self, filters: HistoryFilter | None = None) -> MixFidelitySnapshot:
+        """Score repeated choices against their stored exact-hand strategy mixes.
+
+        A group requires the same simulation, economic and strategy context, node, hand,
+        and target vector. Different hands or strategy revisions never share counts.
+        """
+        where, parameters = (filters or HistoryFilter()).where()
+        rows = self.connection.execute(
+            f"""
+            SELECT a.simulation, a.simulation_id, a.game, a.stack_bb, a.table_size, a.ante_bb,
+                   a.strategy_revision, a.economic_context_id, a.node_id, a.hand_key,
+                   a.target_frequencies_json, a.chosen, COUNT(*) AS plays
+            FROM answers a
+            WHERE {where} AND a.target_frequencies_json IS NOT NULL
+            GROUP BY a.simulation, a.simulation_id, a.game, a.stack_bb, a.table_size, a.ante_bb,
+                     a.strategy_revision, a.economic_context_id, a.node_id, a.hand_key,
+                     a.target_frequencies_json, a.chosen
+            """,
+            parameters,
+        )
+        groups: dict[tuple[object, ...], tuple[dict[str, float], dict[str, int]]] = {}
+        for row in rows:
+            target_pairs = _decode_frequencies(row["target_frequencies_json"])
+            if not target_pairs:
+                continue
+            target = dict(target_pairs)
+            chosen = row["chosen"]
+            if chosen not in target:
+                continue
+            key = (
+                row["simulation"],
+                row["simulation_id"],
+                row["game"],
+                row["stack_bb"],
+                row["table_size"],
+                row["ante_bb"],
+                row["strategy_revision"],
+                row["economic_context_id"],
+                row["node_id"],
+                row["hand_key"],
+                row["target_frequencies_json"],
+            )
+            group_target, counts = groups.setdefault(key, (target, dict.fromkeys(target, 0)))
+            if group_target != target:
+                continue
+            counts[chosen] += int(row["plays"])
+        scores = [
+            score for target, counts in groups.values() if (score := mix_total_variation(target, counts)) is not None
+        ]
+        return MixFidelitySnapshot(
+            contexts=len(scores),
+            mean_total_variation=sum(scores) / len(scores) if scores else None,
+        )
+
+    def frequency_brier(self, filters: HistoryFilter | None = None) -> FrequencyBrierSnapshot:
+        """Return only attempted frequency estimates, with their own denominator."""
+        where, parameters = (filters or HistoryFilter()).where()
+        row = self.connection.execute(
+            f"""
+            SELECT COUNT(a.frequency_brier) AS scored,
+                   AVG(a.frequency_brier) AS mean_loss
+            FROM answers a
+            WHERE {where} AND a.frequency_brier IS NOT NULL
+            """,
+            parameters,
+        ).fetchone()
+        return FrequencyBrierSnapshot(
+            scored_answers=int(row["scored"]),
+            mean_loss=float(row["mean_loss"]) if row["mean_loss"] is not None else None,
+        )
 
     def simulations(self) -> list[str]:
         """Every simulation the history holds answers for, in a stable order.

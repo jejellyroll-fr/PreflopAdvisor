@@ -201,7 +201,8 @@ class NodeExplorer:
             notes.append("No hand of this node could be dealt back out, so there is nothing to drill.")
         if hand and not strategy:
             notes.append(f"This node does not hold {hand}.")
-        if strategy and not gradable(strategy):
+        legal_actions = self.provider.legal_actions(resolved)
+        if strategy and not gradable(strategy, self.metadata.chips_per_bb, legal_actions):
             unpriced = [result.action for result in strategy if result.ev is None]
             notes.append(
                 "The source reports no EV for "
@@ -229,7 +230,7 @@ class NodeExplorer:
             seat_stacks=stacks,
             notes=tuple(notes),
             table=table,
-            gradable=gradable(strategy),
+            gradable=gradable(strategy, self.metadata.chips_per_bb, legal_actions),
         )
 
     def spot_for(self, node: Node) -> Spot:
@@ -257,14 +258,7 @@ class NodeExplorer:
         the configuration lists what the reader *may* find, while a node holds what it
         holds -- a line deep enough to be all-in has no raise left to offer.
         """
-        for key in self.hands_at(node):
-            hand = hand_for_key(key, random.Random(EXAMPLE_SEED))
-            if hand is None:
-                continue
-            results = self.provider.strategy(node, hand)
-            if results:
-                return tuple(result.action for result in results)
-        return ()
+        return self.provider.legal_actions(node)
 
     def _table(self, node: Node) -> TableState | None:
         """The table the line of play leaves, or ``None`` where it cannot be worked out.

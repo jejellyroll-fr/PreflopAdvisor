@@ -39,6 +39,7 @@ from preflop_advisor.simulation_catalog import (
     write_meta,
     write_profiles,
 )
+from preflop_advisor.sizings import Sizing
 
 from .test_csv_strategy import provider_for as csv_provider
 from .test_csv_strategy import write_table
@@ -55,7 +56,7 @@ def catalog_over(*providers, declared=None, profiles=None, policy=None):
             name=f"sim{index}",
             provider=provider,
             label=f"sim{index}",
-            declared=(declared[index] if declared else {}),
+            declared={"sb_bb": "0.5", "bb_bb": "1", "context": "cash"} | (declared[index] if declared else {}),
         )
         for index, provider in enumerate(providers)
     ]
@@ -68,6 +69,8 @@ def query_of(**fields):
     fields.setdefault("players", 2)
     fields.setdefault("effective_stack_bb", 100.0)
     fields.setdefault("observed_sizings", (2.5,))
+    fields.setdefault("blinds_stated", True)
+    fields.setdefault("context", "cash")
     return SimulationQuery(**fields)
 
 
@@ -110,7 +113,15 @@ class Store:
 
 
 def test_a_simulation_knows_which_of_its_facts_it_stated_and_which_a_user_did():
-    catalog = catalog_over(FakeSimulation(), declared=[{"rake_percent": "4.5", "aliases": "PokerStars PLO50"}])
+    catalog = catalog_of(
+        [
+            Candidate(
+                name="sim0",
+                provider=FakeSimulation(),
+                declared={"rake_percent": "4.5", "aliases": "PokerStars PLO50"},
+            )
+        ]
+    )
     meta = judged(catalog).matches[0]
 
     assert meta.of("game") is not None
@@ -237,17 +248,17 @@ def test_profiles_are_written_and_the_ones_removed_are_dropped():
 def test_the_same_game_at_the_same_depth_and_rake_is_an_exact_match():
     catalog = catalog_over(FakeSimulation(), declared=[{"rake_percent": "4.5", "context": "cash"}])
 
-    result = judged(catalog, query_of(rake=Rake(percent=4.5))).chosen
+    result = judged(catalog, query_of(rake=Rake(percent=4.5), context="")).chosen
 
     assert result.status == EXACT
-    assert result.comparable is True
+    assert result.comparable is False
     assert result.of("stack").detail == "100bb vs 100bb (+0bb)"
     assert result.of("players").detail == "HU"
     assert [warning for warning in result.warnings() if ": unknown" not in warning] == [], (
         "everything that was actually judged came back exact; the rest is what nobody stated"
     )
     assert result.warnings() == (
-        "blinds: unknown (the hand does not state its blinds)",
+        "context: unknown (cash or tournament context is unstated)",
         "room: unknown (the hand names no room or stake)",
     )
 
@@ -273,6 +284,56 @@ def test_a_distant_stack_is_not_this_game_at_all():
     assert report.matches[0].placeable is False
     assert "no compatible simulation" in report.reason.lower()
     assert "37bb vs 100bb (-63bb)" in report.reason
+
+
+def test_unequal_initial_seat_stacks_are_not_treated_as_an_equal_stack_simulation():
+    report = judged(
+        catalog_over(FakeSimulation()),
+        query_of(seat_stacks_bb=(("BU", 100.0), ("SB", 2.0), ("BB", 100.0))),
+    )
+
+    assert report.chosen is None
+    assert report.matches[0].of("stack").status == INCOMPATIBLE
+    assert "initial per-seat stacks are unequal" in report.reason
+
+
+def test_tournament_chip_ev_and_icm_require_the_same_stated_payout_model():
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "tournament", "payout_model": "chip_ev"}])
+
+    report = judged(catalog, query_of(context="tournament", payout_model="icm"))
+
+    assert report.chosen is None
+    assert report.matches[0].of("payout model").status == INCOMPATIBLE
+
+
+def test_tournament_decisions_are_not_priced_when_payout_model_is_missing():
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "tournament"}])
+
+    report = judged(catalog, query_of(context="tournament"))
+
+    assert report.chosen is not None
+    assert report.chosen.comparable is False
+    assert report.chosen.of("payout model").status == UNKNOWN
+
+
+def test_cash_context_identifies_chip_ev_as_the_payout_model():
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "cash"}])
+
+    result = judged(catalog, query_of(context="cash")).chosen
+
+    assert result is not None
+    assert result.of("payout model").detail == "cash chip EV"
+
+
+@pytest.mark.parametrize(("query_context", "simulation_context"), (("", "cash"), ("cash", "")))
+def test_cash_ev_requires_known_context_on_both_sides(query_context, simulation_context):
+    result = judged(
+        catalog_over(FakeSimulation(), declared=[{"context": simulation_context}]),
+        query_of(context=query_context),
+    ).matches[0]
+
+    assert result.of("context").status == UNKNOWN
+    assert result.comparable is False
 
 
 def test_a_stack_between_the_bands_is_approximate_and_is_not_priced():
@@ -481,7 +542,7 @@ def test_a_room_that_does_not_match_is_reported_and_never_refuses_anything():
 def test_blinds_are_only_compared_when_the_hand_states_them():
     catalog = catalog_over(FakeSimulation(), declared=[{"rake_percent": "4.5", "bb_bb": "2", "sb_bb": "1"}])
 
-    unknown = judged(catalog, query_of(rake=Rake(percent=4.5))).matches[0]
+    unknown = judged(catalog, query_of(rake=Rake(percent=4.5), blinds_stated=False)).matches[0]
     stated = judged(catalog, query_of(rake=Rake(percent=4.5), sb_bb=1.0, bb_bb=2.0, blinds_stated=True)).matches[0]
 
     assert unknown.of("blinds").status == UNKNOWN
@@ -496,6 +557,22 @@ def test_other_stakes_are_the_same_strategy_in_big_blinds():
 
     assert result.of("blinds").status == CLOSE
     assert result.comparable is True
+
+
+def test_a_different_small_to_big_blind_ratio_cannot_be_priced():
+    catalog = catalog_over(
+        FakeSimulation(),
+        declared=[{"rake_percent": "4.5", "sb_bb": "0.5", "bb_bb": "1"}],
+    )
+
+    result = judged(
+        catalog,
+        query_of(rake=Rake(percent=4.5), sb_bb=0.4, bb_bb=1.0, blinds_stated=True),
+    ).matches[0]
+
+    assert result.of("blinds").status == INCOMPATIBLE
+    assert "SB/BB ratio 0.4 vs 0.5" in result.of("blinds").detail
+    assert result.comparable is False
 
 
 # --------------------------------------------------------------------------------------
@@ -593,6 +670,20 @@ def test_the_open_sizes_are_read_off_the_simulation_rather_than_declared():
     assert detect_open_sizings(FakeSimulation()) == (2.5,)
 
 
+def test_custom_provider_raise_with_declared_sizing_is_an_open_size():
+    simulation = FakeSimulation(
+        actions=("HouseSize", "Raise100", "Call", "Fold"),
+        sizings={
+            "housesize": Sizing("blinds", 2.0),
+            "raise100": Sizing("pot", 1.0),
+            "call": Sizing("call"),
+            "fold": Sizing("fold"),
+        },
+    )
+
+    assert detect_open_sizings(simulation) == (2.0, 3.0)
+
+
 def test_a_real_table_opens_for_what_its_own_rows_say(tmp_path):
     write_table(tmp_path)
 
@@ -606,7 +697,14 @@ def test_the_four_kinds_of_action_are_read_from_how_they_are_written():
     assert kind_of_action("all-in") == "AllIn"
     assert kind_of_action("checks") == "Check"
     assert kind_of_action("calls") == "Call"
-    assert kind_of_action("mystery") == "Raise"
+    assert kind_of_action("mystery") == "Unknown"
+    assert kind_of_action("RaiseFutureAction") == "Unknown"
+    assert kind_of_action("AllInOrFold") == "Unknown"
+    assert kind_of_action("Raise2.5bb") == "Raise"
+    assert kind_of_action("Raise75Pot") == "Raise"
+    assert kind_of_action("RaisePot") == "Raise"
+    assert kind_of_action("Pot") == "Raise"
+    assert kind_of_action("3xOpen") == "Raise"
 
 
 def test_a_hand_answers_a_query_with_what_it_knows():
@@ -622,11 +720,74 @@ def test_a_hand_answers_a_query_with_what_it_knows():
     assert "PLO HU 100bb" in query.describe()
 
 
+def test_a_known_all_in_raise_before_the_decision_is_sizing_evidence():
+    from preflop_advisor.hand_review import RealAction
+
+    hand = hand_of(
+        RealAction("BU", "AllIn", to_bb=100.0, added_bb=100.0, to_call_bb=1.0, all_in=True),
+        act("SB", "Call", 100.0),
+        hero="SB",
+        seats=("BU", "SB", "BB"),
+        table_size=3,
+    )
+
+    query = SimulationQuery.from_hand(hand, before_action=1)
+
+    assert query.observed_sizings == (100.0,)
+
+
+def test_unknown_action_amounts_are_not_used_as_raise_sizing_evidence():
+    hand = hand_of(act("BU", "posts", 0.5), act("SB", "Call", 0.5), hero="SB")
+
+    query = SimulationQuery.from_hand(hand, before_action=1)
+
+    assert query.observed_sizings == ()
+
+
 def test_a_query_without_a_room_has_no_alias_to_match_on():
     query = SimulationQuery.from_hand(hand_of(act("SB", "Fold"), hero="SB"))
 
     assert query.alias_labels() == ()
     assert judged(catalog_over(FakeSimulation()), query).matches[0].of("room").status == UNKNOWN
+
+
+def test_tournament_hands_are_not_matched_to_a_cash_strategy():
+    hand = hand_of(act("SB", "Fold"), hero="SB", tournament_context=True)
+    catalog = catalog_over(FakeSimulation(), declared=[{"context": "cash"}])
+
+    report = catalog.rank(SimulationQuery.from_hand(hand))
+
+    assert report.chosen is None
+    assert report.matches[0].of("context").status == INCOMPATIBLE
+
+
+def test_unstated_variant_table_size_and_stack_are_reported_as_unknown():
+    hand = hand_of(
+        act("SB", "Fold"),
+        hero="SB",
+        game_stated=False,
+        table_size_stated=False,
+        stack_stated=False,
+        ante_stated=False,
+    )
+    report = catalog_over(FakeSimulation()).rank(SimulationQuery.from_hand(hand))
+
+    assert report.matches[0].of("game").status == UNKNOWN
+    assert report.matches[0].of("players").status == UNKNOWN
+    assert report.matches[0].of("stack").status == UNKNOWN
+    assert report.matches[0].of("ante").status == UNKNOWN
+    assert report.matches[0].comparable is False
+
+
+@pytest.mark.parametrize(
+    "fact",
+    ("game_stated", "players_stated", "stack_stated", "ante_stated", "blinds_stated"),
+)
+def test_each_unknown_structural_fact_disables_ev_pricing(fact):
+    result = judged(catalog_over(FakeSimulation()), query_of(**{fact: False})).matches[0]
+
+    assert result.status == EXACT
+    assert result.comparable is False
 
 
 def test_the_same_hand_against_a_table_and_against_a_standin_is_judged_the_same(tmp_path):

@@ -24,6 +24,8 @@ import sys
 import zipfile
 import zlib
 from array import array
+from collections import Counter
+from itertools import combinations
 
 import pytest
 
@@ -430,6 +432,17 @@ def test_four_card_classes_map_one_to_one_onto_the_application_s_hand_keys():
     assert table.key[class_of_hand("AhKs4h3s")] == "(3K)(4A)"
     for hand in ("AsAhKsKh", "2s3h4c5d", "AsKsQsJs", "Th9h8c7c"):
         assert convert_hand(hand) == table.key[class_of_hand(hand)]
+
+
+@pytest.mark.slow
+def test_exhaustive_plo4_class_multiplicities_cover_every_physical_combo():
+    multiplicities = Counter(
+        class_of_hand("".join(card_name(card) for card in hand)) for hand in combinations(range(52), 4)
+    )
+
+    assert len(multiplicities) == CLASS_COUNTS[4] == 16432
+    assert sum(multiplicities.values()) == 270725
+    assert len(set(multiplicities.values())) > 1
 
 
 def test_the_numbering_is_the_solver_s_block_by_suit_pattern():

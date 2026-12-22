@@ -336,3 +336,16 @@ def position_button_qss(selected: bool = False, font_size: int = 14) -> str:
             border-color: {SURFACE};
         }}
     """
+
+
+# Table presentation tokens. Neither skins nor layout change the simulation.
+TABLE_FELT = "#1d6b4f"
+TABLE_FELT_EDGE = "#14503a"
+TABLE_SEAT_WIDTH = 86
+TABLE_SEAT_HEIGHT = 42
+TABLE_CARD_WIDTH = 26
+TABLE_CARD_HEIGHT = 36
+TABLE_BUTTON_RADIUS = 11
+TABLE_MAX_ASPECT = 2.1
+TABLE_MIN_WIDTH = 460
+TABLE_MIN_HEIGHT = 260

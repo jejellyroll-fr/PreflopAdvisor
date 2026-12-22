@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700">
+  <defs>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#101b2c"/>
+      <stop offset="1" stop-color="#26394a"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#1d6b69" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#1d6b69" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="700" fill="url(#night)"/>
+  <ellipse cx="600" cy="350" rx="560" ry="360" fill="url(#glow)"/>
+</svg>

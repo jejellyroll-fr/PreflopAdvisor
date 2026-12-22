@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from preflop_advisor.history import (
+    MIGRATIONS,
     SCHEMA_VERSION,
     TODAY,
     HistoryFilter,
@@ -23,6 +24,8 @@ from preflop_advisor.history import (
     now,
     period_since,
 )
+from preflop_advisor.practice_study import StudyAssignment, StudyCandidate, StudyProgress
+from preflop_advisor.scoring import SCORING_VERSION
 
 
 def answer(
@@ -71,7 +74,9 @@ def test_an_answer_names_its_node_by_its_line_of_play():
 
     assert recorded.node_id == "BB:SB Raise;BB Call"
     assert recorded.line_text == "SB Raise BB Call"
-    assert recorded.family == "defend"
+    assert recorded.family == "vs open"
+    assert recorded.family_version == 4
+    assert recorded.response == "Call"
 
 
 def test_the_hand_is_stored_concretely_and_canonically():
@@ -81,6 +86,7 @@ def test_the_hand_is_stored_concretely_and_canonically():
     assert recorded.hand == "AhKs4h3s"
     assert recorded.hand_key == "(3K)(4A)"
     assert "double-suited" in recorded.hand_classes
+    assert answer(hand="AdKc4d3c").hand_key == recorded.hand_key
 
 
 def test_an_unreadable_hand_is_kept_rather_than_refused():
@@ -113,6 +119,46 @@ def test_an_answer_survives_a_restart(tmp_path):
     assert stored[0].ev_loss == 0.30
     assert stored[0].verdict == "Mistake"
     assert stored[0].node_id == "BB:SB Raise"
+
+
+def test_frequency_estimate_and_target_mix_survive_a_restart(tmp_path):
+    path = default_path(tmp_path)
+    estimate = {"Call": 0.55, "Raise": 0.45}
+    target = {"Call": 0.65, "Raise": 0.35}
+    with TrainingHistory(path) as first:
+        first.record(answer(frequency_estimate=estimate, target_frequencies=target))
+
+    with TrainingHistory(path) as second:
+        stored = second.answers()[0]
+        snapshot = second.frequency_brier()
+
+    assert dict(stored.frequency_estimate or ()) == estimate
+    assert dict(stored.target_frequencies) == target
+    assert stored.frequency_brier == pytest.approx(0.02)
+    assert snapshot.scored_answers == 1
+    assert snapshot.mean_loss == pytest.approx(0.02)
+
+
+def test_mix_fidelity_uses_only_repeated_same_hand_and_strategy_context(history):
+    target = {"Call": 0.5, "Raise": 0.5}
+    context = {"target_frequencies": target, "strategy_revision": "policy-a", "economic_context_id": "context-a"}
+    history.record(answer(chosen="Call", **context))
+
+    assert history.mix_fidelity().mean_total_variation is None
+    assert history.mix_fidelity().contexts == 0
+
+    history.record(answer(chosen="Call", **context))
+    snapshot = history.mix_fidelity()
+    assert snapshot.contexts == 1
+    assert snapshot.mean_total_variation == pytest.approx(0.5)
+
+    history.record(answer(chosen="Raise", **context))
+    snapshot = history.mix_fidelity()
+    assert snapshot.contexts == 1
+    assert snapshot.mean_total_variation == pytest.approx(1 / 6)
+
+    history.record(answer(chosen="Call", **(context | {"strategy_revision": "policy-b"})))
+    assert history.mix_fidelity().contexts == 1, "a different policy must not reuse prior choices"
 
 
 def test_the_session_of_an_answer_is_written_with_it(tmp_path):
@@ -148,11 +194,43 @@ def test_a_database_of_an_older_schema_is_migrated_in_place(tmp_path):
     """The rows are the user's history and cannot be regenerated, so nothing is rebuilt."""
     path = default_path(tmp_path)
     conn = sqlite3.connect(path)
-    conn.execute("PRAGMA user_version = 0")
+    conn.executescript(MIGRATIONS[0])
+    conn.executescript(MIGRATIONS[1])
+    conn.execute("PRAGMA user_version = 2")
+    conn.execute(
+        """INSERT INTO answers(
+            answered_at, session_id, simulation, node_id, line, hero, family, hand,
+            hand_key, chosen, best, ev_loss, verdict, chips_per_bb
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            "2026-01-01T00:00:00+00:00",
+            "old-session",
+            "HU-100bb",
+            "BB:SB Raise",
+            "SB Raise",
+            "BB",
+            "defend",
+            "AhKs4h3s",
+            "(3K)(4A)",
+            "Call",
+            "Raise",
+            0.30,
+            "Mistake",
+            100.0,
+        ),
+    )
+    conn.commit()
     conn.close()
 
     with TrainingHistory(path) as history:
-        history.record(answer())
+        stored = history.answers()[0]
+        assert stored.family == "defend"
+        assert stored.family_version == 1
+        assert stored.game is None
+        assert stored.stack_bb is None
+        assert stored.strategy_revision is None
+        assert stored.identity_status == "unverified"
+        assert history.weaknesses("family")[0].key == "Legacy family: defend"
 
     conn = sqlite3.connect(path)
     try:
@@ -168,6 +246,39 @@ def test_migrating_a_history_is_idempotent(tmp_path):
         history.record(answer())
     with TrainingHistory(path) as history:
         assert history.snapshot().hands == 1
+
+
+def test_study_arm_survives_restart_and_can_be_forgotten(tmp_path):
+    path = default_path(tmp_path)
+    assignment = StudyAssignment.create(
+        (
+            StudyCandidate("item-a", "family-a"),
+            StudyCandidate("item-b", "family-b"),
+            StudyCandidate("item-c", "family-c"),
+        ),
+        seed=17,
+        budget=2,
+        assessment_delay=timedelta(0),
+    )
+    progress = StudyProgress.start(assignment, "adaptive")
+    first_item = progress.next_item_id()
+    assert first_item is not None
+    progress.record(0.25, frequency_brier=0.5)
+    progress.next_item_id()
+    progress.record(0.5)
+    for item_id in progress.assessment_ids(datetime.now(timezone.utc)):
+        progress.record_assessment(item_id, 0.75)
+
+    with TrainingHistory(path) as store:
+        store.save_study("tree:revision:adaptive", progress)
+
+    with TrainingHistory(path) as store:
+        restored = store.load_study("tree:revision:adaptive")
+        assert restored is not None
+        assert restored.to_json() == progress.to_json()
+        assert restored.next_item_id() == progress.next_item_id()
+        store.delete_study("tree:revision:adaptive")
+        assert store.load_study("tree:revision:adaptive") is None
 
 
 def test_a_history_written_by_a_newer_build_is_refused_rather_than_mangled(tmp_path):
@@ -186,7 +297,115 @@ def test_the_indexes_the_queries_lean_on_exist(tmp_path):
     with TrainingHistory(path) as history:
         names = {row[0] for row in history.connection.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
 
-    assert {"idx_answers_time", "idx_answers_node", "idx_answers_session"} <= names
+    assert {
+        "idx_answers_time",
+        "idx_answers_node",
+        "idx_answers_session",
+        "idx_answers_simulation_id_node",
+        "idx_answers_context",
+        "idx_answers_training_context",
+        "idx_answers_mix_context",
+    } <= names
+
+
+def test_answers_keep_the_known_training_context_and_unverified_identity(history):
+    history.record(
+        answer(
+            game="PLO5",
+            chips_per_bb=100.0,
+            simulation_id="table-1",
+            stack_bb=150.0,
+            table_size=6,
+            ante_bb=0.1,
+            grading_version=SCORING_VERSION,
+            exercise_mode="source-retraining",
+        )
+    )
+
+    stored = history.answers()[0]
+    assert (stored.game, stored.stack_bb, stored.table_size, stored.ante_bb) == ("PLO5", 150.0, 6, 0.1)
+    assert stored.grading_version == SCORING_VERSION
+    assert stored.exercise_mode == "source-retraining"
+    assert stored.strategy_revision is None
+    assert stored.economic_context_id is None
+    assert stored.source_decision_id is None
+    assert stored.identity_status == "unverified"
+
+
+def test_context_filters_isolate_game_depth_and_economic_identity(history):
+    history.record(answer(game="PLO", stack_bb=40.0, economic_context_id="cash-rake-5"))
+    history.record(answer(game="PLO", stack_bb=100.0, economic_context_id="cash-rake-5"))
+    history.record(answer(game="PLO8", stack_bb=40.0, economic_context_id="cash-rake-5"))
+    history.record(answer(game="PLO", stack_bb=40.0, economic_context_id="cash-rake-10"))
+
+    selected = HistoryFilter(
+        game="PLO",
+        stack_bb=40.0,
+        economic_context_id="cash-rake-5",
+    )
+    assert history.snapshot(selected).hands == 1
+    assert history.answers(selected)[0].economic_context_id == "cash-rake-5"
+
+
+def test_context_filters_keep_revision_and_each_economic_decision_separate(history):
+    common = {
+        "game": "PLO",
+        "stack_bb": 40.0,
+        "table_size": 6,
+        "ante_bb": 0.0,
+        "simulation_id": "catalogue:table-1",
+        "identity_status": "verified",
+        "strategy_revision": "sha256:solution-v1",
+        "economic_context_id": "cash:rake-5",
+    }
+    history.record(answer(ev_loss=0.0, **common))
+    history.record(answer(ev_loss=1.0, **{**common, "stack_bb": 100.0}))
+    history.record(answer(ev_loss=3.0, **{**common, "game": "PLO8"}))
+    history.record(answer(ev_loss=5.0, **{**common, "economic_context_id": "cash:rake-8"}))
+    history.record(answer(ev_loss=7.0, **{**common, "strategy_revision": "sha256:solution-v2"}))
+
+    def selected(**changes: object) -> HistoryFilter:
+        return HistoryFilter(**{**common, **changes})
+
+    assert history.snapshot(selected()).ev_loss_per_hand == pytest.approx(0.0)
+    assert history.snapshot(selected(stack_bb=100.0)).ev_loss_per_hand == pytest.approx(1.0)
+    assert history.snapshot(selected(game="PLO8")).ev_loss_per_hand == pytest.approx(3.0)
+    assert history.snapshot(selected(economic_context_id="cash:rake-8")).ev_loss_per_hand == pytest.approx(5.0)
+    assert history.snapshot(selected(strategy_revision="sha256:solution-v2")).ev_loss_per_hand == pytest.approx(7.0)
+
+
+def test_native_feature_taxonomy_is_versioned_in_history_without_backfilling_legacy_rows(history):
+    history.record(answer(hand_feature_taxonomy="poker-eval-hand-features/v1"))
+    history.record(answer())
+
+    selected = HistoryFilter(hand_feature_taxonomy="poker-eval-hand-features/v1")
+    assert history.snapshot(selected).hands == 1
+    stored = history.answers()
+    assert {row.hand_feature_taxonomy for row in stored} == {None, "poker-eval-hand-features/v1"}
+
+
+def test_context_query_uses_the_composite_training_index(history):
+    plan = history.connection.execute(
+        """
+        EXPLAIN QUERY PLAN
+        SELECT a.node_id FROM answers a
+        WHERE a.simulation_id = ? AND a.game = ? AND a.stack_bb = ?
+          AND a.table_size = ? AND a.ante_bb = ? AND a.strategy_revision = ?
+          AND a.economic_context_id = ? AND a.identity_status = ?
+        """,
+        ("table-1", "PLO", 40.0, 6, 0.0, "sha256:solution-v1", "cash:rake-5", "verified"),
+    ).fetchall()
+
+    assert any("idx_answers_training_context" in row[3] for row in plan)
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_prior_family_versions_are_kept_separate_from_current_labels(history, tmp_path, version):
+    history.record(answer())
+    with sqlite3.connect(tmp_path / "training.db") as conn:
+        conn.execute("UPDATE answers SET family_version = ?", (version,))
+
+    assert history.weaknesses("family")[0].key == f"Legacy family v{version}: vs open"
 
 
 # --------------------------------------------------------------------------------------
@@ -252,8 +471,20 @@ def test_the_breakdowns_read_positions_families_and_hand_classes(history):
     history.record(answer(hero="SB", line=[], ev_loss=0.00, verdict="Correct", hand="2c2d7h8s"))
 
     assert history.weaknesses("position")[0].key == "BB"
-    assert history.weaknesses("family")[0].key == "defend"
+    assert history.weaknesses("family")[0].key == "vs open"
     assert history.weaknesses("hand_class")[0].key == "double-suited"
+
+
+def test_legacy_family_rows_are_labeled_and_not_mixed_with_new_rows(history):
+    history.record(answer())
+    history.connection.execute("UPDATE answers SET family_version = 1")
+    history.record(answer())
+
+    tally = history.tally("family")
+
+    assert set(tally) == {"Legacy family: vs open", "vs open"}
+    assert history.answers()[0].family_version == 4
+    assert history.answers()[1].family_version == 1
 
 
 def test_a_grouping_that_does_not_exist_is_refused(history):
@@ -431,7 +662,8 @@ def test_an_answer_can_be_read_back_whole(history):
 
     assert stored.hero == "BB"
     assert stored.line == "SB Raise"
-    assert stored.family == "defend"
+    assert stored.family == "vs open"
+    assert stored.family_version == 4
     assert stored.hand_key == "(3K)(4A)"
     assert stored.best == "Raise"
     assert stored.best_ev == 610.0

@@ -52,8 +52,9 @@ MonkerSolver and clicking through long action sequences.
 
 ## Screenshots
 
-Every screenshot below is taken from the heads-up 100bb tree bundled in `ranges/`, so every
-number on them can be reproduced from a fresh clone.
+The application screenshots are taken from the heads-up 100bb tree bundled in `ranges/`,
+so every number on them can be reproduced from a fresh clone. The focused artwork capture
+uses the synthetic visual QA case and shows the bundled White deck with Aurora.
 
 ### Advisor — the whole table at once
 
@@ -78,6 +79,13 @@ declares; a hand whose line of play went through a sizing that cannot be read is
 without them rather than with invented ones.
 
 ![Trainer, a hand to answer](pics/trainer-question.png)
+
+### Trainer — bundled artwork
+
+The same seat, card and pot layout with the licensed White faces and original Aurora skin.
+The capture is produced by `scripts/capture_trainer.py` and uses no solver data.
+
+![Trainer using the White deck and Aurora table skin](pics/trainer-artwork-aurora.png)
 
 ### Trainer — the answer
 
@@ -495,6 +503,8 @@ uv run preflop_advisor --review fpdb-hand-review-1234.json
 
 The window opens on **Review Hands** with that document loaded, exactly as **Load a hand
 review** would; a file that cannot be read is reported there rather than stopping the app.
+The accepted v1 fields, unknown-value behavior and legacy path are documented in
+[`docs/hand-review.md`](docs/hand-review.md).
 
 Add `--verbose` to log every range lookup (very chatty — it fires once per displayed cell).
 
@@ -578,10 +588,11 @@ default view. Then:
 
 Deal a hand, answer, see what it cost.
 
-- **Which situation.** The chooser offers the situations the selected tree's table size has:
-  opening first in, defending an open, and facing the 3bet back. Left on *any situation* the
-  whole catalogue is drilled. The big blind is never offered "first in" — everyone folding to
-  it ends the hand — so what it gets is the small blind's limp.
+- **Which situation.** Families describe the opportunity before you act: unopened, vs limpers,
+  the big blind option, vs an open or iso-raise, a squeeze opportunity, vs a squeeze, and vs
+  3bet/4bet/5bet. Your actual response (fold, call/check, raise or all-in) is recorded separately.
+  The chooser offers only families in the selected tree; the big blind is never offered an
+  unopened pot because everyone folding to it ends the hand.
 - **Filters.** Narrow the pool by seat, opponent, line, hand, whether the node is mixed, and
   a minimum frequency.
 - **Sampling.** How the next question is chosen: at random, or weighted towards the closest,
@@ -674,7 +685,8 @@ Three sub-tabs, in the order a study session reads them:
   selected node opens in the Explorer, and any number of them start one training session.
 - **Training performance** — the training record: what was answered, how accurately, and
   where the EV is still being lost. Solver frequency is never read as a score; the grade is
-  the EV, and the frequencies are evidence about the spot.
+  the EV, and the frequencies are evidence about the spot. Older saved family labels appear
+  under `Legacy family:` and stay separate from the current family version.
 
 ### Simulations
 

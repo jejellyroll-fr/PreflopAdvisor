@@ -18,6 +18,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from .practice_scoring import brier_loss, mix_total_variation
+from .scoring import BLUNDER, DEFAULT_THRESHOLDS, score_choice, strategy_issue
 from .strategy import Node, StrategyResult
 from .table_state import TableState
 from .types import ActionSequence
@@ -33,10 +35,6 @@ HOLDEM_SUFFIXES = ("s", "o")
 #: thing rather than "a Random, or else the random module".
 _RANDOM = random.Random()
 
-#: How much EV a choice may give up and still count as each verdict, in big blinds.
-#: Anything under the first is the solver's own play, near enough to be indistinguishable.
-DEFAULT_THRESHOLDS = ((0.05, "Correct"), (0.25, "Inaccuracy"), (0.75, "Mistake"))
-BLUNDER = "Blunder"
 VERDICTS = ("Correct", "Inaccuracy", "Mistake", BLUNDER)
 
 
@@ -70,6 +68,8 @@ class Question:
     #: line would key the same decision two ways depending on which screen asked for it,
     #: splitting one leak into two rows or merging two nodes that only look alike.
     node: Node | None = None
+    #: The source's complete legal choices, independent of this hand's exported range rows.
+    legal_actions: tuple[str, ...] = ()
 
     def actions(self) -> list[str]:
         """The actions this node offers, which are the only answers to allow."""
@@ -91,6 +91,13 @@ class Verdict:
 
 
 @dataclass
+class _MixRun:
+    target: dict[str, float]
+    played: dict[str, int]
+    scored: float | None = None
+
+
+@dataclass
 class Session:
     """Running tally of one sitting."""
 
@@ -100,6 +107,11 @@ class Session:
     #: Hands whose pot could be worked out, which is what the pot ratio averages over.
     costed_hands: int = 0
     counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(VERDICTS, 0))
+    frequency_brier_total: float = 0.0
+    frequency_estimates: int = 0
+    mix_runs: dict[tuple[str, ...], _MixRun] = field(default_factory=dict)
+    repeated_mix_total_variation: float = 0.0
+    repeated_mix_contexts: int = 0
 
     def record(self, verdict: Verdict, pot: float | None) -> None:
         """Add one answer to the tally.
@@ -117,6 +129,35 @@ class Session:
             self.pot_loss += verdict.loss / pot
             self.costed_hands += 1
 
+    def record_frequency(self, estimate: dict[str, float], target: dict[str, float]) -> None:
+        """Record one independently collected frequency estimate."""
+        self.frequency_brier_total += brier_loss(estimate, target)
+        self.frequency_estimates += 1
+
+    def record_mix(self, key: tuple[str, ...], target: dict[str, float], chosen: str) -> None:
+        """Track repeated choices for one exact hand and strategy context."""
+        if chosen not in target:
+            raise ValueError("chosen action is not part of the target mix")
+        run = self.mix_runs.get(key)
+        if run is not None and run.target != target and run.scored is not None:
+            self.repeated_mix_total_variation -= run.scored
+            self.repeated_mix_contexts -= 1
+        if run is None or run.target != target:
+            run = _MixRun(target=dict(target), played=dict.fromkeys(target, 0))
+            self.mix_runs[key] = run
+        run.played[chosen] += 1
+        score = mix_total_variation(run.target, run.played)
+        if score is not None:
+            # Keep one current score per repeated context; do not overweight a hand just
+            # because it has been asked more times than another hand.
+            previous = run.scored
+            if previous is None:
+                self.repeated_mix_contexts += 1
+            else:
+                self.repeated_mix_total_variation -= previous
+            self.repeated_mix_total_variation += score
+            run.scored = score
+
     @property
     def accuracy(self) -> float:
         """Share of answers the solver would not have distinguished from its own."""
@@ -130,6 +171,14 @@ class Session:
         cannot be read would otherwise drag the ratio down by counting as a nought.
         """
         return self.pot_loss / self.costed_hands if self.costed_hands else 0.0
+
+    @property
+    def average_frequency_brier(self) -> float | None:
+        return self.frequency_brier_total / self.frequency_estimates if self.frequency_estimates else None
+
+    @property
+    def average_mix_total_variation(self) -> float | None:
+        return self.repeated_mix_total_variation / self.repeated_mix_contexts if self.repeated_mix_contexts else None
 
 
 def deal(num_cards: int, rng: random.Random | None = None) -> str:
@@ -232,7 +281,11 @@ def holdem_hand_for_key(key: str, source: random.Random) -> str | None:
     return hand if convert_hand(hand) == key else None
 
 
-def gradable(results: Sequence[StrategyResult]) -> bool:
+def gradable(
+    results: Sequence[StrategyResult],
+    chips_per_bb: float | None = None,
+    legal_actions: Sequence[str] | None = None,
+) -> bool:
     """Whether a node's entries can be scored against one another.
 
     Monker omits the EV for a hand the board makes impossible -- for the hand, so across
@@ -244,10 +297,16 @@ def gradable(results: Sequence[StrategyResult]) -> bool:
     a decision only where this holds. A button that drills a node the trainer will not
     ask about is a button that reports there was nothing to answer.
     """
-    return bool(results) and all(result.ev is not None for result in results)
+    return not strategy_issue(results, legal_actions, chips_per_bb)
 
 
-def grade(results: Sequence[StrategyResult], chosen: str, chips_per_bb: float) -> Verdict:
+def grade(
+    results: Sequence[StrategyResult],
+    chosen: str,
+    chips_per_bb: float,
+    *,
+    legal_actions: Sequence[str] | None = None,
+) -> Verdict:
     """Score an answer by what it gives up against the best action of the node.
 
     :param results: The node, as the provider answered it; an entry whose EV the source
@@ -258,19 +317,18 @@ def grade(results: Sequence[StrategyResult], chosen: str, chips_per_bb: float) -
     :raises ValueError: if the node holds nothing this can score -- every entry's EV is
         absent, or the answered action's is. Callers skip such a node before asking.
     """
-    scored = [entry for entry in results if entry.ev is not None]
-    if not scored:
-        raise ValueError("No entry of this node carries an EV to grade against")
-    best = max(scored, key=_ev)
-    answered = next((entry for entry in scored if entry.action == chosen), None)
-    if answered is None:
-        raise ValueError(f"{chosen} is not an action of this node")
-
-    loss = (_ev(best) - _ev(answered)) / chips_per_bb
+    score = score_choice(results, chosen, chips_per_bb, legal_actions=legal_actions)
+    if not score.eligible:
+        raise ValueError(score.reason)
+    if score.best_action is None:
+        raise ValueError("Score is missing its best action")
+    if score.loss_bb is None:  # defensive: eligible scores always carry a loss
+        raise ValueError("Score is missing its EV loss")
+    loss = score.loss_bb
     for limit, label in DEFAULT_THRESHOLDS:
         if loss <= limit:
-            return Verdict(label, loss, chosen, best.action)
-    return Verdict(BLUNDER, loss, chosen, best.action)
+            return Verdict(label, loss, chosen, score.best_action)
+    return Verdict(BLUNDER, loss, chosen, score.best_action)
 
 
 def _ev(result: StrategyResult) -> float:

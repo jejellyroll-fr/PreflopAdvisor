@@ -120,6 +120,7 @@ META_KEYS = (
     "rake_cap_unit",
     "rake_profile",
     "context",
+    "payout_model",
     "solver",
     "version",
     "sb_bb",
@@ -144,6 +145,7 @@ _WRITTEN_ONLY_WHEN_DECLARED = (
     "sb_bb",
     "bb_bb",
     "context",
+    "payout_model",
     "version",
     "rake_percent",
     "rake_cap",
@@ -155,6 +157,7 @@ _DEFAULTED = (
     "sb_bb",
     "bb_bb",
     "context",
+    "payout_model",
     "version",
     "rake_percent",
     "rake_cap",
@@ -173,14 +176,72 @@ def table_label(players: int) -> str:
 
 
 def kind_of_action(action: str) -> str:
-    """Which of the model's kinds an action name is, whether stored or written in a history."""
-    word = str(action).strip().lower().replace("_", "")
+    """Which of the model's kinds an action name is, or ``Unknown`` when unsupported."""
+    word = str(action).strip().lower().replace("_", "").replace("-", "")
+    if word in {"raise", "raises", "raised", "bet", "bets", "open", "opened", "pot", "3xopen", "openraise"}:
+        return "Raise"
+    if any(_has_sized_action_suffix(word, prefix) for prefix in ("raise", "bet", "open")):
+        return "Raise"
     for kind, spellings in ACTION_KINDS:
-        if word == kind.lower() or word.startswith(kind.lower()) or word in spellings:
+        normalized = {spelling.replace("-", "") for spelling in spellings}
+        kind_word = kind.lower().replace("-", "")
+        if word == kind_word or word in normalized:
             return kind
-        if any(word.startswith(spelling) for spelling in spellings):
-            return kind
-    return "Raise"
+    return "Unknown"
+
+
+def _has_sized_action_suffix(word: str, prefix: str) -> bool:
+    if not word.startswith(prefix):
+        return False
+    suffix = word[len(prefix) :]
+    if suffix in {"pot", "allin"}:
+        return True
+    for ending in ("bb", "pot", "%"):
+        if suffix.endswith(ending):
+            suffix = suffix[: -len(ending)]
+            break
+    return suffix.replace(".", "", 1).isdigit()
+
+
+def _provider_action_kind(action: str, sizings: Mapping[str, Sizing]) -> str:
+    """Classify a provider action, using an explicit sizing for custom raise names."""
+    kind = kind_of_action(action)
+    if kind != "Unknown":
+        return kind
+    sizing = next((value for name, value in sizings.items() if name.casefold() == action.casefold()), None)
+    if sizing is not None and sizing.kind in {"pot", "blinds", "allin"}:
+        return "Raise"
+    return "Unknown"
+
+
+def _action_kind_of(action: Any) -> str:
+    """The known kind of a history action, without treating unknown labels as raises."""
+    betting_kind = getattr(action, "betting_kind", None)
+    if betting_kind:
+        return str(betting_kind)
+    stored_kind = getattr(action, "kind", None)
+    if stored_kind and stored_kind != "Unknown":
+        return str(stored_kind) if stored_kind in ("Raise", "Fold", "Call", "Check") else "Unknown"
+    name = str(getattr(action, "action", "") or "").strip().lower().replace("_", "").replace("-", "")
+    if name:
+        action_kind = kind_of_action(name)
+        return action_kind if action_kind in ("Raise", "Fold", "Call", "Check") else "Unknown"
+    return str(stored_kind) if stored_kind in ("Raise", "Fold", "Call", "Check") else "Unknown"
+
+
+def _observed_sizings(actions: Sequence[Any], before_action: int | None) -> tuple[float, ...]:
+    """Known aggressive sizes in the public prefix before the selected decision."""
+    prefix = tuple(actions)
+    if before_action is not None:
+        prefix = prefix[: max(0, int(before_action))]
+    sizes: set[float] = set()
+    for action in prefix:
+        if _action_kind_of(action) not in ("Raise", "AllIn"):
+            continue
+        amount = _amount_of(action)
+        if amount is not None:
+            sizes.add(amount)
+    return tuple(sorted(sizes))
 
 
 # --------------------------------------------------------------------------------------
@@ -318,6 +379,8 @@ class SimulationMeta:
     enabled: bool = True
     detected: tuple[str, ...] = ()
     assumed: tuple[str, ...] = ()
+    #: ``chip_ev`` or ``icm`` when a tournament's payout objective is known.
+    payout_model: str = ""
 
     def origin(self, name: str) -> str:
         """Where one fact came from: ``detected``, ``assumed`` or ``declared``."""
@@ -348,6 +411,8 @@ class SimulationMeta:
             parts.append(f"cap {self.rake.cap:g}{self.rake.cap_unit}")
         if self.rake.profile:
             parts.append(f"profile {self.rake.profile}")
+        if self.payout_model:
+            parts.append(f"payout {self.payout_model}")
         if self.open_sizings:
             parts.append("open " + "/".join(f"{size:g}" for size in self.open_sizings))
         return " | ".join(parts)
@@ -375,6 +440,8 @@ class SimulationMeta:
             gaps.append("rake")
         if not self.context:
             gaps.append("cash or tournament")
+        if self.context.lower() == "tournament" and not self.payout_model:
+            gaps.append("tournament payout model")
         if not self.version:
             gaps.append("solver version")
         if not self.bb_bb or self.origin("bb_bb") == "assumed":
@@ -424,19 +491,26 @@ class SimulationQuery:
     #: What each raise in the hand came to, in big blinds, smallest -- the open -- first.
     observed_sizings: tuple[float, ...] = ()
     blinds_stated: bool = False
+    #: ``cash`` or ``tournament`` when the hand source makes that distinction.
+    context: str = ""
+    game_stated: bool = True
+    players_stated: bool = True
+    stack_stated: bool = True
+    ante_stated: bool = True
+    #: Tournament utility identity, and initial stacks by seat when supplied.
+    payout_model: str = ""
+    seat_stacks_bb: tuple[tuple[str, float | None], ...] = ()
 
     @classmethod
-    def from_hand(cls, hand: Any) -> SimulationQuery:
+    def from_hand(cls, hand: Any, *, before_action: int | None = None) -> SimulationQuery:
         """The query one real hand asks, read off the hand as a mapping of facts.
 
         Read by attribute rather than by type: the hand-review document, a converter's own
         object and a test's stand-in all describe the same facts, and none of them should
         have to be this application's class to be asked about.
         """
-        actions = tuple(getattr(hand, "actions", ()) or ())
-        sizings = tuple(
-            sorted({float(amount) for amount in (_amount_of(action) for action in actions) if amount is not None})
-        )
+        # A strategy reference can depend only on public actions before this decision.
+        sizings = _observed_sizings(tuple(getattr(hand, "actions", ()) or ()), before_action)
         rake = Rake(
             percent=_to_float(getattr(hand, "rake_percent", None)),
             cap=_to_float(getattr(hand, "rake_cap", None)),
@@ -447,12 +521,28 @@ class SimulationQuery:
             game=str(getattr(hand, "game", "PLO") or "PLO").upper(),
             players=int(getattr(hand, "table_size", 6) or 6),
             effective_stack_bb=float(getattr(hand, "stack_bb", 100.0) or 0.0),
+            sb_bb=float(getattr(hand, "small_blind_bb", 0.5) or 0.0),
+            bb_bb=float(getattr(hand, "big_blind_bb", 1.0) or 0.0),
             ante_bb=_to_float(getattr(hand, "ante_bb", 0.0)),
             site=str(getattr(hand, "site", "") or ""),
             stake_label=str(getattr(hand, "stake_label", "") or ""),
             rake_profile=str(getattr(hand, "rake_profile", "") or ""),
             rake=rake,
             observed_sizings=sizings,
+            seat_stacks_bb=tuple(getattr(hand, "seat_stacks_bb", ()) or ()),
+            blinds_stated=bool(getattr(hand, "blinds_stated", False)),
+            context=(
+                "tournament"
+                if getattr(hand, "tournament_context", None) is True
+                else "cash"
+                if getattr(hand, "tournament_context", None) is False
+                else ""
+            ),
+            payout_model=str(getattr(hand, "payout_model", "") or "").lower(),
+            game_stated=bool(getattr(hand, "game_stated", True)),
+            players_stated=bool(getattr(hand, "table_size_stated", True)),
+            stack_stated=bool(getattr(hand, "stack_stated", True)),
+            ante_stated=bool(getattr(hand, "ante_stated", True)),
         )
 
     def alias_labels(self) -> tuple[str, ...]:
@@ -478,8 +568,10 @@ class SimulationQuery:
 
     def describe(self) -> str:
         """The query in one line, as a report shows it."""
-        parts = [f"{self.game} {table_label(self.players)} {self.effective_stack_bb:g}bb"]
-        if self.ante_bb:
+        parts = [self.game if self.game_stated else "unknown game"]
+        parts.append(table_label(self.players) if self.players_stated else "unknown table size")
+        parts.append(f"{self.effective_stack_bb:g}bb" if self.stack_stated else "unknown stack")
+        if self.ante_stated and self.ante_bb:
             parts.append(f"ante {self.ante_bb:g}")
         if self.alias_labels():
             parts.append(self.alias_labels()[0])
@@ -832,6 +924,8 @@ class SimulationCatalog:
             _game_of(meta, query),
             _players_of(meta, query),
             _stack_of(meta, query, policy),
+            _context_of(meta, query),
+            _payout_model_of(meta, query),
             _ante_of(meta, query, policy),
             _blinds_of(meta, query),
             _rake_of(meta, query, policy, self.profiles),
@@ -840,12 +934,14 @@ class SimulationCatalog:
         )
         worst = max((_SEVERITY[dimension.status] for dimension in dimensions if dimension.judged), default=0)
         status = _STATUS_BY_SEVERITY[worst]
+        payout = next(dimension for dimension in dimensions if dimension.name == "payout model")
+        payout_known = _economic_context_known(query, meta, payout)
         return Compatibility(
             simulation_id=entry.simulation_id,
             name=meta.label,
             status=status,
             dimensions=dimensions,
-            comparable=_comparable(status, policy),
+            comparable=(_comparable(status, policy) and payout_known and _structural_facts_known(query, dimensions)),
             identity=meta.identity(),
             fingerprint=meta.fingerprint(),
             distance=abs(query.effective_stack_bb - meta.stack_bb),
@@ -881,15 +977,69 @@ def _comparable(status: str, policy: Policy) -> bool:
     return status == APPROXIMATE and policy.allow_approximate_for_ev
 
 
+def _structural_facts_known(query: SimulationQuery, dimensions: tuple[Dimension, ...]) -> bool:
+    """Whether the hand states enough of the game to price its decisions."""
+    stated = all((query.game_stated, query.players_stated, query.stack_stated, query.ante_stated, query.blinds_stated))
+    required = ("game", "players", "stack", "ante", "blinds")
+    judged = {dimension.name: dimension.judged for dimension in dimensions}
+    return stated and all(judged.get(name, False) for name in required)
+
+
+def _economic_context_known(query: SimulationQuery, meta: SimulationMeta, payout: Dimension) -> bool:
+    """Only price within a positively matched cash or tournament context."""
+    context = query.context.lower()
+    if not context or context != meta.context.lower():
+        return False
+    return context == "cash" or (context == "tournament" and payout.status == EXACT)
+
+
 def _game_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
     """The variant. The one thing nothing can bridge."""
+    if not query.game_stated:
+        return Dimension("game", UNKNOWN, "variant is unstated")
     if str(meta.game).upper() == str(query.game).upper():
         return Dimension("game", EXACT, str(meta.game).upper())
     return Dimension("game", INCOMPATIBLE, f"{meta.game} vs {query.game}")
 
 
+def _context_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
+    """Keep chip EV and tournament utility from being treated as one game context."""
+    if not query.context or not meta.context:
+        return Dimension("context", UNKNOWN, "cash or tournament context is unstated")
+    if query.context.lower() == meta.context.lower():
+        return Dimension("context", EXACT, query.context)
+    return Dimension("context", INCOMPATIBLE, f"{query.context} vs {meta.context}")
+
+
+def _payout_model_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
+    """Tournament chip EV and ICM are different objectives, even at equal stack depth."""
+    query_context = query.context.lower()
+    meta_context = meta.context.lower()
+    if query_context == meta_context == "cash":
+        return Dimension("payout model", EXACT, "cash chip EV")
+    tournament_involved = "tournament" in {query_context, meta_context}
+    if not tournament_involved:
+        return Dimension("payout model", EXACT, "no matched tournament utility")
+    if query_context != meta_context:
+        return Dimension("payout model", UNKNOWN, "cash or tournament context is incomplete")
+    return _matched_tournament_payout_model(meta, query)
+
+
+def _matched_tournament_payout_model(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
+    """Compare payout assumptions once both sides declare a tournament context."""
+    if not query.payout_model or not meta.payout_model:
+        return Dimension("payout model", UNKNOWN, "chip EV or ICM is unstated")
+    if query.payout_model not in {"chip_ev", "icm"} or meta.payout_model not in {"chip_ev", "icm"}:
+        return Dimension("payout model", UNKNOWN, "the declared tournament payout model is unsupported")
+    if query.payout_model == meta.payout_model:
+        return Dimension("payout model", EXACT, query.payout_model)
+    return Dimension("payout model", INCOMPATIBLE, f"{query.payout_model} vs {meta.payout_model}")
+
+
 def _players_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
     """How many are seated. A six-handed hand is not the heads-up tree."""
+    if not query.players_stated:
+        return Dimension("players", UNKNOWN, "table size is unstated")
     if int(meta.players) == int(query.players):
         return Dimension("players", EXACT, table_label(meta.players))
     return Dimension("players", INCOMPATIBLE, f"{table_label(meta.players)} vs {table_label(query.players)}")
@@ -897,6 +1047,11 @@ def _players_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
 
 def _stack_of(meta: SimulationMeta, query: SimulationQuery, policy: Policy) -> Dimension:
     """Effective depth, as the distance between the two numbers rather than a verdict only."""
+    known_stacks = [stack for _, stack in query.seat_stacks_bb if stack is not None]
+    if len(known_stacks) > 1 and max(known_stacks) - min(known_stacks) > 1e-6:
+        return Dimension("stack", INCOMPATIBLE, "initial per-seat stacks are unequal")
+    if not query.stack_stated:
+        return Dimension("stack", UNKNOWN, "effective stack is unstated")
     delta = float(query.effective_stack_bb) - float(meta.stack_bb)
     detail = f"{query.effective_stack_bb:g}bb vs {meta.stack_bb:g}bb ({delta:+g}bb)"
     distance = abs(delta)
@@ -911,6 +1066,8 @@ def _stack_of(meta: SimulationMeta, query: SimulationQuery, policy: Policy) -> D
 
 def _ante_of(meta: SimulationMeta, query: SimulationQuery, policy: Policy) -> Dimension:
     """The ante, in big blinds. Unknown on either side is reported, not guessed."""
+    if not query.ante_stated:
+        return Dimension("ante", UNKNOWN, "the hand does not state its ante")
     if meta.ante_bb is None:
         return Dimension("ante", UNKNOWN, "this simulation has an ante it does not size")
     if query.ante_bb is None:
@@ -921,13 +1078,20 @@ def _ante_of(meta: SimulationMeta, query: SimulationQuery, policy: Policy) -> Di
 
 
 def _blinds_of(meta: SimulationMeta, query: SimulationQuery) -> Dimension:
-    """The stakes. The same game in big blinds is the same strategy, so this never refuses."""
+    """Keep a different blind ratio from being priced as the same pot structure."""
     if not query.blinds_stated:
         return Dimension("blinds", UNKNOWN, "the hand does not state its blinds")
-    if abs(float(meta.sb_bb) - float(query.sb_bb)) <= 1e-9 and abs(float(meta.bb_bb) - float(query.bb_bb)) <= 1e-9:
-        return Dimension("blinds", EXACT, f"{meta.sb_bb:g}/{meta.bb_bb:g}")
     if meta.origin("bb_bb") == "assumed":
         return Dimension("blinds", UNKNOWN, "this simulation does not declare its blinds")
+    if meta.bb_bb <= 0 or query.bb_bb <= 0 or meta.sb_bb <= 0 or query.sb_bb <= 0:
+        return Dimension("blinds", INCOMPATIBLE, "blind values must be positive")
+    query_ratio = float(query.sb_bb) / float(query.bb_bb)
+    simulation_ratio = float(meta.sb_bb) / float(meta.bb_bb)
+    detail = f"SB/BB ratio {query_ratio:g} vs {simulation_ratio:g}"
+    if abs(query_ratio - simulation_ratio) > 1e-9:
+        return Dimension("blinds", INCOMPATIBLE, detail)
+    if abs(float(meta.sb_bb) - float(query.sb_bb)) <= 1e-9 and abs(float(meta.bb_bb) - float(query.bb_bb)) <= 1e-9:
+        return Dimension("blinds", EXACT, f"{meta.sb_bb:g}/{meta.bb_bb:g}")
     return Dimension(
         "blinds",
         CLOSE,
@@ -1153,7 +1317,7 @@ def detect_open_sizings(provider: StrategyProvider) -> tuple[float, ...]:
             return ()
         amounts = []
         for result in action_set(provider, node):
-            if kind_of_action(result.action) not in RAISE_KINDS:
+            if _provider_action_kind(result.action, sizings) not in RAISE_KINDS:
                 continue
             amount = raise_to_bb([], opener, result.action, metadata, sizings)
             if amount is not None:
@@ -1250,6 +1414,7 @@ def meta_from(
         sb_bb=float(_to_float(values.get("sb_bb"), 0.5) or 0.5),
         bb_bb=float(_to_float(values.get("bb_bb"), 1.0) or 1.0),
         context=str(values.get("context") or ""),
+        payout_model=str(values.get("payout_model") or "").strip().lower().replace(" ", "_"),
         rake=rake,
         solver=str(values.get("solver") or kind),
         version=str(values.get("version") or ""),
@@ -1435,6 +1600,7 @@ def write_meta(config: MetaStore, table: str, meta: SimulationMeta, section: str
         "rake_cap_unit": meta.rake.cap_unit,
         "rake_profile": meta.rake.profile,
         "context": meta.context,
+        "payout_model": meta.payout_model,
         "solver": meta.solver,
         "version": meta.version,
         "sb_bb": f"{meta.sb_bb:g}",

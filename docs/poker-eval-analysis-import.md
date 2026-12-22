@@ -1,0 +1,73 @@
+# Inspecting poker-eval strategy analysis
+
+PreflopAdvisor can validate and stream a single `pe-strategy-analysis-row/v1`
+JSONL context through `preflop_advisor.poker_eval_analysis`. This is a read-only
+inspection path. It does not register the artifact as a `StrategyProvider`: one
+decision context does not establish neighboring tree topology.
+
+## Produce the JSONL
+
+Use the versioned `pe-solution-report` command from poker-eval. Supply the
+matching solution, metadata and context sidecar, then select the complete
+decision context to export:
+
+```sh
+pe-solution-report --solution frozen.pe_sol --metadata metadata.csv \
+  --contexts contexts.csv --analysis-context sha256:<decision-context-hash> \
+  --analysis-jsonl analysis-rows.jsonl
+```
+
+The producer documentation describes optional verified context artifacts,
+exact realization reach, and matching conditional-EV evidence. The reader does
+not infer those capabilities from a filename or from numeric values in a row.
+
+## Validate and stream
+
+```python
+from preflop_advisor.poker_eval_analysis import inspect_analysis_jsonl
+
+inspection = inspect_analysis_jsonl("analysis-rows.jsonl")
+print(inspection.decision_context_hash, inspection.action_descriptors)
+for row in inspection.iter_rows():
+    # Display these frequencies only with the row's hand mapping and status.
+    print(row.hand_mapping, row.hand_id, [a.probability for a in row.actions])
+
+summary = inspection.weighted_summary()
+print(summary.row_mean_action_probabilities)  # equally averages rows in this artifact
+if summary.weighted_action_probabilities is not None:
+    print(summary.weighted_action_probabilities, summary.weighted_ev_coverage)
+```
+
+Validation first captures a capped immutable snapshot of at most 64 MiB, then
+checks at most 100,000 rows and reads no more than 1 MiB per row at a time. The
+iterator reads from that same validated snapshot, so later file changes cannot
+swap in bytes that were not checked. It rejects mixed contexts, changed action order, duplicate hand IDs,
+non-finite numbers, invalid masks, incomplete action vectors, and unsupported
+schema or evidence states.
+
+Abstraction keys stay labeled as abstraction keys and are never counted as
+physical combinations. Unit-fallback and caller-declared weights are not
+treated as observed reach. Conditional EV values and their declared units, when
+present with matching provenance, are preserved for display but remain
+diagnostic-only. When a row contains the versioned
+`pe-strategy-analysis-eligibility/v1` object, the inspector validates and
+preserves its display, weighted-aggregation, economic-grading and full-tree
+navigation decisions and refusal reasons. Mixed eligibility across rows is
+rejected. The UI refuses to display a context the producer marked ineligible,
+and the consumer never enables economic grading or adjacent-tree navigation
+from the producer declaration alone. A false weighted-aggregation capability
+blocks a weighted summary even if row-level reach fields otherwise look usable.
+Rows without the eligibility object remain importable as legacy diagnostic
+rows.
+
+`weighted_summary()` reports the unweighted row mean separately from a weighted
+aggregate. It computes the latter only when every row has verified exact realization
+reach, and returns the source, weight kind, zero/positive reach row counts, weighted
+action probabilities, and the share of supplied reach mass with a complete conditional
+EV vector. Conditional action EV means remain diagnostic-only. Its `coverage_scope` is
+always `supplied_rows_only`: the reader does not establish that an artifact contains the
+whole range or a population. Abstract rows remain abstract keys; their weights are not
+converted into physical-combination counts. When verified reach is absent or
+the producer marks weighted aggregation unsupported, the weighted fields are
+`None` and the unweighted row mean remains explicitly separate. Zero total reach
+mass is reported without division by zero.

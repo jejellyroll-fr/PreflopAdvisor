@@ -246,6 +246,63 @@ def test_save_shows_a_message_box_and_emits_nothing_for_an_invalid_sim(tmp_path,
     assert not config.user_path.exists()
 
 
+def test_an_existing_invalid_sim_does_not_block_saving_other_settings(tmp_path, qtbot):
+    """Legacy simulation entries must not prevent unrelated settings from being saved."""
+    from unittest.mock import patch
+
+    from PySide6.QtWidgets import QMessageBox
+
+    config = _temp_config(tmp_path)
+    # This entry is already present when the settings UI opens. The HU tree cannot
+    # satisfy the declared nine seats, but unrelated settings must still save.
+    config.set("TreeInfos", "Table13", "9,100,PLO,ranges/HU-100bb-with-limp,   no Rake")
+    tab = ConfigTab(config)
+
+    emitted = []
+    tab.configChanged.connect(lambda: emitted.append(True))
+
+    with patch.object(QMessageBox, "critical") as spy:
+        tab.save()
+
+    assert not spy.called
+    assert emitted
+    assert config.user_path.exists()
+
+
+def test_saving_other_settings_preserves_a_folder_path_with_trailing_space(tmp_path, qtbot):
+    """The table widget must not rewrite a path it trims for display."""
+    folder = tmp_path / "ranges "
+    config = _temp_config(tmp_path)
+    value = f"2,100,PLO,{folder},legacy sim"
+    config.set("TreeInfos", "Table13", value)
+    tab = ConfigTab(config)
+
+    tab.save()
+
+    assert config.get("TreeInfos", "table13") == value
+
+
+def test_editing_an_existing_invalid_sim_is_still_refused(tmp_path, qtbot):
+    """A changed tree must pass validation even when its old value was already invalid."""
+    from unittest.mock import patch
+
+    from PySide6.QtWidgets import QMessageBox
+
+    config = _temp_config(tmp_path)
+    config.set("TreeInfos", "Table13", "9,100,PLO,ranges/HU-100bb-with-limp,no Rake")
+    tab = ConfigTab(config)
+    sims = tab.panels["Sims"]
+    row = next(row for row in range(sims.table.rowCount()) if sims.table.item(row, 0).text() == "table13")
+    sims.table.item(row, 5).setText(str(tmp_path))
+
+    with patch.object(QMessageBox, "critical") as spy:
+        tab.save()
+
+    assert spy.called
+    assert "table13" in spy.call_args.args[2]
+    assert not config.user_path.exists()
+
+
 def test_config_tab_documents_the_validation_rules(tmp_path, qtbot):
     """The tab tells the user what Save checks, so a refusal is never a surprise."""
     config = _temp_config(tmp_path)

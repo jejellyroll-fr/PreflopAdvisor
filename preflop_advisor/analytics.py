@@ -49,11 +49,13 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from .hand_convert_helper import looks_like_cards
+from .hand_features import PLO4_FILTERS, matches_plo4_filter
 from .history import HistoryFilter, Snapshot, TrendPoint, Weakness
 from .node_explorer import NodeExplorer, action_label, line_label
 from .sampler import VIABLE_GAP_BB, Difficulty, TrackRecord, difficulty
 from .strategy import Node, SimulationMetadata, node_identity
-from .trainer import Spot
+from .trainer import Spot, gradable
 from .trainer_filters import family_of
 
 if TYPE_CHECKING:  # pragma: no cover - imported for the annotations only
@@ -121,11 +123,11 @@ class NodeReading:
     answered, and what it has cost -- are filled in from a
     :class:`~preflop_advisor.sampler.TrackRecord`, and stay at zero without one.
 
-    ``graded`` is the one derived flag worth carrying: it says whether the source prices
-    every action here, which decides whether the difficulty is measurable or unknown. A node
-    that can be shown but not graded is not a hard decision and not an easy one -- and it is
-    graded on the trainer's own terms, so a decision this tab calls graded is one a session
-    can actually drill.
+    ``graded`` is the one derived flag worth carrying: it says whether the source provides a
+    complete legal action set and a finite EV for every action in valid units. A node that
+    can be shown but not graded has no measured difficulty. The trainer's shared scoring
+    policy determines the flag, so a decision this tab calls graded is one a session can
+    actually score.
     """
 
     node: Node
@@ -197,7 +199,11 @@ class Survey:
 
     @property
     def hands(self) -> int:
-        """How many hands the surveyed decisions hold between them, as the sources count them."""
+        """The total source hand entries attached to surveyed decisions.
+
+        Providers use different range representations, so this is not a count of physical
+        combinations or conditional reach.
+        """
         return sum(reading.hands for reading in self.readings)
 
     def with_record(self, record: TrackRecord | None) -> Survey:
@@ -342,7 +348,12 @@ class StrategySurvey:
         #: training columns empty rather than pretending the nodes were answered well.
         self.record = record
 
-    def run(self) -> Survey:
+    def run(
+        self,
+        *,
+        cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> Survey:
         """Walk the tree breadth-first until the budget is spent, and summarise what it read.
 
         Breadth-first rather than deep-first: the head of a solver tree is the opening
@@ -356,6 +367,8 @@ class StrategySurvey:
         seen: set[str] = set()
         queue: deque[Node] = deque([root] if root is not None else [])
         while queue and len(readings) < self.budget:
+            if cancelled is not None and cancelled():
+                break
             node = queue.popleft()
             identity = node_identity(node)
             if identity in seen:
@@ -363,6 +376,8 @@ class StrategySurvey:
             seen.add(identity)
             readings.append(self.read(node))
             queue.extend(self.explorer.children(node))
+            if progress is not None and len(readings) % 25 == 0:
+                progress(len(readings), self.budget)
         complete = not queue
         return summarize(
             readings,
@@ -384,12 +399,10 @@ class StrategySurvey:
         results = self.explorer.strategy(resolved, hand) if hand is not None else ()
         chips_per_bb = self.explorer.metadata.chips_per_bb
         mix = tuple((result.action, result.frequency) for result in results)
-        # Every action priced, not merely one of them: an action whose EV the source does not
-        # publish could be the best one, and a gap measured around it is a distance to
-        # whichever action happened to be priced. The trainer grades a node on the same terms
-        # -- see :meth:`~preflop_advisor.trainer_panel.TrainerPanel.gradable` -- so a decision
-        # called graded here is one a session can actually ask and score.
-        graded = bool(results) and all(result.ev is not None for result in results)
+        # Use the same complete-action and finite-EV check as trainer and Explorer. Frequencies
+        # remain readable when the source cannot support an exact comparison.
+        legal_actions = self.explorer.provider.legal_actions(resolved)
+        graded = gradable(results, chips_per_bb, legal_actions)
         record = self.record
         answered = 0 if record is None else record.hands.get(node_identity(resolved), 0)
         cost = 0.0 if record is None else record.losses.get(node_identity(resolved), 0.0)
@@ -433,6 +446,7 @@ class NodeFilter:
     min_hands: int = 0
     graded_only: bool = False
     mixed_only: bool = False
+    native_feature: str | None = None
     #: Keep decisions the solver is nearly indifferent about: an EV gap at most this, in big
     #: blinds. Excludes the nodes with no EV, which cannot be said to be close.
     max_gap: float | None = None
@@ -440,7 +454,15 @@ class NodeFilter:
     def active(self) -> bool:
         """Whether anything is being restricted at all."""
         return any(
-            (self.hero, self.family, self.min_hands, self.graded_only, self.mixed_only, self.max_gap is not None)
+            (
+                self.hero,
+                self.family,
+                self.min_hands,
+                self.graded_only,
+                self.mixed_only,
+                self.native_feature,
+                self.max_gap is not None,
+            )
         )
 
     def allows(self, reading: NodeReading) -> bool:
@@ -455,6 +477,16 @@ class NodeFilter:
             return False
         if self.mixed_only and reading.difficulty.played < 2:
             return False
+        if self.native_feature:
+            hand = (reading.example_hand or "").replace(" ", "")
+            if not looks_like_cards(hand) or len(hand) != 8:
+                return False
+            try:
+                cards = tuple(hand[index : index + 2] for index in range(0, 8, 2))
+                if not matches_plo4_filter(cards, self.native_feature):
+                    return False
+            except (RuntimeError, ValueError):
+                return False
         if self.max_gap is not None:
             gap = reading.gap_bb
             return gap is not None and gap <= self.max_gap
@@ -473,6 +505,9 @@ class NodeFilter:
             parts.append("graded only")
         if self.mixed_only:
             parts.append("mixed strategies only")
+        if self.native_feature:
+            feature = dict(PLO4_FILTERS).get(self.native_feature, self.native_feature)
+            parts.append(f"example hand: {feature}")
         if self.max_gap is not None:
             parts.append(f"within {self.max_gap:.2f} bb of the best action")
         return ", ".join(parts) if parts else "everything surveyed"

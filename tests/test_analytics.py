@@ -7,8 +7,11 @@ of this test's own -- so every number the dashboard shows is asserted on the lay
 computes it rather than through a widget.
 """
 
+from dataclasses import replace
+
 import pytest
 
+from preflop_advisor import analytics
 from preflop_advisor.analytics import (
     DEFAULT_BUDGET,
     NodeFilter,
@@ -171,7 +174,7 @@ def test_the_walk_is_bounded_and_says_when_it_stopped_short(explorer):
 
 def test_the_coverage_is_counted_per_seat_and_per_line_of_play(survey):
     assert survey.positions == {"SB": 2, "BB": 2}
-    assert survey.families == {"open": 1, "defend": 2, "limp": 1}
+    assert survey.families == {"unopened": 1, "vs open": 2, "bb option": 1}
 
 
 def test_each_decision_carries_what_the_solver_does_there(survey):
@@ -193,7 +196,7 @@ def test_the_spot_a_reading_names_is_the_node_it_measured(survey):
 
     assert deep.line == "SB raise 75%; BB Call"
     assert deep.hero == "SB"
-    assert deep.family == "defend"
+    assert deep.family == "vs open"
     assert deep.depth == 2
     assert deep.spot.line == [("SB", "Raise75"), ("BB", "Call")]
 
@@ -256,11 +259,30 @@ def test_the_sizings_are_reported_with_what_they_cost(survey):
 
 def test_the_filters_narrow_by_seat_and_by_line_of_play(survey):
     assert [reading.identity for reading in select(survey.readings, NodeFilter(hero="BB"))] == [DEFEND, AFTER_CALL]
-    assert [reading.identity for reading in select(survey.readings, NodeFilter(family="defend"))] == [
+    assert [reading.identity for reading in select(survey.readings, NodeFilter(family="vs open"))] == [
         DEFEND,
         AFTER_RAISE,
     ]
     assert len(select(survey.readings, NodeFilter(min_hands=2))) == 0, "every node of this table holds one hand"
+
+
+def test_native_feature_filter_uses_only_a_concrete_example_hand(monkeypatch, survey):
+    reading = replace(reading_of(survey, OPEN), example_hand="AsAhKsKh")
+    calls = []
+
+    def matches(cards, criterion):
+        calls.append((cards, criterion))
+        return criterion == "suit:double"
+
+    monkeypatch.setattr(analytics, "matches_plo4_filter", matches)
+    selected = NodeFilter(native_feature="suit:double")
+
+    assert selected.allows(reading) is True
+    assert calls == [(("As", "Ah", "Ks", "Kh"), "suit:double")]
+    assert "example hand" in selected.describe()
+
+    abstract = replace(reading_of(survey, OPEN), example_hand="(3K)(4A)")
+    assert selected.allows(abstract) is False, "an abstract range key has no verified concrete suits"
 
 
 def test_a_filter_can_ask_for_the_decisions_that_are_genuinely_close(survey):
@@ -324,6 +346,21 @@ def test_a_node_with_one_unpriced_action_is_not_graded(tmp_path):
     assert survey.graded == 1, "the open is the only decision this source prices whole"
     assert DEFEND not in [entry.identity for entry in rank(survey.readings, "closest")[:1]]
     assert [entry.identity for entry in select(survey.readings, NodeFilter(graded_only=True))] == [OPEN]
+
+
+def test_analytics_uses_the_trainers_complete_legal_action_check(tmp_path, monkeypatch):
+    write_table(tmp_path, HALF_PRICED)
+    provider = csv_provider(tmp_path)
+    legal_actions = provider.legal_actions
+    monkeypatch.setattr(provider, "legal_actions", lambda node: (*legal_actions(node), "MissingAction"))
+
+    survey = StrategySurvey(NodeExplorer(provider)).run()
+
+    opening = reading_of(survey, OPEN)
+    assert opening.mix
+    assert opening.graded is False
+    assert opening.gap_bb is None
+    assert survey.graded == 0
 
 
 def test_a_decision_the_solver_had_no_choice_about_is_not_a_close_one(tmp_path):
@@ -406,7 +443,7 @@ def test_the_filter_options_are_read_off_the_survey(survey):
     seats, families = filter_options(survey.readings)
 
     assert seats == ("SB", "BB"), "in the order the walk met them"
-    assert families == ("open", "defend", "limp")
+    assert families == ("unopened", "vs open", "bb option")
 
 
 def test_a_survey_of_a_tree_with_no_root_is_empty_not_broken():
@@ -446,7 +483,7 @@ def test_the_record_is_read_through_the_history_own_aggregates(history):
     assert [leak.key for leak in trained.positions] == ["BB", "SB"], "the seat that costs most per hand leads"
     assert trained.positions[0].hands == 2
     assert trained.positions[0].per_hand == pytest.approx(1.00)
-    assert [leak.key for leak in trained.families] == ["defend", "open"]
+    assert [leak.key for leak in trained.families] == ["vs open", "unopened"]
     assert trained.nodes and trained.nodes[0].key.startswith("BB:")
     assert "double-suited" in [leak.key for leak in trained.classes], "the hand classes come through the history's join"
     assert len(trained.trend) == 1

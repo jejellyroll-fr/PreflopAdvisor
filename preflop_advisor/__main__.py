@@ -66,6 +66,10 @@ def smoke_test(app: QApplication, report: str) -> int:
     previous = sys.excepthook
     sys.excepthook = record
     try:
+        from .card_art import BUILTIN_WHITE_DECK, load_deck
+
+        if load_deck(BUILTIN_WHITE_DECK) is None:
+            raise RuntimeError("The bundled White card deck could not be loaded.")
         ui = MainWindow()
         ui.show()
         QTimer.singleShot(0, app.quit)

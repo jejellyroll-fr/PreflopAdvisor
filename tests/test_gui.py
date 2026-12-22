@@ -6,6 +6,12 @@ exactly where the interesting regressions live. These tests click real buttons w
 """
 
 import json
+import random
+import sys
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
@@ -20,14 +26,14 @@ from preflop_advisor.gui import DEFAULT_WINDOW_SIZE, DatabaseProgress, MainWindo
 from preflop_advisor.hand_classes import classify
 from preflop_advisor.hand_convert_helper import convert_hand
 from preflop_advisor.hand_review_panel import COLUMNS as REVIEW_COLUMNS
-from preflop_advisor.history import TrainingAnswer, default_path
+from preflop_advisor.history import TrainingAnswer, canonical_hand_key, default_path
 from preflop_advisor.node_explorer_panel import EMPTY_STATE
 from preflop_advisor.outputframe import short_action_label
 from preflop_advisor.position_selector import PositionSelector
 from preflop_advisor.sampler import DEFAULT_POOL, MODES
 from preflop_advisor.simulation_catalog_panel import COLUMNS as CATALOG_COLUMNS
 from preflop_advisor.simulation_catalog_panel import CatalogPanel
-from preflop_advisor.strategy import Node, node_for, node_identity, provider_for
+from preflop_advisor.strategy import Node, StrategyResult, node_for, node_identity, provider_for
 from preflop_advisor.trainer import Spot
 from preflop_advisor.tree_reader import TreeReader
 from preflop_advisor.tree_selector import TreeSelector, ante_of
@@ -253,6 +259,191 @@ def test_main_window_builds_without_swallowing_errors(main_window, capsys):
     assert "Error" not in capsys.readouterr().out
 
 
+def test_a_trainer_study_uses_a_shared_assignment_and_resumes_the_pending_item(main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.study_seed.setValue(610)
+    trainer.study_policy_choice.setCurrentIndex(0)
+    trainer.start_study()
+
+    assert trainer.study_progress is not None, trainer.study_status_label.text()
+    assert trainer.question is not None
+    assert trainer.study_progress.assignment.budget == 2
+    pending = trainer.study_progress.presented_ids[-1]
+    other_arms = [
+        trainer.history.load_study(f"{trainer.study_key}:{policy}") for policy in ("fixed", "random", "adaptive")
+    ]
+    assert all(arm is not None for arm in other_arms)
+    assert len({arm.assignment for arm in other_arms if arm is not None}) == 1
+
+    trainer.start_study()
+    assert trainer.question is not None
+    assert trainer.study_progress is not None
+    assert trainer.study_progress.presented_ids[-1] == pending
+
+    trainer.answer(trainer.question.actions()[0])
+    assert trainer.study_progress.completed == 1
+    stored = trainer.history.load_study(f"{trainer.study_key}:fixed")
+    assert stored is not None
+    assert stored.completed == 1
+    trainer.study_policy_choice.setCurrentIndex(1)
+    trainer.start_study()
+    assert trainer.study_progress is not None
+    assert trainer.study_progress.policy == "random"
+    assert trainer.study_progress.assignment == stored.assignment
+
+
+def test_a_completed_study_comparison_stays_visible_when_resumed(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.question is not None
+    dealt: list[bool] = []
+    monkeypatch.setattr(trainer, "study_comparison_summary", lambda _key: "Observed delayed comparison")
+    monkeypatch.setattr(trainer, "next_hand", lambda: dealt.append(True))
+
+    trainer.start_study()
+
+    assert trainer.study_status_label.text() == "Observed delayed comparison"
+    assert dealt == []
+    assert trainer.question is None
+    assert trainer.question_study_item_id is None
+
+
+def test_blind_assessment_feedback_waits_until_all_arms_finish(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.question is not None
+    assert trainer.study_progress is not None
+    monkeypatch.setattr(type(trainer.study_progress), "record_assessment", lambda self, *_args, **_kwargs: None)
+    monkeypatch.setattr(trainer, "study_comparison_summary", lambda _key: "")
+    remembered: list[tuple[str, str | None, str | None]] = []
+    revealed: list[bool] = []
+    monkeypatch.setattr(
+        trainer,
+        "remember",
+        lambda *_args: remembered.append(
+            (trainer.study_question_phase, trainer.question_study_item_id, trainer.study_key)
+        ),
+    )
+    monkeypatch.setattr(trainer, "reveal", lambda *_args, **_kwargs: revealed.append(True))
+    trainer.study_question_phase = "assessment"
+    trainer.question_study_item_id = trainer.study_item_id(trainer.question)
+    assert trainer.study_question_phase == "assessment"
+    assert trainer.question_study_item_id is not None
+
+    type(trainer).answer(trainer, trainer.question.actions()[0])
+
+    assert remembered == [], remembered
+    assert revealed == []
+    assert "withheld" in trainer.verdict_label.text()
+
+
+def test_study_candidate_generation_uses_its_seed_not_the_trainers_prior_rng(qtbot, main_window, tmp_path):
+    first = main_window.trainer
+    second_window = MainWindow(history_path=default_path(tmp_path / "second"))
+    qtbot.addWidget(second_window)
+    second = second_window.trainer
+    for trainer, state in ((first, 7), (second, 901)):
+        trainer.study_budget.setValue(3)
+        trainer.study_seed.setValue(610)
+        trainer.rng = random.Random(state)
+        trainer.start_study()
+        assert trainer.study_progress is not None, trainer.study_status_label.text()
+
+    assert first.study_progress is not None
+    assert second.study_progress is not None
+    assert first.study_progress.assignment == second.study_progress.assignment
+
+
+def test_study_setup_clears_an_old_question_before_tree_validation(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.next_hand()
+    assert trainer.question is not None
+    monkeypatch.setattr(trainer, "tree_source", lambda: None)
+
+    trainer.start_study()
+
+    assert trainer.question is None
+    assert trainer.question_study_item_id is None
+    assert trainer.buttons == []
+
+
+def test_starting_a_study_clears_review_queue_provenance(main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.study_progress is not None
+    trainer.session_spots = [trainer.question.spot]
+    trainer.session_source_decision_ids = ["reviewed-source"]
+    trainer.source = "reviewed-source"
+    trainer.exercise_mode = "source-retraining"
+    trainer.source_decision_id = "reviewed-source"
+    trainer.question_source = "reviewed-source"
+    trainer.question_exercise_mode = "source-retraining"
+    trainer.question_source_decision_id = "reviewed-source"
+
+    trainer.start_study()
+
+    assert trainer.session_spots == []
+    assert trainer.session_source_decision_ids == []
+    assert trainer.source == ""
+    assert trainer.exercise_mode == "node-practice"
+    assert trainer.source_decision_id is None
+    assert trainer.question_source == ""
+    assert trainer.question_exercise_mode == "node-practice"
+    assert trainer.question_source_decision_id is None
+
+
+def test_study_candidates_group_suit_isomorphic_hands_across_action_families(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.next_hand()
+    question = trainer.question
+    assert question is not None
+    assert question.node is not None
+    suit_swap = str.maketrans({"d": "c", "c": "d", "h": "s", "s": "h"})
+    related = replace(question, hand=question.hand.translate(suit_swap))
+    related_node = replace(related.node, path=(("SB", "Raise"),))
+    related = replace(related, node=related_node)
+    all_in = replace(question, node=replace(question.node, path=(("SB", "All_In"),)))
+    items = (question, related, all_in)
+    generated = []
+
+    def candidate(_provider, _spot, _cards):
+        item = items[len(generated) % len(items)]
+        generated.append(item)
+        return item
+
+    monkeypatch.setattr(trainer, "candidate", candidate)
+
+    candidates = trainer.study_candidates(None, [question.spot], "PLO", seed=610)
+
+    assert len(generated) > 2
+    assert len(candidates) == 3
+    assert len({candidate.family for candidate in candidates.values()}) == 1
+    assert next(iter(candidates.values())).family == canonical_hand_key(question.hand)
+
+
+def test_leaving_a_study_for_an_external_question_cannot_score_its_pending_item(main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.question is not None
+    assert trainer.study_progress is not None
+    study_key = trainer.study_key
+    pending = trainer.study_progress.presented_ids[-1]
+
+    trainer.pause_study("Exact replay opened.")
+    trainer.answer(trainer.question.actions()[0])
+
+    stored = trainer.history.load_study(f"{study_key}:fixed")
+    assert stored is not None
+    assert stored.completed == 0
+    assert stored.presented_ids[-1] == pending
+    assert trainer.study_progress is None
+
+
 def test_selecting_a_hand_populates_the_grid(qtbot, main_window):
     main_window.card_selector.set_num_cards(4)
     for row, column in (ACE_OF_HEARTS, KING_OF_HEARTS, QUEEN_OF_HEARTS, JACK_OF_HEARTS):
@@ -451,14 +642,19 @@ def test_a_taller_window_goes_to_the_results(qtbot, main_window):
     main_window.show()
     main_window.resize(1360, 720)
     qtbot.wait(20)
+    initial_window_height = main_window.height()
     band_height = main_window.input_frame.height()
     output_height = main_window.output_frame.height()
 
     main_window.resize(1360, 1040)
     qtbot.wait(20)
 
+    window_growth = main_window.height() - initial_window_height
+    output_growth = main_window.output_frame.height() - output_height
+    assert window_growth > 0
     assert main_window.input_frame.height() == band_height
-    assert main_window.output_frame.height() > output_height + 250
+    assert output_growth > 0
+    assert output_growth >= window_growth - 40
 
 
 @pytest.mark.parametrize("players", [7, 8, 9])
@@ -629,6 +825,64 @@ def test_answering_grades_the_choice_and_reveals_the_strategy(qtbot, main_window
     assert trainer.verdict_label.text(), "the answer must be scored on screen"
     assert len(trainer.tiles) == len(question.results), "every action's numbers are shown"
     assert all(not button.isEnabled() for button in trainer.buttons), "no answering twice"
+
+
+def test_frequency_estimate_is_collected_before_reveal_and_saved_separately(main_window, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+
+    from preflop_advisor import trainer_panel
+
+    trainer = main_window.trainer
+    trainer.next_hand()
+    question = trainer.question
+    assert question is not None
+    from dataclasses import replace
+
+    assert question.results
+    estimate = 1.0 / len(question.results)
+    question = replace(
+        question,
+        results=tuple(replace(result, frequency=estimate) for result in question.results),
+    )
+    trainer.question = question
+    target = {result.action: result.frequency for result in question.results}
+
+    class AcceptedEstimate:
+        def __init__(self, actions, _parent):
+            self.actions = actions
+
+        def exec(self):
+            assert trainer.tiles == [], "the strategy must not be visible before the estimate"
+            return QDialog.DialogCode.Accepted
+
+        def estimate(self):
+            return target
+
+    monkeypatch.setattr(trainer_panel, "FrequencyEstimateDialog", AcceptedEstimate)
+    trainer.estimate_frequencies()
+    assert trainer.tiles == []
+    assert trainer.frequency_estimate == target
+
+    trainer.answer(question.actions()[0])
+    stored = main_window.history.answers()[0]
+
+    assert stored.frequency_brier == pytest.approx(0.0)
+    assert dict(stored.frequency_estimate or ()) == target
+    assert dict(stored.target_frequencies) == target
+    assert trainer.stat_labels["Frequency Brier"].text().startswith("0.000 (1)")
+
+
+def test_in_memory_mix_fidelity_uses_canonical_hand_identity(main_window):
+    from dataclasses import replace
+
+    trainer = main_window.trainer
+    trainer.next_hand()
+    question = trainer.question
+    assert question is not None
+    first_suit_isomorph = replace(question, hand="AhKs4h3s")
+    second_suit_isomorph = replace(question, hand="AdKc4d3c")
+
+    assert trainer.mix_context_key(first_suit_isomorph) == trainer.mix_context_key(second_suit_isomorph)
 
 
 def test_the_session_tally_follows_the_answers(qtbot, main_window):
@@ -899,12 +1153,8 @@ def test_a_sparse_holdem_node_is_asked(main_window, tmp_path, monkeypatch):
     assert convert_hand(question.hand) == "AKs"
 
 
-def test_an_empty_action_file_does_not_hide_a_full_one(main_window, tmp_path, monkeypatch):
-    """A spot is one file per action, and a truncated export can leave one of them empty.
-
-    Looking only at the first that exists let the empty Fold hide the Call beside it, and
-    the spot was passed over as though the tree had nothing for it.
-    """
+def test_a_partial_action_set_is_not_offered_for_economic_grading(main_window, tmp_path, monkeypatch):
+    """A hand absent from the fold file keeps the legal EV vector incomplete."""
     from preflop_advisor import trainer_panel
 
     folder = tmp_path / "lopsided"
@@ -916,9 +1166,8 @@ def test_an_empty_action_file_does_not_hide_a_full_one(main_window, tmp_path, mo
 
     main_window.trainer.next_hand()
 
-    question = main_window.trainer.question
-    assert question is not None
-    assert convert_hand(question.hand) == "AAAA"
+    assert main_window.trainer.question is None
+    assert "No situation in this tree answered" in main_window.trainer.spot_label.text()
 
 
 # --------------------------------------------------------------------------------------
@@ -1328,7 +1577,7 @@ def test_a_filter_that_matches_nothing_says_so(main_window):
     trainer = main_window.trainer
     trainer.next_hand()
     trainer.hero_filter.setCurrentIndex(trainer.hero_filter.findData("SB"))
-    trainer.family_filter.setCurrentIndex(trainer.family_filter.findData("defend"))
+    trainer.family_filter.setCurrentIndex(trainer.family_filter.findData("vs open"))
 
     trainer.next_hand()
 
@@ -1450,6 +1699,17 @@ def test_the_sampling_mode_is_read_off_the_bar(main_window):
     assert trainer.sampling == "close"
 
 
+def test_the_trainer_explains_why_a_sampled_decision_was_weighted(main_window):
+    trainer = main_window.trainer
+    trainer.sampling_choice.setCurrentIndex(trainer.sampling_choice.findData("close"))
+
+    trainer.next_hand()
+
+    assert trainer.question is not None
+    assert trainer.selection_reason_label.text().startswith("Close-decision weighting:")
+    assert "receive more weight" in trainer.selection_reason_label.text()
+
+
 def test_a_difficulty_aware_mode_looks_past_the_first_spot(main_window):
     """A mode that weighs candidates has to be shown more than one to weigh."""
     trainer = main_window.trainer
@@ -1519,6 +1779,102 @@ def test_a_weakness_session_can_be_answered_before_it_has_a_history(main_window)
     assert trainer.question is not None
 
 
+def test_a_weakness_session_reads_only_the_selected_simulation(main_window):
+    trainer = main_window.trainer
+    assert trainer.history is not None
+    line = [("SB", "Raise")]
+    trainer.simulation_id = "selected-table"
+    trainer.game = "PLO"
+    trainer.stack = 100.0
+    trainer.seats = ["SB", "BB"]
+    trainer.ante = 0.0
+    trainer.strategy_revision = "strategy-revision-1"
+    trainer.economic_context_id = "cash-rake-5"
+    trainer.identity_status = "verified"
+
+    for simulation_id, loss in (("other-table", 0.0), ("selected-table", 1.0)):
+        trainer.history.record(
+            TrainingAnswer(
+                hero="BB",
+                line=line,
+                hand="AhKs4h3s",
+                chosen="Call",
+                best="Raise",
+                ev_loss=loss,
+                verdict="Mistake",
+                simulation="HU",
+                simulation_id=simulation_id,
+                game=trainer.game,
+                stack_bb=trainer.stack,
+                table_size=len(trainer.seats),
+                ante_bb=trainer.ante,
+                strategy_revision=trainer.strategy_revision,
+                economic_context_id=trainer.economic_context_id,
+                identity_status="verified",
+            )
+        )
+
+    record = trainer.track_record()
+    node_id = node_identity(node_for("BB", line))
+
+    assert record is not None
+    assert record.hands == {node_id: 1}
+    assert record.losses[node_id] == pytest.approx(1.0)
+
+
+def test_a_weakness_session_keeps_each_solved_context_dimension_separate(main_window):
+    trainer = main_window.trainer
+    assert trainer.history is not None
+    line = [("SB", "Raise")]
+    trainer.simulation_id = "selected-table"
+    trainer.game = "PLO"
+    trainer.stack = 40.0
+    trainer.seats = ["UTG", "MP", "CO", "BU", "SB", "BB"]
+    trainer.ante = 0.0
+    trainer.strategy_revision = "strategy-revision-1"
+    trainer.economic_context_id = "cash-rake-5"
+    trainer.identity_status = "verified"
+    context = {
+        "simulation_id": trainer.simulation_id,
+        "game": trainer.game,
+        "stack_bb": trainer.stack,
+        "table_size": len(trainer.seats),
+        "ante_bb": trainer.ante,
+        "strategy_revision": trainer.strategy_revision,
+        "economic_context_id": trainer.economic_context_id,
+        "identity_status": trainer.identity_status,
+    }
+    mismatches = (
+        {"stack_bb": 100.0},
+        {"game": "PLO8"},
+        {"table_size": 9},
+        {"ante_bb": 0.1},
+        {"strategy_revision": "strategy-revision-2"},
+        {"economic_context_id": "cash-rake-10"},
+    )
+    for loss, changes in enumerate(({}, *mismatches), start=0):
+        trainer.history.record(
+            TrainingAnswer(
+                hero="BB",
+                line=line,
+                hand="AhKs4h3s",
+                chosen="Call",
+                best="Raise",
+                ev_loss=float(loss),
+                verdict="Mistake",
+                simulation="HU",
+                **{**context, **changes},
+            )
+        )
+
+    record = trainer.track_record()
+    node_id = node_identity(node_for("BB", line))
+
+    assert record is not None
+    assert record.hands == {node_id: 1}
+    assert record.losses[node_id] == pytest.approx(0.0)
+
+
 def test_the_chooser_itself_shows_the_pinned_node(main_window):
     """A pin the chooser does not show cannot be let go of.
 
@@ -1576,6 +1932,16 @@ def test_a_node_the_trainer_cannot_grade_is_not_offered_for_drilling(tmp_path, m
 
     assert explorer.train_button.isEnabled() is False
     assert "not drilled" in explorer.notes.text()
+
+
+def test_invalid_ev_units_do_not_offer_a_trainer_question(main_window):
+    trainer = main_window.trainer
+    result = (StrategyResult("Call", 1.0, 0.0),)
+    assert trainer.asks(result, REFERENCE_HAND, ("Call",)) is True
+    assert trainer.asks(result, REFERENCE_HAND) is False
+    trainer.chips_per_bb = 0.0
+
+    assert trainer.asks(result, REFERENCE_HAND, ("Call",)) is False
 
 
 def test_the_explorer_says_so_when_there_is_nothing_to_walk(main_window):
@@ -1749,6 +2115,9 @@ def reviewed_hand(**fields):
         "game": "PLO",
         "table_size": 2,
         "effective_stack_bb": 100.0,
+        "ante_bb": 0.0,
+        "blinds": {"sb_bb": 0.5, "bb_bb": 1.0},
+        "tournament": None,
         "seats": ["SB", "BB"],
         "actions": [{"seat": "SB", "action": "Fold"}],
     }
@@ -1805,6 +2174,7 @@ def review(main_window, tmp_path):
             "ante": 0.0,
             "kind": "csv",
             "columns": {},
+            "meta": {"sb_bb": "0.5", "bb_bb": "1", "context": "cash"},
         }
     ]
     panel.load(str(path))
@@ -1818,6 +2188,128 @@ def test_loading_a_review_lists_the_decisions_worst_first(review):
     assert shown[0].ev_loss_bb == pytest.approx(1.7)
     assert shown[2].ev_loss_bb is None, "an unsized raise is not priced, and is not ranked as if it were"
     assert review.table.rowCount() == 3
+
+
+def test_source_selected_action_zero_tracks_its_row_through_sorting_and_filters(review):
+    path = review.path
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    document["hands"][2]["selected_decision"] = 0
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle)
+    review.load(path)
+
+    assert review.table.currentRow() == 2
+    assert review.table.item(review.table.currentRow(), 0).text() == "unsized"
+    assert "unavailable" in review.problems.text()
+
+    review.status_choice.setCurrentIndex(review.status_choice.findData("exact"))
+
+    assert review.table.currentRow() == -1
+    assert "hidden by the current filters" in review.problems.text()
+
+
+def test_source_selected_actions_in_multiple_hands_remain_selected(review):
+    path = review.path
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    document["hands"][0]["selected_decision"] = 0
+    document["hands"][2]["selected_decision"] = 0
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle)
+    review.load(path)
+
+    assert {index.row() for index in review.table.selectionModel().selectedRows()} == {0, 2}
+    assert review.table.currentRow() == 0
+
+
+def test_producer_selected_hero_turn_stays_focused_in_the_review(qtbot, review):
+    fixture = Path(__file__).parent / "fixtures" / "fpdb-v1" / "golden.json"
+
+    review.load(str(fixture))
+    qtbot.waitUntil(lambda: review.review is not None and review.review.path == str(fixture), timeout=5000)
+
+    current_row = review.table.currentRow()
+    selected_rows = {index.row() for index in review.table.selectionModel().selectedRows()}
+    assert current_row >= 0
+    assert current_row in selected_rows
+    selected_ids = {review.table.item(row, 0).text() for row in selected_rows}
+    assert any("selected-second-hero-turn" in hand_id for hand_id in selected_ids)
+    assert "Selected action 2 for Synthetic#selected-second-hero-turn is unavailable" in review.problems.text()
+
+
+def test_large_hand_review_streams_results_and_pages_without_losing_source_identity(qtbot, review, tmp_path):
+    source = json.loads(Path(review.path).read_text(encoding="utf-8"))
+    hand = source["hands"][0]
+    source["hands"] = [{**hand, "hand_id": f"batch-{index}"} for index in range(600)]
+    path = tmp_path / "large-review.json"
+    path.write_text(json.dumps(source), encoding="utf-8")
+
+    review.load(str(path))
+
+    assert review._review_job is not None
+    qtbot.waitUntil(lambda: review.review is not None and len(review.review.decisions) == 600, timeout=10000)
+    assert review.table.rowCount() == 500
+    assert not review.more_button.isHidden()
+    first_identity = review.table.item(0, 0).data(Qt.ItemDataRole.UserRole)
+
+    qtbot.mouseClick(review.more_button, Qt.LeftButton)
+
+    assert review.table.rowCount() == 600
+    assert first_identity == (review.table.item(0, 0).text(), 0)
+
+
+def test_newer_small_document_wins_over_a_stale_large_review(qtbot, review, tmp_path):
+    source = json.loads(Path(review.path).read_text(encoding="utf-8"))
+    source["hands"] = [{**source["hands"][0], "hand_id": f"stale-{index}"} for index in range(5000)]
+    stale = tmp_path / "stale-review.json"
+    stale.write_text(json.dumps(source), encoding="utf-8")
+    current = tmp_path / "current-review.json"
+    current.write_text(Path(review.path).read_text(encoding="utf-8"), encoding="utf-8")
+
+    review.load(str(stale))
+    review.load(str(current))
+    qtbot.waitUntil(lambda: review.review is not None and review.review.path == str(current), timeout=5000)
+    if review._review_job is not None:
+        qtbot.waitUntil(lambda: not review._review_job.isRunning(), timeout=10000)
+
+    assert review.review is not None
+    assert review.review.path == str(current)
+
+
+def test_canceling_a_large_review_restores_the_panel(qtbot, review, tmp_path):
+    prior_review = review.review
+    assert prior_review is not None
+    source = json.loads(Path(review.path).read_text(encoding="utf-8"))
+    hand = source["hands"][0]
+    source["hands"] = [{**hand, "hand_id": f"cancel-{index}"} for index in range(5000)]
+    path = tmp_path / "canceled-review.json"
+    path.write_text(json.dumps(source), encoding="utf-8")
+
+    review.load(str(path))
+    job = review._review_job
+    assert job is not None
+    review.cancel_load()
+
+    qtbot.waitUntil(lambda: not job.isRunning(), timeout=10000)
+    qtbot.waitUntil(lambda: review.load_button.isEnabled(), timeout=5000)
+    assert review._load_progress is None
+    assert review.review is not None
+    if review.review.path == str(path):
+        assert review.heading.text().startswith("Review canceled. Partial results:")
+    else:
+        assert review.review is prior_review
+        assert review.heading.text().endswith(prior_review.path)
+
+
+def test_an_invalid_source_selected_action_is_reported_without_substitution(review):
+    path = review.path
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    document["hands"][2]["selected_decision"] = 7
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle)
+    review.load(path)
+
+    assert review.table.selectedIndexes() == []
+    assert "selected decision is not a hero action" in review.problems.text()
     assert review.table.isSortingEnabled() is False, "Qt must not reorder the rows behind shown()"
 
 
@@ -1844,7 +2336,7 @@ def test_the_review_offers_the_lines_and_simulations_it_holds(review):
     families = [review.family_choice.itemText(index) for index in range(review.family_choice.count())]
 
     assert "Any line" in families
-    assert "open" in families, "the root decision is an open, from the hero's side of it"
+    assert "unopened" in families, "the root decision is an unopened opportunity"
     assert review.simulation_choice.count() == 2, "any simulation, and the one that matched"
 
 
@@ -1869,6 +2361,50 @@ def test_train_my_mistakes_starts_one_session_over_the_worst_decisions(review):
     assert trainer.question is not None
     assert trainer.question.spot.hero == "SB", "the 1.7bb mistake is asked before the 0.1bb one"
     assert trainer.question.spot.line == [], "and it is the root node, not the real hand"
+    assert trainer.question_source == "reviewed"
+    assert trainer.question_source_decision_id
+
+
+def test_retraining_a_batch_keeps_each_source_decision_without_storing_the_file_path(review):
+    review.train_mistakes()
+    trainer = review.window().trainer
+    assert trainer.question is not None
+    first_source_id = trainer.question_source_decision_id
+    assert first_source_id
+
+    trainer.answer(trainer.buttons[0].text())
+
+    stored = trainer.history.answers()[-1]
+    assert stored.source == "reviewed"
+    assert stored.exercise_mode == "source-retraining"
+    assert stored.source_decision_id == first_source_id
+    assert str(review.review.path) not in (stored.source or "")
+
+
+def test_a_multi_spot_session_rotates_each_source_id_with_its_exercise(review):
+    trainer = review.window().trainer
+    trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    spot = entry.decision.spot(entry.match.node)
+    trainer.train_spots([spot, spot], source_decision_ids=["source-one", "source-two"])
+
+    assert trainer.question is not None
+    assert trainer.question_source_decision_id == "source-one"
+    trainer.answer(trainer.question.actions()[0])
+    trainer.next_hand()
+
+    assert trainer.question is not None
+    assert trainer.question_source_decision_id == "source-two"
+    trainer.answer(trainer.question.actions()[0])
+    assert {answer.source_decision_id for answer in trainer.history.answers()[-2:]} == {"source-one", "source-two"}
+
+
+def test_source_decision_identity_does_not_depend_on_the_review_file_location(review):
+    decision = review.shown()[0].decision
+    moved = replace(decision, hand=replace(decision.hand, source="/another/location/renamed.json"))
+
+    assert moved.source_decision_id == decision.source_decision_id
+    assert replace(decision, index=decision.index + 1).source_decision_id != decision.source_decision_id
 
 
 def test_drilling_a_reviewed_decision_moves_the_window_to_the_simulation_it_matched(review):
@@ -1898,6 +2434,133 @@ def test_drilling_a_reviewed_decision_moves_the_window_to_the_simulation_it_matc
     assert selector.get_tree_infos()["table_key"] == matched
     assert window.trainer.pinned_spot is not None
     assert window.trainer.question is not None, "the session runs on the tree it matched"
+
+
+def test_exact_replay_asks_the_original_cards_and_records_source_decision(qtbot, review):
+    window = review.window()
+    # This fixture supplies a temporary tree directly to the review panel; make the trainer
+    # read that same configured simulation after the window switches to its matching key.
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    review.table.selectRow(0)
+    entry = review.selected()[0]
+    original = entry.decision
+
+    qtbot.mouseClick(review.replay_selected_button, Qt.MouseButton.LeftButton)
+
+    question = window.trainer.question
+    assert question is not None, (
+        window.trainer.spot_label.text(),
+        review.problems.text(),
+        entry.match.status,
+        entry.match.simulation,
+    )
+    assert window.trainer.exercise_mode == "exact-replay"
+    assert question.hand.replace(" ", "") == original.hand.hero_cards.replace(" ", "")
+    assert question.spot.line == list(entry.match.node.path)
+    assert question.table is not None
+    assert question.table.pot == pytest.approx(original.pot_bb)
+    assert question.table.to_call == pytest.approx(original.taken.to_call_bb)
+    assert not hasattr(question, "taken"), "the source action is withheld until the answer is submitted"
+    assert window.trainer.tiles == []
+    assert window.trainer.spot_choice.currentText() == question.spot.label
+
+    window.trainer.spot_choice.setCurrentText("Any situation")
+    assert window.trainer.pinned_spot is None
+    assert window.trainer.exercise_mode == "node-practice"
+    assert window.trainer.source_decision_id is None
+
+    qtbot.mouseClick(window.trainer.buttons[0], Qt.MouseButton.LeftButton)
+
+    stored = window.history.answers()[0]
+    assert stored.exercise_mode == "exact-replay"
+    assert stored.source_decision_id
+    assert stored.hand.replace(" ", "") == original.hand.hero_cards.replace(" ", "")
+    assert stored.source is None, "no path or raw hand ID is copied into training history"
+
+    qtbot.mouseClick(window.trainer.next_button, Qt.MouseButton.LeftButton)
+    assert window.trainer.exercise_mode == "node-practice"
+    assert window.trainer.source_decision_id is None
+
+
+def test_exact_replay_requires_one_exactly_matched_decision(review):
+    review.replay_selected()
+
+    assert "exactly one" in review.problems.text()
+
+    review.table.selectRow(2)
+    review.replay_selected()
+
+    assert "unavailable" in review.problems.text()
+
+    review.table.selectRow(1)
+    review.replay_selected()
+
+    assert "effective stack is unknown" in review.window().trainer.spot_label.text()
+
+
+def test_exact_replay_refuses_a_source_stack_different_from_the_simulation(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    changed_hand = replace(entry.decision.hand, stack_bb=99.0, stack_stated=True)
+    changed_decision = replace(entry.decision, hand=changed_hand)
+    changed_entry = replace(entry, decision=changed_decision)
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "starting stack does not match" in window.trainer.spot_label.text()
+
+
+def test_exact_replay_refuses_an_abstract_hand_class(review):
+    window = review.window()
+    entry = review.shown()[0]
+    changed_hand = replace(entry.decision.hand, hero_cards="(3K)(4A)")
+    changed_entry = replace(entry, decision=replace(entry.decision, hand=changed_hand))
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "cards are absent or invalid" in window.trainer.spot_label.text()
+
+
+def test_exact_replay_revalidates_current_ante_against_loaded_review(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    changed_hand = replace(entry.decision.hand, ante_bb=1.0, ante_stated=True)
+    changed_entry = replace(entry, decision=replace(entry.decision, hand=changed_hand))
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "ante does not match" in window.trainer.spot_label.text()
+
+
+def test_exact_replay_refuses_an_amount_owed_that_disagrees_with_the_table(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    changed_action = replace(entry.decision.taken, to_call_bb=7.0)
+    changed_entry = replace(entry, decision=replace(entry.decision, taken=changed_action))
+
+    assert not window.trainer.replay_decision(changed_entry)
+    assert "amount owed does not match" in window.trainer.spot_label.text()
+
+
+def test_exact_replay_accepts_amounts_that_round_to_the_displayed_table_values(review):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+
+    assert window.trainer.replay_decision(entry)
+    assert window.trainer.selection_reason_label.text().startswith("Exact replay:")
+    question = window.trainer.question
+    assert question is not None
+    decision = entry.decision
+    # The provider table is displayed to two decimals. A source amount can retain
+    # additional precision, so compare the same values the learner actually sees.
+    slightly_different = replace(
+        decision,
+        pot_bb=decision.pot_bb + 0.004,
+        taken=replace(decision.taken, to_call_bb=decision.taken.to_call_bb + 0.004),
+    )
+
+    assert window.trainer.exact_replay_table_facts_error(question, slightly_different) == ""
 
 
 def test_a_matched_simulation_that_is_gone_is_reported_rather_than_drilled(review):
@@ -1940,7 +2603,7 @@ def test_choosing_a_situation_ends_a_review_session(main_window):
 
 
 def test_an_answer_drilled_for_a_reviewed_hand_keeps_the_link(review):
-    """The reviewed hand stays attached to what it produced, which is the traceability part."""
+    """The answer keeps an opaque source ID without persisting the hand ID or file path."""
     window = review.window()
     review.table.selectRow(0)
     review.train_selected()
@@ -1948,8 +2611,11 @@ def test_an_answer_drilled_for_a_reviewed_hand_keeps_the_link(review):
     question = window.trainer.question
     window.trainer.answer(question.actions()[0])
 
-    stored = window.history.answers()
-    assert stored[-1].source == "folded", "the hand the session was started from"
+    stored = window.history.answers()[-1]
+    assert stored.source == "reviewed"
+    assert stored.source_decision_id == review.selected()[0].decision.source_decision_id
+    assert stored.source != review.selected()[0].decision.hand.hand_id
+    assert str(review.review.path) not in stored.source
 
 
 def test_a_review_with_nothing_worth_retraining_says_so(review):
@@ -2014,11 +2680,15 @@ def analytics_tree(folder):
         "ante": 0.0,
         "kind": "csv",
         "columns": {},
+        "table_key": "analytics-table",
+        "strategy_revision": "analytics-strategy-v1",
+        "economic_context_id": "analytics-cash-rake-v1",
+        "identity_status": "verified",
     }
 
 
 @pytest.fixture
-def analytics(main_window, tmp_path):
+def analytics(qtbot, main_window, tmp_path):
     """The window's Analytics tab, over a simulation of this test's own.
 
     The tree source of the tab *and* of the Explorer is replaced: the dashboard hands a
@@ -2031,6 +2701,7 @@ def analytics(main_window, tmp_path):
     panel.tree_source = lambda: tree
     main_window.explorer.tree_source = lambda: tree
     panel.survey_tree()
+    qtbot.waitUntil(lambda: panel.survey is not None, timeout=5000)
     return panel
 
 
@@ -2049,11 +2720,71 @@ def test_the_dashboard_reads_as_three_sub_tabs(analytics):
     assert analytics.action_table.maximumHeight() > 150, "no longer capped to leave room for the others"
 
 
-def test_the_dashboard_surveys_the_selected_simulation(analytics):
+def test_poker_eval_analysis_view_labels_rows_and_ev_as_diagnostic(analytics):
+    from pathlib import Path
+
+    from preflop_advisor.analytics_panel import AnalyticsPanel
+    from preflop_advisor.poker_eval_analysis import AnalysisInspection, WeightedAnalysisSummary
+
+    digest = "a" * 64
+    inspection = AnalysisInspection(
+        path=Path("analysis.jsonl"),
+        artifact_sha256=digest,
+        decision_context_hash=digest,
+        source_sha256=digest,
+        frozen_policy_hash=digest,
+        context_identity_status="complete_references_unverified",
+        context_artifacts_verified=False,
+        hand_mapping="abstraction_key",
+        hand_card_count=None,
+        weight_kind="unit_fallback_unverified",
+        weight_semantics_status="synthetic_unverified_fallback",
+        action_descriptors=("fold", "call"),
+        row_count=2,
+        rows_with_ev=0,
+        conditional_ev_units=None,
+    )
+    summary = WeightedAnalysisSummary(
+        source_sha256=digest,
+        weight_kind="unit_fallback_unverified",
+        weight_semantics_status="synthetic_unverified_fallback",
+        context_identity_status="complete_references_unverified",
+        row_count=2,
+        coverage_scope="supplied_rows_only",
+        positive_reach_rows=2,
+        zero_reach_rows=0,
+        row_mean_action_probabilities=(("fold", 0.25), ("call", 0.75)),
+        weighted_action_probabilities=None,
+        weighted_ev_coverage=None,
+        weighted_conditional_action_evs=None,
+        weighted_status="unavailable_unverified_reach",
+    )
+
+    lines = AnalyticsPanel.strategy_analysis_metadata_lines(inspection, summary)
+    table = AnalyticsPanel.strategy_analysis_action_table(inspection, summary)
+    rows, caption = AnalyticsPanel.strategy_analysis_row_table(inspection, ())
+
+    assert any("diagnostic-only" in line for line in lines)
+    assert any("supplied rows only" in line for line in lines)
+    assert any("Conditional EV: — verified reach-mass coverage" in line for line in lines)
+    assert table.horizontalHeaderItem(2).text() == "Verified weighted frequency"
+    assert table.horizontalHeaderItem(3).text() == "EV average over EV-covered reach (diagnostic-only)"
+    assert table.item(0, 1).text() == "25.00%"
+    assert table.item(0, 2).text() == "—"
+    assert table.item(0, 3).text() == "—"
+    assert rows.rowCount() == 0
+    assert "0 of 2 rows" in caption.text()
+
+
+def test_the_dashboard_surveys_the_selected_simulation(qtbot, analytics):
+    qtbot.waitUntil(lambda: "PLO 2-max 100bb" in analytics.heading.text(), timeout=5000)
     assert "PLO 2-max 100bb" in analytics.heading.text()
     assert analytics.survey is not None
     assert [reading.identity for reading in analytics.survey.readings] == [ANALYTICS_OPEN, ANALYTICS_DEFEND]
     assert "2 decisions" in analytics.overview.text()
+    assert "Example-hand survey" in analytics.overview.text()
+    assert "not physical-combination coverage or conditional reach" in analytics.overview.text()
+    assert "Source-provided hand entries" in analytics.overview.text()
     assert "mixed" in analytics.overview.text().lower()
     assert analytics.action_table.rowCount() == 4, "the open's three, the big blind's raise, and the shared call"
     assert analytics.action_table.item(0, 0).text() == "Call", "the most offered action leads the table"
@@ -2146,6 +2877,33 @@ def test_reopening_the_dashboard_reads_the_training_columns_again(analytics):
             ev_loss=0.40,
             verdict="Mistake",
             simulation=str(analytics.tree_source()["folder"]),
+            simulation_id="analytics-table",
+            game="PLO",
+            stack_bb=100.0,
+            table_size=2,
+            ante_bb=0.0,
+            strategy_revision="analytics-strategy-v1",
+            economic_context_id="analytics-cash-rake-v1",
+            identity_status="verified",
+            pot=4.0,
+        )
+    )
+    window.history.record(
+        TrainingAnswer(
+            hero="BB",
+            line=[("SB", "Raise75")],
+            hand=REFERENCE_HAND,
+            chosen="Call",
+            best="Raise2.5bb",
+            ev_loss=8.0,
+            verdict="Mistake",
+            simulation=str(analytics.tree_source()["folder"]),
+            simulation_id="analytics-table",
+            game="PLO",
+            stack_bb=100.0,
+            table_size=2,
+            ante_bb=0.0,
+            identity_status="unverified",
             pot=4.0,
         )
     )
@@ -2177,6 +2935,14 @@ def test_the_training_section_reads_the_history(analytics):
             ev_loss=0.40,
             verdict="Mistake",
             simulation=str(analytics.tree_source()["folder"]),
+            simulation_id="analytics-table",
+            game="PLO",
+            stack_bb=100.0,
+            table_size=2,
+            ante_bb=0.0,
+            strategy_revision="analytics-strategy-v1",
+            economic_context_id="analytics-cash-rake-v1",
+            identity_status="verified",
             pot=4.0,
         )
     )
@@ -2208,6 +2974,7 @@ def test_the_training_section_can_be_read_for_one_simulation(analytics):
                 pot=1.5,
             )
         )
+    analytics.include_unverified.setChecked(True)
     analytics.refresh_performance()
 
     analytics.simulation_choice.setCurrentIndex(analytics.simulation_choice.findData("one-tree"))
@@ -2228,14 +2995,146 @@ def test_the_dashboard_says_so_when_there_is_nothing_to_study(main_window):
     assert panel.survey is None
 
 
-def test_the_dashboard_reports_a_tree_it_cannot_read(main_window):
+def test_the_dashboard_reports_a_tree_it_cannot_read(qtbot, main_window):
     panel = main_window.analytics
     panel.tree_source = lambda: {"plrs": 2, "bb": 100, "game": "PLO", "folder": "no/such/tree"}
 
     panel.survey_tree()
+    qtbot.waitUntil(lambda: "not found" in panel.heading.text(), timeout=5000)
 
     assert "not found" in panel.heading.text()
     assert panel.table.rowCount() == 0
+
+
+def test_background_survey_reports_a_failed_index_load(qtbot, analytics, tmp_path):
+    empty_tree = tmp_path / "empty-tree"
+    empty_tree.mkdir()
+    tree = analytics_tree(empty_tree)
+    tree["kind"] = "mkr"
+    analytics.tree_source = lambda: tree
+    analytics.survey = None
+    analytics._surveyed = None
+
+    analytics.survey_tree()
+    qtbot.waitUntil(lambda: "not found" in analytics.heading.text(), timeout=5000)
+
+    assert analytics.survey is None
+    assert analytics.survey_button.isEnabled()
+
+
+def test_background_survey_does_not_require_the_optional_poker_eval_engine(monkeypatch, qtbot, analytics):
+    monkeypatch.setitem(sys.modules, "pokereval", None)
+    analytics.survey = None
+    analytics._surveyed = None
+
+    analytics.survey_tree()
+    qtbot.waitUntil(lambda: analytics.survey is not None, timeout=5000)
+
+    assert analytics.survey is not None
+    assert analytics.survey.readings
+
+
+def test_analytics_native_filter_requires_a_concrete_example_and_available_engine(monkeypatch, analytics):
+    from preflop_advisor import analytics_panel
+    from preflop_advisor.hand_features import HandFeatureStatus
+
+    survey = analytics.survey
+    assert survey is not None
+    analytics._native_feature_game = True
+    monkeypatch.setattr(
+        analytics_panel,
+        "hand_features_status",
+        lambda: HandFeatureStatus(True, "available", api_version=1),
+    )
+    abstract_readings = tuple(replace(reading, example_hand="(3K)(4A)") for reading in survey.readings)
+    analytics.fill_filters(replace(survey, readings=abstract_readings))
+
+    assert not analytics.native_feature_choice.isEnabled()
+    assert "abstract suits are not inferred" in analytics.native_feature_status.text()
+
+    concrete = replace(survey.readings[0], example_hand="AsAhKsKh")
+    analytics.fill_filters(replace(survey, readings=(concrete, *survey.readings[1:])))
+
+    assert analytics.native_feature_choice.isEnabled()
+    analytics.native_feature_choice.setCurrentIndex(analytics.native_feature_choice.findData("paired:one"))
+    assert analytics.filters().native_feature == "paired:one"
+
+    abstract_readings = tuple(replace(reading, example_hand="(3K)(4A)") for reading in survey.readings)
+    analytics.fill_filters(replace(survey, readings=abstract_readings))
+
+    assert not analytics.native_feature_choice.isEnabled()
+    assert analytics.filters().native_feature is None
+
+
+def test_trainer_native_filter_is_disabled_when_the_optional_engine_is_unavailable(monkeypatch, main_window):
+    from preflop_advisor import trainer_panel
+    from preflop_advisor.hand_features import HandFeatureStatus
+
+    monkeypatch.setattr(
+        trainer_panel,
+        "hand_features_status",
+        lambda: HandFeatureStatus(False, "unavailable", "not installed"),
+    )
+    trainer = main_window.trainer
+    trainer._filter_options = None
+    trainer.update_filter_options(["SB", "BB"], "PLO")
+
+    assert not trainer.native_feature_filter.isEnabled()
+    assert "not installed" in trainer.native_feature_status.text()
+
+
+def test_trainer_clears_native_filter_when_switching_to_an_unsupported_game(monkeypatch, main_window):
+    from preflop_advisor import trainer_panel
+    from preflop_advisor.hand_features import HandFeatureStatus
+
+    monkeypatch.setattr(
+        trainer_panel,
+        "hand_features_status",
+        lambda: HandFeatureStatus(True, "available", api_version=1),
+    )
+    trainer = main_window.trainer
+    trainer._filter_options = None
+    trainer.update_filter_options(["SB", "BB"], "PLO")
+    trainer.native_feature_filter.setCurrentIndex(trainer.native_feature_filter.findData("paired:one"))
+    assert trainer.filter.native_feature == "paired:one"
+
+    trainer.update_filter_options(["SB", "BB"], "NL")
+
+    assert not trainer.native_feature_filter.isEnabled()
+    assert trainer.native_feature_filter.currentData() is None
+    assert trainer.filter.native_feature is None
+
+
+def test_closing_and_reopening_analytics_cancels_then_restarts_the_survey(monkeypatch, qtbot, analytics):
+    from preflop_advisor.analytics import StrategySurvey
+
+    started = threading.Event()
+    cancel_seen = threading.Event()
+    original_run = StrategySurvey.run
+
+    def wait_for_close(self, *, cancelled=None, progress=None):
+        if not started.is_set():
+            started.set()
+            while cancelled is not None and not cancelled():
+                time.sleep(0.001)
+            cancel_seen.set()
+        return original_run(self, cancelled=cancelled, progress=progress)
+
+    monkeypatch.setattr(StrategySurvey, "run", wait_for_close)
+    analytics.survey = None
+    analytics._surveyed = None
+
+    analytics.survey_tree()
+    job = analytics._survey_job
+    assert job is not None
+    qtbot.waitUntil(started.is_set, timeout=5000)
+    analytics.close()
+
+    assert not job.isRunning()
+    assert cancel_seen.is_set()
+    analytics.show()
+    analytics.survey_tree()
+    qtbot.waitUntil(lambda: analytics.survey is not None, timeout=5000)
 
 
 def test_a_saved_setting_makes_the_dashboard_survey_again(main_window):
@@ -2264,7 +3163,7 @@ HU_SIMULATION = {
     "infos": "no Rake",
     "ante": 0.0,
     "kind": "monker",
-    "meta": {},
+    "meta": {"sb_bb": "0.5", "bb_bb": "1", "context": "cash"},
 }
 
 
@@ -2286,7 +3185,7 @@ def test_the_catalog_s_declarations_read_across_one_line_per_theme(catalog):
         return catalog.form.getItemPosition(index)[0]
 
     lines = [
-        (catalog.enabled_check, catalog.context_combo),
+        (catalog.enabled_check, catalog.context_combo, catalog.payout_model_combo),
         (catalog.rake_percent_edit, catalog.rake_cap_edit, catalog.rake_cap_unit_combo, catalog.rake_profile_edit),
         (catalog.sb_edit, catalog.bb_edit, catalog.aliases_edit),
         (catalog.solver_edit, catalog.version_edit, catalog.tags_edit, catalog.notes_edit),
@@ -2296,6 +3195,7 @@ def test_the_catalog_s_declarations_read_across_one_line_per_theme(catalog):
     buddies = {label.buddy(): label.text() for label in catalog.findChildren(QLabel) if label.buddy() is not None}
     assert buddies[catalog.rake_percent_edit] == "Rake (%):"
     assert buddies[catalog.context_combo] == "Context:"
+    assert buddies[catalog.payout_model_combo] == "Payout model:"
     assert all(field in buddies for line in lines for field in line if field is not catalog.enabled_check)
 
 
@@ -2332,6 +3232,19 @@ def test_declaring_a_rake_and_a_room_writes_them_beside_the_tree(catalog):
     assert catalog.config.get("TreeInfos", "Table12.bb_bb") == "1"
     assert catalog.entries[0].meta.rake.percent == pytest.approx(4.5), "and the row reads it back"
     assert catalog.table.item(0, CATALOG_COLUMNS.index("Rake")).text() == "4.5% cap 3bb"
+
+
+def test_tournament_catalog_metadata_requires_an_explicit_payout_model(catalog):
+    catalog.context_combo.setCurrentIndex(catalog.context_combo.findData("tournament"))
+    catalog.save()
+
+    assert "tournament payout model" in catalog.entries[0].meta.missing()
+
+    catalog.payout_model_combo.setCurrentIndex(catalog.payout_model_combo.findData("icm"))
+    catalog.save()
+
+    assert catalog.config.get("TreeInfos", "Table12.payout_model") == "icm"
+    assert catalog.entries[0].meta.payout_model == "icm"
 
 
 def test_a_field_left_empty_declares_nothing_at_all(catalog):
@@ -2483,7 +3396,7 @@ RAKE_TABLES = (
         "infos": "low rake",
         "ante": 0.0,
         "kind": "csv",
-        "meta": {"rake_percent": "2"},
+        "meta": {"rake_percent": "2", "sb_bb": "0.5", "bb_bb": "1", "context": "cash"},
     },
     {
         "plrs": 2,
@@ -2494,7 +3407,7 @@ RAKE_TABLES = (
         "infos": "high rake",
         "ante": 0.0,
         "kind": "csv",
-        "meta": {"rake_percent": "8"},
+        "meta": {"rake_percent": "8", "sb_bb": "0.5", "bb_bb": "1", "context": "cash"},
     },
 )
 
@@ -2513,9 +3426,11 @@ def test_the_review_shows_the_compatibility_it_judged_each_row_with(review):
     )
 
     assert review.table.horizontalHeaderItem(column).text() == "Compatible"
-    assert review.table.item(unsized, column).text() == "incompatible"
-    assert "this simulation opens 2.5bb" in review.table.item(unsized, column).toolTip()
-    assert "EV comparison: disabled" in review.table.item(unsized, column).toolTip()
+    # The selected decision is made before any action in this hand, so neither the
+    # selected raise nor its later continuation may filter the reference simulation.
+    assert review.table.item(unsized, column).text() == "exact"
+    assert "the hand holds no raise to compare" in review.table.item(unsized, column).toolTip()
+    assert "EV comparison: enabled" in review.table.item(unsized, column).toolTip()
 
 
 def test_an_approximate_simulation_is_walked_and_never_priced(review, tmp_path):
@@ -2537,7 +3452,21 @@ def test_a_row_the_catalog_would_not_price_says_which_dimension_stopped_it(revie
     assert unsized.ev_loss_bb is None
     assert unsized.match.comparable is False
     assert unsized.match.comparison is not None
-    assert unsized.match.comparison.of("sizings").status == "incompatible"
+    assert unsized.match.comparison.of("sizings").status == "note"
+
+
+def test_review_explains_a_disagreement_between_producer_and_reconstructed_pots(review):
+    entry = review.shown()[0]
+    decision = replace(
+        entry.decision,
+        pot_bb=6.25,
+        reconstructed_pot_bb=6.5,
+        pot_discrepancy_bb=-0.25,
+    )
+
+    reason = review.why_text(replace(entry, decision=decision))
+
+    assert "pot reconciliation: source 6.25bb, reconstructed 6.5bb (-0.25bb)" in reason
 
 
 def test_pinning_a_simulation_re_reads_the_document_under_it(review, tmp_path):

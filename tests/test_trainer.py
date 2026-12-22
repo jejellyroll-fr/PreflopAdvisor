@@ -11,6 +11,7 @@ import random
 import pytest
 
 from preflop_advisor.hand_convert_helper import convert_hand
+from preflop_advisor.scoring import score_choice
 from preflop_advisor.strategy import StrategyResult, node_for, provider_for
 from preflop_advisor.trainer import (
     DECK,
@@ -18,6 +19,7 @@ from preflop_advisor.trainer import (
     Session,
     Verdict,
     deal,
+    gradable,
     grade,
     hand_for_key,
     spots_for,
@@ -109,7 +111,59 @@ def test_an_action_without_an_ev_cannot_be_scored():
 
     with pytest.raises(ValueError):
         grade(mixed, "Call", CHIPS_PER_BB)
-    assert grade(mixed, "Raise100", CHIPS_PER_BB).correct
+    with pytest.raises(ValueError):
+        grade(mixed, "Raise100", CHIPS_PER_BB)
+
+
+@pytest.mark.parametrize("loss", [0.02, 0.03, 0.05, 0.25, 0.75])
+def test_scoring_threshold_boundaries_are_in_big_blinds(loss):
+    results = node(("Raise100", 0.5, 1.0), ("Call", 0.5, 1.0 - loss))
+
+    verdict = grade(results, "Call", 1.0)
+
+    assert verdict.loss == pytest.approx(loss)
+
+
+@pytest.mark.parametrize(
+    "loss,label",
+    [(0.02, "Correct"), (0.03, "Correct"), (0.05, "Correct"), (0.25, "Inaccuracy"), (0.75, "Mistake")],
+)
+def test_scoring_threshold_labels_share_the_central_boundaries(loss, label):
+    results = node(("Raise100", 0.5, 1.0), ("Call", 0.5, 1.0 - loss))
+
+    assert grade(results, "Call", 1.0).label == label
+
+
+def test_frequency_mix_with_equal_evs_has_no_economic_penalty():
+    results = node(("Raise100", 0.3, 10.0), ("Call", 0.7, 10.0))
+
+    assert grade(results, "Raise100", CHIPS_PER_BB).loss == 0.0
+    assert grade(results, "Call", CHIPS_PER_BB).loss == 0.0
+
+
+@pytest.mark.parametrize("chips_per_bb", [0.0, -1.0, float("nan"), float("inf")])
+def test_invalid_ev_units_cannot_be_graded(chips_per_bb):
+    with pytest.raises(ValueError, match="invalid_chips_per_bb"):
+        grade(MIXED, "Call", chips_per_bb)
+    assert gradable(MIXED, chips_per_bb) is False
+
+
+def test_a_nonfinite_or_duplicate_ev_vector_cannot_be_graded():
+    nonfinite = node(("Raise100", 0.5, float("nan")), ("Call", 0.5, 1.0))
+    duplicate = node(("Call", 0.5, 1.0), ("Call", 0.5, 0.5))
+
+    with pytest.raises(ValueError, match="incomplete_or_nonfinite_ev"):
+        grade(nonfinite, "Call", 1.0)
+    with pytest.raises(ValueError, match="duplicate_actions"):
+        grade(duplicate, "Call", 1.0)
+
+
+def test_missing_legal_action_makes_an_otherwise_priced_vector_unavailable():
+    score = score_choice(MIXED, "Call", CHIPS_PER_BB, legal_actions=("Fold", "Call", "Raise100", "Check"))
+
+    assert score.loss_bb is None
+    assert score.reason == "incomplete_legal_actions"
+    assert gradable(MIXED, CHIPS_PER_BB, ("Fold", "Call", "Raise100", "Check")) is False
 
 
 # --------------------------------------------------------------------------------------
@@ -183,6 +237,35 @@ def test_an_empty_session_reports_zero_rather_than_dividing_by_it():
 
     assert session.accuracy == 0
     assert session.average_pot_loss == 0
+
+
+def test_frequency_brier_is_scored_separately_and_only_when_estimated():
+    session = Session()
+    target = {"Call": 0.65, "Raise100": 0.35}
+
+    assert session.average_frequency_brier is None
+    session.record_frequency({"Call": 0.55, "Raise100": 0.45}, target)
+
+    assert session.frequency_estimates == 1
+    assert session.average_frequency_brier == pytest.approx(0.02)
+    assert session.ev_loss == 0
+
+
+def test_mix_fidelity_waits_for_repeated_identical_context_and_updates_per_context():
+    session = Session()
+    key = ("tree", "revision", "node", "hand")
+    target = {"Call": 0.5, "Raise100": 0.5}
+
+    session.record_mix(key, target, "Call")
+    assert session.average_mix_total_variation is None
+
+    session.record_mix(key, target, "Call")
+    assert session.average_mix_total_variation == pytest.approx(0.5)
+    assert session.repeated_mix_contexts == 1
+
+    session.record_mix(key, target, "Raise100")
+    assert session.average_mix_total_variation == pytest.approx(1 / 6)
+    assert session.repeated_mix_contexts == 1
 
 
 # --------------------------------------------------------------------------------------
