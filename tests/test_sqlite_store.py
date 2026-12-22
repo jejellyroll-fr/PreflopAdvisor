@@ -102,7 +102,7 @@ def test_close_waits_for_a_lookup_on_another_thread(small_tree):
     connection = store._conn
     lookup_entered = threading.Event()
     allow_lookup = threading.Event()
-    close_started = threading.Event()
+    close_lock_attempted = threading.Event()
     close_finished = threading.Event()
     results = []
 
@@ -115,19 +115,32 @@ def test_close_waits_for_a_lookup_on_another_thread(small_tree):
         def close(self):
             connection.close()
 
+    class TrackingLock:
+        def __init__(self):
+            self.lock = threading.RLock()
+
+        def __enter__(self):
+            if threading.current_thread().name == "close-worker":
+                close_lock_attempted.set()
+            self.lock.acquire()
+            return self
+
+        def __exit__(self, *args):
+            self.lock.release()
+
     store._conn = cast(sqlite3.Connection, BlockingConnection())
+    store._conn_lock = TrackingLock()
     reader = threading.Thread(target=lambda: results.append(store.lookup_hand("2.rng", REFERENCE_HAND_MONKER)))
     reader.start()
     assert lookup_entered.wait(timeout=5)
 
     def close_store():
-        close_started.set()
         store.close()
         close_finished.set()
 
-    closer = threading.Thread(target=close_store)
+    closer = threading.Thread(target=close_store, name="close-worker")
     closer.start()
-    assert close_started.wait(timeout=5)
+    assert close_lock_attempted.wait(timeout=5)
     assert not close_finished.is_set()
 
     allow_lookup.set()
