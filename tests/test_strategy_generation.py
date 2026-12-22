@@ -151,7 +151,7 @@ def test_verifier_rejects_cross_platform_or_noncanonical_paths(tmp_path, unsafe)
         verify_generation(generation)
 
 
-def test_pointer_replace_failure_removes_unpublished_generation(tmp_path, monkeypatch):
+def test_pointer_replace_failure_retains_generation_until_safe_collection(tmp_path, monkeypatch):
     import preflop_advisor.strategy_generation as generations
 
     source = tmp_path / "source"
@@ -169,7 +169,9 @@ def test_pointer_replace_failure_removes_unpublished_generation(tmp_path, monkey
     with pytest.raises(OSError, match="pointer publication"):
         _publish(source, repository)
 
-    assert list((repository / "generations").iterdir()) == []
+    retained = list((repository / "generations").iterdir())
+    assert len(retained) == 1
+    assert (retained[0] / "generation.json").is_file()
     assert not (repository / CURRENT_NAME).exists()
 
 
