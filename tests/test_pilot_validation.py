@@ -8,11 +8,20 @@ def pilot_data():
     manifest = {
         "schema": SCHEMA,
         "run_id": "run-1",
+        "participant_id": "participant-pseudonym-1",
+        "expected_arms": ["fixed"],
+        "expected_phases": ["baseline", "training", "delayed_assessment"],
+        "export_state": "complete",
         "seed": 7,
         "budget": 1,
         "assessment_delay_seconds": 10,
         "training_completed_at": now.isoformat(),
-        "context": {"context_id": "ctx", "source_id": "source", "source_hash": "sha256:test"},
+        "context": {
+            "context_id": "ctx",
+            "source_id": "source",
+            "source_hash": "sha256:test",
+            "artifact_id": "artifact-1",
+        },
         "items": [
             {
                 "item_id": "practice-1",
@@ -51,6 +60,8 @@ def pilot_data():
         )
     base = {
         "run_id": "run-1",
+        "participant_id": "participant-pseudonym-1",
+        "artifact_id": "artifact-1",
         "seed": "7",
         "budget": "1",
         "arm": "fixed",
@@ -66,15 +77,26 @@ def pilot_data():
         "chosen_frequencies": '{"Fold":0.6,"RaisePot":0.4}',
         "reference_frequencies": '{"Fold":0.5,"RaisePot":0.5}',
         "frequency_verified": "true",
+        "frequency_evidence_id": "freq-evidence-1",
         "reference_evs": '{"Fold":-1,"RaisePot":2}',
         "ev_verified": "true",
         "reach_verified": "true",
+        "ev_evidence_id": "ev-evidence-1",
+        "reach_evidence_id": "reach-evidence-1",
         "feedback_shown": "true",
     }
     rows = [
-        dict(base, phase="training", item_id="practice-1", family_id="family-1", prompted_at=now.isoformat()),
         dict(
             base,
+            presentation_id="present-training-1",
+            phase="training",
+            item_id="practice-1",
+            family_id="family-1",
+            prompted_at=now.isoformat(),
+        ),
+        dict(
+            base,
+            presentation_id="present-baseline-1",
             phase="baseline",
             item_id="holdout-1",
             family_id="family-2",
@@ -85,6 +107,7 @@ def pilot_data():
         ),
         dict(
             base,
+            presentation_id="present-delayed-1",
             phase="delayed_assessment",
             item_id="holdout-1",
             family_id="family-2",
@@ -102,8 +125,8 @@ def test_validator_accepts_versioned_provenance_and_keeps_metric_gates_separate(
     result = validate_pilot_data(manifest, rows)
 
     assert result.valid
-    assert result.counts["frequency_scored"] == 3
-    assert result.counts["economic_eligible"] == 3
+    assert result.counts["frequency_score_claimed"] == 3
+    assert result.counts["economic_claimed_with_evidence_refs"] == 3
 
 
 def test_validator_refuses_ev_without_verified_reach_and_complete_actions():
@@ -114,7 +137,7 @@ def test_validator_refuses_ev_without_verified_reach_and_complete_actions():
     result = validate_pilot_data(manifest, rows)
 
     assert result.valid is False
-    assert result.counts.get("economic_eligible", 0) == 1
+    assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 1
     assert any("verified EV must cover every legal action" in error for error in result.errors)
 
 
@@ -218,3 +241,55 @@ def test_validator_rejects_conflicting_valid_references_for_repeated_training_it
     assert not result.valid
     assert any("verified frequency reference contradicts prior responses" in error for error in result.errors)
     assert result.counts["mix_tv_eligible_item_contexts"] == 0
+
+
+def test_v2_requires_expected_arm_phases_and_pseudonymous_identity():
+    manifest, rows = pilot_data()
+    manifest["expected_arms"] = ["fixed", "random"]
+    rows[0]["participant_id"] = "different-person"
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("participant_id differs" in error for error in result.errors)
+    assert any("missing an expected arm or phase" in error for error in result.errors)
+
+
+def test_v2_rejects_boolean_seed_and_budget_and_requires_timezone_aware_answers():
+    manifest, rows = pilot_data()
+    manifest["seed"] = True
+    manifest["budget"] = True
+    rows[0]["answered_at"] = "2026-12-22T13:00:00"
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("integer seed" in error for error in result.errors)
+    assert any("positive integer" in error for error in result.errors)
+    assert any("answered_at must be a timezone-aware" in error for error in result.errors)
+
+
+def test_v2_requires_unique_presentation_id_and_evidence_references():
+    manifest, rows = pilot_data()
+    rows[1]["presentation_id"] = rows[0]["presentation_id"]
+    rows[2]["frequency_evidence_id"] = ""
+    rows[0]["ev_evidence_id"] = ""
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert not result.valid
+    assert any("duplicate presentation_id" in error for error in result.errors)
+    assert any("frequency verification requires an evidence reference" in error for error in result.errors)
+    assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 2
+
+
+def test_v2_partial_export_suppresses_completed_study_metric_counts():
+    manifest, rows = pilot_data()
+    manifest["export_state"] = "partial"
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert result.valid
+    assert any("explicitly partial" in warning for warning in result.warnings)
+    assert result.counts.get("frequency_score_claimed", 0) == 0
+    assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 0

@@ -101,21 +101,34 @@ incorrect.
 
 ## Data collection
 
+Use the `preflopadvisor-pilot/v2` manifest. It declares a pseudonymous
+participant ID, the complete expected-arm list, all expected phases, a positive
+per-arm training budget and an `export_state` (`partial` or `complete`). A
+complete export includes each expected arm in baseline, training and delayed
+assessment; partial exports are not completed-study reports.
+
 Keep one append-only CSV or JSONL export per run with these fields:
 
 ```text
-run_id,participant_id,arm,phase,seed,budget,delay_seconds,item_id,
+run_id,participant_id,presentation_id,artifact_id,arm,phase,seed,budget,delay_seconds,item_id,
 scenario_id,family_id,source_id,source_hash,context_id,variant,players,
 position,hero_hand,action_prefix,effective_stack,blinds,antes,rake,
 eligible,exclusion_reason,prompted_at,answered_at,feedback_at,chosen_action,
-chosen_frequencies,reference_frequencies,frequency_verified,
-reference_evs,ev_verified,reach_verified,feedback_shown,selection_reason
+chosen_frequencies,reference_frequencies,frequency_verified,frequency_evidence_id,
+reference_evs,ev_verified,ev_evidence_id,reach_verified,reach_evidence_id,feedback_shown,selection_reason
 ```
 
 Write one record per item presentation, including eligible misses and
-exclusions. Keep EV and frequency evidence fields distinct; a missing EV is
+exclusions. Presentation IDs must be unique independently of prompt timestamps.
+Prompt and answer timestamps must be timezone-aware ISO-8601 values. Keep EV and frequency evidence fields distinct; a missing EV is
 blank with `ev_verified=false`, never zero. Preserve the original exported
 history and manifest unchanged; make derived summaries as separate files.
+Evidence IDs are traceability references, not independent certification. A
+boolean plus an evidence reference does not prove its source claim; structural
+validation does not upgrade evidence trust.
+Validator counts therefore use `claimed` terminology for reference-backed
+frequency and economic metrics. No output from this schema is an independent
+strategy certification or economic score.
 
 ## Outcomes and denominators
 
