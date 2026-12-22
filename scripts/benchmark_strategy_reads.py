@@ -88,7 +88,7 @@ def decision_ms(processor: ActionProcessor) -> float:
     return (time.perf_counter_ns() - started) / 1_000_000
 
 
-def main() -> int:
+def _arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tree", type=Path, default=Path("ranges/HU-100bb-with-limp"))
     parser.add_argument("--repetitions", type=int, default=5, help="independent cold/rebuild repetitions")
@@ -108,93 +108,132 @@ def main() -> int:
     source = args.tree.resolve()
     if not source.is_dir():
         parser.error(f"tree directory not found: {source}")
+    return args
 
-    files = sorted(source.glob("*.rng"))
-    corpus_bytes = sum(path.stat().st_size for path in files)
-    sizes = {"range_files": len(files), "range_bytes": corpus_bytes}
-    config = configparser.ConfigParser()
-    config.read(Path("preflop_advisor/config.ini"))
-    configs = dict(config["TreeReader"]) | {"usedatabase": "yes"}
-    cold_build: list[float] = []
-    cold_cpu: list[float] = []
-    rebuild: list[float] = []
-    invalidation: list[float] = []
-    warm_lookup: list[float] = []
-    decisions: list[float] = []
-    parallel_decisions: list[float] = []
-    parallel_latency: list[float] = []
-    parallel_throughput: list[float] = []
-    parallel_cpu: list[float] = []
-    decision_cpu: list[float] = []
-    python_peak: list[int] = []
-    lock_waits: list[float] = []
-    rss_before = rss_peak_bytes()
 
+def _measure_cold_start(
+    folder: Path, configs: dict[str, Any]
+) -> tuple[Any, ActionProcessor, float, float, int, TimedLock]:
+    sqlite_store.clear_stores()
+    clear_cache()
+    tracemalloc.start()
+    wall, cpu = time.perf_counter(), time.process_time()
+    store = sqlite_store.get_store(str(folder), ".rng")
+    cold_ms = (time.perf_counter() - wall) * 1000
+    cpu_ms = (time.process_time() - cpu) * 1000
+    _current, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    if store is None:
+        raise RuntimeError(f"SQLite store unavailable for {folder}")
+    lock = TimedLock(store._conn_lock)
+    cast(Any, store)._conn_lock = lock
+    processor = ActionProcessor(
+        ["SB", "BB"],
+        {"folder": str(folder), "sb": 50, "bb": 100, "game": "PLO", "infos": "no Rake"},
+        configs,
+    )
+    return store, processor, cold_ms, cpu_ms, peak, lock
+
+
+def _measure_serial(store: Any, processor: ActionProcessor, iterations: int) -> tuple[list[float], list[float], float]:
+    lookups, decisions = [], []
+    for _ in range(iterations):
+        started = time.perf_counter_ns()
+        if store.lookup_hand("0.rng", HAND) is None:
+            raise RuntimeError("warm lookup returned no hand; refusing to benchmark fail-closed behavior")
+        lookups.append((time.perf_counter_ns() - started) / 1_000_000)
+    started_cpu = time.process_time()
+    for _ in range(iterations):
+        decisions.append(decision_ms(processor))
+    cpu_ms = (time.process_time() - started_cpu) * 1000
+    return lookups, decisions, cpu_ms
+
+
+def _measure_parallel(
+    processor: ActionProcessor, lock: TimedLock, iterations: int, threads: int
+) -> tuple[float, float, float, list[float], list[float]]:
+    started, cpu_started = time.perf_counter_ns(), time.process_time()
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        latencies = list(pool.map(decision_ms, [processor] * iterations))
+    elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
+    cpu_ms = (time.process_time() - cpu_started) * 1000
+    avg_ms = elapsed_ms / iterations
+    throughput = iterations / (elapsed_ms / 1000)
+    return avg_ms, throughput, cpu_ms, latencies, list(lock.samples)
+
+
+def _invalidate_and_rebuild(folder: Path) -> tuple[float, float]:
+    target = folder / "0.rng"
+    target.write_text(target.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    started = time.perf_counter()
+    sqlite_store.forget(str(folder))
+    invalidation_ms = (time.perf_counter() - started) * 1000
+    started = time.perf_counter()
+    rebuilt = sqlite_store.get_store(str(folder), ".rng")
+    rebuild_ms = (time.perf_counter() - started) * 1000
+    if rebuilt is None:
+        raise RuntimeError("rebuild after invalidation failed")
+    return invalidation_ms, rebuild_ms
+
+
+def _new_samples() -> dict[str, list[float]]:
+    return {
+        name: []
+        for name in (
+            "cold_build",
+            "cold_cpu",
+            "rebuild",
+            "invalidation",
+            "warm_lookup",
+            "decisions",
+            "parallel_decisions",
+            "parallel_latency",
+            "parallel_throughput",
+            "parallel_cpu",
+            "decision_cpu",
+            "python_peak",
+            "lock_wait",
+        )
+    }
+
+
+def _collect_samples(args: argparse.Namespace, source: Path, configs: dict[str, Any]) -> dict[str, list[float]]:
+    samples = _new_samples()
     with tempfile.TemporaryDirectory(prefix="preflop-strategy-bench-") as temp_dir:
-        root = Path(temp_dir)
         for iteration in range(args.repetitions):
-            folder = root / f"tree-{iteration}"
+            folder = Path(temp_dir) / f"tree-{iteration}"
             shutil.copytree(source, folder, ignore=shutil.ignore_patterns("preflop.db", "preflop.db-*"))
-            sqlite_store.clear_stores()
-            clear_cache()
-            tracemalloc.start()
-            wall = time.perf_counter()
-            cpu = time.process_time()
-            store = sqlite_store.get_store(str(folder), ".rng")
-            cold_build.append((time.perf_counter() - wall) * 1000)
-            cold_cpu.append((time.process_time() - cpu) * 1000)
-            _, peak = tracemalloc.get_traced_memory()
-            python_peak.append(peak)
-            tracemalloc.stop()
-            if store is None:
-                raise RuntimeError(f"SQLite store unavailable for {folder}")
-            lock = TimedLock(store._conn_lock)
-            cast(Any, store)._conn_lock = lock
-            processor = ActionProcessor(
-                ["SB", "BB"],
-                {"folder": str(folder), "sb": 50, "bb": 100, "game": "PLO", "infos": "no Rake"},
-                configs,
+            store, processor, cold, cpu, peak, lock = _measure_cold_start(folder, configs)
+            samples["cold_build"].append(cold)
+            samples["cold_cpu"].append(cpu)
+            samples["python_peak"].append(float(peak))
+            lookups, decisions, decision_cpu = _measure_serial(store, processor, args.warm_iterations)
+            samples["warm_lookup"].extend(lookups)
+            samples["decisions"].extend(decisions)
+            samples["decision_cpu"].append(decision_cpu)
+            avg, throughput, parallel_cpu, latencies, lock_samples = _measure_parallel(
+                processor, lock, args.parallel_iterations, args.threads
             )
-
-            for _ in range(args.warm_iterations):
-                single_start = time.perf_counter_ns()
-                if store.lookup_hand("0.rng", HAND) is None:
-                    raise RuntimeError("warm lookup returned no hand; refusing to benchmark fail-closed behavior")
-                warm_lookup.append((time.perf_counter_ns() - single_start) / 1_000_000)
-
-            start_cpu = time.process_time()
-            for _ in range(args.warm_iterations):
-                begin = time.perf_counter_ns()
-                decision_result = processor.get_results(USER_HAND, [], "SB", require_complete=True)
-                if not decision_result or processor.last_diagnostic is not None:
-                    raise RuntimeError(f"complete decision unavailable: {processor.last_diagnostic}")
-                decisions.append((time.perf_counter_ns() - begin) / 1_000_000)
-            decision_cpu.append((time.process_time() - start_cpu) * 1000)
-
-            start = time.perf_counter_ns()
-            parallel_cpu_start = time.process_time()
-            with ThreadPoolExecutor(max_workers=args.threads) as pool:
-                parallel_latency.extend(pool.map(decision_ms, [processor] * args.parallel_iterations))
-            parallel_elapsed = (time.perf_counter_ns() - start) / 1_000_000
-            parallel_decisions.append(parallel_elapsed / args.parallel_iterations)
-            parallel_throughput.append(args.parallel_iterations / (parallel_elapsed / 1000))
-            parallel_cpu.append((time.process_time() - parallel_cpu_start) * 1000)
-            lock_waits.extend(lock.samples)
-
-            target = folder / "0.rng"
-            target.write_text(target.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-            started = time.perf_counter()
-            sqlite_store.forget(str(folder))
-            invalidation.append((time.perf_counter() - started) * 1000)
-            started = time.perf_counter()
-            new_store = sqlite_store.get_store(str(folder), ".rng")
-            rebuild.append((time.perf_counter() - started) * 1000)
-            if new_store is None:
-                raise RuntimeError("rebuild after invalidation failed")
+            samples["parallel_decisions"].append(avg)
+            samples["parallel_throughput"].append(throughput)
+            samples["parallel_cpu"].append(parallel_cpu)
+            samples["parallel_latency"].extend(latencies)
+            samples["lock_wait"].extend(lock_samples)
+            invalidated, rebuilt = _invalidate_and_rebuild(folder)
+            samples["invalidation"].append(invalidated)
+            samples["rebuild"].append(rebuilt)
             sqlite_store.clear_stores()
             clear_cache()
+    return samples
 
-    result = {
+
+def _result_payload(
+    args: argparse.Namespace, source: Path, samples: dict[str, list[float]], rss_before: int
+) -> dict[str, Any]:
+    source_files = sorted(source.glob("*.rng"))
+    range_bytes = sum(path.stat().st_size for path in source_files)
+    rss_after = rss_peak_bytes()
+    return {
         "schema": "preflopadvisor-strategy-benchmark/v1",
         "revision": os.environ.get("GITHUB_SHA", "local"),
         "environment": {
@@ -204,25 +243,31 @@ def main() -> int:
             "cpu_count": os.cpu_count(),
             "threads": args.threads,
         },
-        "corpus": {"path": str(args.tree), **sizes, "fingerprint": sqlite_store.tree_fingerprint(str(source), ".rng")},
+        "corpus": {
+            "path": str(args.tree),
+            "range_files": len(source_files),
+            "range_bytes": range_bytes,
+            "fingerprint": sqlite_store.tree_fingerprint(str(source), ".rng"),
+        },
         "samples": {
-            "cold_build_ms": summarize(cold_build),
-            "cold_build_cpu_ms": summarize(cold_cpu),
-            "warm_lookup_ms": summarize(warm_lookup),
-            "complete_decision_ms": summarize(decisions),
-            "parallel_decision_ms": summarize(parallel_decisions),
-            "parallel_latency_ms": summarize(parallel_latency),
-            "parallel_throughput_decisions_per_second": summarize(parallel_throughput) | {"unit": "decisions/second"},
-            "parallel_cpu_ms_per_repetition": summarize(parallel_cpu),
-            "invalidation_ms": summarize(invalidation),
-            "rebuild_ms": summarize(rebuild),
-            "decision_cpu_ms_per_repetition": summarize(decision_cpu),
-            "lock_wait_us": summarize(lock_waits) | {"unit": "microseconds"},
-            "python_tracemalloc_peak_bytes": summarize([float(value) for value in python_peak]) | {"unit": "bytes"},
+            "cold_build_ms": summarize(samples["cold_build"]),
+            "cold_build_cpu_ms": summarize(samples["cold_cpu"]),
+            "warm_lookup_ms": summarize(samples["warm_lookup"]),
+            "complete_decision_ms": summarize(samples["decisions"]),
+            "parallel_decision_ms": summarize(samples["parallel_decisions"]),
+            "parallel_latency_ms": summarize(samples["parallel_latency"]),
+            "parallel_throughput_decisions_per_second": summarize(samples["parallel_throughput"])
+            | {"unit": "decisions/second"},
+            "parallel_cpu_ms_per_repetition": summarize(samples["parallel_cpu"]),
+            "invalidation_ms": summarize(samples["invalidation"]),
+            "rebuild_ms": summarize(samples["rebuild"]),
+            "decision_cpu_ms_per_repetition": summarize(samples["decision_cpu"]),
+            "lock_wait_us": summarize(samples["lock_wait"]) | {"unit": "microseconds"},
+            "python_tracemalloc_peak_bytes": summarize(samples["python_peak"]) | {"unit": "bytes"},
             "process_rss_peak_bytes": {
-                "value": rss_peak_bytes(),
+                "value": rss_after,
                 "baseline_bytes": rss_before,
-                "delta_bytes": max(0, rss_peak_bytes() - rss_before),
+                "delta_bytes": max(0, rss_after - rss_before),
                 "unit": "bytes",
                 "scope": "whole benchmark process peak; not attributed per phase",
             },
@@ -234,6 +279,17 @@ def main() -> int:
             "RSS is process-wide peak; tracemalloc excludes native SQLite allocations.",
         ],
     }
+
+
+def main() -> int:
+    args = _arguments()
+    config = configparser.ConfigParser()
+    config.read(Path("preflop_advisor/config.ini"))
+    configs = dict(config["TreeReader"]) | {"usedatabase": "yes"}
+    source = args.tree.resolve()
+    rss_before = rss_peak_bytes()
+    samples = _collect_samples(args, source, configs)
+    result = _result_payload(args, source, samples, rss_before)
     rendered = json.dumps(result, indent=2, sort_keys=True)
     print(rendered)
     if args.output:

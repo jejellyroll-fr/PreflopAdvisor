@@ -38,22 +38,24 @@ macOS 27 arm64, Python 3.12.14, SQLite 3.53.1, with 8 worker threads and 100
 warm/parallel observations per repetition. This is a harness smoke run, not a
 dataset-scale certification; only one tree size exists in this checkout.
 
+Exact command: `uv run python scripts/benchmark_strategy_reads.py --tree ranges/HU-100bb-with-limp --repetitions 5 --warm-iterations 100 --parallel-iterations 100 --threads 8 --output /tmp/strategy-benchmark-result.json`.
+
 | Metric | Median | MAD | P95 | P99 | Samples |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Cold build | 3,789.55 ms | 22.72 ms | — | — | 5 |
-| Cold build CPU | 3,746.33 ms | 14.74 ms | — | — | 5 |
-| Warm lookup | 0.0038 ms | 0.0001 ms | 0.0048 ms | 0.0323 ms | 500 |
-| Complete decision | 0.0187 ms | 0.0003 ms | 0.0241 ms | 0.0488 ms | 500 |
-| 8-thread decision latency | 0.2750 ms | 0.0146 ms | 0.5124 ms | 0.5626 ms | 500 |
-| 8-thread throughput | 23,066 decisions/s | 956/s | — | — | 5 |
-| Invalidation | 0.0807 ms | 0.0115 ms | — | — | 5 |
-| Rebuild | 1,086.72 ms | 26.12 ms | — | — | 5 |
-| Decision CPU per 100 calls | 2.007 ms | 0.008 ms | — | — | 5 |
-| Parallel CPU per 100 calls | 5.476 ms | 0.210 ms | — | — | 5 |
-| Lock wait | 0.083 µs | 0.041 µs | 302.208 µs | 485.625 µs | 1,505 |
-| Python allocation peak | 35,781 bytes | 667 bytes | — | — | 5 |
+| Cold build | 4,108.32 ms | 239.66 ms | — | — | 5 |
+| Cold build CPU | 3,923.25 ms | 115.52 ms | — | — | 5 |
+| Warm lookup | 0.0039 ms | 0.0001 ms | 0.0049 ms | 0.0094 ms | 500 |
+| Complete decision | 0.0189 ms | 0.0005 ms | 0.0242 ms | 0.0628 ms | 500 |
+| 8-thread decision latency | 0.2842 ms | 0.0164 ms | 0.5771 ms | 1.2543 ms | 500 |
+| 8-thread throughput | 22,279 decisions/s | 380/s | — | — | 5 |
+| Invalidation | 0.0936 ms | 0.0020 ms | — | — | 5 |
+| Rebuild | 1,071.44 ms | 28.78 ms | — | — | 5 |
+| Decision CPU per 100 calls | 2.037 ms | 0.052 ms | — | — | 5 |
+| Parallel CPU per 100 calls | 5.612 ms | 0.068 ms | — | — | 5 |
+| Lock wait | 0.083 µs | 0.041 µs | 285.667 µs | 553.583 µs | 1,505 |
+| Python allocation peak | 35,427 bytes | 512 bytes | — | — | 5 |
 
-The process RSS high-water peak was 32,096,256 bytes, with a 4,849,664-byte
+The process RSS high-water peak was 31,637,504 bytes, with a 4,325,376-byte
 increase over the measured starting high-water mark. This is process-wide
 `ru_maxrss`, not live or phase-attributed memory. Prior third-wave timings are
 not treated as directly comparable because their timing/sampling methodology
