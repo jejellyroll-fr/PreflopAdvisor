@@ -382,68 +382,88 @@ class ActionProcessor:
                     node_index=node_index,
                     range_filenames=store.range_filenames,
                 )
-                try:
-                    rows = store.lookup_hands((self.get_filename(sequence), hand) for sequence in sequences)
-                except sqlite3.Error as error:
-                    logger.warning(
-                        "SQLite decision read failed in %s (%s); retrying the complete decision from files",
-                        self.db_label(),
-                        error,
-                    )
-                    self.store = None
-                    sqlite_store.forget(self.path, expected_store=store)
-                else:
-                    results = [
-                        [sequence[-1][1], row[0], row[1]] if row is not None else ["", 0.0, 0.0]
-                        for sequence, row in zip(sequences, rows, strict=True)
-                    ]
-                    diagnostic = self._distribution_diagnostic(results) if require_complete else None
-                    if diagnostic is not None:
-                        self.last_diagnostic = diagnostic
-                        logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, diagnostic)
-                        return []
-                    logger.debug("Results retrieved from one SQLite generation: %s", results)
+                available, results = self._read_store_decision(store, sequences, hand, require_complete)
+                if available:
                     return results
 
-            # File fallback is one decision-level snapshot. The fingerprint is checked
-            # around every action read; if any range moved, discard all rows and retry.
-            try:
-                before = sqlite_store.tree_fingerprint(self.path, self.ending)
-            except OSError as error:
-                logger.warning("Cannot read a stable range snapshot from %s (%s)", self.path, error)
-                continue
-            filenames = self._range_file_names()
-            nodes = self._index_tree_nodes(filenames)
-            sequences = self.action_sequences_at(
-                action_before_list, position, node_index=nodes, range_filenames=filenames
-            )
-            results = [self.read_hand_from_files(hand, sequence) for sequence in sequences]
-            try:
-                after = sqlite_store.tree_fingerprint(self.path, self.ending)
-            except OSError as error:
-                logger.warning("Cannot validate range snapshot from %s (%s)", self.path, error)
-                continue
-            if before == after:
-                diagnostic = self._distribution_diagnostic(results) if require_complete else None
-                if diagnostic is not None:
-                    self.last_diagnostic = diagnostic
-                    logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, diagnostic)
-                    return []
-                with self._snapshot_lock:
-                    self._nodes = nodes
-                    self._nodes_fingerprint = after
-                logger.debug("Results retrieved from one stable file generation: %s", results)
+            stable, results = self._read_file_decision(hand, action_before_list, position, attempt, require_complete)
+            if stable:
                 return results
+
+        self.last_diagnostic = "Range files did not stabilize; this decision is unavailable."
+        logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, self.last_diagnostic)
+        return []
+
+    def _read_store_decision(
+        self, store: sqlite_store.TreeStore, sequences: list[ActionSequence], hand: str, require_complete: bool
+    ) -> tuple[bool, list[Result]]:
+        try:
+            rows = store.lookup_hands((self.get_filename(sequence), hand) for sequence in sequences)
+        except sqlite3.Error as error:
+            logger.warning(
+                "SQLite decision read failed in %s (%s); retrying the complete decision from files",
+                self.db_label(),
+                error,
+            )
+            self.store = None
+            sqlite_store.forget(self.path, expected_store=store)
+            return False, []
+        results = [
+            [sequence[-1][1], row[0], row[1]] if row is not None else ["", 0.0, 0.0]
+            for sequence, row in zip(sequences, rows, strict=True)
+        ]
+        if self._reject_incomplete_distribution(results, hand, require_complete):
+            return True, []
+        logger.debug("Results retrieved from one SQLite generation: %s", results)
+        return True, results
+
+    def _read_file_decision(
+        self,
+        hand: str,
+        action_before_list: ActionSequence,
+        position: str,
+        attempt: int,
+        require_complete: bool,
+    ) -> tuple[bool, list[Result]]:
+        # File fallback is one decision-level snapshot. The fingerprint is checked
+        # around every action read; if any range moved, discard all rows and retry.
+        try:
+            before = sqlite_store.tree_fingerprint(self.path, self.ending)
+        except OSError as error:
+            logger.warning("Cannot read a stable range snapshot from %s (%s)", self.path, error)
+            return False, []
+        filenames = self._range_file_names()
+        nodes = self._index_tree_nodes(filenames)
+        sequences = self.action_sequences_at(action_before_list, position, node_index=nodes, range_filenames=filenames)
+        results = [self.read_hand_from_files(hand, sequence) for sequence in sequences]
+        try:
+            after = sqlite_store.tree_fingerprint(self.path, self.ending)
+        except OSError as error:
+            logger.warning("Cannot validate range snapshot from %s (%s)", self.path, error)
+            return False, []
+        if before != after:
             logger.warning(
                 "Range files of %s changed during decision read (attempt %d of %d); discarding partial rows",
                 self.path,
                 attempt,
                 _DECISION_READ_ATTEMPTS,
             )
+            return False, []
+        if self._reject_incomplete_distribution(results, hand, require_complete):
+            return True, []
+        with self._snapshot_lock:
+            self._nodes = nodes
+            self._nodes_fingerprint = after
+        logger.debug("Results retrieved from one stable file generation: %s", results)
+        return True, results
 
-        self.last_diagnostic = "Range files did not stabilize; this decision is unavailable."
-        logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, self.last_diagnostic)
-        return []
+    def _reject_incomplete_distribution(self, results: list[Result], hand: str, require_complete: bool) -> bool:
+        diagnostic = self._distribution_diagnostic(results) if require_complete else None
+        if diagnostic is None:
+            return False
+        self.last_diagnostic = diagnostic
+        logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, diagnostic)
+        return True
 
     def _distribution_diagnostic(self, results: list[Result]) -> str | None:
         """Reject non-finite/out-of-range values and incomplete Monker distributions.
@@ -459,11 +479,22 @@ class ActionProcessor:
             return None
         total = 0.0
         for action, frequency, ev in present:
-            if not math.isfinite(frequency) or not 0.0 <= frequency <= 1.0:
-                return f"Action {action} has an invalid frequency ({frequency!r})."
-            if ev is not None and not math.isfinite(ev):
-                return f"Action {action} has a non-finite EV ({ev!r})."
+            diagnostic = self._distribution_value_diagnostic(action, frequency, ev)
+            if diagnostic is not None:
+                return diagnostic
             total += frequency
+        return self._distribution_sum_diagnostic(total)
+
+    @staticmethod
+    def _distribution_value_diagnostic(action: str, frequency: float, ev: float | None) -> str | None:
+        if not math.isfinite(frequency) or not 0.0 <= frequency <= 1.0:
+            return f"Action {action} has an invalid frequency ({frequency!r})."
+        if ev is not None and not math.isfinite(ev):
+            return f"Action {action} has a non-finite EV ({ev!r})."
+        return None
+
+    @staticmethod
+    def _distribution_sum_diagnostic(total: float) -> str | None:
         # Compare against explicit inclusive bounds. Subtracting the total from 1.0
         # first can add another rounding error at a decimal precision boundary.
         if total < 1.0 - _FREQUENCY_SUM_TOLERANCE or total > 1.0 + _FREQUENCY_SUM_TOLERANCE:
