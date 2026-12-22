@@ -93,8 +93,8 @@ and a small exercise set cannot establish a general training effect.
 
 Set and record one delay before training starts. The current Trainer defaults
 to a one-day delay and does not expose a UI setting for changing it. After the
-delay, assess the held-out items without feedback
-or access to prior answers. Use the same context and scoring artifact. The
+delay, assess the held-out items without feedback or access to prior answers.
+Use the same context and scoring artifact. The
 assessment remains unavailable until training is complete and the delay has
 elapsed. Record unavailable or interrupted assessment items as missing, not
 incorrect.
@@ -107,7 +107,7 @@ Keep one append-only CSV or JSONL export per run with these fields:
 run_id,participant_id,arm,phase,seed,budget,delay_seconds,item_id,
 scenario_id,family_id,source_id,source_hash,context_id,variant,players,
 position,hero_hand,action_prefix,effective_stack,blinds,antes,rake,
-eligible,exclusion_reason,prompted_at,answered_at,chosen_action,
+eligible,exclusion_reason,prompted_at,answered_at,feedback_at,chosen_action,
 chosen_frequencies,reference_frequencies,frequency_verified,
 reference_evs,ev_verified,reach_verified,feedback_shown,selection_reason
 ```
@@ -203,3 +203,7 @@ verified frequency reference and a recorded frequency allocation. Economic
 scoring requires complete per-action EV plus both `ev_verified` and
 `reach_verified`; the validator never calculates EV loss or infers verified
 reach.
+
+Each arm must have exactly the manifest's training budget. Baseline and delayed
+assessment rows must remain blind (`feedback_shown=false`, no `feedback_at`).
+When training feedback is shown, `feedback_at` must be later than `answered_at`.

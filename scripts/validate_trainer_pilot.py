@@ -84,6 +84,7 @@ def _synthetic_rehearsal() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                     "exclusion_reason": "",
                     "prompted_at": prompt.isoformat(),
                     "answered_at": (prompt + timedelta(seconds=12)).isoformat(),
+                    "feedback_at": (prompt + timedelta(seconds=13)).isoformat() if phase == "training" else "",
                     "chosen_action": "Fold",
                     "chosen_frequencies": '{"Fold":0.5,"RaisePot":0.5}',
                     "reference_frequencies": '{"Fold":0.5,"RaisePot":0.5}',
@@ -91,7 +92,7 @@ def _synthetic_rehearsal() -> tuple[dict[str, Any], list[dict[str, Any]]]:
                     "reference_evs": "",
                     "ev_verified": "false",
                     "reach_verified": "false",
-                    "feedback_shown": "true" if phase != "delayed_assessment" else "false",
+                    "feedback_shown": "true" if phase == "training" else "false",
                 }
             )
     return manifest, rows

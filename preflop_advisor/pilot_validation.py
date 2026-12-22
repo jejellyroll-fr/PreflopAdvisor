@@ -138,6 +138,7 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
     run_id = manifest.get("run_id")
     seen: set[tuple[str, str, str, str]] = set()
     arm_training_counts: Counter[tuple[str, str]] = Counter()
+    training_count_by_arm: Counter[str] = Counter()
     answered_training: Counter[tuple[str, str]] = Counter()
     answered_by_training_item: Counter[tuple[str, str, str]] = Counter()
     for index, row in enumerate(rows, start=2):
@@ -158,6 +159,7 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
             "exclusion_reason",
             "prompted_at",
             "answered_at",
+            "feedback_at",
             "chosen_action",
             "chosen_frequencies",
             "reference_frequencies",
@@ -190,6 +192,7 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
             errors.append(f"{prefix}: arm is required")
         elif phase == "training":
             arm_training_counts[(arm, str(item.get("scenario_id")))] += 1
+            training_count_by_arm[arm] += 1
         expected_split = "practice" if phase == "training" else "holdout"
         if phase in PHASES and item.get("split") != expected_split:
             errors.append(f"{prefix}: {phase} item is on the wrong family split")
@@ -208,6 +211,7 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
         eligible = _truth(row.get("eligible"))
         answered_at = _timestamp(row.get("answered_at"))
         prompted_at = _timestamp(row.get("prompted_at"))
+        feedback_at = _timestamp(row.get("feedback_at"))
         if not eligible and not row.get("exclusion_reason"):
             errors.append(f"{prefix}: ineligible item requires exclusion_reason")
         if eligible and row.get("exclusion_reason"):
@@ -225,8 +229,14 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
                 answered_by_training_item[(arm, str(item.get("scenario_id")), item_id)] += 1
         elif row.get("chosen_action"):
             errors.append(f"{prefix}: chosen_action present without answered_at")
-        if _truth(row.get("feedback_shown")) and not answered_at:
-            errors.append(f"{prefix}: feedback was shown before an answer was recorded")
+        feedback_shown = _truth(row.get("feedback_shown"))
+        if phase in {"baseline", "delayed_assessment"} and (feedback_shown or feedback_at):
+            errors.append(f"{prefix}: blind {phase} cannot show feedback")
+        if phase == "training" and feedback_shown:
+            if not answered_at or not feedback_at or feedback_at <= answered_at:
+                errors.append(f"{prefix}: training feedback_at must be strictly after answered_at")
+        elif feedback_at:
+            errors.append(f"{prefix}: feedback_at requires feedback_shown=true")
         if eligible:
             counts["eligible"] += 1
         if eligible and _truth(row.get("frequency_verified")):
@@ -256,6 +266,10 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
 
     if not rows:
         errors.append("response export is empty")
+    budget = manifest.get("budget")
+    for arm, count in training_count_by_arm.items():
+        if isinstance(budget, int) and count != budget:
+            errors.append(f"arm {arm} has {count} training presentations; manifest budget is {budget}")
     repeated_contexts = {
         (arm, scenario)
         for arm, scenario, _item_id in answered_by_training_item

@@ -9,7 +9,7 @@ def pilot_data():
         "schema": SCHEMA,
         "run_id": "run-1",
         "seed": 7,
-        "budget": 2,
+        "budget": 1,
         "assessment_delay_seconds": 10,
         "training_completed_at": now.isoformat(),
         "context": {"context_id": "ctx", "source_id": "source", "source_hash": "sha256:test"},
@@ -52,7 +52,7 @@ def pilot_data():
     base = {
         "run_id": "run-1",
         "seed": "7",
-        "budget": "2",
+        "budget": "1",
         "arm": "fixed",
         "scenario_id": min(SCENARIOS),
         "source_id": "source",
@@ -61,6 +61,7 @@ def pilot_data():
         "eligible": "true",
         "exclusion_reason": "",
         "answered_at": (now + timedelta(seconds=1)).isoformat(),
+        "feedback_at": (now + timedelta(seconds=2)).isoformat(),
         "chosen_action": "Fold",
         "chosen_frequencies": '{"Fold":0.6,"RaisePot":0.4}',
         "reference_frequencies": '{"Fold":0.5,"RaisePot":0.5}',
@@ -79,6 +80,8 @@ def pilot_data():
             family_id="family-2",
             prompted_at=(now - timedelta(days=1)).isoformat(),
             answered_at=(now - timedelta(days=1) + timedelta(seconds=1)).isoformat(),
+            feedback_shown="false",
+            feedback_at="",
         ),
         dict(
             base,
@@ -87,6 +90,8 @@ def pilot_data():
             family_id="family-2",
             prompted_at=(now + timedelta(seconds=10)).isoformat(),
             answered_at=(now + timedelta(seconds=11)).isoformat(),
+            feedback_shown="false",
+            feedback_at="",
         ),
     ]
     return manifest, rows
@@ -136,4 +141,19 @@ def test_validator_rejects_feedback_before_answer_and_missing_exclusion_reason()
 
     assert result.valid is False
     assert any("requires exclusion_reason" in error for error in result.errors)
-    assert any("feedback was shown before an answer" in error for error in result.errors)
+    assert any("training feedback_at must be strictly after answered_at" in error for error in result.errors)
+
+
+def test_validator_enforces_blind_assessments_feedback_order_and_equal_budget():
+    manifest, rows = pilot_data()
+    rows[0]["feedback_at"] = rows[0]["answered_at"]
+    rows[1]["feedback_shown"] = "true"
+    rows[1]["feedback_at"] = rows[1]["answered_at"]
+    rows.append(dict(rows[0], item_id="practice-1", prompted_at="2027-01-01T00:00:00+00:00"))
+
+    result = validate_pilot_data(manifest, rows)
+
+    assert result.valid is False
+    assert any("strictly after answered_at" in error for error in result.errors)
+    assert any("blind baseline cannot show feedback" in error for error in result.errors)
+    assert any("training presentations; manifest budget is 1" in error for error in result.errors)
