@@ -162,7 +162,7 @@ def _measure_parallel(
     return avg_ms, throughput, cpu_ms, latencies, list(lock.samples)
 
 
-def _invalidate_and_rebuild(folder: Path) -> tuple[float, float]:
+def _invalidate_and_rebuild(folder: Path, configs: dict[str, Any]) -> tuple[float, float]:
     target = folder / "0.rng"
     target.write_text(target.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     started = time.perf_counter()
@@ -173,6 +173,16 @@ def _invalidate_and_rebuild(folder: Path) -> tuple[float, float]:
     rebuild_ms = (time.perf_counter() - started) * 1000
     if rebuilt is None:
         raise RuntimeError("rebuild after invalidation failed")
+    if rebuilt.lookup_hand("0.rng", HAND) is None:
+        raise RuntimeError("rebuilt store cannot serve the representative hand")
+    processor = ActionProcessor(
+        ["SB", "BB"],
+        {"folder": str(folder), "sb": 50, "bb": 100, "game": "PLO", "infos": "no Rake"},
+        configs,
+    )
+    result = processor.get_results(USER_HAND, [], "SB", require_complete=True)
+    if not result or processor.last_diagnostic is not None:
+        raise RuntimeError(f"rebuilt strategy decision unavailable: {processor.last_diagnostic}")
     return invalidation_ms, rebuild_ms
 
 
@@ -219,7 +229,7 @@ def _collect_samples(args: argparse.Namespace, source: Path, configs: dict[str, 
             samples["parallel_cpu"].append(parallel_cpu)
             samples["parallel_latency"].extend(latencies)
             samples["lock_wait"].extend(lock_samples)
-            invalidated, rebuilt = _invalidate_and_rebuild(folder)
+            invalidated, rebuilt = _invalidate_and_rebuild(folder, configs)
             samples["invalidation"].append(invalidated)
             samples["rebuild"].append(rebuilt)
             sqlite_store.clear_stores()

@@ -13,7 +13,9 @@ range file count and bytes, repeated cold builds, warm point lookups, complete
 decisions, concurrent decisions, invalidation/rebuild, CPU time, lock wait,
 Python allocation peak and process RSS peak. For each metric it prints median
 and MAD. P95/P99 are reported only with at least 100 individual observations;
-metrics with fewer samples show `null` percentiles.
+metrics with fewer samples show `null` percentiles. It verifies the rebuilt store
+can serve a representative hand and a strict complete decision after the rebuild
+timer stops.
 
 RSS uses `getrusage` process high-water mark, so the reported increase is a
 change in whole-process peak, not live/incremental memory, and cannot be
@@ -42,20 +44,20 @@ Exact command: `uv run python scripts/benchmark_strategy_reads.py --tree ranges/
 
 | Metric | Median | MAD | P95 | P99 | Samples |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Cold build | 4,108.32 ms | 239.66 ms | — | — | 5 |
-| Cold build CPU | 3,923.25 ms | 115.52 ms | — | — | 5 |
-| Warm lookup | 0.0039 ms | 0.0001 ms | 0.0049 ms | 0.0094 ms | 500 |
-| Complete decision | 0.0189 ms | 0.0005 ms | 0.0242 ms | 0.0628 ms | 500 |
-| 8-thread decision latency | 0.2842 ms | 0.0164 ms | 0.5771 ms | 1.2543 ms | 500 |
-| 8-thread throughput | 22,279 decisions/s | 380/s | — | — | 5 |
-| Invalidation | 0.0936 ms | 0.0020 ms | — | — | 5 |
-| Rebuild | 1,071.44 ms | 28.78 ms | — | — | 5 |
-| Decision CPU per 100 calls | 2.037 ms | 0.052 ms | — | — | 5 |
-| Parallel CPU per 100 calls | 5.612 ms | 0.068 ms | — | — | 5 |
-| Lock wait | 0.083 µs | 0.041 µs | 285.667 µs | 553.583 µs | 1,505 |
-| Python allocation peak | 35,427 bytes | 512 bytes | — | — | 5 |
+| Cold build | 4,042.06 ms | 107.74 ms | — | — | 5 |
+| Cold build CPU | 3,961.65 ms | 64.21 ms | — | — | 5 |
+| Warm lookup | 0.0038 ms | 0.0001 ms | 0.0043 ms | 0.0067 ms | 500 |
+| Complete decision | 0.0188 ms | 0.0003 ms | 0.0253 ms | 0.0718 ms | 500 |
+| 8-thread decision latency | 0.2815 ms | 0.0149 ms | 0.5930 ms | 1.0222 ms | 500 |
+| 8-thread throughput | 21,982 decisions/s | 1,195/s | — | — | 5 |
+| Invalidation | 0.0958 ms | 0.0019 ms | — | — | 5 |
+| Rebuild | 1,146.99 ms | 29.37 ms | — | — | 5 |
+| Decision CPU per 100 calls | 2.047 ms | 0.036 ms | — | — | 5 |
+| Parallel CPU per 100 calls | 5.546 ms | 0.151 ms | — | — | 5 |
+| Lock wait | 0.083 µs | 0.041 µs | 295.542 µs | 598.083 µs | 1,505 |
+| Python allocation peak | 36,195 bytes | 183 bytes | — | — | 5 |
 
-The process RSS high-water peak was 31,637,504 bytes, with a 4,325,376-byte
+The process RSS high-water peak was 32,227,328 bytes, with a 4,849,664-byte
 increase over the measured starting high-water mark. This is process-wide
 `ru_maxrss`, not live or phase-attributed memory. Prior third-wave timings are
 not treated as directly comparable because their timing/sampling methodology
