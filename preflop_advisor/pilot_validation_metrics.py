@@ -214,7 +214,7 @@ def validate_frequency_metrics(
 ) -> None:
     if not eligible or not truth(row.get("frequency_verified")):
         return
-    if not row.get("frequency_evidence_id"):
+    if not has_nonblank_identifier(row.get("frequency_evidence_id")):
         errors.append(f"{prefix}: frequency verification requires an evidence reference")
         return
     actions = {str(action) for action in item.get("legal_actions", [])}
@@ -237,7 +237,9 @@ def validate_economic_metrics(
 ) -> None:
     if not eligible or not truth(row.get("ev_verified")) or not truth(row.get("reach_verified")):
         return
-    if not has_nonblank_identifier(row.get("ev_evidence_id")) or not has_nonblank_identifier(row.get("reach_evidence_id")):
+    if not has_nonblank_identifier(row.get("ev_evidence_id")) or not has_nonblank_identifier(
+        row.get("reach_evidence_id")
+    ):
         errors.append(f"{prefix}: EV/reach claims require evidence references")
         return
     actions = {str(action) for action in item.get("legal_actions", [])}
