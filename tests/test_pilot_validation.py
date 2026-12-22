@@ -316,8 +316,8 @@ def test_v2_rejects_boolean_seed_and_budget_and_requires_timezone_aware_answers(
 def test_v2_requires_unique_presentation_id_and_evidence_references():
     manifest, rows = pilot_data()
     rows[1]["presentation_id"] = rows[0]["presentation_id"]
-    rows[2]["frequency_evidence_id"] = ""
-    rows[0]["ev_evidence_id"] = ""
+    rows[2]["frequency_evidence_id"] = " \t "
+    rows[0]["ev_evidence_id"] = " \t "
 
     result = validate_pilot_data(manifest, rows)
 
