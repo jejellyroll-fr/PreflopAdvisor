@@ -468,15 +468,20 @@ def test_frequency_bounds_are_inclusive_for_complete_distributions(small_tree, t
 
 
 @pytest.mark.parametrize(
-    ("fold_frequency", "is_valid"),
-    [("0.995", True), ("0.9949", False)],
+    ("fold_frequency", "raise_frequency", "is_valid"),
+    [
+        ("0.995", "0.0", True),
+        ("1.0", "0.005", True),
+        ("0.9949", "0.0", False),
+        ("1.0", "0.0051", False),
+    ],
 )
 def test_frequency_sum_tolerance_is_inclusive_at_decimal_boundary(
-    small_tree, tree_configs, fold_frequency, is_valid
+    small_tree, tree_configs, fold_frequency, raise_frequency, is_valid
 ):
     folder = Path(small_tree)
     (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n{fold_frequency};-100\n", encoding="utf-8")
-    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.0;12\n", encoding="utf-8")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n{raise_frequency};12\n", encoding="utf-8")
     processor = ActionProcessor(
         HU_POSITIONS,
         {"folder": small_tree},
@@ -485,17 +490,18 @@ def test_frequency_sum_tolerance_is_inclusive_at_decimal_boundary(
 
     results = processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
     if is_valid:
-        assert [row[1] for row in results] == [float(fold_frequency), 0.0]
+        assert [row[1] for row in results] == [float(fold_frequency), float(raise_frequency)]
         assert processor.last_diagnostic is None
     else:
         assert results == []
         assert "sum to" in (processor.last_diagnostic or "")
 
 
+@pytest.mark.parametrize("frequency", ["0.25", "0.0"])
 @pytest.mark.parametrize("use_database", ["no", "yes"])
-def test_non_finite_ev_is_not_confused_with_an_omitted_ev(small_tree, tree_configs, use_database):
+def test_non_finite_ev_is_not_confused_with_an_omitted_ev(small_tree, tree_configs, frequency, use_database):
     folder = Path(small_tree)
-    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;nan\n", encoding="utf-8")
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n{frequency};nan\n", encoding="utf-8")
     (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.75;12\n", encoding="utf-8")
     processor = ActionProcessor(
         HU_POSITIONS,

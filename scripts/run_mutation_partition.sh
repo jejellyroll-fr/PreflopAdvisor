@@ -31,7 +31,7 @@ also_copy =
     preflop_advisor/config.ini
 process_isolation = spawn
 max_children = 2
-mutants_dir = /tmp/preflopadvisor-mutants
+mutants_dir = /tmp/preflopadvisor-mutants-generation
 CONFIG
   patterns=(
     'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁget_results*'
@@ -58,7 +58,7 @@ also_copy =
     preflop_advisor/config.ini
 process_isolation = spawn
 max_children = 2
-mutants_dir = /tmp/preflopadvisor-mutants
+mutants_dir = /tmp/preflopadvisor-mutants-distribution
 CONFIG
   patterns=(
     'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_distribution_diagnostic*'
