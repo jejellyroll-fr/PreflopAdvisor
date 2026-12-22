@@ -1,0 +1,220 @@
+import hashlib
+import json
+import uuid
+from pathlib import Path
+
+import pytest
+
+from preflop_advisor.strategy_generation import (
+    CURRENT_NAME,
+    GenerationError,
+    current_generation,
+    publish_generation,
+    verify_generation,
+)
+
+
+def _publish(source: Path, repository: Path) -> str:
+    return publish_generation(
+        source,
+        repository,
+        context={"game": "PLO4", "seats": 6, "stack_bb": 100},
+        provenance={"format": "Monker .rng", "source": "synthetic-test"},
+    )
+
+
+def test_publisher_stages_manifest_last_and_selects_verified_immutable_generation(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("(3K)(4A)\n0.25;-100\n", encoding="utf-8")
+    (source / "2.rng").write_text("(3K)(4A)\n0.75;1500\n", encoding="utf-8")
+    repository = tmp_path / "published"
+
+    generation_id = _publish(source, repository)
+    generation = current_generation(repository)
+    manifest = verify_generation(generation)
+
+    assert (repository / CURRENT_NAME).read_text(encoding="ascii").strip() == generation_id
+    assert generation.name == generation_id
+    assert {row["path"] for row in manifest["files"]} == {"0.rng", "2.rng"}
+    assert manifest["confidence"] == "artifact-integrity-verified"
+    assert manifest["source_completion"] == "not-established-by-this-manifest"
+
+
+def test_new_publication_keeps_previous_generation_for_active_readers(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    range_file = source / "0.rng"
+    range_file.write_text("old", encoding="utf-8")
+    repository = tmp_path / "published"
+
+    first = _publish(source, repository)
+    first_path = repository / "generations" / first
+    range_file.write_text("new", encoding="utf-8")
+    second = _publish(source, repository)
+
+    assert first != second
+    assert first_path.joinpath("0.rng").read_text(encoding="utf-8") == "old"
+    assert current_generation(repository).joinpath("0.rng").read_text(encoding="utf-8") == "new"
+
+
+def test_verifier_rejects_tampered_or_undeclared_files(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("original", encoding="utf-8")
+    repository = tmp_path / "published"
+    _publish(source, repository)
+    generation = current_generation(repository)
+
+    (generation / "0.rng").write_text("changed", encoding="utf-8")
+    with pytest.raises(GenerationError, match="inventory"):
+        verify_generation(generation)
+    (generation / "0.rng").write_text("original", encoding="utf-8")
+    (generation / "extra.rng").write_text("undeclared", encoding="utf-8")
+    with pytest.raises(GenerationError, match="inventory"):
+        verify_generation(generation)
+
+
+def test_verifier_rejects_unsafe_paths_and_manifest_identity_mismatch(tmp_path):
+    generation = tmp_path / "generation"
+    generation.mkdir()
+    (generation / "0.rng").write_text("range", encoding="utf-8")
+    manifest = {
+        "schema_version": 1,
+        "generation_id": uuid.uuid4().hex,
+        "context": {"game": "PLO4"},
+        "context_id": hashlib.sha256(b'{"game":"PLO4"}').hexdigest(),
+        "provenance": {"format": "Monker .rng", "source": "synthetic-test"},
+        "confidence": "artifact-integrity-verified",
+        "source_completion": "not-established-by-this-manifest",
+        "files": [{"path": "../outside", "size": 1, "sha256": "0" * 64}],
+    }
+    (generation / "generation.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(GenerationError, match="unsafe manifest path"):
+        verify_generation(generation)
+
+
+@pytest.mark.parametrize(
+    ("schema_version", "size", "context", "provenance", "match"),
+    [
+        (True, 1, {"game": "PLO4"}, {"format": "rng", "source": "test"}, "schema"),
+        (1, True, {"game": "PLO4"}, {"format": "rng", "source": "test"}, "entry"),
+        (1, 1, [], {"format": "rng", "source": "test"}, "context"),
+        (1, 1, {"game": "PLO4"}, [], "provenance"),
+    ],
+)
+def test_verifier_rejects_incorrect_manifest_field_types(tmp_path, schema_version, size, context, provenance, match):
+    from preflop_advisor.strategy_generation import _context_id
+
+    generation = tmp_path / "generation"
+    generation.mkdir()
+    (generation / "0.rng").write_text("range", encoding="utf-8")
+    safe_context = context if isinstance(context, dict) else {"game": "PLO4"}
+    manifest = {
+        "schema_version": schema_version,
+        "generation_id": uuid.uuid4().hex,
+        "context": context,
+        "context_id": _context_id(safe_context),
+        "provenance": provenance,
+        "confidence": "artifact-integrity-verified",
+        "source_completion": "not-established-by-this-manifest",
+        "files": [{"path": "0.rng", "size": size, "sha256": hashlib.sha256(b"range").hexdigest()}],
+    }
+    (generation / "generation.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(GenerationError, match=match):
+        verify_generation(generation)
+
+
+@pytest.mark.parametrize("unsafe", ["C:/tree/0.rng", "//host/share/0.rng", "folder\\0.rng", "a//b.rng"])
+def test_verifier_rejects_cross_platform_or_noncanonical_paths(tmp_path, unsafe):
+    from preflop_advisor.strategy_generation import _context_id
+
+    generation = tmp_path / "generation"
+    generation.mkdir()
+    (generation / "0.rng").write_text("range", encoding="utf-8")
+    context = {"game": "PLO4"}
+    manifest = {
+        "schema_version": 1,
+        "generation_id": uuid.uuid4().hex,
+        "context": context,
+        "context_id": _context_id(context),
+        "provenance": {"format": "rng", "source": "test"},
+        "confidence": "artifact-integrity-verified",
+        "source_completion": "not-established-by-this-manifest",
+        "files": [{"path": unsafe, "size": 5, "sha256": hashlib.sha256(b"range").hexdigest()}],
+    }
+    (generation / "generation.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(GenerationError, match="unsafe manifest path"):
+        verify_generation(generation)
+
+
+def test_pointer_replace_failure_removes_unpublished_generation(tmp_path, monkeypatch):
+    import preflop_advisor.strategy_generation as generations
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "published"
+    original_replace = generations.os.replace
+
+    def fail_pointer_replace(source_path, target_path):
+        if Path(target_path).name == "CURRENT":
+            raise OSError("synthetic pointer publication failure")
+        return original_replace(source_path, target_path)
+
+    monkeypatch.setattr(generations.os, "replace", fail_pointer_replace)
+    with pytest.raises(OSError, match="pointer publication"):
+        _publish(source, repository)
+
+    assert list((repository / "generations").iterdir()) == []
+    assert not (repository / CURRENT_NAME).exists()
+
+
+def test_publisher_rejects_source_changes_without_replacing_current(tmp_path, monkeypatch):
+    import preflop_advisor.strategy_generation as generations
+
+    source = tmp_path / "source"
+    source.mkdir()
+    range_file = source / "0.rng"
+    range_file.write_text("v1", encoding="utf-8")
+    repository = tmp_path / "published"
+    first = _publish(source, repository)
+    original_copy = generations.shutil.copyfile
+
+    def copy_then_change(source_file, destination_file, *args, **kwargs):
+        result = original_copy(source_file, destination_file, *args, **kwargs)
+        range_file.write_text("v2", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(generations.shutil, "copyfile", copy_then_change)
+    with pytest.raises(GenerationError, match="source changed"):
+        _publish(source, repository)
+
+    assert (repository / CURRENT_NAME).read_text(encoding="ascii").strip() == first
+    assert current_generation(repository).joinpath("0.rng").read_text(encoding="utf-8") == "v1"
+
+
+def test_publisher_rejects_empty_source(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+
+    with pytest.raises(GenerationError, match="no strategy files"):
+        _publish(source, tmp_path / "published")
+
+
+def test_verifier_rejects_symbolic_links(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    target = tmp_path / "outside.rng"
+    target.write_text("range", encoding="utf-8")
+    link = source / "0.rng"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symbolic links are unavailable on this platform")
+
+    with pytest.raises(GenerationError, match="symbolic links"):
+        _publish(source, tmp_path / "published")

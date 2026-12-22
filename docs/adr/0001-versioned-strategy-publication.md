@@ -1,0 +1,54 @@
+# ADR 0001: Versioned publication of strategy generations
+
+- Status: Proposed
+- Date: 2026-12-22
+- Scope: imported strategy artifacts in PreflopAdvisor; no changes to Monker, fpdb-3, or poker-eval
+
+## Context
+
+Fingerprinting a directory before and after a read detects many concurrent edits, but it cannot prove that a solver export is complete. A paused exporter can leave a stable mixture of old and new files. A frequency sum check has the same limit: EVs can be mixed while frequencies remain unchanged. The SQLite transaction in PR #127 guarantees one pinned database generation per decision, but it cannot infer a source export boundary that the source format does not expose.
+
+## Decision
+
+New imports use immutable generation directories under an Advisor-owned repository. A generation contains the copied resource tree and a versioned `generation.json` manifest with a UUID generation ID, non-empty context object plus canonical SHA-256 context ID, provenance object with non-empty `format` and `source` identities, confidence label, and exact file inventory (relative path, integer byte size, lowercase SHA-256). Booleans are rejected where integers are required. The importer copies to a staging directory, compares source inventories before and after the copy, writes and syncs the manifest last, verifies the staged directory, then atomically renames it to its immutable generation ID. It publishes the selected generation by atomically replacing a small `CURRENT` pointer file.
+
+Readers resolve `CURRENT` once at the beginning of a batch/session and retain that generation directory for their lifetime. The resolver validates the manifest and inventory before opening data. Existing readers and direct Monker folders continue to use their current path; there is no silent migration or preference rewrite. A source tree with no source-owned completion marker is labeled `not-established-by-this-manifest`: a successful copy proves artifact integrity, not export completeness or strategy validity.
+
+Rollback means atomically pointing `CURRENT` at a previously verified generation. Old generation directories are retained while readers may still reference them. Initial implementation performs no automatic deletion. A later retention policy may delete only generations outside the active-reader grace period and after confirming they are not current or rollback targets.
+
+## Alternatives considered
+
+| Approach | Benefits | Costs and limits | Decision |
+| --- | --- | --- | --- |
+| Explicit import into an immutable generation | Clear ownership boundary; hashes and provenance; makes later analysis reproducible; old readers remain valid | Adds disk copy and import time; cannot prove a legacy export complete without source evidence; needs reader opt-in | Chosen for new imports |
+| Versioned SQLite snapshot | Existing query path; a DB transaction naturally pins a read generation | Duplicates the complete DB per publication; DB provenance and source inventory still need a manifest; build can be expensive; does not solve source completeness by itself | Use as a derived cache within an immutable generation, not as the publication contract |
+| Staging directory with manifest published last | Simple, cross-platform rename protocol; incomplete staging is never selected | Atomicity depends on same-volume rename; a manifest proves copied bytes, not solver semantics; directory durability after power loss needs platform-specific fsync work | Chosen publication mechanism |
+| Direct read of historical Monker exports | No migration, no extra disk copy, preserves existing workflows | No source generation token; a paused or partial overwrite can appear stable; only per-decision best-effort snapshot checks are possible | Preserve as compatibility mode with `observed-stable` confidence and restricted economic scoring |
+
+## Confidence levels
+
+These labels describe evidence, not a single Boolean trust flag:
+
+1. **Export incomplete** — staging is absent, source changed during copy, or declared files are missing. Do not select or score.
+2. **Export observed stable** — the legacy source inventory matched at copy start/end. This is observational and does not prove a complete export. Permit diagnostic display only; no economic grading that assumes a complete strategy.
+3. **Export structurally valid** — a versioned schema and domain validators confirm required files, action topology, numeric bounds, and distribution rules for the declared format. This still does not establish solver correctness.
+4. **Generation published and verified** — immutable copied bytes match the published manifest and context/provenance record. This proves artifact integrity. For legacy Monker inputs it does not elevate source completeness beyond observed stable.
+5. **Strategy independently certified** — an independent same-run reference or proof validates strategy meaning, action order, reach, and economic values for a stated scope. Certification is scoped to the artifact and scenario; it is not inferred from a manifest.
+
+The first vertical slice in this PR implements manifest verification and atomic publication only. It emits `artifact-integrity-verified` plus `source_completion: not-established-by-this-manifest`, and must not be used by Advisor scoring until an integration supplies appropriate format checks and confidence gating.
+
+## Operational and compatibility consequences
+
+- Publication copies each source file once and hashes it in bounded 1 MiB chunks; peak Python memory is independent of tree size, at the cost of roughly one read and one write of the tree plus hashing.
+- The staging directory and final directory must be on the same filesystem for atomic rename. Failure before replacing `CURRENT` leaves the old generation selected. A failed pointer replacement leaves an unselected immutable directory that can be cleaned later.
+- A reader opens one generation path and keeps it alive. Cleanup cannot delete active generations until reader leases/reference tracking are implemented; the first slice therefore retains all generations.
+- Existing CSV/native formats and direct Monker folders are unchanged. Importing to a generation is opt-in. The reader integration, per-batch pinning, action/distribution validation, and UI trust presentation are separate work.
+- Windows and network filesystems need CI verification because rename/replace and durability semantics differ. The protocol relies only on same-volume replacement, not POSIX symlink behavior.
+
+## Rejected claims
+
+A stable fingerprint, a checksum, a total frequency of 100%, or a copied manifest is not proof of export completion or mathematical strategy validity. No implementation may silently normalize a malformed distribution or promote a legacy source to independently certified.
+
+## Follow-up
+
+Track reader integration and session/batch pinning separately. Before enabling scored consumption, define format-specific required-action and numeric validation, source-completion evidence, rollback UX, and generation retention with active-reader protection. See issue #128.
