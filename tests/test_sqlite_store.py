@@ -450,6 +450,49 @@ def test_out_of_bounds_action_frequency_is_unavailable(small_tree, tree_configs,
 
 
 @pytest.mark.parametrize("use_database", ["no", "yes"])
+def test_frequency_bounds_are_inclusive_for_complete_distributions(small_tree, tree_configs, use_database):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.0;-100\n", encoding="utf-8")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n1.0;12\n", encoding="utf-8")
+    processor = ActionProcessor(
+        HU_POSITIONS,
+        {"folder": small_tree},
+        dict(tree_configs) | {"usedatabase": use_database},
+    )
+
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == [
+        ["Fold", 0.0, -100.0],
+        ["RaisePot", 1.0, 12.0],
+    ]
+    assert processor.last_diagnostic is None
+
+
+@pytest.mark.parametrize(
+    ("fold_frequency", "is_valid"),
+    [("0.995", True), ("0.9949", False)],
+)
+def test_frequency_sum_tolerance_is_inclusive_at_decimal_boundary(
+    small_tree, tree_configs, fold_frequency, is_valid
+):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n{fold_frequency};-100\n", encoding="utf-8")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.0;12\n", encoding="utf-8")
+    processor = ActionProcessor(
+        HU_POSITIONS,
+        {"folder": small_tree},
+        dict(tree_configs) | {"usedatabase": "no"},
+    )
+
+    results = processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+    if is_valid:
+        assert [row[1] for row in results] == [float(fold_frequency), 0.0]
+        assert processor.last_diagnostic is None
+    else:
+        assert results == []
+        assert "sum to" in (processor.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("use_database", ["no", "yes"])
 def test_non_finite_ev_is_not_confused_with_an_omitted_ev(small_tree, tree_configs, use_database):
     folder = Path(small_tree)
     (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;nan\n", encoding="utf-8")

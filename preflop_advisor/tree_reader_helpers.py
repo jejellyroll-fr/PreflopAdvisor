@@ -464,7 +464,10 @@ class ActionProcessor:
             if ev is not None and not math.isfinite(ev):
                 return f"Action {action} has a non-finite EV ({ev!r})."
             total += frequency
-        if abs(total - 1.0) > _FREQUENCY_SUM_TOLERANCE:
+        # A decimal boundary such as 0.995 can differ from 1.0 by a few binary
+        # ulps after parsing and summation. Keep the documented inclusive precision
+        # tolerance inclusive without admitting a materially larger distribution error.
+        if abs(total - 1.0) > _FREQUENCY_SUM_TOLERANCE + 1e-12:
             return (
                 f"Strategy frequencies sum to {total:.6g}; expected 1.0 within "
                 f"the Monker .rng precision tolerance ({_FREQUENCY_SUM_TOLERANCE:g})."

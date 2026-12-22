@@ -1,0 +1,41 @@
+name: Risk-based mutation campaign
+
+on:
+  workflow_dispatch:
+    inputs:
+      partition:
+        description: Mutation partition to run
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - generation
+          - distribution
+
+permissions:
+  contents: read
+
+jobs:
+  mutate:
+    name: ${{ matrix.partition }}
+    if: ${{ inputs.partition == 'all' || inputs.partition == matrix.partition }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [generation, distribution]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Run mutation partition
+        run: scripts/run_mutation_partition.sh "${{ matrix.partition }}" | tee "mutation-${{ matrix.partition }}.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-${{ matrix.partition }}
+          path: mutation-${{ matrix.partition }}.txt
+          if-no-files-found: warn
