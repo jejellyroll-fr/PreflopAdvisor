@@ -13,6 +13,10 @@ def truth(value: Any) -> bool:
     return str(value).strip().lower() in {"true", "1", "yes"}
 
 
+def has_nonblank_identifier(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
 def validate_boolean_fields(row: dict[str, Any], prefix: str, errors: list[str]) -> None:
     accepted = {"true", "false", "1", "0", "yes", "no"}
     for field in ("eligible", "frequency_verified", "ev_verified", "reach_verified", "feedback_shown"):
@@ -156,7 +160,7 @@ def _record_training_answer(
     arm, scenario, item_id = str(row.get("arm", "")), str(item.get("scenario_id")), str(row.get("item_id", ""))
     state["answered_training"][(arm, scenario)] += 1
     actions = {str(action) for action in item.get("legal_actions", [])}
-    if not truth(row.get("frequency_verified")) or not row.get("frequency_evidence_id"):
+    if not truth(row.get("frequency_verified")) or not has_nonblank_identifier(row.get("frequency_evidence_id")):
         return
     if not probabilities(row.get("reference_frequencies"), actions):
         return
@@ -233,7 +237,7 @@ def validate_economic_metrics(
 ) -> None:
     if not eligible or not truth(row.get("ev_verified")) or not truth(row.get("reach_verified")):
         return
-    if not row.get("ev_evidence_id") or not row.get("reach_evidence_id"):
+    if not has_nonblank_identifier(row.get("ev_evidence_id")) or not has_nonblank_identifier(row.get("reach_evidence_id")):
         errors.append(f"{prefix}: EV/reach claims require evidence references")
         return
     actions = {str(action) for action in item.get("legal_actions", [])}
