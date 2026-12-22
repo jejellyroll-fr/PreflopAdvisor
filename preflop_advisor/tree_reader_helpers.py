@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import logging
+import math
 import os
 import sqlite3
 import threading
@@ -28,6 +29,10 @@ CACHE: OrderedDict[str, tuple[tuple[int, int, int, int], dict[str, str]]] = Orde
 NORMALIZED_CACHE: dict[str, tuple[tuple[int, int, int, int], dict[str, str]]] = {}
 _CACHE_LOCK = threading.RLock()
 _DECISION_READ_ATTEMPTS = 3
+# Monker ``.rng`` frequencies are emitted to at most three decimal places by the
+# supported export. The worst-case sum error across rounded actions is bounded by
+# half a unit in the last place per action; 0.005 allows ten actions at that precision.
+_FREQUENCY_SUM_TOLERANCE = 0.005
 
 
 def clear_cache() -> None:
@@ -335,7 +340,14 @@ class ActionProcessor:
         logger.debug("Complete action sequence generated: %s", full_action_list)
         return full_action_list
 
-    def get_results(self, hand: str, action_before_list: ActionSequence, position: str) -> list[Result]:
+    def get_results(
+        self,
+        hand: str,
+        action_before_list: ActionSequence,
+        position: str,
+        *,
+        require_complete: bool = False,
+    ) -> list[Result]:
         """
         Retrieves results for a given hand and action sequence.
 
@@ -346,13 +358,16 @@ class ActionProcessor:
         :param hand: Hand to analyze.
         :param action_before_list: Actions taken before the current position.
         :param position: Current position.
+        :param require_complete: Validate this Monker ``.rng`` vector before returning
+            it to a consumer that may score it. Low-level readers may still inspect
+            partial ranges or source weights by leaving this false.
         :return: Results as a list.
         """
+        self.last_diagnostic = None
         if position not in self.position_list:
             logger.error("%s is not a valid position in the selected tree.", position)
             return []
 
-        self.last_diagnostic = None
         hand = convert_hand(hand)
         logger.debug("Analyzing results for hand: %s and position: %s", hand, position)
         for attempt in range(1, _DECISION_READ_ATTEMPTS + 1):
@@ -382,6 +397,11 @@ class ActionProcessor:
                         [sequence[-1][1], row[0], row[1]] if row is not None else ["", 0.0, 0.0]
                         for sequence, row in zip(sequences, rows, strict=True)
                     ]
+                    diagnostic = self._distribution_diagnostic(results) if require_complete else None
+                    if diagnostic is not None:
+                        self.last_diagnostic = diagnostic
+                        logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, diagnostic)
+                        return []
                     logger.debug("Results retrieved from one SQLite generation: %s", results)
                     return results
 
@@ -404,6 +424,11 @@ class ActionProcessor:
                 logger.warning("Cannot validate range snapshot from %s (%s)", self.path, error)
                 continue
             if before == after:
+                diagnostic = self._distribution_diagnostic(results) if require_complete else None
+                if diagnostic is not None:
+                    self.last_diagnostic = diagnostic
+                    logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, diagnostic)
+                    return []
                 with self._snapshot_lock:
                     self._nodes = nodes
                     self._nodes_fingerprint = after
@@ -419,6 +444,32 @@ class ActionProcessor:
         self.last_diagnostic = "Range files did not stabilize; this decision is unavailable."
         logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, self.last_diagnostic)
         return []
+
+    def _distribution_diagnostic(self, results: list[Result]) -> str | None:
+        """Reject non-finite/out-of-range values and incomplete Monker distributions.
+
+        An empty action name is the legacy placeholder for a hand absent from one file;
+        it contributes no frequency. Empty strategies remain distinguishable from a
+        malformed non-empty distribution through the caller's normal no-strategy path.
+        """
+        if self.ending.lower() != ".rng":
+            return None
+        present = [result for result in results if result[0]]
+        if not present:
+            return None
+        total = 0.0
+        for action, frequency, ev in present:
+            if not math.isfinite(frequency) or not 0.0 <= frequency <= 1.0:
+                return f"Action {action} has an invalid frequency ({frequency!r})."
+            if ev is not None and not math.isfinite(ev):
+                return f"Action {action} has a non-finite EV ({ev!r})."
+            total += frequency
+        if abs(total - 1.0) > _FREQUENCY_SUM_TOLERANCE:
+            return (
+                f"Strategy frequencies sum to {total:.6g}; expected 1.0 within "
+                f"the Monker .rng precision tolerance ({_FREQUENCY_SUM_TOLERANCE:g})."
+            )
+        return None
 
     def action_sequences_at(
         self,

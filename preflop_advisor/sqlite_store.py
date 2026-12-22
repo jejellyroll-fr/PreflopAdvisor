@@ -22,6 +22,7 @@ Two deliberate departures from ksoeze/PreflopAdvisor e88cb01, which this is port
 import contextlib
 import hashlib
 import logging
+import math
 import os
 import sqlite3
 import tempfile
@@ -162,6 +163,7 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
     """
     # Registry identity must not depend on path spelling. Keep caller-facing paths in
     # ActionProcessor; the store and all internal registry keys use this physical key.
+    display_folder = folder
     folder = canonical_resource_path(folder)
     thread_id = threading.get_ident()
     with _REGISTRY_LOCK:
@@ -205,7 +207,7 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
             folder_epoch = _FOLDER_EPOCHS.get(folder, 0)
             _BUILDING[folder] = thread_id
 
-        store = TreeStore(folder, ending)
+        store = TreeStore(folder, ending, display_folder=display_folder)
         try:
             store.ensure_ready()
         except (OSError, sqlite3.Error, RangeFilesChanging) as error:
@@ -343,6 +345,13 @@ def parse_range_file(path: str, normalize: bool = True) -> Iterator[tuple[str, f
                 pending = line
                 continue
             frequency, ev = values
+            # SQLite converts NaN to NULL, which would erase the distinction between
+            # an invalid non-finite value and Monker's legitimate omitted EV. Keep an
+            # infinity marker so scoreable readers can reject the row explicitly.
+            if not math.isfinite(frequency):
+                frequency = math.inf
+            if ev is not None and not math.isfinite(ev):
+                ev = math.inf
             if not normalize:
                 yield pending, frequency, ev
             else:
@@ -360,10 +369,13 @@ class TreeStore:
     #: re-exported settles; one being written to continuously is not worth waiting for.
     BUILD_ATTEMPTS = 3
 
-    def __init__(self, folder: str, ending: str) -> None:
+    def __init__(self, folder: str, ending: str, *, display_folder: str | None = None) -> None:
         self.folder = canonical_resource_path(folder)
+        # Internal paths use physical identity; progress/UI callbacks keep the spelling
+        # selected by the caller so normalization never rewrites user-facing settings.
+        self.display_folder = folder if display_folder is None else display_folder
         self.ending = ending
-        self.db_path = os.path.join(folder, DB_NAME)
+        self.db_path = os.path.join(self.folder, DB_NAME)
         self.fingerprint: str | None = None
         self._conn: sqlite3.Connection | None = None
         # Stores are process-wide and can be read by GUI worker threads. Keep one
@@ -456,7 +468,7 @@ class TreeStore:
             entry.path for entry in os.scandir(self.folder) if entry.name.endswith(self.ending) and entry.is_file()
         )
         logger.info("Building %s from %d range files", self.db_path, len(paths))
-        progress = _PROGRESS_FACTORY(self.folder, len(paths)) if _PROGRESS_FACTORY else None
+        progress = _PROGRESS_FACTORY(self.display_folder, len(paths)) if _PROGRESS_FACTORY else None
 
         descriptor, temporary = tempfile.mkstemp(prefix=f".{DB_NAME}.", suffix=".tmp", dir=self.folder)
         os.close(descriptor)

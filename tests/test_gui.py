@@ -1620,8 +1620,9 @@ def test_a_class_filter_finds_a_node_that_holds_only_a_few_of_the_class(tmp_path
     folder.mkdir()
     ranks = "23456789TJQKA"
     keys = ["(3K)(4A)", *(ranks[index : index + 4] for index in range(38))]
-    body = "".join(f"{key}\n1.0;2000.0\n" for key in keys)
-    for stem in ("0", "1", "40100"):
+    action_frequencies = (("0", 0.2), ("1", 0.3), ("40100", 0.5))
+    for stem, frequency in action_frequencies:
+        body = "".join(f"{key}\n{frequency};2000.0\n" for key in keys)
         (folder / f"{stem}.rng").write_text(body)
     trainer = main_window.trainer
     trainer.tree_source = lambda: {
@@ -1920,8 +1921,8 @@ def test_a_node_the_trainer_cannot_grade_is_not_offered_for_drilling(tmp_path, m
     """
     folder = tmp_path / "HU-no-ev"
     folder.mkdir()
-    for name in ("0", "1", "40100"):
-        (folder / f"{name}.rng").write_text("(3K)(4A)\n1.0;\n")
+    for name, frequency in (("0", 0.2), ("1", 0.3), ("40100", 0.5)):
+        (folder / f"{name}.rng").write_text(f"(3K)(4A)\n{frequency};\n")
     explorer = open_explorer(main_window)
     explorer.tree_source = lambda: {"plrs": 2, "bb": 100, "game": "PLO", "folder": str(folder), "infos": "no ev"}
     explorer.refresh()

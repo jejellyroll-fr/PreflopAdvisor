@@ -19,6 +19,9 @@ import pytest
 
 from preflop_advisor import sqlite_store
 from preflop_advisor.hand_convert_helper import normalize_monker_hand
+from preflop_advisor.monker_provider import MonkerRangeProvider
+from preflop_advisor.path_identity import canonical_resource_path
+from preflop_advisor.strategy import Node
 from preflop_advisor.tree_reader_helpers import ActionProcessor, clear_cache
 
 from .conftest import REFERENCE_HAND, REFERENCE_HAND_MONKER
@@ -387,6 +390,80 @@ def test_unstable_file_fallback_is_explicitly_unavailable(small_tree, tree_confi
     assert processor.last_diagnostic == "Range files did not stabilize; this decision is unavailable."
 
 
+@pytest.mark.parametrize("use_database", ["no", "yes"])
+def test_partially_reexported_distribution_is_unavailable_until_complete(small_tree, tree_configs, use_database):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;-100\n", encoding="utf-8")
+    # Simulate a paused export after only the raise action has advanced to V2.
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n", encoding="utf-8")
+    configs = dict(tree_configs) | {"usedatabase": use_database}
+    partial_reader = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, configs)
+
+    # Low-level reads retain partial/weight data for diagnostics and compatibility.
+    assert partial_reader.get_results(REFERENCE_HAND, [], "SB") == [
+        ["Fold", 0.25, -100.0],
+        ["RaisePot", 0.33, 12.0],
+    ]
+    assert partial_reader.last_diagnostic is None
+
+    # Consumers that may score ask for a complete distribution and fail closed.
+    assert partial_reader.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert "sum to 0.58" in (partial_reader.last_diagnostic or "")
+
+    # Once every action file belongs to V2, a new reader publishes the complete vector.
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.67;-1\n", encoding="utf-8")
+    complete_reader = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, configs)
+
+    assert complete_reader.get_results(REFERENCE_HAND, [], "SB") == [
+        ["Fold", 0.67, -1.0],
+        ["RaisePot", 0.33, 12.0],
+    ]
+    assert complete_reader.last_diagnostic is None
+
+
+def test_provider_exposes_partial_distribution_diagnostic_without_inventing_fold(small_tree, tree_configs):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;-100\n", encoding="utf-8")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n", encoding="utf-8")
+    provider = MonkerRangeProvider(
+        {"folder": small_tree, "plrs": 2, "game": "PLO", "bb": 100},
+        dict(tree_configs) | {"usedatabase": "no"},
+    )
+
+    assert provider.strategy(Node(hero="SB", path=()), REFERENCE_HAND) == ()
+    assert "sum to 0.58" in (provider.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("frequency", ["-0.001", "1.001"])
+def test_out_of_bounds_action_frequency_is_unavailable(small_tree, tree_configs, frequency):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n{frequency};-100\n", encoding="utf-8")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.0;12\n", encoding="utf-8")
+    processor = ActionProcessor(
+        HU_POSITIONS,
+        {"folder": small_tree},
+        dict(tree_configs) | {"usedatabase": "yes"},
+    )
+
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert "invalid frequency" in (processor.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("use_database", ["no", "yes"])
+def test_non_finite_ev_is_not_confused_with_an_omitted_ev(small_tree, tree_configs, use_database):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;nan\n", encoding="utf-8")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.75;12\n", encoding="utf-8")
+    processor = ActionProcessor(
+        HU_POSITIONS,
+        {"folder": small_tree},
+        dict(tree_configs) | {"usedatabase": use_database},
+    )
+
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert "non-finite EV" in (processor.last_diagnostic or "")
+
+
 def test_a_hand_the_file_does_not_hold_reads_as_missing(small_tree):
     store = sqlite_store.get_store(small_tree, ".rng")
 
@@ -502,7 +579,8 @@ def test_simultaneous_open_for_one_folder_builds_one_store(small_tree, monkeypat
             self.lock.release()
 
     monkeypatch.setattr(sqlite_store.TreeStore, "ensure_ready", ensure_ready)
-    sqlite_store._FOLDER_LOCKS[small_tree] = TrackingLock()
+    folder_key = canonical_resource_path(small_tree)
+    sqlite_store._FOLDER_LOCKS[folder_key] = TrackingLock()
     try:
         with ThreadPoolExecutor(max_workers=2) as executor:
             first = executor.submit(sqlite_store.get_store, small_tree, ".rng")
@@ -520,7 +598,7 @@ def test_simultaneous_open_for_one_folder_builds_one_store(small_tree, monkeypat
             store_b = second.result(timeout=5)
     finally:
         allow_first_build.set()
-        sqlite_store._FOLDER_LOCKS.pop(small_tree, None)
+        sqlite_store._FOLDER_LOCKS.pop(folder_key, None)
 
     assert store_a is store_b
     assert build_count == 1
@@ -597,8 +675,9 @@ def test_cache_hit_after_clear_does_not_return_the_detached_store(small_tree, mo
             cached.close()
 
     detached = PausingStore()
+    folder_key = canonical_resource_path(small_tree)
     with sqlite_store._REGISTRY_LOCK:
-        sqlite_store._STORES[small_tree] = detached
+        sqlite_store._STORES[folder_key] = detached
 
     with ThreadPoolExecutor(max_workers=1) as executor:
         result = executor.submit(sqlite_store.get_store, small_tree, ".rng")

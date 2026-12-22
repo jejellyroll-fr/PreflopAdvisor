@@ -109,6 +109,16 @@ class MonkerRangeProvider:
             raise RangeFolderNotFound(f"Tree folder not found: {tree_infos.get('folder', '')}")
         self.processor = ActionProcessor(list(reversed(seats)), tree_infos, configs)
 
+    @property
+    def last_diagnostic(self) -> str | None:
+        """The calling thread's latest range integrity diagnostic, if any.
+
+        An empty strategy with a diagnostic is unavailable input, not a fold or a
+        zero-EV result. The ordinary empty strategy without a diagnostic means the
+        source has no row for the requested hand.
+        """
+        return self.processor.last_diagnostic
+
     # ------------------------------------------------------------------
     # StrategyProvider
     # ------------------------------------------------------------------
@@ -201,11 +211,14 @@ class MonkerRangeProvider:
         without the hand in it: the reader's placeholder reads as nothing here, because
         an unnamed action is not something a player can be asked to choose.
         """
+        self.processor.last_diagnostic = None
         resolved = self.resolve(node)
         if resolved is None:
             return EMPTY_NODE
         results = []
-        for action, frequency, ev in self.processor.get_results(hand, list(resolved.path), resolved.hero):
+        for action, frequency, ev in self.processor.get_results(
+            hand, list(resolved.path), resolved.hero, require_complete=True
+        ):
             if not action:
                 continue
             results.append(
