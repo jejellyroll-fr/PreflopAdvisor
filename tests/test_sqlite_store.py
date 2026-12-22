@@ -434,7 +434,7 @@ def test_provider_exposes_partial_distribution_diagnostic_without_inventing_fold
     assert "sum to 0.58" in (provider.last_diagnostic or "")
 
 
-@pytest.mark.parametrize("frequency", ["-0.001", "1.001"])
+@pytest.mark.parametrize("frequency", ["-0.001", "1.001", "nan", "inf"])
 def test_out_of_bounds_action_frequency_is_unavailable(small_tree, tree_configs, frequency):
     folder = Path(small_tree)
     (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n{frequency};-100\n", encoding="utf-8")
