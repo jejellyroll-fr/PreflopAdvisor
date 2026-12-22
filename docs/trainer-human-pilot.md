@@ -4,9 +4,10 @@
 
 This protocol is ready to run once the three study scenarios below have been
 bound to a native PLO4 strategy artifact whose decision context and reach are
-verified. Until that gate is met, use the protocol to rehearse data entry and
-the Trainer workflow only. Do not treat synthetic fixtures or
-`complete_references_unverified` analysis as an economic answer key.
+verified, and item-level export is available. Until those gates are met, use
+the protocol to rehearse data entry and the Trainer workflow only. Do not treat
+synthetic fixtures or `complete_references_unverified` analysis as an economic
+answer key.
 
 The pilot measures one player's practice and delayed recall. It does not
 estimate population effects, win rate, or causal improvement. Save the raw
@@ -75,10 +76,12 @@ the exact denominator of eligible items.
 
 ### C. Training
 
-Run the supported schedule arms (exact replay, same-node alternate hand,
-random, and adaptive where available) with an identical fixed budget per
-arm. Use the same context and scenario coverage in each arm. Show the
-Trainer's selection rationale when available and save it with the item.
+Run the supported fixed, random, and adaptive schedule policies with an
+identical fixed budget per arm. Exact replay and same-node alternate-hand are
+Trainer question modes, not schedule policies; define them as item types in
+the manifest if they are included. Use the same context and scenario coverage
+in each arm. Show the Trainer's selection rationale when available and save it
+with the item.
 Record answers before feedback. Do not reclassify an item after seeing the
 participant's answer.
 
@@ -88,8 +91,9 @@ and a small exercise set cannot establish a general training effect.
 
 ### D. Delayed blind assessment
 
-Set and record one delay before training starts (recommended operational
-default: 7 days). After the delay, assess the held-out items without feedback
+Set and record one delay before training starts. The current Trainer defaults
+to a one-day delay and does not expose a UI setting for changing it. After the
+delay, assess the held-out items without feedback
 or access to prior answers. Use the same context and scoring artifact. The
 assessment remains unavailable until training is complete and the delay has
 elapsed. Record unavailable or interrupted assessment items as missing, not
@@ -126,7 +130,8 @@ scenario separately before any pooled summary.
   items and action categories per item.
 - **Mixed-strategy fidelity**: report total variation distance only on the
   same verified frequency set. Keep its denominator separate from Brier and
-  EV denominators.
+  EV denominators. It requires at least two recorded choices for the same
+  item/context; one presentation per held-out item is insufficient.
 - **Coverage**: report presented, answered, eligible, frequency-scored,
   EV-scored, and delayed-assessed counts for each scenario and arm.
 - **Retention**: compare the baseline and delayed assessment on held-out
@@ -164,3 +169,37 @@ Interpretation / limitations:
 Do not fill this template with sample or fabricated results. A complete run
 must include the raw export, input manifest, seed, application/environment
 metadata, and an explanation for every exclusion.
+
+## Current implementation boundary
+
+The Trainer currently persists a resumable study assignment and aggregate
+scores in its history. It does not export the item-level CSV above, retain raw
+frequency allocations per item, or retain each answer and timestamp as a
+study export. The delayed-assessment state does not record chosen actions, so
+delayed mixed-strategy fidelity is not currently available from the Trainer.
+The `scripts/validate_trainer_pilot.py` validator checks an operator-assembled
+manifest and item-level CSV; it does not create that export or enable scoring.
+The synthetic rehearsal validates the data contract and gates only, not the
+Trainer UI or a human study. Do not start a measured pilot or report metrics
+until the export path is implemented and these gaps are closed.
+
+Run the synthetic contract and Trainer-plan rehearsal with:
+
+```sh
+uv run python scripts/validate_trainer_pilot.py --rehearse
+```
+
+Validate an operator-prepared export with:
+
+```sh
+uv run python scripts/validate_trainer_pilot.py --manifest input-manifest.json --responses item-responses.csv
+```
+
+The validator reports counts and eligibility only; it does not report synthetic
+or human performance metrics.
+
+The validator keeps metric eligibility separate: Brier requires a complete
+verified frequency reference and a recorded frequency allocation. Economic
+scoring requires complete per-action EV plus both `ev_verified` and
+`reach_verified`; the validator never calculates EV loss or infers verified
+reach.
