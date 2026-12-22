@@ -51,6 +51,8 @@ def test_empty_path_is_rejected():
 
 
 def test_parent_traversal_resolves_symlink_before_normalizing(tmp_path):
+    if os.name == "nt":
+        pytest.skip("Windows normalizes parent traversal before resolving directory symlinks")
     real_parent = tmp_path / "real"
     target = real_parent / "branch"
     target.mkdir(parents=True)
