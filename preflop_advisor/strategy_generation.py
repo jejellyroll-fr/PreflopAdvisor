@@ -112,22 +112,24 @@ def _validate_manifest_identity(manifest: dict[str, Any]) -> None:
     _validate_manifest_claims(manifest)
 
 
+def _has_safe_posix_spelling(relative: str) -> bool:
+    path = PurePosixPath(relative)
+    return (
+        not path.is_absolute() and path.as_posix() == relative and not any(part in (".", "..") for part in path.parts)
+    )
+
+
+def _has_safe_windows_spelling(relative: str) -> bool:
+    path = PureWindowsPath(relative)
+    return not path.is_absolute() and not path.drive
+
+
 def _safe_relative_path(relative: Any) -> str:
-    posix_path = PurePosixPath(relative) if isinstance(relative, str) else None
-    windows_path = PureWindowsPath(relative) if isinstance(relative, str) else None
-    if (
-        not isinstance(relative, str)
-        or not relative
-        or "\\" in relative
-        or ":" in relative
-        or posix_path is None
-        or posix_path.is_absolute()
-        or posix_path.as_posix() != relative
-        or windows_path is None
-        or windows_path.is_absolute()
-        or windows_path.drive
-        or any(part in ("", ".", "..") for part in posix_path.parts)
-    ):
+    if not isinstance(relative, str) or not relative:
+        raise GenerationError(f"unsafe manifest path: {relative!r}")
+    if "\\" in relative or ":" in relative:
+        raise GenerationError(f"unsafe manifest path: {relative!r}")
+    if not _has_safe_posix_spelling(relative) or not _has_safe_windows_spelling(relative):
         raise GenerationError(f"unsafe manifest path: {relative!r}")
     return relative
 
