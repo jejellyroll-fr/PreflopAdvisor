@@ -384,10 +384,14 @@ class TreeStore:
         self.display_folder = folder if display_folder is None else display_folder
         self.ending = ending
         root = Path(self.folder)
-        if root.parent.name == "generations" and (root / "generation.json").is_file():
+        if (
+            root.parent.name == "generations"
+            and len(root.name) == 32
+            and all(char in "0123456789abcdef" for char in root.name)
+            and (root / "generation.json").is_file()
+        ):
             # Derived databases must never modify an immutable generation.
             cache = root.parent.parent / "cache" / root.name
-            cache.mkdir(parents=True, exist_ok=True)
             self.db_path = str(cache / DB_NAME)
         else:
             self.db_path = os.path.join(self.folder, DB_NAME)
@@ -485,6 +489,8 @@ class TreeStore:
         logger.info("Building %s from %d range files", self.db_path, len(paths))
         progress = _PROGRESS_FACTORY(self.display_folder, len(paths)) if _PROGRESS_FACTORY else None
 
+        if os.path.dirname(self.db_path) != self.folder:
+            os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(
             prefix=f".{DB_NAME}.", suffix=".tmp", dir=os.path.dirname(self.db_path)
         )
