@@ -137,9 +137,11 @@ class ActionProcessor:
         # them is worth handing to a database.
         self.store = sqlite_store.get_store(self.path, self.ending) if self._use_database() else None
         if self.store is not None:
+            self._file_names = self.store.range_filenames
             self._nodes = self._index_tree_nodes(self.store.range_filenames)
             self._nodes_fingerprint = self.store.fingerprint
         else:
+            self._file_names = frozenset()
             self._nodes = set()
             self._nodes_fingerprint = self._refresh_nodes()
 
@@ -264,6 +266,7 @@ class ActionProcessor:
             if before == after:
                 with self._snapshot_lock:
                     self._nodes = nodes
+                    self._file_names = filenames
                     self._nodes_fingerprint = after
                 return after
         logger.warning("Range folder %s changed while its action index was being read", self.path)
@@ -390,7 +393,8 @@ class ActionProcessor:
             if stable:
                 return results
 
-        self.last_diagnostic = "Range files did not stabilize; this decision is unavailable."
+        if self.last_diagnostic is None:
+            self.last_diagnostic = "Range files did not stabilize; this decision is unavailable."
         logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, self.last_diagnostic)
         return []
 
@@ -431,17 +435,25 @@ class ActionProcessor:
             before = sqlite_store.tree_fingerprint(self.path, self.ending)
         except OSError as error:
             logger.warning("Cannot read a stable range snapshot from %s (%s)", self.path, error)
+            self.last_diagnostic = f"Range folder is unavailable: {error}"
             return False, []
-        filenames = self._range_file_names()
-        nodes = self._index_tree_nodes(filenames)
+        with self._snapshot_lock:
+            cached = before == self._nodes_fingerprint
+            filenames = self._file_names
+            nodes = self._nodes
+        if not cached:
+            filenames = self._range_file_names()
+            nodes = self._index_tree_nodes(filenames)
         sequences = self.action_sequences_at(action_before_list, position, node_index=nodes, range_filenames=filenames)
         results = [self.read_hand_from_files(hand, sequence) for sequence in sequences]
         try:
             after = sqlite_store.tree_fingerprint(self.path, self.ending)
         except OSError as error:
             logger.warning("Cannot validate range snapshot from %s (%s)", self.path, error)
+            self.last_diagnostic = f"Range folder is unavailable: {error}"
             return False, []
         if before != after:
+            self.last_diagnostic = "Range files did not stabilize; this decision is unavailable."
             logger.warning(
                 "Range files of %s changed during decision read (attempt %d of %d); discarding partial rows",
                 self.path,
@@ -451,8 +463,10 @@ class ActionProcessor:
             return False, []
         if self._reject_incomplete_distribution(results, hand, require_complete):
             return True, []
+        self.last_diagnostic = None
         with self._snapshot_lock:
             self._nodes = nodes
+            self._file_names = filenames
             self._nodes_fingerprint = after
         logger.debug("Results retrieved from one stable file generation: %s", results)
         return True, results
@@ -495,9 +509,8 @@ class ActionProcessor:
 
     @staticmethod
     def _distribution_sum_diagnostic(total: float) -> str | None:
-        # Compare against explicit inclusive bounds. Subtracting the total from 1.0
-        # first can add another rounding error at a decimal precision boundary.
-        if total < 1.0 - _FREQUENCY_SUM_TOLERANCE or total > 1.0 + _FREQUENCY_SUM_TOLERANCE:
+        # Compare against explicit inclusive bounds to avoid rounding at the boundary.
+        if not 1.0 - _FREQUENCY_SUM_TOLERANCE <= total <= 1.0 + _FREQUENCY_SUM_TOLERANCE:
             return (
                 f"Strategy frequencies sum to {total:.6g}; expected 1.0 within "
                 f"the Monker .rng precision tolerance ({_FREQUENCY_SUM_TOLERANCE:g})."

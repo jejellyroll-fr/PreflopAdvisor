@@ -48,3 +48,23 @@ def test_pathlike_input_and_nonexistent_tail_are_supported(tmp_path):
 def test_empty_path_is_rejected():
     with pytest.raises(ValueError, match="must not be empty"):
         canonical_resource_path("")
+
+
+def test_parent_traversal_resolves_symlink_before_normalizing(tmp_path):
+    if os.name == "nt":
+        pytest.skip("Windows normalizes parent traversal before resolving directory symlinks")
+    real_parent = tmp_path / "real"
+    target = real_parent / "branch"
+    target.mkdir(parents=True)
+    (real_parent / "ranges").mkdir()
+    (tmp_path / "ranges").mkdir()
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(target, target_is_directory=True)
+    except (NotImplementedError, OSError) as error:
+        pytest.skip(f"directory symlinks are unavailable: {error}")
+
+    traversed = alias / ".." / "ranges"
+
+    assert canonical_resource_path(traversed) == canonical_resource_path(real_parent / "ranges")
+    assert canonical_resource_path(traversed) != canonical_resource_path(tmp_path / "ranges")

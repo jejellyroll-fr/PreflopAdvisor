@@ -22,5 +22,4 @@ def canonical_resource_path(path: str | os.PathLike[str]) -> str:
     raw_path = os.fspath(path)
     if not raw_path:
         raise ValueError("resource path must not be empty")
-    absolute = os.path.abspath(os.path.normpath(raw_path))
-    return os.path.normcase(os.path.realpath(absolute))
+    return os.path.normcase(os.path.realpath(raw_path))

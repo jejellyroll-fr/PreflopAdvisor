@@ -1226,3 +1226,12 @@ def test_a_null_ev_survives_the_round_trip(tree_with_missing_ev):
         rows = dict(conn.execute("SELECT hand, ev FROM hands WHERE filename='0.rng'"))
     assert rows[normalize_monker_hand("AAAA")] is None
     assert rows[normalize_monker_hand("AAA3")] == 4000.0
+
+
+def test_empty_range_folder_is_unavailable_without_creating_a_store():
+    from preflop_advisor import sqlite_store
+
+    assert sqlite_store.get_store("", ".rng") is None
+    sqlite_store.forget("")
+    with pytest.raises(FileNotFoundError, match="No range folder"):
+        sqlite_store.tree_fingerprint("", ".rng")
