@@ -783,7 +783,7 @@ def test_concurrent_direct_builds_use_distinct_temporary_files(small_tree, monke
 
     assert len(temporary_paths) == 2
     assert len(set(temporary_paths)) == 2
-    assert publications == [database_of(small_tree)]
+    assert [os.path.normcase(path) for path in publications] == [os.path.normcase(database_of(small_tree))]
     assert not os.path.exists(database_of(small_tree) + ".tmp")
     assert not list(Path(small_tree).glob(".preflop.db.*.tmp"))
 
