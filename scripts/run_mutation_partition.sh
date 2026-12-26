@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+partition="${1:-}"
+if [[ "$partition" != "generation" && "$partition" != "distribution" ]]; then
+  echo "Usage: $0 generation|distribution" >&2
+  exit 2
+fi
+
+config_path="setup.cfg"
+if [[ -e "$config_path" ]]; then
+  echo "Refusing to overwrite existing $config_path" >&2
+  exit 2
+fi
+trap 'rm -f "$config_path"' EXIT
+
+# Fresh state prevents results from a different checkout being reused. An
+# explicit resume is accepted only for the same tracked and untracked inputs.
+state_dir="${MUTATION_RESUME_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/preflopadvisor-mutants-${partition}.XXXXXX")}"
+mkdir -p "$state_dir"
+fingerprint="$(python3 - <<'PY'
+import hashlib
+import pathlib
+import subprocess
+
+digest = hashlib.sha256()
+for command in (["git", "rev-parse", "HEAD"], ["git", "diff", "--binary", "HEAD"]):
+    digest.update(subprocess.check_output(command))
+names = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z"]).split(b"\0")
+for name in sorted(filter(None, names)):
+    path = pathlib.Path(name.decode())
+    digest.update(name + b"\0")
+    if path.is_file():
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+print(digest.hexdigest())
+PY
+)"
+fingerprint="$partition:$fingerprint"
+if [[ -f "$state_dir/input.sha256" ]]; then
+  if [[ "$(cat "$state_dir/input.sha256")" != "$fingerprint" ]]; then
+    echo "Mutation state belongs to different inputs; start a fresh campaign" >&2
+    exit 2
+  fi
+elif [[ -n "${MUTATION_RESUME_DIR:-}" ]]; then
+  echo "Resume directory has no input fingerprint" >&2
+  exit 2
+else
+  printf '%s\n' "$fingerprint" > "$state_dir/input.sha256"
+fi
+echo "Mutation state: $state_dir"
+
+if [[ "$partition" == "generation" ]]; then
+  cat > "$config_path" <<'CONFIG'
+[mutmut]
+source_paths =
+    preflop_advisor/tree_reader_helpers.py
+    preflop_advisor/sqlite_store.py
+pytest_add_cli_args =
+    -q
+    --no-cov
+pytest_add_cli_args_test_selection =
+    tests/test_sqlite_store.py::test_one_decision_never_mixes_sqlite_and_file_generations
+    tests/test_sqlite_store.py::test_closed_store_fallback_discards_old_memory_cache_and_retries_whole_decision
+    tests/test_sqlite_store.py::test_unreadable_snapshot_retries_and_preserves_cause
+    tests/test_sqlite_store.py::test_invalid_sqlite_distribution_does_not_retry_from_files
+    tests/test_sqlite_store.py::test_decision_uses_its_pinned_action_index
+    tests/test_sqlite_store.py::test_sqlite_decision_keeps_missing_action_as_placeholder
+    tests/test_sqlite_store.py::test_failed_store_read_forgets_only_the_failed_generation
+    tests/test_sqlite_store.py::test_unstable_file_fallback_is_explicitly_unavailable
+    tests/test_sqlite_store.py::test_partially_reexported_distribution_is_unavailable_until_complete
+    tests/test_sqlite_store.py::test_provider_exposes_partial_distribution_diagnostic_without_inventing_fold
+    tests/test_sqlite_store.py::test_batch_lookup_preserves_missing_rows
+    tests/test_sqlite_store.py::test_sqlite_node_index_uses_the_store_generation_after_actions_change
+    tests/test_sqlite_store.py::test_concurrent_file_decisions_use_local_node_snapshots
+    tests/test_sqlite_store.py::test_closed_store_fallback_discards_old_memory_cache_and_retries_whole_decision
+also_copy =
+    preflop_advisor/config.ini
+process_isolation = spawn
+max_children = 2
+CONFIG
+  patterns=(
+    'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁget_results*'
+    'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_read_store_decision*'
+    'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_read_file_decision*'
+    'preflop_advisor.sqlite_store.xǁTreeStoreǁlookup_hands*'
+  )
+else
+  cat > "$config_path" <<'CONFIG'
+[mutmut]
+source_paths =
+    preflop_advisor/tree_reader_helpers.py
+    preflop_advisor/rng_format.py
+pytest_add_cli_args =
+    -q
+    --no-cov
+pytest_add_cli_args_test_selection =
+    tests/test_sqlite_store.py::test_partially_reexported_distribution_is_unavailable_until_complete
+    tests/test_sqlite_store.py::test_provider_exposes_partial_distribution_diagnostic_without_inventing_fold
+    tests/test_sqlite_store.py::test_out_of_bounds_action_frequency_is_unavailable
+    tests/test_sqlite_store.py::test_non_finite_ev_is_not_confused_with_an_omitted_ev
+    tests/test_sqlite_store.py::test_frequency_bounds_are_inclusive_for_complete_distributions
+    tests/test_sqlite_store.py::test_frequency_sum_tolerance_is_inclusive_at_decimal_boundary
+    tests/test_rng_format.py
+also_copy =
+    preflop_advisor/config.ini
+process_isolation = spawn
+max_children = 2
+CONFIG
+  patterns=(
+    'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_distribution_diagnostic*'
+    'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_distribution_value_diagnostic*'
+    'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_distribution_sum_diagnostic*'
+    'preflop_advisor.rng_format.x_parse_values*'
+  )
+fi
+
+printf 'mutants_dir = %s\n' "$state_dir" >> "$config_path"
+
+uv run --extra test --with 'mutmut==3.10.0' mutmut run "${patterns[@]}"
+uv run --extra test --with 'mutmut==3.10.0' mutmut results

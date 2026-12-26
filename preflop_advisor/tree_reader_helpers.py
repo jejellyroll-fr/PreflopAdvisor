@@ -509,6 +509,7 @@ class ActionProcessor:
 
     @staticmethod
     def _distribution_sum_diagnostic(total: float) -> str | None:
+        # Compare against explicit inclusive bounds to avoid rounding at the boundary.
         if not 1.0 - _FREQUENCY_SUM_TOLERANCE <= total <= 1.0 + _FREQUENCY_SUM_TOLERANCE:
             return (
                 f"Strategy frequencies sum to {total:.6g}; expected 1.0 within "
