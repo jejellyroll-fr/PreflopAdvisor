@@ -380,7 +380,11 @@ def test_unstable_file_fallback_is_explicitly_unavailable(small_tree, tree_confi
         nonlocal reads
         row = real_read(hand, action_sequence)
         reads += 1
-        (Path(small_tree) / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;{-100 if reads % 2 else -200}\n")
+        # Windows can retain the same modification timestamp across rapid writes.
+        # Change the file size as well so every read observes a new generation.
+        (Path(small_tree) / "0.rng").write_text(
+            f"{REFERENCE_HAND_MONKER}\n0.25;{-100 if reads % 2 else -200}\n" + " " * reads
+        )
         return row
 
     monkeypatch.setattr(processor, "read_hand_from_files", keep_changing_ranges)
