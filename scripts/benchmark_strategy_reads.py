@@ -12,7 +12,7 @@ import platform
 import shutil
 import sqlite3
 import statistics
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
@@ -160,13 +160,19 @@ def corpus_fingerprint(source: Path) -> str:
     return digest.hexdigest()
 
 
+def _git_output(git: str, arguments: list[str], root: Path) -> str:
+    # Callers supply fixed Git arguments; no shell is used.
+    return subprocess.check_output([git, *arguments], cwd=root, text=True, stderr=subprocess.DEVNULL)  # nosec B603
+
+
 def code_revision() -> tuple[str | None, bool | None]:
     root = Path(__file__).resolve().parents[1]
+    git = shutil.which("git")
+    if git is None:
+        return os.environ.get("GITHUB_SHA"), None
     try:
-        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, stderr=subprocess.DEVNULL, text=True)
-        status = subprocess.check_output(
-            ["git", "status", "--porcelain"], cwd=root, stderr=subprocess.DEVNULL, text=True
-        )
+        revision = _git_output(str(Path(git).resolve()), ["rev-parse", "HEAD"], root)
+        status = _git_output(str(Path(git).resolve()), ["status", "--porcelain"], root)
     except (OSError, subprocess.CalledProcessError):
         return os.environ.get("GITHUB_SHA"), None
     return revision.strip(), bool(status.strip())
