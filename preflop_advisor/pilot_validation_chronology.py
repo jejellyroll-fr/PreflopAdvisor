@@ -1,0 +1,87 @@
+"""Presentation identity and phase timestamp bookkeeping."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from preflop_advisor.pilot_validation_contract import PHASES
+from preflop_advisor.pilot_validation_metrics import timestamp
+
+
+def record_presentation(
+    row: dict[str, Any],
+    prefix: str,
+    phase: str,
+    arm: str,
+    item_id: str,
+    state: dict[str, Any],
+    errors: list[str],
+) -> None:
+    state["counts"]["presented"] += 1
+    presentation_id = _presentation_id(row.get("presentation_id"), prefix, errors)
+    _record_unique_presentation(presentation_id, prefix, phase, arm, item_id, state, errors)
+    _record_coverage(row, phase, arm, state)
+    _record_training_events(row, phase, arm, state)
+    _record_phase_bounds(row, phase, arm, state)
+
+
+def _presentation_id(value: Any, prefix: str, errors: list[str]) -> str:
+    if not isinstance(value, str) or not value.strip():
+        errors.append(f"{prefix}: presentation_id must be a nonblank string")
+        return ""
+    return value.strip()
+
+
+def _record_unique_presentation(
+    presentation_id: str,
+    prefix: str,
+    phase: str,
+    arm: str,
+    item_id: str,
+    state: dict[str, Any],
+    errors: list[str],
+) -> None:
+    record_key = (phase, arm, item_id, presentation_id)
+    duplicate = record_key in state["seen"] or presentation_id in state["presentation_ids"]
+    if phase in {"baseline", "delayed_assessment"}:
+        assessment_key = (phase, arm, item_id)
+        duplicate = duplicate or assessment_key in state["seen"]
+        state["seen"].add(assessment_key)
+    if duplicate:
+        errors.append(f"{prefix}: duplicate presentation_id or record")
+    state["seen"].add(record_key)
+    state["presentation_ids"].add(presentation_id)
+
+
+def _record_coverage(row: dict[str, Any], phase: str, arm: str, state: dict[str, Any]) -> None:
+    state["phases_by_arm"].add((arm, phase))
+    state["phase_scenarios"].add((arm, phase, str(row.get("scenario_id", ""))))
+    if phase == "training" and arm:
+        state["arm_training"][(arm, str(row.get("scenario_id")))] += 1
+        state["training_by_arm"][arm] += 1
+
+
+def _record_training_events(row: dict[str, Any], phase: str, arm: str, state: dict[str, Any]) -> None:
+    if phase != "training" or not arm:
+        return
+    for field in ("prompted_at", "answered_at", "feedback_at"):
+        observed = timestamp(row.get(field))
+        latest = state["latest_training_event"]
+        if observed is not None and (latest is None or observed > latest):
+            state["latest_training_event"] = observed
+
+
+def _record_phase_bounds(row: dict[str, Any], phase: str, arm: str, state: dict[str, Any]) -> None:
+    if not arm or phase not in PHASES:
+        return
+    observed_times = [
+        parsed
+        for field in ("prompted_at", "answered_at", "feedback_at")
+        if (parsed := timestamp(row.get(field))) is not None
+    ]
+    if not observed_times:
+        return
+    key = (arm, phase)
+    bounds = state["phase_bounds"].setdefault(key, [min(observed_times), max(observed_times)])
+    bounds[0] = min(bounds[0], min(observed_times))
+    bounds[1] = max(bounds[1], max(observed_times))
