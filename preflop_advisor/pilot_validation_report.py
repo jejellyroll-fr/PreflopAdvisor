@@ -47,15 +47,20 @@ def _validate_completion_coverage(manifest: dict[str, Any], state: dict[str, Any
     scenario_coverage = {(arm, phase, scenario) for arm in arms for phase in phases for scenario in scenarios}
     if state["phase_scenarios"] != scenario_coverage:
         errors.append("complete export is missing an expected arm/phase/scenario")
-    holdouts = (
-        {
-            item["item_id"]
-            for item in manifest.get("items", [])
-            if isinstance(item, dict) and item.get("split") == "holdout" and isinstance(item.get("item_id"), str)
-        }
-        if isinstance(manifest.get("items"), list)
-        else set()
-    )
+    _validate_assessment_coverage(manifest, state, arms, errors)
+
+
+def _validate_assessment_coverage(
+    manifest: dict[str, Any], state: dict[str, Any], arms: set[str], errors: list[str]
+) -> None:
+    items = manifest.get("items")
+    if not isinstance(items, list):
+        return
+    holdouts = {
+        item["item_id"]
+        for item in items
+        if isinstance(item, dict) and item.get("split") == "holdout" and isinstance(item.get("item_id"), str)
+    }
     required = {
         (phase, arm, item_id) for arm in arms for phase in ("baseline", "delayed_assessment") for item_id in holdouts
     }
@@ -71,6 +76,12 @@ def _validate_completion_chronology(
         training_bounds = state["phase_bounds"].get((arm, "training"))
         if baseline and training_bounds and baseline[1] > training_bounds[0]:
             errors.append(f"arm {arm} training began before baseline assessment completed")
+    _validate_declared_completion(manifest, state, errors, partial=partial)
+
+
+def _validate_declared_completion(
+    manifest: dict[str, Any], state: dict[str, Any], errors: list[str], *, partial: bool
+) -> None:
     completed = timestamp(manifest.get("training_completed_at"))
     latest = state["latest_training_event"]
     if (completed is None and (not partial or manifest.get("training_completed_at"))) or (

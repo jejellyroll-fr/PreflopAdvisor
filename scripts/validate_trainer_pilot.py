@@ -94,43 +94,16 @@ def _synthetic_rows(
         ]
         for phase, item_id, prompt in phase_items:
             item = next(candidate for candidate in items if candidate["item_id"] == item_id)
-            rows.append(
-                {
-                    "run_id": manifest["run_id"],
-                    "participant_id": manifest["participant_id"],
-                    "presentation_id": f"{phase}-{item_id}-{prompt.isoformat()}",
-                    "artifact_id": "synthetic-artifact",
-                    "seed": str(manifest["seed"]),
-                    "budget": str(manifest["budget"]),
-                    "arm": "fixed",
-                    "phase": phase,
-                    "item_id": item_id,
-                    "scenario_id": scenario,
-                    "family_id": item["family_id"],
-                    "source_id": "synthetic-source",
-                    "source_hash": "synthetic-only",
-                    "context_id": "synthetic-context",
-                    "eligible": "true",
-                    "exclusion_reason": "",
-                    "prompted_at": prompt.isoformat(),
-                    "answered_at": (prompt + timedelta(seconds=12)).isoformat(),
-                    "feedback_at": (prompt + timedelta(seconds=13)).isoformat() if phase == "training" else "",
-                    "chosen_action": "Fold",
-                    "chosen_frequencies": '{"Fold":0.5,"RaisePot":0.5}',
-                    "reference_frequencies": '{"Fold":0.5,"RaisePot":0.5}',
-                    "frequency_verified": "true",
-                    "frequency_evidence_id": "synthetic-frequency-reference",
-                    "reference_evs": "",
-                    "ev_verified": "false",
-                    "reach_verified": "false",
-                    "ev_evidence_id": "",
-                    "reach_evidence_id": "",
-                    "feedback_shown": "true" if phase == "training" else "false",
-                    "response_status": "answered",
-                }
-            )
+            rows.append(_synthetic_row(manifest, item, phase, prompt))
+    return _expand_synthetic_rows(rows, items, manifest)
+
+
+def _expand_synthetic_rows(
+    rows: list[dict[str, Any]], items: list[dict[str, Any]], manifest: dict[str, Any]
+) -> list[dict[str, Any]]:
+    by_id = {item["item_id"]: item for item in items}
     for row in rows:
-        item = next(candidate for candidate in items if candidate["item_id"] == row["item_id"])
+        item = by_id[row["item_id"]]
         row.update({field: item[field] for field in ("position", "hero_hand", "action_prefix", "effective_stack")})
         row.update({field: manifest["context"][field] for field in ("variant", "players", "blinds", "antes", "rake")})
     return [
@@ -138,6 +111,44 @@ def _synthetic_rows(
         for policy in POLICIES
         for row in rows
     ]
+
+
+def _synthetic_row(manifest: dict[str, Any], item: dict[str, Any], phase: str, prompt: datetime) -> dict[str, Any]:
+    item_id = item["item_id"]
+    scenario = item["scenario_id"]
+    return {
+        "run_id": manifest["run_id"],
+        "participant_id": manifest["participant_id"],
+        "presentation_id": f"{phase}-{item_id}-{prompt.isoformat()}",
+        "artifact_id": "synthetic-artifact",
+        "seed": str(manifest["seed"]),
+        "budget": str(manifest["budget"]),
+        "arm": "fixed",
+        "phase": phase,
+        "item_id": item_id,
+        "scenario_id": scenario,
+        "family_id": item["family_id"],
+        "source_id": "synthetic-source",
+        "source_hash": "synthetic-only",
+        "context_id": "synthetic-context",
+        "eligible": "true",
+        "exclusion_reason": "",
+        "prompted_at": prompt.isoformat(),
+        "answered_at": (prompt + timedelta(seconds=12)).isoformat(),
+        "feedback_at": (prompt + timedelta(seconds=13)).isoformat() if phase == "training" else "",
+        "chosen_action": "Fold",
+        "chosen_frequencies": '{"Fold":0.5,"RaisePot":0.5}',
+        "reference_frequencies": '{"Fold":0.5,"RaisePot":0.5}',
+        "frequency_verified": "true",
+        "frequency_evidence_id": "synthetic-frequency-reference",
+        "reference_evs": "",
+        "ev_verified": "false",
+        "reach_verified": "false",
+        "ev_evidence_id": "",
+        "reach_evidence_id": "",
+        "feedback_shown": "true" if phase == "training" else "false",
+        "response_status": "answered",
+    }
 
 
 def _rehearse_trainer_plan() -> None:
