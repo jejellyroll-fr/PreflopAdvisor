@@ -43,6 +43,10 @@ def _record_unique_presentation(
 ) -> None:
     record_key = (phase, arm, item_id, presentation_id)
     duplicate = record_key in state["seen"] or presentation_id in state["presentation_ids"]
+    if phase in {"baseline", "delayed_assessment"}:
+        assessment_key = (phase, arm, item_id)
+        duplicate = duplicate or assessment_key in state["seen"]
+        state["seen"].add(assessment_key)
     if duplicate:
         errors.append(f"{prefix}: duplicate presentation_id or record")
     state["seen"].add(record_key)

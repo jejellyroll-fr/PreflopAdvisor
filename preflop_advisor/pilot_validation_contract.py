@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from preflop_advisor.practice_study import POLICIES
+
 SCHEMA = "preflopadvisor-pilot/v2"
 SCENARIOS = {"BTN_FIRST_IN", "BTN_VS_LIMPERS", "BB_VS_BTN_OPEN"}
 PHASES = {"baseline", "training", "delayed_assessment"}
+GAME_FIELDS = ("variant", "players", "blinds", "antes", "rake")
+ITEM_FIELDS = ("position", "hero_hand", "action_prefix", "effective_stack")
 
 
 def validate_manifest_header(manifest: dict[str, Any], errors: list[str]) -> dict[str, Any]:
@@ -37,8 +41,8 @@ def _validate_manifest_assignment(manifest: dict[str, Any], errors: list[str]) -
 def _validate_expected_arms(arms: Any, errors: list[str]) -> None:
     if not isinstance(arms, list) or not arms or any(not isinstance(arm, str) or not arm.strip() for arm in arms):
         errors.append("manifest expected_arms must be a non-empty list of arm IDs")
-    elif len(set(arms)) != len(arms):
-        errors.append("manifest expected_arms must be unique")
+    elif len(set(arms)) != len(arms) or set(arms) != set(POLICIES):
+        errors.append("manifest expected_arms must declare fixed, random, and adaptive once each")
 
 
 def _validate_expected_phases(phases: Any, errors: list[str]) -> None:
@@ -79,7 +83,15 @@ def _validate_manifest_context(manifest: dict[str, Any], errors: list[str]) -> d
     ):
         errors.append("manifest context requires context_id, source_id, source_hash, and artifact_id")
         return {}
+    _validate_declared_fields(context, GAME_FIELDS, "manifest context", errors)
     return context
+
+
+def _validate_declared_fields(data: dict[str, Any], fields: tuple[str, ...], prefix: str, errors: list[str]) -> None:
+    for field in fields:
+        value = data.get(field)
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)) or not str(value).strip():
+            errors.append(f"{prefix} requires {field}")
 
 
 def validate_manifest_items(manifest: dict[str, Any], errors: list[str]) -> dict[str, dict[str, Any]]:
@@ -106,6 +118,7 @@ def _validate_item(item: Any, items: dict[str, dict[str, Any]], errors: list[str
     items[item_id] = item
     _validate_item_scenario_split(item, item_id, errors)
     _validate_item_actions(item.get("legal_actions"), item_id, errors)
+    _validate_declared_fields(item, ITEM_FIELDS, f"item {item_id}", errors)
 
 
 def _validate_item_scenario_split(item: dict[str, Any], item_id: str, errors: list[str]) -> None:
@@ -185,6 +198,8 @@ def missing_response_columns(row: dict[str, Any], prefix: str, errors: list[str]
         "frequency_evidence_id",
         "ev_evidence_id",
         "reach_evidence_id",
+        *GAME_FIELDS,
+        *ITEM_FIELDS,
     }
     missing = sorted(required - row.keys())
     if not missing:
@@ -231,7 +246,7 @@ def _validate_row_arm_phase(
 ) -> tuple[str, str]:
     arm = str(row.get("arm", ""))
     phase = str(row.get("phase", ""))
-    if arm not in manifest.get("expected_arms", []):
+    if arm not in declared_string_set(manifest.get("expected_arms")):
         errors.append(f"{prefix}: arm is not in expected_arms")
     if phase not in PHASES:
         errors.append(f"{prefix}: unknown phase {phase!r}")
@@ -254,6 +269,10 @@ def _validate_row_context(
     _validate_row_scenario_family(row, prefix, item, errors)
     _validate_row_source(row, prefix, context, errors)
     _validate_row_context_id(row, prefix, context, errors)
+    for fields, declaration in ((GAME_FIELDS, context), (ITEM_FIELDS, item)):
+        for field in fields:
+            if field not in declaration or str(row.get(field, "")) != str(declaration[field]):
+                errors.append(f"{prefix}: {field} differs from manifest")
 
 
 def _validate_row_scenario_family(row: dict[str, Any], prefix: str, item: dict[str, Any], errors: list[str]) -> None:

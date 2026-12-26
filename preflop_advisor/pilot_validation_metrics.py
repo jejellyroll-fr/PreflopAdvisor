@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -30,11 +30,11 @@ def timestamp(value: Any) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            return None
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         return None
-    if parsed.tzinfo is None:
-        return None
-    return parsed.astimezone(timezone.utc)
 
 
 def mapping(value: Any) -> dict[str, float] | None:
@@ -147,11 +147,16 @@ def _validate_unanswered_state(
 
 
 def _validate_chosen_action(row: dict[str, Any], prefix: str, item: dict[str, Any], errors: list[str]) -> None:
-    actions = {str(action) for action in item.get("legal_actions", [])}
+    actions = legal_action_set(item)
     if not row.get("chosen_action"):
         errors.append(f"{prefix}: answered row requires chosen_action")
     elif str(row["chosen_action"]) not in actions:
         errors.append(f"{prefix}: chosen_action is not legal for the manifest item")
+
+
+def legal_action_set(item: dict[str, Any]) -> set[str]:
+    actions = item.get("legal_actions")
+    return {action for action in actions if isinstance(action, str)} if isinstance(actions, list) else set()
 
 
 def _record_training_answer(
@@ -159,7 +164,7 @@ def _record_training_answer(
 ) -> None:
     arm, scenario, item_id = str(row.get("arm", "")), str(item.get("scenario_id")), str(row.get("item_id", ""))
     state["answered_training"][(arm, scenario)] += 1
-    actions = {str(action) for action in item.get("legal_actions", [])}
+    actions = legal_action_set(item)
     if not truth(row.get("frequency_verified")) or not has_nonblank_identifier(row.get("frequency_evidence_id")):
         return
     if not probabilities(row.get("reference_frequencies"), actions):
@@ -217,7 +222,7 @@ def validate_frequency_metrics(
     if not has_nonblank_identifier(row.get("frequency_evidence_id")):
         errors.append(f"{prefix}: frequency verification requires an evidence reference")
         return
-    actions = {str(action) for action in item.get("legal_actions", [])}
+    actions = legal_action_set(item)
     if not probabilities(row.get("reference_frequencies"), actions):
         errors.append(f"{prefix}: verified frequency reference is incomplete or invalid")
         return
@@ -242,12 +247,32 @@ def validate_economic_metrics(
     ):
         errors.append(f"{prefix}: EV/reach claims require evidence references")
         return
-    actions = {str(action) for action in item.get("legal_actions", [])}
+    actions = legal_action_set(item)
     evs = mapping(row.get("reference_evs"))
     if evs is None or set(evs) != actions:
         errors.append(f"{prefix}: verified EV must cover every legal action")
     elif answered:
         counts["economic_claimed_with_evidence_refs"] += 1
+
+
+def validate_reference_consistency(
+    row: dict[str, Any], prefix: str, item: dict[str, Any], state: dict[str, Any], errors: list[str]
+) -> None:
+    """Compare verified references for the same artifact/item across all phases and arms."""
+    actions = legal_action_set(item)
+    for kind in ("frequency", "ev"):
+        field = "reference_frequencies" if kind == "frequency" else "reference_evs"
+        if not truth(row.get(f"{kind}_verified")) or not has_nonblank_identifier(row.get(f"{kind}_evidence_id")):
+            continue
+        reference = mapping(row.get(field))
+        if reference is None or set(reference) != actions:
+            continue
+        if kind == "frequency" and not probabilities(reference, actions):
+            continue
+        key = (kind, str(row.get("artifact_id")), str(row.get("context_id")), str(row.get("item_id")))
+        previous = state["all_references"].setdefault(key, reference)
+        if previous != reference:
+            errors.append(f"{prefix}: verified {kind} reference contradicts prior responses for this item/context")
 
 
 def validate_delayed_phase(
@@ -261,5 +286,5 @@ def validate_delayed_phase(
         errors.append("manifest requires training_completed_at and non-negative assessment_delay_seconds")
     elif prompted is None:
         errors.append(f"{prefix}: delayed assessment requires prompted_at")
-    elif prompted < completed + timedelta(seconds=delay):
+    elif (prompted - completed).total_seconds() < delay:
         errors.append(f"{prefix}: delayed assessment began before configured delay")

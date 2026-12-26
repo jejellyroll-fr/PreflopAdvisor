@@ -25,6 +25,7 @@ from preflop_advisor.pilot_validation_metrics import (
     validate_delayed_phase,
     validate_economic_metrics,
     validate_feedback,
+    validate_reference_consistency,
     validate_response_state,
     validate_row_timestamps,
 )
@@ -77,6 +78,7 @@ def _new_row_state() -> dict[str, Any]:
         "answered_training": Counter(),
         "answered_item": Counter(),
         "references": {},
+        "all_references": {},
         "inconsistent": set(),
     }
 
@@ -107,4 +109,5 @@ def _validate_response_row(
     validate_economic_metrics(
         row, prefix, item, eligible and bool(times["answered"]), times["answered"], state["counts"], errors
     )
+    validate_reference_consistency(row, prefix, item, state, errors)
     validate_delayed_phase(manifest, prefix, phase, times["prompted"], errors)

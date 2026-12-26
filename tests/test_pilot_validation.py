@@ -9,7 +9,7 @@ def pilot_data():
         "schema": SCHEMA,
         "run_id": "run-1",
         "participant_id": "participant-pseudonym-1",
-        "expected_arms": ["fixed"],
+        "expected_arms": ["fixed", "random", "adaptive"],
         "expected_phases": ["baseline", "training", "delayed_assessment"],
         "export_state": "complete",
         "seed": 7,
@@ -22,6 +22,11 @@ def pilot_data():
             "source_id": "source",
             "source_hash": "sha256:test",
             "artifact_id": "artifact-1",
+            "variant": "PLO4",
+            "players": 6,
+            "blinds": "0.5/1",
+            "antes": "0",
+            "rake": "none",
         },
         "items": [
             {
@@ -161,6 +166,23 @@ def pilot_data():
                 ),
             ]
         )
+    for item in manifest["items"]:
+        item.update(position="BTN", hero_hand="AsKsQsJs", action_prefix="[]", effective_stack="100bb")
+    items = {item["item_id"]: item for item in manifest["items"]}
+    for row in rows:
+        row.update({field: manifest["context"][field] for field in ("variant", "players", "blinds", "antes", "rake")})
+        row.update(
+            {
+                field: items[row["item_id"]][field]
+                for field in ("position", "hero_hand", "action_prefix", "effective_stack")
+            }
+        )
+    for arm in ("random", "adaptive"):
+        rows.extend(
+            dict(row, arm=arm, presentation_id=f"{arm}-{row['presentation_id']}")
+            for row in list(rows)
+            if row["arm"] == "fixed"
+        )
     return manifest, rows
 
 
@@ -169,8 +191,8 @@ def test_validator_accepts_versioned_provenance_and_keeps_metric_gates_separate(
     result = validate_pilot_data(manifest, rows)
 
     assert result.valid
-    assert result.counts["frequency_score_claimed"] == 9
-    assert result.counts["economic_claimed_with_evidence_refs"] == 9
+    assert result.counts["frequency_score_claimed"] == 27
+    assert result.counts["economic_claimed_with_evidence_refs"] == 27
 
 
 def test_validator_refuses_ev_without_verified_reach_and_complete_actions():
@@ -181,7 +203,7 @@ def test_validator_refuses_ev_without_verified_reach_and_complete_actions():
     result = validate_pilot_data(manifest, rows)
 
     assert result.valid is False
-    assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 7
+    assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 25
     assert any("verified EV must cover every legal action" in error for error in result.errors)
 
 
@@ -324,7 +346,7 @@ def test_v2_requires_unique_presentation_id_and_evidence_references():
     assert not result.valid
     assert any("duplicate presentation_id" in error for error in result.errors)
     assert any("frequency verification requires an evidence reference" in error for error in result.errors)
-    assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 8
+    assert result.counts.get("economic_claimed_with_evidence_refs", 0) == 26
 
 
 def test_v2_partial_export_suppresses_completed_study_metric_counts():
@@ -354,9 +376,9 @@ def test_v2_allows_explicit_unanswered_interruption_without_counting_it():
     result = validate_pilot_data(manifest, rows)
 
     assert result.valid
-    assert result.counts["presented"] == 9
-    assert result.counts["answered"] == 8
-    assert result.counts["eligible"] == 8
+    assert result.counts["presented"] == 27
+    assert result.counts["answered"] == 26
+    assert result.counts["eligible"] == 26
 
 
 def test_v2_rejects_malformed_boolean_and_training_before_baseline_completion():
@@ -455,3 +477,47 @@ def test_v2_rejects_overflowing_verified_ev_without_crashing():
 
     assert not result.valid
     assert any("verified EV must cover every legal action" in error for error in result.errors)
+
+
+def test_complete_export_rejects_repeated_assessment_and_missing_provenance():
+    manifest, rows = pilot_data()
+    rows.append(dict(rows[1], presentation_id="another-baseline"))
+    rows[0]["hero_hand"] = "different hand"
+    result = validate_pilot_data(manifest, rows)
+    assert not result.valid
+    assert any("duplicate presentation_id or record" in error for error in result.errors)
+    assert any("hero_hand differs from manifest" in error for error in result.errors)
+
+
+def test_complete_export_requires_all_policies_and_heldout_items():
+    manifest, rows = pilot_data()
+    manifest["expected_arms"] = ["fixed"]
+    result = validate_pilot_data(manifest, rows)
+    assert not result.valid
+    assert any("fixed, random, and adaptive" in error for error in result.errors)
+    manifest, rows = pilot_data()
+    manifest["items"].append(dict(manifest["items"][1], item_id="unassessed"))
+    result = validate_pilot_data(manifest, rows)
+    assert not result.valid
+    assert any("held-out item assessment" in error for error in result.errors)
+
+
+def test_holdout_references_must_agree_across_baseline_and_delayed():
+    manifest, rows = pilot_data()
+    rows[2]["reference_frequencies"] = '{"Fold":0.8,"RaisePot":0.2}'
+    rows[2]["reference_evs"] = '{"Fold":-2,"RaisePot":2}'
+    result = validate_pilot_data(manifest, rows)
+    assert not result.valid
+    assert any("verified frequency reference contradicts" in error for error in result.errors)
+    assert any("verified ev reference contradicts" in error for error in result.errors)
+
+
+def test_partial_export_checks_declared_completion_and_malformed_fields():
+    manifest, rows = pilot_data()
+    manifest["export_state"] = "partial"
+    manifest["training_completed_at"] = rows[0]["prompted_at"]
+    manifest["expected_arms"] = None
+    manifest["items"][0]["legal_actions"] = None
+    result = validate_pilot_data(manifest, rows)
+    assert not result.valid
+    assert any("no earlier than the latest training event" in error for error in result.errors)

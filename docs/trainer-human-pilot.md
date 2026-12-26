@@ -102,12 +102,13 @@ incorrect.
 ## Data collection
 
 Use the `preflopadvisor-pilot/v2` manifest. It declares a pseudonymous
-participant ID, the complete expected-arm list, all expected phases, a positive
+participant ID, the fixed, random, and adaptive arms, all expected phases, a positive
 per-arm training budget, all three expected scenarios, training completion time,
 and an `export_state` (`partial` or `complete`). The pseudonym is an exporter
 attestation; the validator does not independently verify identity. A complete
 export includes every expected arm × phase × scenario combination. Baseline
-must finish before training starts, and `training_completed_at` must be at or
+must finish before training starts, with one baseline and one delayed assessment
+per held-out item and arm. `training_completed_at` must be at or
 after the latest training prompt, answer, and feedback event. Partial exports
 are not completed-study reports.
 

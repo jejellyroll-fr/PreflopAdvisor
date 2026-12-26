@@ -47,6 +47,8 @@ def _synthetic_items(scenarios: list[str]) -> list[dict[str, Any]]:
                 "legal_actions": ["Fold", "RaisePot"],
             }
         )
+    for item in items:
+        item.update(position="BTN", hero_hand="AsKsQsJs", action_prefix="[]", effective_stack="100bb")
     return items
 
 
@@ -55,7 +57,7 @@ def _synthetic_manifest(items: list[dict[str, Any]], now: datetime) -> dict[str,
         "schema": SCHEMA,
         "run_id": "synthetic-rehearsal",
         "participant_id": "synthetic-participant",
-        "expected_arms": ["fixed"],
+        "expected_arms": list(POLICIES),
         "expected_phases": ["baseline", "training", "delayed_assessment"],
         "expected_scenarios": sorted(SCENARIOS),
         "export_state": "complete",
@@ -70,6 +72,9 @@ def _synthetic_manifest(items: list[dict[str, Any]], now: datetime) -> dict[str,
             "artifact_id": "synthetic-artifact",
             "variant": "PLO4",
             "players": 6,
+            "blinds": "0.5/1",
+            "antes": "0",
+            "rake": "none",
         },
         "items": items,
     }
@@ -124,7 +129,15 @@ def _synthetic_rows(
                     "response_status": "answered",
                 }
             )
-    return rows
+    for row in rows:
+        item = next(candidate for candidate in items if candidate["item_id"] == row["item_id"])
+        row.update({field: item[field] for field in ("position", "hero_hand", "action_prefix", "effective_stack")})
+        row.update({field: manifest["context"][field] for field in ("variant", "players", "blinds", "antes", "rake")})
+    return [
+        dict(row, arm=policy, presentation_id=f"{policy}-{row['presentation_id']}")
+        for policy in POLICIES
+        for row in rows
+    ]
 
 
 def _rehearse_trainer_plan() -> None:

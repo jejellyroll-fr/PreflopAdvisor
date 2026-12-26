@@ -16,6 +16,7 @@ def finalize_denominators(
     warnings: list[str],
 ) -> None:
     if manifest.get("export_state") == "partial":
+        _validate_completion_chronology(manifest, state, errors, partial=True)
         _suppress_partial_metrics(state, warnings)
         return
     _validate_completion_coverage(manifest, state, errors)
@@ -46,9 +47,25 @@ def _validate_completion_coverage(manifest: dict[str, Any], state: dict[str, Any
     scenario_coverage = {(arm, phase, scenario) for arm in arms for phase in phases for scenario in scenarios}
     if state["phase_scenarios"] != scenario_coverage:
         errors.append("complete export is missing an expected arm/phase/scenario")
+    holdouts = (
+        {
+            item["item_id"]
+            for item in manifest.get("items", [])
+            if isinstance(item, dict) and item.get("split") == "holdout" and isinstance(item.get("item_id"), str)
+        }
+        if isinstance(manifest.get("items"), list)
+        else set()
+    )
+    required = {
+        (phase, arm, item_id) for arm in arms for phase in ("baseline", "delayed_assessment") for item_id in holdouts
+    }
+    if not required.issubset(state["seen"]):
+        errors.append("complete export is missing a held-out item assessment")
 
 
-def _validate_completion_chronology(manifest: dict[str, Any], state: dict[str, Any], errors: list[str]) -> None:
+def _validate_completion_chronology(
+    manifest: dict[str, Any], state: dict[str, Any], errors: list[str], *, partial: bool = False
+) -> None:
     for arm in declared_string_set(manifest.get("expected_arms")):
         baseline = state["phase_bounds"].get((arm, "baseline"))
         training_bounds = state["phase_bounds"].get((arm, "training"))
@@ -56,7 +73,9 @@ def _validate_completion_chronology(manifest: dict[str, Any], state: dict[str, A
             errors.append(f"arm {arm} training began before baseline assessment completed")
     completed = timestamp(manifest.get("training_completed_at"))
     latest = state["latest_training_event"]
-    if completed is None or (latest is not None and completed < latest):
+    if (completed is None and (not partial or manifest.get("training_completed_at"))) or (
+        completed is not None and latest is not None and completed < latest
+    ):
         errors.append("training_completed_at must be timezone-aware and no earlier than the latest training event")
 
 
