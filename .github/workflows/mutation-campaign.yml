@@ -19,20 +19,20 @@ permissions:
 jobs:
   mutate:
     name: ${{ matrix.partition }}
-    if: ${{ inputs.partition == 'all' || inputs.partition == matrix.partition }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        partition: [generation, distribution]
+        partition: ${{ fromJSON(inputs.partition == 'all' && '["generation","distribution"]' || format('["{0}"]', inputs.partition)) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - name: Run mutation partition
-        run: scripts/run_mutation_partition.sh "${{ matrix.partition }}" | tee "mutation-${{ matrix.partition }}.txt"
+        shell: bash
+        run: bash scripts/run_mutation_partition.sh "${{ matrix.partition }}" | tee "mutation-${{ matrix.partition }}.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

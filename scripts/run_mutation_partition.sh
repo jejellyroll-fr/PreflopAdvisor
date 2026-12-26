@@ -14,6 +14,41 @@ if [[ -e "$config_path" ]]; then
 fi
 trap 'rm -f "$config_path"' EXIT
 
+# Fresh state prevents results from a different checkout being reused. An
+# explicit resume is accepted only for the same tracked and untracked inputs.
+state_dir="${MUTATION_RESUME_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/preflopadvisor-mutants-${partition}.XXXXXX")}"
+mkdir -p "$state_dir"
+fingerprint="$(python3 - <<'PY'
+import hashlib
+import pathlib
+import subprocess
+
+digest = hashlib.sha256()
+for command in (["git", "rev-parse", "HEAD"], ["git", "diff", "--binary", "HEAD"]):
+    digest.update(subprocess.check_output(command))
+names = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z"]).split(b"\0")
+for name in sorted(filter(None, names)):
+    path = pathlib.Path(name.decode())
+    digest.update(name + b"\0")
+    if path.is_file():
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+print(digest.hexdigest())
+PY
+)"
+fingerprint="$partition:$fingerprint"
+if [[ -f "$state_dir/input.sha256" ]]; then
+  if [[ "$(cat "$state_dir/input.sha256")" != "$fingerprint" ]]; then
+    echo "Mutation state belongs to different inputs; start a fresh campaign" >&2
+    exit 2
+  fi
+elif [[ -n "${MUTATION_RESUME_DIR:-}" ]]; then
+  echo "Resume directory has no input fingerprint" >&2
+  exit 2
+else
+  printf '%s\n' "$fingerprint" > "$state_dir/input.sha256"
+fi
+echo "Mutation state: $state_dir"
+
 if [[ "$partition" == "generation" ]]; then
   cat > "$config_path" <<'CONFIG'
 [mutmut]
@@ -31,7 +66,6 @@ also_copy =
     preflop_advisor/config.ini
 process_isolation = spawn
 max_children = 2
-mutants_dir = /tmp/preflopadvisor-mutants-generation
 CONFIG
   patterns=(
     'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁget_results*'
@@ -58,13 +92,16 @@ also_copy =
     preflop_advisor/config.ini
 process_isolation = spawn
 max_children = 2
-mutants_dir = /tmp/preflopadvisor-mutants-distribution
 CONFIG
   patterns=(
     'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_distribution_diagnostic*'
+    'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_distribution_value_diagnostic*'
+    'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_distribution_sum_diagnostic*'
     'preflop_advisor.rng_format.x_parse_values*'
   )
 fi
+
+printf 'mutants_dir = %s\n' "$state_dir" >> "$config_path"
 
 uv run --extra test --with 'mutmut==3.10.0' mutmut run "${patterns[@]}"
 uv run --extra test --with 'mutmut==3.10.0' mutmut results

@@ -8,11 +8,11 @@ The campaign checks two high-risk areas without adding work to ordinary pull-req
 Run one partition locally:
 
 ```bash
-scripts/run_mutation_partition.sh generation
-scripts/run_mutation_partition.sh distribution
+bash scripts/run_mutation_partition.sh generation
+bash scripts/run_mutation_partition.sh distribution
 ```
 
-The script requires `uv` and the project's optional `test` dependencies. It runs pinned `mutmut==3.10.0` with spawn isolation because fork-based mutation workers can fail during macOS Objective-C initialization. It temporarily writes `setup.cfg`, refuses to overwrite an existing one, and removes its file on exit. Mutmut keeps generated state under `/tmp/preflopadvisor-mutants-generation` or `/tmp/preflopadvisor-mutants-distribution`, according to the selected partition; inspect the final `mutmut results` output and generated mutant diffs before classifying survivors.
+The script requires `uv` and the project's optional `test` dependencies. It runs pinned `mutmut==3.10.0` with spawn isolation. It temporarily writes `setup.cfg`, refuses to overwrite an existing one, and removes its file on exit. Each run creates a fresh state directory and prints its path. To resume an interrupted run on the same inputs and partition, set `MUTATION_RESUME_DIR` to that directory. The script checks the checkout fingerprint before resuming. Inspect the final `mutmut results` output and generated mutant diffs before classifying survivors.
 
 The GitHub workflow is manual (`Actions` → `Risk-based mutation campaign` → `Run workflow`). Select `all` or one partition. Each partition runs on Linux in a separate matrix job and uploads its text report. It does not gate pull requests or releases.
 
