@@ -175,7 +175,10 @@ def _validate_inventory(root: Path, manifest: dict[str, Any]) -> None:
 
 def verify_generation(directory: str | os.PathLike[str]) -> dict[str, Any]:
     """Verify a generation manifest and all listed files; return its document."""
-    root = Path(directory).resolve(strict=True)
+    try:
+        root = Path(directory).resolve(strict=True)
+    except OSError as error:
+        raise GenerationError(f"cannot locate generation: {error}") from error
     if not root.is_dir():
         raise GenerationError("generation path is not a directory")
     manifest = _read_manifest(root)
@@ -233,8 +236,12 @@ def publish_generation(
     repository_root = Path(repository).resolve()
     if not source_root.is_dir():
         raise GenerationError("source path is not a directory")
-    if repository_root == source_root or source_root in repository_root.parents:
-        raise GenerationError("repository must be outside the source tree")
+    if (
+        repository_root == source_root
+        or source_root in repository_root.parents
+        or repository_root in source_root.parents
+    ):
+        raise GenerationError("repository must be outside the source tree and must not contain it")
     repository_root.mkdir(parents=True, exist_ok=True)
     generations = repository_root / "generations"
     generations.mkdir(exist_ok=True)
