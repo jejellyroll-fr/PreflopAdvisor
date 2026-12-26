@@ -201,6 +201,30 @@ def _measure_parallel(
     return avg_ms, throughput, cpu_ms, latencies, list(lock.samples)
 
 
+def _measure_file_fallback(folder: Path, configs: dict[str, Any], iterations: int) -> dict[str, list[float]]:
+    """Measure snapshot verification and file reads separately from complete decisions."""
+    processor = ActionProcessor(
+        ["SB", "BB"],
+        {"folder": str(folder), "sb": 50, "bb": 100, "game": "PLO", "infos": "no Rake"},
+        configs | {"usedatabase": "no"},
+    )
+    sequences = processor.action_sequences_at([], "SB")
+    if not sequences:
+        raise RuntimeError("file fallback has no action sequences")
+    samples: dict[str, list[float]] = {"file_fingerprint": [], "file_reads": [], "file_decisions": []}
+    for _ in range(iterations):
+        started = time.perf_counter_ns()
+        sqlite_store.tree_fingerprint(str(folder), ".rng")
+        sqlite_store.tree_fingerprint(str(folder), ".rng")
+        samples["file_fingerprint"].append((time.perf_counter_ns() - started) / 1_000_000)
+        started = time.perf_counter_ns()
+        for sequence in sequences:
+            processor.read_hand_from_files(HAND, sequence)
+        samples["file_reads"].append((time.perf_counter_ns() - started) / 1_000_000)
+        samples["file_decisions"].append(decision_ms(processor))
+    return samples
+
+
 def _invalidate_and_rebuild(folder: Path, configs: dict[str, Any]) -> tuple[float, float]:
     target = folder / "0.rng"
     target.write_text(target.read_text(encoding="utf-8") + "\n", encoding="utf-8")
@@ -243,6 +267,9 @@ def _new_samples() -> dict[str, list[float]]:
             "python_peak",
             "lock_wait",
             "serial_lock_wait",
+            "file_fingerprint",
+            "file_reads",
+            "file_decisions",
         )
     }
 
@@ -272,6 +299,8 @@ def _collect_samples(args: argparse.Namespace, source: Path, configs: dict[str, 
             samples["parallel_cpu"].append(parallel_cpu)
             samples["parallel_latency"].extend(latencies)
             samples["lock_wait"].extend(lock_samples)
+            for name, values in _measure_file_fallback(folder, configs, args.warm_iterations).items():
+                samples[name].extend(values)
             invalidated, rebuilt = _invalidate_and_rebuild(folder, configs)
             samples["invalidation"].append(invalidated)
             samples["rebuild"].append(rebuilt)
@@ -334,6 +363,9 @@ def _summarize_samples(samples: dict[str, list[float]], rss_before: int) -> dict
         "decision_cpu_ms_per_repetition": summarize(samples["decision_cpu"]),
         "parallel_lock_wait_us": summarize(samples["lock_wait"]) | {"unit": "microseconds"},
         "serial_lock_wait_us": summarize(samples["serial_lock_wait"]) | {"unit": "microseconds"},
+        "file_fallback_two_fingerprints_ms": summarize(samples["file_fingerprint"]),
+        "file_fallback_reads_ms": summarize(samples["file_reads"]),
+        "file_fallback_decision_ms": summarize(samples["file_decisions"]),
         "python_tracemalloc_peak_bytes": summarize(samples["python_peak"]) | {"unit": "bytes"},
         "process_rss_peak_bytes": {
             "value": rss_after,

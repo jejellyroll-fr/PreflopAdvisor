@@ -32,6 +32,9 @@ The corpus fingerprint hashes sorted range filenames and file contents. Local
 runs record the Git HEAD and whether the working tree is dirty when Git is
 available. Serial and parallel lock waits are reported separately. Allocation
 tracing runs on a separate cold build, outside the wall and CPU timing samples.
+The file fallback reports two folder fingerprints, cached action reads, and a
+complete decision as separate measurements. The complete decision includes
+snapshot verification and may retry if the tree changes.
 
 GitHub Actions has a manual `workflow_dispatch` entry for this benchmark. It
 does not run on normal pull requests. The JSON result is uploaded as a workflow
