@@ -164,6 +164,9 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
     """
     # Registry identity must not depend on path spelling. Keep caller-facing paths in
     # ActionProcessor; the store and all internal registry keys use this physical key.
+    if not folder:
+        logger.warning("No range folder configured; SQLite is unavailable")
+        return None
     display_folder = folder
     folder = canonical_resource_path(folder)
     thread_id = threading.get_ident()
@@ -275,6 +278,8 @@ def forget(folder: str, expected_store: "TreeStore | None" = None) -> None:
     Registry identity checks and removal are atomic. An old reader can therefore never
     evict a newer generation that replaced the store it originally held.
     """
+    if not folder:
+        return
     folder = canonical_resource_path(folder)
     with _REGISTRY_LOCK:
         current = _STORES.get(folder)
@@ -300,6 +305,8 @@ def tree_fingerprint(folder: str, ending: str) -> str:
 
     :return: An opaque string to compare against the one stored in the database.
     """
+    if not folder:
+        raise FileNotFoundError("No range folder configured")
     folder = canonical_resource_path(folder)
     with os.scandir(folder) as entries:
         files = []
