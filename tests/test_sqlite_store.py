@@ -1270,3 +1270,28 @@ def test_invalid_sqlite_distribution_does_not_retry_from_files(small_tree, tree_
     monkeypatch.setattr(processor, "_read_file_decision", unexpected_fallback)
     assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
     assert "sum to 0.58" in (processor.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("use_database", ["no", "yes"])
+def test_decision_uses_its_pinned_action_index(small_tree, tree_configs, monkeypatch, use_database):
+    processor = ActionProcessor(
+        HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": use_database}
+    )
+    sequences_at = processor.action_sequences_at
+    observed = []
+
+    def checked(*args, **kwargs):
+        observed.append(kwargs)
+        assert kwargs["node_index"] is processor._nodes
+        assert kwargs["range_filenames"] == processor._file_names
+        return sequences_at(*args, **kwargs)
+
+    monkeypatch.setattr(processor, "action_sequences_at", checked)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+    assert len(observed) == 1
+
+
+def test_sqlite_decision_keeps_missing_action_as_placeholder(small_tree, tree_configs):
+    (Path(small_tree) / "2.rng").write_text("AAAA\n1.0;12\n", encoding="utf-8")
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+    assert processor.get_results(REFERENCE_HAND, [], "SB") == [["Fold", 0.25, -100.0], ["", 0.0, 0.0]]
