@@ -701,8 +701,10 @@ def test_concurrent_direct_builds_use_distinct_temporary_files(small_tree, monke
     ingested = set()
     ingested_lock = threading.Lock()
     temporary_paths = []
+    publications = []
     original_ingest = sqlite_store.TreeStore._ingest
     original_mkstemp = sqlite_store.tempfile.mkstemp
+    original_replace = sqlite_store.os.replace
 
     def record_mkstemp(*args, **kwargs):
         descriptor, path = original_mkstemp(*args, **kwargs)
@@ -717,8 +719,13 @@ def test_concurrent_direct_builds_use_distinct_temporary_files(small_tree, monke
             build_barrier.wait(timeout=5)
         original_ingest(store, conn, path)
 
+    def record_replace(source, destination):
+        publications.append(destination)
+        return original_replace(source, destination)
+
     monkeypatch.setattr(sqlite_store.tempfile, "mkstemp", record_mkstemp)
     monkeypatch.setattr(sqlite_store.TreeStore, "_ingest", synchronize_first_ingest)
+    monkeypatch.setattr(sqlite_store.os, "replace", record_replace)
     stores = [sqlite_store.TreeStore(small_tree, ".rng") for _ in range(2)]
     fingerprint = sqlite_store.tree_fingerprint(small_tree, ".rng")
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -727,6 +734,7 @@ def test_concurrent_direct_builds_use_distinct_temporary_files(small_tree, monke
 
     assert len(temporary_paths) == 2
     assert len(set(temporary_paths)) == 2
+    assert publications == [database_of(small_tree)]
     assert not os.path.exists(database_of(small_tree) + ".tmp")
     assert not list(Path(small_tree).glob(".preflop.db.*.tmp"))
 
