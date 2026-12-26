@@ -1243,3 +1243,30 @@ def test_batch_lookup_preserves_missing_rows(small_tree):
     hand = normalize_monker_hand(REFERENCE_HAND_MONKER)
     rows = store.lookup_hands([("0.rng", hand), ("missing.rng", hand)])
     assert rows == [(0.25, -100.0), None]
+
+
+def test_unreadable_snapshot_retries_and_preserves_cause(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, tree_configs)
+    calls = []
+
+    def unreadable(*args):
+        calls.append(args)
+        raise PermissionError("range access denied")
+
+    monkeypatch.setattr(sqlite_store, "tree_fingerprint", unreadable)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert len(calls) == 3
+    assert "range access denied" in (processor.last_diagnostic or "")
+
+
+def test_invalid_sqlite_distribution_does_not_retry_from_files(small_tree, tree_configs, monkeypatch):
+    folder = Path(small_tree)
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n", encoding="utf-8")
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+
+    def unexpected_fallback(*_args):
+        pytest.fail("A stable invalid distribution must not be retried as a file read")
+
+    monkeypatch.setattr(processor, "_read_file_decision", unexpected_fallback)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert "sum to 0.58" in (processor.last_diagnostic or "")
