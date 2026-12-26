@@ -1295,3 +1295,24 @@ def test_sqlite_decision_keeps_missing_action_as_placeholder(small_tree, tree_co
     (Path(small_tree) / "2.rng").write_text("AAAA\n1.0;12\n", encoding="utf-8")
     processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
     assert processor.get_results(REFERENCE_HAND, [], "SB") == [["Fold", 0.25, -100.0], ["", 0.0, 0.0]]
+
+
+def test_failed_store_read_forgets_only_the_failed_generation(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+    store = processor.store
+    assert store is not None
+    forget = sqlite_store.forget
+    invalidated = []
+
+    def failed_lookup(_requests):
+        raise sqlite3.OperationalError("synthetic read failure")
+
+    def tracked_forget(folder, expected_store=None):
+        invalidated.append((folder, expected_store))
+        forget(folder, expected_store=expected_store)
+
+    monkeypatch.setattr(store, "lookup_hands", failed_lookup)
+    monkeypatch.setattr(sqlite_store, "forget", tracked_forget)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+    assert invalidated == [(small_tree, store)]
+    assert not store.is_open
