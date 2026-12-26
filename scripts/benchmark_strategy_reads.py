@@ -242,16 +242,20 @@ def _new_samples() -> dict[str, list[float]]:
             "decision_cpu",
             "python_peak",
             "lock_wait",
+            "serial_lock_wait",
         )
     }
 
 
 def _collect_samples(args: argparse.Namespace, source: Path, configs: dict[str, Any]) -> dict[str, list[float]]:
     samples = _new_samples()
+    fingerprint = corpus_fingerprint(source)
     with tempfile.TemporaryDirectory(prefix="preflop-strategy-bench-") as temp_dir:
         for iteration in range(args.repetitions):
             folder = Path(temp_dir) / f"tree-{iteration}"
             shutil.copytree(source, folder, ignore=shutil.ignore_patterns("preflop.db", "preflop.db-*"))
+            if corpus_fingerprint(folder) != fingerprint:
+                raise RuntimeError("benchmark corpus changed while copying")
             store, processor, cold, cpu, lock = _measure_cold_start(folder, configs)
             samples["cold_build"].append(cold)
             samples["cold_cpu"].append(cpu)
@@ -259,6 +263,7 @@ def _collect_samples(args: argparse.Namespace, source: Path, configs: dict[str, 
             samples["warm_lookup"].extend(lookups)
             samples["decisions"].extend(decisions)
             samples["decision_cpu"].append(decision_cpu)
+            samples["serial_lock_wait"].extend(lock.samples)
             avg, throughput, parallel_cpu, latencies, lock_samples = _measure_parallel(
                 processor, lock, args.parallel_iterations, args.threads
             )
@@ -274,6 +279,8 @@ def _collect_samples(args: argparse.Namespace, source: Path, configs: dict[str, 
             clear_cache()
             peak = _measure_allocation_peak(source, Path(temp_dir) / f"allocation-{iteration}")
             samples["python_peak"].append(float(peak))
+    if corpus_fingerprint(source) != fingerprint:
+        raise RuntimeError("benchmark corpus changed during measurement")
     return samples
 
 
@@ -325,7 +332,8 @@ def _summarize_samples(samples: dict[str, list[float]], rss_before: int) -> dict
         "invalidation_ms": summarize(samples["invalidation"]),
         "rebuild_ms": summarize(samples["rebuild"]),
         "decision_cpu_ms_per_repetition": summarize(samples["decision_cpu"]),
-        "lock_wait_us": summarize(samples["lock_wait"]) | {"unit": "microseconds"},
+        "parallel_lock_wait_us": summarize(samples["lock_wait"]) | {"unit": "microseconds"},
+        "serial_lock_wait_us": summarize(samples["serial_lock_wait"]) | {"unit": "microseconds"},
         "python_tracemalloc_peak_bytes": summarize(samples["python_peak"]) | {"unit": "bytes"},
         "process_rss_peak_bytes": {
             "value": rss_after,

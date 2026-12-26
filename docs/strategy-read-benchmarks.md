@@ -28,11 +28,20 @@ For comparisons, use the same tree fingerprint, parameters, host class and
 software environment. Do not compare unlike corpora or claim cross-machine
 thresholds from one run.
 
+The corpus fingerprint hashes sorted range filenames and file contents. Local
+runs record the Git HEAD and whether the working tree is dirty when Git is
+available. Serial and parallel lock waits are reported separately. Allocation
+tracing runs on a separate cold build, outside the wall and CPU timing samples.
+
 GitHub Actions has a manual `workflow_dispatch` entry for this benchmark. It
 does not run on normal pull requests. The JSON result is uploaded as a workflow
 artifact for review.
 
-## Captured smoke run
+## Historical smoke run
+
+The following measurements predate content fingerprints, separate allocation
+tracing, and separate lock samples. They cannot be compared directly with the
+current harness.
 
 Five repetitions were run on the currently available 31-file HU tree (15,386,669
 bytes; fingerprint `31:9fbd1dac104d296cecc6816f2e9becb1f081270aa16e20add8f0f89ab1360db0`) on
