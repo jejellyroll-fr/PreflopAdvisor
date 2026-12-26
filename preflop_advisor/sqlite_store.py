@@ -422,7 +422,9 @@ class TreeStore:
             # Direct TreeStore builds can overlap too. Serialize publication and
             # reuse an identical result so Windows never replaces a database
             # another builder has just opened.
-            with _folder_lock(self.folder):
+            with _REGISTRY_LOCK:
+                folder_lock = _FOLDER_LOCKS.setdefault(self.folder, threading.RLock())
+            with folder_lock:
                 if tree_fingerprint(self.folder, self.ending) != fingerprint:
                     return False
                 if self._stored_fingerprint() != fingerprint:
