@@ -30,6 +30,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Protocol
 
 from .errors import RangeFilesChanging
@@ -382,7 +383,18 @@ class TreeStore:
         # selected by the caller so normalization never rewrites user-facing settings.
         self.display_folder = folder if display_folder is None else display_folder
         self.ending = ending
-        self.db_path = os.path.join(self.folder, DB_NAME)
+        root = Path(self.folder)
+        if (
+            root.parent.name == "generations"
+            and len(root.name) == 32
+            and all(char in "0123456789abcdef" for char in root.name)
+            and (root / "generation.json").is_file()
+        ):
+            # Derived databases must never modify an immutable generation.
+            cache = root.parent.parent / "cache" / root.name
+            self.db_path = str(cache / DB_NAME)
+        else:
+            self.db_path = os.path.join(self.folder, DB_NAME)
         self.fingerprint: str | None = None
         self._conn: sqlite3.Connection | None = None
         # Stores are process-wide and can be read by GUI worker threads. Keep one
@@ -477,7 +489,11 @@ class TreeStore:
         logger.info("Building %s from %d range files", self.db_path, len(paths))
         progress = _PROGRESS_FACTORY(self.display_folder, len(paths)) if _PROGRESS_FACTORY else None
 
-        descriptor, temporary = tempfile.mkstemp(prefix=f".{DB_NAME}.", suffix=".tmp", dir=self.folder)
+        if os.path.dirname(self.db_path) != self.folder:
+            os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=f".{DB_NAME}.", suffix=".tmp", dir=os.path.dirname(self.db_path)
+        )
         os.close(descriptor)
 
         try:

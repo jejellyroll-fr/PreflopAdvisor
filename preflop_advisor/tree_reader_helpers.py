@@ -732,6 +732,8 @@ class ActionProcessor:
 
     def db_label(self) -> str:
         """The store's database, for log lines."""
+        if self.store is not None:
+            return self.store.db_path
         return os.path.join(self.path, sqlite_store.DB_NAME)
 
     def _parse_entry(self, info_line: str, action_sequence: ActionSequence, filename: str) -> Result:
