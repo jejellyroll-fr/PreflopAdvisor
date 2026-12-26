@@ -194,8 +194,8 @@ def test_a_hand_the_node_lacks_is_reported(tmp_path, tree_configs, hu_tree):
 def test_a_node_holding_a_hand_without_evs_says_it_cannot_be_graded(tmp_path, tree_configs, hu_tree):
     folder = tmp_path / "HU-no-ev"
     folder.mkdir()
-    for name in ("0", "1", "40100"):
-        (folder / f"{name}.rng").write_text("(3K)(4A)\n1.0;\n")
+    for name, frequency in (("0", 0.2), ("1", 0.3), ("40100", 0.5)):
+        (folder / f"{name}.rng").write_text(f"(3K)(4A)\n{frequency};\n")
     explorer = NodeExplorer(provider_for(dict(hu_tree, folder=str(folder)), tree_configs))
 
     view = explorer.describe(node_for("SB", []), REFERENCE_HAND)
