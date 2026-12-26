@@ -446,7 +446,7 @@ def test_out_of_bounds_action_frequency_is_unavailable(small_tree, tree_configs,
     )
 
     assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
-    assert "invalid frequency" in (processor.last_diagnostic or "")
+    assert "Action Fold has an invalid frequency" in (processor.last_diagnostic or "")
 
 
 @pytest.mark.parametrize("use_database", ["no", "yes"])
