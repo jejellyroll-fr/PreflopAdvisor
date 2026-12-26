@@ -477,7 +477,7 @@ class ActionProcessor:
         except sqlite3.Error as error:
             logger.error("Lookup failed in %s (%s); reading range files instead", self.db_label(), error)
             self.store = None
-            sqlite_store.forget(self.path)
+            sqlite_store.forget(self.path, expected_store=store)
             return self.read_hand_from_files(hand, action_sequence)
         if row is None:
             logger.debug("Hand %s not found in %s of %s", hand, basename, self.db_label())
