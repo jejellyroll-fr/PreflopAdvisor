@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import hashlib
 import json
 import os
 import platform
 import shutil
 import sqlite3
 import statistics
+import subprocess
 import sys
 import tempfile
 import threading
@@ -111,18 +113,13 @@ def _arguments() -> argparse.Namespace:
     return args
 
 
-def _measure_cold_start(
-    folder: Path, configs: dict[str, Any]
-) -> tuple[Any, ActionProcessor, float, float, int, TimedLock]:
+def _measure_cold_start(folder: Path, configs: dict[str, Any]) -> tuple[Any, ActionProcessor, float, float, TimedLock]:
     sqlite_store.clear_stores()
     clear_cache()
-    tracemalloc.start()
     wall, cpu = time.perf_counter(), time.process_time()
     store = sqlite_store.get_store(str(folder), ".rng")
     cold_ms = (time.perf_counter() - wall) * 1000
     cpu_ms = (time.process_time() - cpu) * 1000
-    _current, peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
     if store is None:
         raise RuntimeError(f"SQLite store unavailable for {folder}")
     lock = TimedLock(store._conn_lock)
@@ -132,7 +129,47 @@ def _measure_cold_start(
         {"folder": str(folder), "sb": 50, "bb": 100, "game": "PLO", "infos": "no Rake"},
         configs,
     )
-    return store, processor, cold_ms, cpu_ms, peak, lock
+    return store, processor, cold_ms, cpu_ms, lock
+
+
+def _measure_allocation_peak(source: Path, destination: Path) -> int:
+    """Measure allocations on a separate cold build, outside the timed runs."""
+    shutil.copytree(source, destination, ignore=shutil.ignore_patterns("preflop.db", "preflop.db-*"))
+    sqlite_store.clear_stores()
+    tracemalloc.start()
+    try:
+        if sqlite_store.get_store(str(destination), ".rng") is None:
+            raise RuntimeError("allocation measurement could not build SQLite store")
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+        sqlite_store.clear_stores()
+
+
+def corpus_fingerprint(source: Path) -> str:
+    """Hash the names and bytes of the range files used by the store."""
+    digest = hashlib.sha256()
+    for path in sorted(source.glob("*.rng")):
+        name = path.name.encode("utf-8")
+        digest.update(len(name).to_bytes(8, "big"))
+        digest.update(name)
+        digest.update(path.stat().st_size.to_bytes(8, "big"))
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
+def code_revision() -> tuple[str | None, bool | None]:
+    root = Path(__file__).resolve().parents[1]
+    try:
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, stderr=subprocess.DEVNULL, text=True)
+        status = subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=root, stderr=subprocess.DEVNULL, text=True
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return os.environ.get("GITHUB_SHA"), None
+    return revision.strip(), bool(status.strip())
 
 
 def _measure_serial(store: Any, processor: ActionProcessor, iterations: int) -> tuple[list[float], list[float], float]:
@@ -152,6 +189,8 @@ def _measure_serial(store: Any, processor: ActionProcessor, iterations: int) -> 
 def _measure_parallel(
     processor: ActionProcessor, lock: TimedLock, iterations: int, threads: int
 ) -> tuple[float, float, float, list[float], list[float]]:
+    with lock.samples_lock:
+        lock.samples.clear()
     started, cpu_started = time.perf_counter_ns(), time.process_time()
     with ThreadPoolExecutor(max_workers=threads) as pool:
         latencies = list(pool.map(decision_ms, [processor] * iterations))
@@ -213,10 +252,9 @@ def _collect_samples(args: argparse.Namespace, source: Path, configs: dict[str, 
         for iteration in range(args.repetitions):
             folder = Path(temp_dir) / f"tree-{iteration}"
             shutil.copytree(source, folder, ignore=shutil.ignore_patterns("preflop.db", "preflop.db-*"))
-            store, processor, cold, cpu, peak, lock = _measure_cold_start(folder, configs)
+            store, processor, cold, cpu, lock = _measure_cold_start(folder, configs)
             samples["cold_build"].append(cold)
             samples["cold_cpu"].append(cpu)
-            samples["python_peak"].append(float(peak))
             lookups, decisions, decision_cpu = _measure_serial(store, processor, args.warm_iterations)
             samples["warm_lookup"].extend(lookups)
             samples["decisions"].extend(decisions)
@@ -234,6 +272,8 @@ def _collect_samples(args: argparse.Namespace, source: Path, configs: dict[str, 
             samples["rebuild"].append(rebuilt)
             sqlite_store.clear_stores()
             clear_cache()
+            peak = _measure_allocation_peak(source, Path(temp_dir) / f"allocation-{iteration}")
+            samples["python_peak"].append(float(peak))
     return samples
 
 
@@ -242,9 +282,11 @@ def _result_payload(
 ) -> dict[str, Any]:
     source_files = sorted(source.glob("*.rng"))
     range_bytes = sum(path.stat().st_size for path in source_files)
+    revision, dirty = code_revision()
     return {
         "schema": "preflopadvisor-strategy-benchmark/v1",
-        "revision": os.environ.get("GITHUB_SHA", "local"),
+        "revision": revision,
+        "working_tree_dirty": dirty,
         "environment": {
             "os": platform.platform(),
             "python": sys.version.split()[0],
@@ -256,7 +298,7 @@ def _result_payload(
             "path": str(args.tree),
             "range_files": len(source_files),
             "range_bytes": range_bytes,
-            "fingerprint": sqlite_store.tree_fingerprint(str(source), ".rng"),
+            "fingerprint": corpus_fingerprint(source),
         },
         "samples": _summarize_samples(samples, rss_before),
         "limitations": [
