@@ -1235,3 +1235,11 @@ def test_empty_range_folder_is_unavailable_without_creating_a_store():
     sqlite_store.forget("")
     with pytest.raises(FileNotFoundError, match="No range folder"):
         sqlite_store.tree_fingerprint("", ".rng")
+
+
+def test_batch_lookup_preserves_missing_rows(small_tree):
+    store = sqlite_store.get_store(small_tree, ".rng")
+    assert store is not None
+    hand = normalize_monker_hand(REFERENCE_HAND_MONKER)
+    rows = store.lookup_hands([("0.rng", hand), ("missing.rng", hand)])
+    assert rows == [(0.25, -100.0), None]

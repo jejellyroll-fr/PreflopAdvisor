@@ -62,6 +62,12 @@ pytest_add_cli_args_test_selection =
     tests/test_sqlite_store.py::test_one_decision_never_mixes_sqlite_and_file_generations
     tests/test_sqlite_store.py::test_closed_store_fallback_discards_old_memory_cache_and_retries_whole_decision
     tests/test_sqlite_store.py::test_unstable_file_fallback_is_explicitly_unavailable
+    tests/test_sqlite_store.py::test_partially_reexported_distribution_is_unavailable_until_complete
+    tests/test_sqlite_store.py::test_provider_exposes_partial_distribution_diagnostic_without_inventing_fold
+    tests/test_sqlite_store.py::test_batch_lookup_preserves_missing_rows
+    tests/test_sqlite_store.py::test_sqlite_node_index_uses_the_store_generation_after_actions_change
+    tests/test_sqlite_store.py::test_concurrent_file_decisions_use_local_node_snapshots
+    tests/test_sqlite_store.py::test_closed_store_fallback_discards_old_memory_cache_and_retries_whole_decision
 also_copy =
     preflop_advisor/config.ini
 process_isolation = spawn
@@ -69,6 +75,8 @@ max_children = 2
 CONFIG
   patterns=(
     'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁget_results*'
+    'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_read_store_decision*'
+    'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_read_file_decision*'
     'preflop_advisor.sqlite_store.xǁTreeStoreǁlookup_hands*'
   )
 else
