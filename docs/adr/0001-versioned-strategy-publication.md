@@ -39,9 +39,9 @@ The first vertical slice in this PR implements manifest verification and atomic 
 
 ## Operational and compatibility consequences
 
-- Publication copies each source file once and hashes it in bounded 1 MiB chunks; peak Python memory is independent of tree size, at the cost of roughly one read and one write of the tree plus hashing.
+- Publication copies each source file once and hashes files in bounded 1 MiB chunks. Inventory and verification require additional reads. The file inventory consumes memory proportional to the number of files. Publication latency and peak memory have not been benchmarked across tree sizes.
 - The staging directory and final directory must be on the same filesystem for atomic rename. Failure before replacing `CURRENT` leaves the old generation selected. A failed pointer replacement leaves an unselected immutable directory that can be cleaned later.
-- A reader opens one generation path and keeps it alive. Cleanup cannot delete active generations until reader leases/reference tracking are implemented; the first slice therefore retains all generations.
+- A reader opens one generation path and keeps it alive. Cleanup cannot delete active generations until reader leases/reference tracking are implemented; the first slice therefore retains all generations. The opt-in `select_generation` operation verifies a retained generation before replacing CURRENT for rollback.
 - Existing CSV/native formats and direct Monker folders are unchanged. Importing to a generation is opt-in. The reader integration, per-batch pinning, action/distribution validation, and UI trust presentation are separate work.
 - Windows and network filesystems need CI verification because rename/replace and durability semantics differ. The protocol relies only on same-volume replacement, not POSIX symlink behavior.
 

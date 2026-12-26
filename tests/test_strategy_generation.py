@@ -291,3 +291,84 @@ def test_verifier_rejects_symbolic_links(tmp_path):
 
     with pytest.raises(GenerationError, match="symbolic links"):
         _publish(source, tmp_path / "published")
+
+
+def test_rollback_verifies_retained_generation_and_detects_ev_only_changes(tmp_path):
+    from preflop_advisor.strategy_generation import select_generation
+
+    source = tmp_path / "source"
+    source.mkdir()
+    range_file = source / "0.rng"
+    range_file.write_text("hand\n0.5;100\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    first = _publish(source, repository)
+    range_file.write_text("hand\n0.5;200\n", encoding="utf-8")
+    second = _publish(source, repository)
+    assert (
+        verify_generation(current_generation(repository))["files"]
+        != verify_generation(repository / "generations" / first)["files"]
+    )
+    assert select_generation(repository, first).name == first
+    assert current_generation(repository).name == first
+    (repository / "generations" / second / "0.rng").write_text("tampered", encoding="utf-8")
+    with pytest.raises(GenerationError, match="inventory"):
+        select_generation(repository, second)
+    assert current_generation(repository).name == first
+
+
+def test_rejects_nested_repository_and_reserved_source_manifest(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    with pytest.raises(GenerationError, match="outside the source"):
+        _publish(source, source / "published")
+    (source / "generation.json").write_text("source data", encoding="utf-8")
+    with pytest.raises(GenerationError, match="reserved manifest"):
+        _publish(source, tmp_path / "published")
+
+
+def test_invalid_control_encoding_raises_generation_error(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "published"
+    _publish(source, repository)
+    generation = current_generation(repository)
+    (generation / "generation.json").write_bytes(b"\xff")
+    with pytest.raises(GenerationError, match="manifest"):
+        verify_generation(generation)
+    (repository / CURRENT_NAME).write_bytes(b"\xff")
+    with pytest.raises(GenerationError, match="CURRENT"):
+        current_generation(repository)
+
+
+def test_rejects_special_source_entries(tmp_path):
+    import os
+
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO unavailable")
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    os.mkfifo(source / "pipe")
+    with pytest.raises(GenerationError, match="unsupported source entry"):
+        _publish(source, tmp_path / "published")
+
+
+def test_sqlite_cache_does_not_modify_immutable_generation(tmp_path):
+    from preflop_advisor import sqlite_store
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("(3K)(4A)\n0.5;100\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    _publish(source, repository)
+    generation = current_generation(repository)
+    try:
+        store = sqlite_store.get_store(str(generation), ".rng")
+        assert store is not None
+        assert Path(store.db_path).is_relative_to(repository / "cache")
+        assert not (generation / sqlite_store.DB_NAME).exists()
+        assert current_generation(repository) == generation
+    finally:
+        sqlite_store.clear_stores()

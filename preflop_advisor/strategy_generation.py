@@ -39,12 +39,20 @@ def _context_id(context: Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _inventory(root: Path) -> list[dict[str, Any]]:
+def _inventory(root: Path, *, published: bool = False) -> list[dict[str, Any]]:
     files: list[dict[str, Any]] = []
     for path in sorted(root.rglob("*")):
         if path.is_symlink():
             raise GenerationError(f"symbolic links are not allowed: {path.relative_to(root)}")
-        if path.is_file() and path != root / MANIFEST_NAME:
+        if path == root / MANIFEST_NAME:
+            if published and path.is_file():
+                continue
+            raise GenerationError(f"reserved manifest name in source: {MANIFEST_NAME}")
+        if path.is_dir():
+            continue
+        if not path.is_file():
+            raise GenerationError(f"unsupported source entry: {path.relative_to(root)}")
+        if path.is_file():
             relative = path.relative_to(root).as_posix()
             files.append({"path": relative, "size": path.stat().st_size, "sha256": _sha256(path)})
     if not files:
@@ -55,7 +63,7 @@ def _inventory(root: Path) -> list[dict[str, Any]]:
 def _read_manifest(root: Path) -> dict[str, Any]:
     try:
         document = json.loads((root / MANIFEST_NAME).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise GenerationError(f"cannot read generation manifest: {error}") from error
     if not isinstance(document, dict):
         raise GenerationError("generation manifest must be an object")
@@ -159,7 +167,7 @@ def _expected_files(manifest: dict[str, Any]) -> dict[str, tuple[int, str]]:
 
 def _validate_inventory(root: Path, manifest: dict[str, Any]) -> None:
     expected = _expected_files(manifest)
-    actual = _inventory(root)
+    actual = _inventory(root, published=True)
     actual_map = {row["path"]: (row["size"], row["sha256"]) for row in actual}
     if actual_map != expected:
         raise GenerationError("generation files do not match the manifest inventory")
@@ -208,15 +216,6 @@ def _replace_current(repository_root: Path, generation_id: str, pointer_tmp: Pat
     os.replace(pointer_tmp, repository_root / CURRENT_NAME)
 
 
-def _current_points_to(repository_root: Path, generation_id: str) -> bool | None:
-    try:
-        return (repository_root / CURRENT_NAME).read_text(encoding="ascii").strip() == generation_id
-    except FileNotFoundError:
-        return False
-    except (OSError, UnicodeError):
-        return None
-
-
 def publish_generation(
     source: str | os.PathLike[str],
     repository: str | os.PathLike[str],
@@ -234,6 +233,8 @@ def publish_generation(
     repository_root = Path(repository).resolve()
     if not source_root.is_dir():
         raise GenerationError("source path is not a directory")
+    if repository_root == source_root or source_root in repository_root.parents:
+        raise GenerationError("repository must be outside the source tree")
     repository_root.mkdir(parents=True, exist_ok=True)
     generations = repository_root / "generations"
     generations.mkdir(exist_ok=True)
@@ -272,7 +273,7 @@ def current_generation(repository: str | os.PathLike[str]) -> Path:
     repository_root = Path(repository).resolve(strict=True)
     try:
         generation_id = (repository_root / CURRENT_NAME).read_text(encoding="ascii").strip()
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         raise GenerationError(f"cannot read CURRENT: {error}") from error
     if not generation_id or Path(generation_id).name != generation_id:
         raise GenerationError("invalid CURRENT generation id")
@@ -280,4 +281,24 @@ def current_generation(repository: str | os.PathLike[str]) -> Path:
     manifest = verify_generation(directory)
     if manifest["generation_id"] != generation_id:
         raise GenerationError("CURRENT does not match generation manifest")
+    return directory
+
+
+def select_generation(repository: str | os.PathLike[str], generation_id: str) -> Path:
+    """Atomically select a verified retained generation, including for rollback."""
+    root = Path(repository).resolve(strict=True)
+    try:
+        if uuid.UUID(hex=generation_id).hex != generation_id:
+            raise ValueError
+    except (ValueError, AttributeError) as error:
+        raise GenerationError("invalid generation_id") from error
+    directory = root / "generations" / generation_id
+    manifest = verify_generation(directory)
+    if manifest["generation_id"] != generation_id:
+        raise GenerationError("generation directory does not match manifest")
+    pointer_tmp = root / f".{CURRENT_NAME}.{uuid.uuid4().hex}.tmp"
+    try:
+        _replace_current(root, generation_id, pointer_tmp)
+    finally:
+        pointer_tmp.unlink(missing_ok=True)
     return directory
