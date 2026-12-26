@@ -521,9 +521,14 @@ class TreeStore:
             # Checked against the folder one last time: publishing a database assembled
             # from two exports, under a fingerprint claiming it is the newer one, would
             # make it authoritative and wrong at once.
-            if tree_fingerprint(self.folder, self.ending) != fingerprint:
-                return False
-            os.replace(temporary, self.db_path)
+            # Direct TreeStore builds can overlap too. Serialize publication and
+            # reuse an identical result so Windows never replaces a database
+            # another builder has just opened.
+            with _folder_lock(self.folder):
+                if tree_fingerprint(self.folder, self.ending) != fingerprint:
+                    return False
+                if self._stored_fingerprint() != fingerprint:
+                    os.replace(temporary, self.db_path)
             return True
         finally:
             if os.path.exists(temporary):
