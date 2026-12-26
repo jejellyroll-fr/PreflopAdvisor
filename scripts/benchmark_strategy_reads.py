@@ -160,19 +160,20 @@ def corpus_fingerprint(source: Path) -> str:
     return digest.hexdigest()
 
 
-def _git_output(git: str, arguments: list[str], root: Path) -> str:
-    # Callers supply fixed Git arguments; no shell is used.
-    return subprocess.check_output([git, *arguments], cwd=root, text=True, stderr=subprocess.DEVNULL)  # nosec B603
-
-
 def code_revision() -> tuple[str | None, bool | None]:
     root = Path(__file__).resolve().parents[1]
     git = shutil.which("git")
     if git is None:
         return os.environ.get("GITHUB_SHA"), None
+    git = str(Path(git).resolve())
     try:
-        revision = _git_output(str(Path(git).resolve()), ["rev-parse", "HEAD"], root)
-        status = _git_output(str(Path(git).resolve()), ["status", "--porcelain"], root)
+        # Fixed commands use the resolved executable without a shell.
+        revision = subprocess.check_output(  # nosec B603 B607
+            ["git", "rev-parse", "HEAD"], executable=git, cwd=root, text=True, stderr=subprocess.DEVNULL
+        )
+        status = subprocess.check_output(  # nosec B603 B607
+            ["git", "status", "--porcelain"], executable=git, cwd=root, text=True, stderr=subprocess.DEVNULL
+        )
     except (OSError, subprocess.CalledProcessError):
         return os.environ.get("GITHUB_SHA"), None
     return revision.strip(), bool(status.strip())
