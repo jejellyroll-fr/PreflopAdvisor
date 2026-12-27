@@ -8,8 +8,10 @@ here rather than each restating it.
 
 from __future__ import annotations
 
+import math
 
-def parse_values(line: str) -> tuple[float, float | None] | None:
+
+def parse_values(line: str, *, reject_non_finite: bool = False) -> tuple[float, float | None] | None:
     """``"0.5;12.3"`` or ``"0.5"`` as ``(frequency, ev)``, ``None`` if neither.
 
     A missing EV is ``None``, not ``0.0``. The distinction matters: a hand
@@ -21,10 +23,13 @@ def parse_values(line: str) -> tuple[float, float | None] | None:
         frequency = float(frequency_text)
     except ValueError:
         return None
+    if reject_non_finite and not math.isfinite(frequency):
+        return None
     ev_text = ev_text.strip()
     if not ev_text:
         return frequency, None
     try:
-        return frequency, float(ev_text)
+        ev = float(ev_text)
     except ValueError:
         return None
+    return (frequency, ev) if not reject_non_finite or math.isfinite(ev) else None

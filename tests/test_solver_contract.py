@@ -77,10 +77,11 @@ def test_rows_are_rectangular(hu_tree, tree_configs, position):
 
 
 def test_hu_tree_coverage_is_non_trivial(hu_tree, tree_configs):
-    """At least 30% of the data cells must be populated.
+    """Only complete strategy vectors populate scoring cells.
 
-    Before the sizing-resolution fix only the Fold/Call entries of the opening line came
-    back: roughly 3%.
+    The checked-in export has seven complete cells for this hand. Other files omit action
+    frequencies, so those cells must remain unavailable instead of being scored as partial
+    strategies.
     """
     filled = total = 0
     for position in HU_VIEWS:
@@ -89,7 +90,7 @@ def test_hu_tree_coverage_is_non_trivial(hu_tree, tree_configs):
             filled += bool(cell["Results"])
 
     ratio = filled / total
-    assert ratio > 0.30, f"only {filled}/{total} cells populated ({ratio:.0%})"
+    assert filled == 7, f"expected 7 complete cells, found {filled}/{total} ({ratio:.0%})"
 
 
 def _defending_node(tree, configs):
