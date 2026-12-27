@@ -24,6 +24,8 @@ import hashlib
 import logging
 import os
 import sqlite3
+import tempfile
+import threading
 from collections.abc import Iterable, Iterator
 from typing import Any, Protocol
 
@@ -86,6 +88,18 @@ _STORES: dict[str, "TreeStore"] = {}
 #: being re-lived on every grid refresh.
 _FAILED: dict[str, str] = {}
 
+# The registry lock protects only the dictionaries and generation counters below. A
+# per-folder lock serializes fingerprint checks and store construction without holding a
+# global lock across range-file I/O or the GUI progress callback.
+# Lock order: acquire a folder lock before briefly acquiring the registry lock. Never
+# acquire a folder or connection lock while the registry lock is held; close connections
+# only after removing them from the registry and releasing its lock.
+_REGISTRY_LOCK = threading.RLock()
+_FOLDER_LOCKS: dict[str, threading.RLock] = {}
+_BUILDING: dict[str, int] = {}
+_FOLDER_EPOCHS: dict[str, int] = {}
+_REGISTRY_EPOCH = 0
+
 #: Set by the GUI layer to a callable ``(folder, total) -> progress`` where progress has
 #: ``update(done, total)`` and ``close()``. Left unset everywhere else, so this module
 #: never imports a toolkit and stays usable from tests and scripts.
@@ -100,10 +114,15 @@ def set_progress_factory(factory: ProgressFactory | None) -> None:
 
 def clear_stores() -> None:
     """Close and forget every open store, and every remembered failure."""
-    for store in _STORES.values():
+    global _REGISTRY_EPOCH
+    with _REGISTRY_LOCK:
+        stores = tuple(_STORES.values())
+        _STORES.clear()
+        _FAILED.clear()
+        # Builds already in progress may not publish after this clear completes.
+        _REGISTRY_EPOCH += 1
+    for store in stores:
         store.close()
-    _STORES.clear()
-    _FAILED.clear()
 
 
 def get_store(folder: str, ending: str) -> "TreeStore | None":
@@ -114,47 +133,103 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
     :return: A ready :class:`TreeStore`, or ``None`` if one could not be provided -- in
         which case the caller reads the range files as before.
     """
-    try:
-        fingerprint = tree_fingerprint(folder, ending)
-    except OSError as error:
-        logger.warning("Range folder %s unreadable (%s); reading range files instead", folder, error)
-        forget(folder)
-        return None
+    thread_id = threading.get_ident()
+    with _REGISTRY_LOCK:
+        # DatabaseProgress pumps Qt events on the building thread. A reentrant request
+        # must fall back to range files instead of starting another build on the same path.
+        if _BUILDING.get(folder) == thread_id:
+            return None
+        folder_lock = _FOLDER_LOCKS.setdefault(folder, threading.RLock())
 
-    store = _STORES.get(folder)
-    if store is not None:
-        # Compared on every use, not only on the first: a tree re-exported while the
-        # application is open would otherwise keep being served from the database built
-        # before, for as long as the session lasts. The check is a stat per range file --
-        # 0.2ms over the 31 of the shipped tree -- against a grid that costs milliseconds.
-        if store.fingerprint == fingerprint:
-            return store
-        logger.info("Range files of %s changed; rebuilding its database", folder)
-        forget(folder)
+    with folder_lock:
+        try:
+            fingerprint = tree_fingerprint(folder, ending)
+        except OSError as error:
+            logger.warning("Range folder %s unreadable (%s); reading range files instead", folder, error)
+            forget(folder)
+            return None
 
-    # A build that failed on this exact tree is not attempted again. It is entered from
-    # every grid refresh, and a build that fails late -- an unreadable file at the end of a
-    # multi-minute export -- would be paid for in full on each of them. Only a change to
-    # the range files, which is also how the cause gets fixed, makes it worth another try.
-    if _FAILED.get(folder) == fingerprint:
-        return None
+        with _REGISTRY_LOCK:
+            store = _STORES.get(folder)
+        if store is not None:
+            # Compared on every use: a re-export while the application is open must not
+            # keep serving the previous generation.
+            if store.fingerprint == fingerprint and store.is_open:
+                # clear_stores()/forget() may have detached and closed this instance
+                # after the first registry snapshot. Validate identity once more; a
+                # concurrent invalidation after this point is ordered after this cache
+                # hit, and readers still handle a later close through file fallback.
+                with _REGISTRY_LOCK:
+                    if _STORES.get(folder) is store:
+                        return store
+            logger.info("Range files of %s changed; rebuilding its database", folder)
+            forget(folder, expected_store=store)
 
-    try:
+        # A failed build is retried only after the input fingerprint changes.
+        with _REGISTRY_LOCK:
+            if _FAILED.get(folder) == fingerprint:
+                return None
+            registry_epoch = _REGISTRY_EPOCH
+            folder_epoch = _FOLDER_EPOCHS.get(folder, 0)
+            _BUILDING[folder] = thread_id
+
         store = TreeStore(folder, ending)
-        store.ensure_ready()
-    except (OSError, sqlite3.Error, RangeFilesChanging) as error:
-        logger.warning("No SQLite store for %s (%s); reading range files instead", folder, error)
-        _FAILED[folder] = fingerprint
-        return None
+        try:
+            store.ensure_ready()
+        except (OSError, sqlite3.Error, RangeFilesChanging) as error:
+            store.close()
+            with _REGISTRY_LOCK:
+                if _BUILDING.get(folder) == thread_id:
+                    _BUILDING.pop(folder, None)
+                if registry_epoch == _REGISTRY_EPOCH and folder_epoch == _FOLDER_EPOCHS.get(folder, 0):
+                    logger.warning("No SQLite store for %s (%s); reading range files instead", folder, error)
+                    _FAILED[folder] = fingerprint
+            return None
+        except BaseException:
+            store.close()
+            with _REGISTRY_LOCK:
+                if _BUILDING.get(folder) == thread_id:
+                    _BUILDING.pop(folder, None)
+            raise
 
-    _FAILED.pop(folder, None)
-    _STORES[folder] = store
-    return store
+        retired: TreeStore | None = None
+        with _REGISTRY_LOCK:
+            if _BUILDING.get(folder) == thread_id:
+                _BUILDING.pop(folder, None)
+            current = _STORES.get(folder)
+            if registry_epoch != _REGISTRY_EPOCH or folder_epoch != _FOLDER_EPOCHS.get(folder, 0):
+                published = None
+            elif current is None:
+                _STORES[folder] = store
+                _FAILED.pop(folder, None)
+                published = store
+            elif current.fingerprint == fingerprint:
+                published = current
+            else:
+                retired = current
+                _STORES[folder] = store
+                _FAILED.pop(folder, None)
+                published = store
+        if retired is not None:
+            retired.close()
+        if published is not store:
+            store.close()
+        return published
 
 
-def forget(folder: str) -> None:
-    """Close and drop one folder's store, so the next use opens it afresh."""
-    store = _STORES.pop(folder, None)
+def forget(folder: str, expected_store: "TreeStore | None" = None) -> None:
+    """Close a folder's store, optionally only if it is still *expected_store*.
+
+    Registry identity checks and removal are atomic. An old reader can therefore never
+    evict a newer generation that replaced the store it originally held.
+    """
+    with _REGISTRY_LOCK:
+        current = _STORES.get(folder)
+        if expected_store is not None and current is not expected_store:
+            return
+        store = _STORES.pop(folder, None)
+        _FAILED.pop(folder, None)
+        _FOLDER_EPOCHS[folder] = _FOLDER_EPOCHS.get(folder, 0) + 1
     if store is not None:
         store.close()
 
@@ -236,6 +311,9 @@ class TreeStore:
         self.db_path = os.path.join(folder, DB_NAME)
         self.fingerprint: str | None = None
         self._conn: sqlite3.Connection | None = None
+        # Stores are process-wide and can be read by GUI worker threads. Keep one
+        # connection per store, but serialize its use and lifecycle explicitly.
+        self._conn_lock = threading.RLock()
         self._filenames: frozenset[str] = frozenset()
 
     # ------------------------------------------------------------------
@@ -246,7 +324,7 @@ class TreeStore:
         """Build the database if it is missing or no longer matches the range files."""
         self.fingerprint = self._build_if_needed()
 
-        self._conn = sqlite3.connect(self.db_path)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.execute("PRAGMA query_only=ON")
         cursor = self._conn.execute("SELECT DISTINCT filename FROM hands")
         self._filenames = frozenset(row[0] for row in cursor)
@@ -313,9 +391,8 @@ class TreeStore:
         logger.info("Building %s from %d range files", self.db_path, len(paths))
         progress = _PROGRESS_FACTORY(self.folder, len(paths)) if _PROGRESS_FACTORY else None
 
-        temporary = self.db_path + ".tmp"
-        if os.path.exists(temporary):
-            os.remove(temporary)
+        descriptor, temporary = tempfile.mkstemp(prefix=f".{DB_NAME}.", suffix=".tmp", dir=self.folder)
+        os.close(descriptor)
 
         try:
             conn = sqlite3.connect(temporary)
@@ -342,9 +419,16 @@ class TreeStore:
             # Checked against the folder one last time: publishing a database assembled
             # from two exports, under a fingerprint claiming it is the newer one, would
             # make it authoritative and wrong at once.
-            if tree_fingerprint(self.folder, self.ending) != fingerprint:
-                return False
-            os.replace(temporary, self.db_path)
+            # Direct TreeStore builds can overlap too. Serialize publication and
+            # reuse an identical result so Windows never replaces a database
+            # another builder has just opened.
+            with _REGISTRY_LOCK:
+                folder_lock = _FOLDER_LOCKS.setdefault(self.folder, threading.RLock())
+            with folder_lock:
+                if tree_fingerprint(self.folder, self.ending) != fingerprint:
+                    return False
+                if self._stored_fingerprint() != fingerprint:
+                    os.replace(temporary, self.db_path)
             return True
         finally:
             if os.path.exists(temporary):
@@ -372,9 +456,16 @@ class TreeStore:
 
     def close(self) -> None:
         """Release the connection."""
-        if self._conn is not None:
-            self._conn.close()
-            self._conn = None
+        with self._conn_lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+
+    @property
+    def is_open(self) -> bool:
+        """Whether this store still owns a live connection."""
+        with self._conn_lock:
+            return self._conn is not None
 
     # ------------------------------------------------------------------
     # Queries
@@ -390,15 +481,16 @@ class TreeStore:
         :return: ``(frequency, ev)`` with ``ev`` possibly ``None``, or ``None`` when the
             file does not hold that hand.
         """
-        if self._conn is None:
-            # Closed under the caller: a processor holds its store, and another one
-            # rebuilding the same folder drops it. Raised as the database error it is, so
-            # the reader falls back to the range files rather than seeing an attribute
-            # error it does not catch.
-            raise sqlite3.ProgrammingError(f"The store of {self.folder} is closed")
-        cursor = self._conn.execute(
-            "SELECT freq, ev FROM hands WHERE filename = ? AND hand = ?",
-            (basename, hand),
-        )
-        row = cursor.fetchone()
-        return (row[0], row[1]) if row else None
+        with self._conn_lock:
+            if self._conn is None:
+                # Closed under the caller: a processor holds its store, and another one
+                # rebuilding the same folder drops it. Raised as the database error it
+                # is, so the reader falls back to the range files rather than seeing an
+                # attribute error it does not catch.
+                raise sqlite3.ProgrammingError(f"The store of {self.folder} is closed")
+            cursor = self._conn.execute(
+                "SELECT freq, ev FROM hands WHERE filename = ? AND hand = ?",
+                (basename, hand),
+            )
+            row = cursor.fetchone()
+            return (row[0], row[1]) if row else None
