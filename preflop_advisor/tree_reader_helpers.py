@@ -462,16 +462,8 @@ class ActionProcessor:
             filenames = self._range_file_names()
             nodes = self._index_tree_nodes(filenames)
         sequences = self.action_sequences_at(action_before_list, position, node_index=nodes, range_filenames=filenames)
-        try:
-            results = []
-            for sequence in sequences:
-                result = self.read_hand_from_files(hand, sequence)
-                if require_complete and self.last_diagnostic:
-                    return True, []
-                results.append(result)
-        except (OSError, UnicodeError) as error:
-            self.last_diagnostic = f"Range action could not be read: {error}"
-            logger.error("Decision for %s is unavailable: %s", hand, self.last_diagnostic)
+        results = self._read_file_actions(hand, sequences, require_complete)
+        if results is None:
             return True, []
         try:
             after = sqlite_store.tree_fingerprint(self.path, self.ending)
@@ -497,6 +489,24 @@ class ActionProcessor:
             self._nodes_fingerprint = after
         logger.debug("Results retrieved from one stable file generation: %s", results)
         return True, results
+
+    def _read_file_actions(
+        self, hand: str, sequences: list[ActionSequence], require_complete: bool
+    ) -> list[Result] | None:
+        """Read all actions, preserving errors separately from missing hands."""
+        self.last_diagnostic = None
+        try:
+            results = []
+            for sequence in sequences:
+                result = self.read_hand_from_files(hand, sequence)
+                if require_complete and self.last_diagnostic:
+                    return None
+                results.append(result)
+            return results
+        except (OSError, UnicodeError) as error:
+            self.last_diagnostic = f"Range action could not be read: {error}"
+            logger.error("Decision for %s is unavailable: %s", hand, self.last_diagnostic)
+            return None
 
     def _reject_incomplete_distribution(self, results: list[Result], hand: str, require_complete: bool) -> bool:
         diagnostic = self._distribution_diagnostic(results) if require_complete else None
