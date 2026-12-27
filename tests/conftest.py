@@ -127,8 +127,13 @@ def two_size_tree(tmp_path):
     folder.mkdir()
     folder = str(folder)
 
-    for stem, ev in (("0", 1200.0), ("1", 1400.0), ("2", 1500.0), ("40100", 2000.0)):
-        _write_range_file(folder, stem, {REFERENCE_HAND_MONKER: (1.0, ev)})
+    for stem, frequency, ev in (
+        ("0", 0.1, 1200.0),
+        ("1", 0.2, 1400.0),
+        ("2", 0.3, 1500.0),
+        ("40100", 0.4, 2000.0),
+    ):
+        _write_range_file(folder, stem, {REFERENCE_HAND_MONKER: (frequency, ev)})
     # The big blind's decisions behind the call and behind either raise: what makes each
     # of those three actions lead somewhere the folder actually holds.
     for stem in ("1.0", "2.0", "40100.0"):

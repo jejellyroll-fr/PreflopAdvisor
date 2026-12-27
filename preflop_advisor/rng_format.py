@@ -25,6 +25,7 @@ def parse_values(line: str) -> tuple[float, float | None] | None:
     if not ev_text:
         return frequency, None
     try:
-        return frequency, float(ev_text)
+        ev = float(ev_text)
     except ValueError:
         return None
+    return frequency, ev

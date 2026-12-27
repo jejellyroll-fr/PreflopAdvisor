@@ -5,6 +5,8 @@ writes the frequency alone. Measured on a preflop export with a board applied, 9
 16432 entries of one file carried no EV.
 """
 
+import math
+
 from preflop_advisor.rng_format import parse_values
 
 
@@ -33,3 +35,8 @@ def test_a_line_that_is_not_values_reads_as_none():
 def test_an_unreadable_ev_rejects_the_whole_line():
     """Half a reading is worse than none: it would pair the frequency with nothing."""
     assert parse_values("0.5;oops") is None
+
+
+def test_non_finite_values_are_preserved_for_source_level_validation():
+    parsed = parse_values("nan;inf")
+    assert parsed is not None and math.isnan(parsed[0]) and math.isinf(parsed[1])
