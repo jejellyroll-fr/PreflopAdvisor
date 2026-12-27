@@ -133,6 +133,20 @@ def node_identity(node: Node) -> str:
     return f"{node.hero}:{line}" if line else f"{node.hero}:"
 
 
+@dataclass(frozen=True)
+class StrategyRead:
+    """A strategy and any source integrity problem that prevented reading it."""
+
+    results: tuple[StrategyResult, ...]
+    diagnostic: str | None = None
+
+
+def read_strategy(provider: StrategyProvider, node: Node, hand: str) -> StrategyRead:
+    """Read a decision and capture the provider's diagnostic on the same thread."""
+    results = provider.strategy(node, hand)
+    return StrategyRead(results, getattr(provider, "last_diagnostic", None))
+
+
 @runtime_checkable
 class StrategyProvider(Protocol):
     """How the application reads one simulation, whatever wrote it.

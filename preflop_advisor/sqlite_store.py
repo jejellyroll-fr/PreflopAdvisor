@@ -312,13 +312,34 @@ def tree_fingerprint(folder: str, ending: str) -> str:
         files = []
         for entry in entries:
             if entry.name.endswith(ending) and entry.is_file():
-                stat = entry.stat()
+                stat = os.stat(entry.path)
                 files.append((entry.name, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns))
     files.sort()
-    digest = hashlib.sha256()
+    digest = hashlib.sha256(b"range-parser-v2\n")
     for name, device, inode, size, mtime in files:
         digest.update(f"{name}:{device}:{inode}:{size}:{mtime}\n".encode())
     return f"{len(files)}:{digest.hexdigest()}"
+
+
+def _strict_range_rows(path: str) -> Iterator[tuple[str, float, float | None]]:
+    """Preserve malformed values as invalid rows so strict readers can reject them."""
+    with open(path, "r", encoding="utf-8") as handle:
+        lines = (line.strip() for line in handle if line.strip())
+        for hand in lines:
+            values = parse_values(next(lines, ""))
+            try:
+                key = normalize_monker_hand(hand)
+            except (AttributeError, IndexError, KeyError):
+                continue
+            if values is None:
+                yield key, math.inf, None
+            else:
+                frequency, ev = values
+                yield (
+                    key,
+                    frequency if math.isfinite(frequency) else math.inf,
+                    (ev if ev is None or math.isfinite(ev) else math.inf),
+                )
 
 
 def parse_range_file(path: str, normalize: bool = True) -> Iterator[tuple[str, float, float | None]]:
@@ -549,9 +570,10 @@ class TreeStore:
         reading the range files, which is where that node still is.
         """
         basename = os.path.basename(path)
+        rows = _strict_range_rows(path) if path.lower().endswith(".rng") else parse_range_file(path)
         conn.executemany(
             "INSERT OR REPLACE INTO hands(filename, hand, freq, ev) VALUES (?,?,?,?)",
-            ((basename, hand, frequency, ev) for hand, frequency, ev in parse_range_file(path)),
+            ((basename, hand, frequency, ev) for hand, frequency, ev in rows),
         )
 
     def close(self) -> None:

@@ -219,6 +219,19 @@ def _replace_current(repository_root: Path, generation_id: str, pointer_tmp: Pat
     os.replace(pointer_tmp, repository_root / CURRENT_NAME)
 
 
+def _generation_directory(root: Path, generation_id: str | None = None) -> Path:
+    """Keep generation storage inside the repository and reject linked directories."""
+    generations = root / "generations"
+    if generations.is_symlink():
+        raise GenerationError("generations directory must not be a symbolic link")
+    directory = generations if generation_id is None else generations / generation_id
+    if directory.is_symlink():
+        raise GenerationError("generation directory must not be a symbolic link")
+    if directory.resolve().parent != (root if generation_id is None else generations):
+        raise GenerationError("generation directory escapes the repository")
+    return directory
+
+
 def publish_generation(
     source: str | os.PathLike[str],
     repository: str | os.PathLike[str],
@@ -243,7 +256,7 @@ def publish_generation(
     ):
         raise GenerationError("repository must be outside the source tree and must not contain it")
     repository_root.mkdir(parents=True, exist_ok=True)
-    generations = repository_root / "generations"
+    generations = _generation_directory(repository_root)
     generations.mkdir(exist_ok=True)
     generation_id = uuid.uuid4().hex
     staging = Path(tempfile.mkdtemp(prefix=f".{generation_id}.", suffix=".staging", dir=generations))
@@ -282,9 +295,12 @@ def current_generation(repository: str | os.PathLike[str]) -> Path:
         generation_id = (repository_root / CURRENT_NAME).read_text(encoding="ascii").strip()
     except (OSError, UnicodeError) as error:
         raise GenerationError(f"cannot read CURRENT: {error}") from error
-    if not generation_id or Path(generation_id).name != generation_id:
-        raise GenerationError("invalid CURRENT generation id")
-    directory = repository_root / "generations" / generation_id
+    try:
+        if uuid.UUID(hex=generation_id).hex != generation_id:
+            raise ValueError
+    except ValueError as error:
+        raise GenerationError("invalid CURRENT generation id") from error
+    directory = _generation_directory(repository_root, generation_id)
     manifest = verify_generation(directory)
     if manifest["generation_id"] != generation_id:
         raise GenerationError("CURRENT does not match generation manifest")
@@ -299,7 +315,7 @@ def select_generation(repository: str | os.PathLike[str], generation_id: str) ->
             raise ValueError
     except (ValueError, AttributeError) as error:
         raise GenerationError("invalid generation_id") from error
-    directory = root / "generations" / generation_id
+    directory = _generation_directory(root, generation_id)
     manifest = verify_generation(directory)
     if manifest["generation_id"] != generation_id:
         raise GenerationError("generation directory does not match manifest")

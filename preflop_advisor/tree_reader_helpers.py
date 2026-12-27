@@ -119,6 +119,7 @@ class ActionProcessor:
         self.path: str = resolve_range_folder(tree_infos["folder"]) or tree_infos["folder"]
         self.tree_infos["folder"] = self.path
         self._snapshot_lock = threading.RLock()
+        self._navigation_cache: tuple[tuple[int, int, int, int], frozenset[str], set[str]] | None = None
         self._diagnostic_local = threading.local()
 
         self._settings = normalize(configs)
@@ -230,6 +231,20 @@ class ActionProcessor:
             logger.warning("Range folder unreadable (%s): %s", self.path, error)
             return frozenset()
 
+    def _navigation_index(self) -> tuple[frozenset[str], set[str]]:
+        """Cache directory names for navigation; decisions still verify file contents."""
+        version = _file_version(self.path)
+        with self._snapshot_lock:
+            cached = self._navigation_cache
+            if version is not None and cached is not None and cached[0] == version:
+                return cached[1], cached[2]
+        names = self._range_file_names()
+        nodes = self._index_tree_nodes(names)
+        if version is not None and _file_version(self.path) == version:
+            with self._snapshot_lock:
+                self._navigation_cache = (version, names, nodes)
+        return names, nodes
+
     def _index_tree_nodes(self, filenames: frozenset[str] | None = None) -> set[str]:
         """Index every reachable node of the tree.
 
@@ -298,13 +313,15 @@ class ActionProcessor:
                 lines = file.readlines()
                 for i in range(0, len(lines), 2):
                     hand = lines[i].strip()
-                    if i + 1 < len(lines):
-                        info = lines[i + 1].strip()
+                    if hand:
+                        info = lines[i + 1].strip() if i + 1 < len(lines) else ""
                         hand_info_hash[hand] = info
         except FileNotFoundError:
             logger.error("Specified file not found: %s", filename)
+            return {}
         except OSError as error:
             logger.error("Error reading file %s: %s", filename, error)
+            raise
         return hand_info_hash
 
     def hands_at(self, action_sequence: ActionSequence) -> list[str]:
@@ -445,7 +462,17 @@ class ActionProcessor:
             filenames = self._range_file_names()
             nodes = self._index_tree_nodes(filenames)
         sequences = self.action_sequences_at(action_before_list, position, node_index=nodes, range_filenames=filenames)
-        results = [self.read_hand_from_files(hand, sequence) for sequence in sequences]
+        try:
+            results = []
+            for sequence in sequences:
+                result = self.read_hand_from_files(hand, sequence)
+                if require_complete and self.last_diagnostic:
+                    return True, []
+                results.append(result)
+        except (OSError, UnicodeError) as error:
+            self.last_diagnostic = f"Range action could not be read: {error}"
+            logger.error("Decision for %s is unavailable: %s", hand, self.last_diagnostic)
+            return True, []
         try:
             after = sqlite_store.tree_fingerprint(self.path, self.ending)
         except OSError as error:
@@ -548,8 +575,7 @@ class ActionProcessor:
             if store is not None and store.fingerprint == node_fingerprint:
                 range_filenames = store.range_filenames
             else:
-                range_filenames = self._range_file_names()
-                node_index = self._index_tree_nodes(range_filenames)
+                range_filenames, node_index = self._navigation_index()
         prefix = self.find_valid_raise_sizes(self.get_action_sequence(action_before_list), node_index)
         candidates: ActionSequence = []
         for action in self.valid_actions:
@@ -635,15 +661,16 @@ class ActionProcessor:
                 # silently excluded the longer PLO5 hand strings.
                 for line in handle:
                     info_line = handle.readline()
-                    if not info_line:
-                        break
                     if line.strip() == hand:
                         return self._parse_entry(info_line, action_sequence, filename)
+                    if not info_line:
+                        break
         except FileNotFoundError:
             logger.error("File not found: %s", filename)
-            return ["", 0.0, 0.0]
+            raise
         except OSError as error:
             logger.error("Error reading file %s: %s", filename, error)
+            raise
             return ["", 0.0, 0.0]
 
         normalized = self._normalized_entries(self.read_file_into_hash(filename)).get(hand)
@@ -750,6 +777,7 @@ class ActionProcessor:
         values = parse_values(info_line)
         if values is None:
             logger.error("Malformed entry %r in %s", info_line.strip(), filename)
+            self.last_diagnostic = f"Malformed entry for {last_action} in {filename}."
             return ["", 0.0, 0.0]
         frequency, ev = values
         return [last_action, frequency, ev]
@@ -769,7 +797,7 @@ class ActionProcessor:
         for _ in range(_DECISION_READ_ATTEMPTS):
             version = _file_version(filename)
             if version is None:
-                return ["", 0.0, 0.0]
+                raise FileNotFoundError(filename)
             with _CACHE_LOCK:
                 cached = CACHE.get(key)
                 if cached is not None and cached[0] == version:
@@ -806,7 +834,7 @@ class ActionProcessor:
             return self._parse_entry(hand_info, action_sequence, filename)
 
         logger.warning("Range file %s changed during lookup; the hand is unavailable", filename)
-        return ["", 0.0, 0.0]
+        raise OSError(f"Range file changed during lookup: {filename}")
 
     def get_filename(self, action_sequence: ActionSequence) -> str:
         """

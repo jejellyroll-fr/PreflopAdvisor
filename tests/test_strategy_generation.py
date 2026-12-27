@@ -10,6 +10,7 @@ from preflop_advisor.strategy_generation import (
     GenerationError,
     current_generation,
     publish_generation,
+    select_generation,
     verify_generation,
 )
 
@@ -372,3 +373,39 @@ def test_sqlite_cache_does_not_modify_immutable_generation(tmp_path):
         assert current_generation(repository) == generation
     finally:
         sqlite_store.clear_stores()
+
+
+def test_repository_rejects_linked_generation_storage(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (repository / "generations").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links are unavailable")
+    with pytest.raises(GenerationError, match="symbolic link"):
+        _publish(source, repository)
+    assert not list(outside.iterdir())
+
+
+def test_selection_rejects_linked_generation_directory(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "repository"
+    generation_id = _publish(source, repository)
+    directory = repository / "generations" / generation_id
+    outside = tmp_path / "outside"
+    directory.rename(outside)
+    try:
+        directory.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links are unavailable")
+    with pytest.raises(GenerationError, match="symbolic link"):
+        current_generation(repository)
+    with pytest.raises(GenerationError, match="symbolic link"):
+        select_generation(repository, generation_id)

@@ -1328,3 +1328,37 @@ def test_failed_store_read_forgets_only_the_failed_generation(small_tree, tree_c
     assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
     assert invalidated == [(small_tree, store)]
     assert not store.is_open
+
+
+@pytest.mark.parametrize("use_database", ["no", "yes"])
+def test_malformed_action_is_not_treated_as_an_absent_hand(small_tree, tree_configs, use_database):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n1.0;12\n", encoding="utf-8")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\nbroken value\n", encoding="utf-8")
+    provider = MonkerRangeProvider(
+        {"folder": small_tree, "plrs": 2, "game": "PLO", "bb": 100},
+        dict(tree_configs) | {"usedatabase": use_database},
+    )
+    from preflop_advisor.strategy import read_strategy
+
+    reading = read_strategy(provider, Node(hero="SB", path=()), REFERENCE_HAND)
+    assert reading.results == ()
+    assert reading.diagnostic and ("invalid frequency" in reading.diagnostic or "Malformed entry" in reading.diagnostic)
+
+
+def test_navigation_reuses_directory_index_until_names_change(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
+    scans = []
+    original = processor._range_file_names
+
+    def scan():
+        scans.append(True)
+        return original()
+
+    monkeypatch.setattr(processor, "_range_file_names", scan)
+    processor.action_sequences_at([], "SB")
+    processor.action_sequences_at([], "SB")
+    assert len(scans) == 1
+    (Path(small_tree) / "1.rng").write_text("new", encoding="utf-8")
+    processor.action_sequences_at([], "SB")
+    assert len(scans) == 2

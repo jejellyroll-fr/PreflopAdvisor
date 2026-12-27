@@ -955,6 +955,9 @@ class AnalyticsPanel(QWidget):
             f"Source-provided hand entries across these decisions: {survey.hands}",
             f"Mixed strategies: {survey.mixed} of {survey.nodes} ({survey.mixed_density:.0%})",
         ]
+        unavailable = sum(bool(reading.diagnostic) for reading in survey.readings)
+        if unavailable:
+            lines.append(f"Strategy integrity prevented reading {unavailable} decisions.")
         if survey.graded != survey.nodes:
             lines.append(f"EV published for {survey.graded} of {survey.nodes} decisions.")
         if survey.gaps:
