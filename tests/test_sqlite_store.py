@@ -450,13 +450,62 @@ def test_out_of_bounds_action_frequency_is_unavailable(small_tree, tree_configs,
     )
 
     assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
-    assert "invalid frequency" in (processor.last_diagnostic or "")
+    assert "Action Fold has an invalid frequency" in (processor.last_diagnostic or "")
 
 
 @pytest.mark.parametrize("use_database", ["no", "yes"])
-def test_non_finite_ev_is_not_confused_with_an_omitted_ev(small_tree, tree_configs, use_database):
+def test_frequency_bounds_are_inclusive_for_complete_distributions(small_tree, tree_configs, use_database):
     folder = Path(small_tree)
-    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;nan\n", encoding="utf-8")
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.0;-100\n", encoding="utf-8")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n1.0;12\n", encoding="utf-8")
+    processor = ActionProcessor(
+        HU_POSITIONS,
+        {"folder": small_tree},
+        dict(tree_configs) | {"usedatabase": use_database},
+    )
+
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == [
+        ["Fold", 0.0, -100.0],
+        ["RaisePot", 1.0, 12.0],
+    ]
+    assert processor.last_diagnostic is None
+
+
+@pytest.mark.parametrize(
+    ("fold_frequency", "raise_frequency", "is_valid"),
+    [
+        ("0.995", "0.0", True),
+        ("1.0", "0.005", True),
+        ("0.9949", "0.0", False),
+        ("1.0", "0.0051", False),
+    ],
+)
+def test_frequency_sum_tolerance_is_inclusive_at_decimal_boundary(
+    small_tree, tree_configs, fold_frequency, raise_frequency, is_valid
+):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n{fold_frequency};-100\n", encoding="utf-8")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n{raise_frequency};12\n", encoding="utf-8")
+    processor = ActionProcessor(
+        HU_POSITIONS,
+        {"folder": small_tree},
+        dict(tree_configs) | {"usedatabase": "no"},
+    )
+
+    results = processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+    if is_valid:
+        assert [row[1] for row in results] == [float(fold_frequency), float(raise_frequency)]
+        assert processor.last_diagnostic is None
+    else:
+        assert results == []
+        assert "sum to" in (processor.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("frequency", ["0.25", "0.0"])
+@pytest.mark.parametrize("use_database", ["no", "yes"])
+def test_non_finite_ev_is_not_confused_with_an_omitted_ev(small_tree, tree_configs, frequency, use_database):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n{frequency};nan\n", encoding="utf-8")
     (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.75;12\n", encoding="utf-8")
     processor = ActionProcessor(
         HU_POSITIONS,
@@ -1198,3 +1247,84 @@ def test_empty_range_folder_is_unavailable_without_creating_a_store():
     sqlite_store.forget("")
     with pytest.raises(FileNotFoundError, match="No range folder"):
         sqlite_store.tree_fingerprint("", ".rng")
+
+
+def test_batch_lookup_preserves_missing_rows(small_tree):
+    store = sqlite_store.get_store(small_tree, ".rng")
+    assert store is not None
+    hand = normalize_monker_hand(REFERENCE_HAND_MONKER)
+    rows = store.lookup_hands([("0.rng", hand), ("missing.rng", hand)])
+    assert rows == [(0.25, -100.0), None]
+
+
+def test_unreadable_snapshot_retries_and_preserves_cause(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, tree_configs)
+    calls = []
+
+    def unreadable(*args):
+        calls.append(args)
+        raise PermissionError("range access denied")
+
+    monkeypatch.setattr(sqlite_store, "tree_fingerprint", unreadable)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert len(calls) == 3
+    assert "range access denied" in (processor.last_diagnostic or "")
+
+
+def test_invalid_sqlite_distribution_does_not_retry_from_files(small_tree, tree_configs, monkeypatch):
+    folder = Path(small_tree)
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n", encoding="utf-8")
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+
+    def unexpected_fallback(*_args):
+        pytest.fail("A stable invalid distribution must not be retried as a file read")
+
+    monkeypatch.setattr(processor, "_read_file_decision", unexpected_fallback)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert "sum to 0.58" in (processor.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("use_database", ["no", "yes"])
+def test_decision_uses_its_pinned_action_index(small_tree, tree_configs, monkeypatch, use_database):
+    processor = ActionProcessor(
+        HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": use_database}
+    )
+    sequences_at = processor.action_sequences_at
+    observed = []
+
+    def checked(*args, **kwargs):
+        observed.append(kwargs)
+        assert kwargs["node_index"] is processor._nodes
+        assert kwargs["range_filenames"] == processor._file_names
+        return sequences_at(*args, **kwargs)
+
+    monkeypatch.setattr(processor, "action_sequences_at", checked)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+    assert len(observed) == 1
+
+
+def test_sqlite_decision_keeps_missing_action_as_placeholder(small_tree, tree_configs):
+    (Path(small_tree) / "2.rng").write_text("AAAA\n1.0;12\n", encoding="utf-8")
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+    assert processor.get_results(REFERENCE_HAND, [], "SB") == [["Fold", 0.25, -100.0], ["", 0.0, 0.0]]
+
+
+def test_failed_store_read_forgets_only_the_failed_generation(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+    store = processor.store
+    assert store is not None
+    forget = sqlite_store.forget
+    invalidated = []
+
+    def failed_lookup(_requests):
+        raise sqlite3.OperationalError("synthetic read failure")
+
+    def tracked_forget(folder, expected_store=None):
+        invalidated.append((folder, expected_store))
+        forget(folder, expected_store=expected_store)
+
+    monkeypatch.setattr(store, "lookup_hands", failed_lookup)
+    monkeypatch.setattr(sqlite_store, "forget", tracked_forget)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+    assert invalidated == [(small_tree, store)]
+    assert not store.is_open

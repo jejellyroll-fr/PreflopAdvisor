@@ -37,6 +37,12 @@ def test_an_unreadable_ev_rejects_the_whole_line():
     assert parse_values("0.5;oops") is None
 
 
-def test_non_finite_values_are_preserved_for_source_level_validation():
-    parsed = parse_values("nan;inf")
-    assert parsed is not None and math.isnan(parsed[0]) and math.isinf(parsed[1])
+def test_non_finite_frequencies_and_evs_are_rejected():
+    for line in ("nan;12", "inf;12", "0.5;nan", "0.5;-inf"):
+        assert parse_values(line, reject_non_finite=True) is None
+    # The low-level parser preserves a non-finite frequency by default so the
+    # scoring layer can reject it with a specific distribution diagnostic.
+    raw_frequency = parse_values("nan;12")
+    assert raw_frequency is not None and math.isnan(raw_frequency[0])
+    parsed = parse_values("0.5;nan")
+    assert parsed is not None and parsed[1] is not None and math.isnan(parsed[1])
