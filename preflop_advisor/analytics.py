@@ -54,7 +54,7 @@ from .hand_features import PLO4_FILTERS, matches_plo4_filter
 from .history import HistoryFilter, Snapshot, TrendPoint, Weakness
 from .node_explorer import NodeExplorer, action_label, line_label
 from .sampler import VIABLE_GAP_BB, Difficulty, TrackRecord, difficulty
-from .strategy import Node, SimulationMetadata, node_identity
+from .strategy import Node, SimulationMetadata, node_identity, read_strategy
 from .trainer import Spot, gradable
 from .trainer_filters import family_of
 
@@ -147,6 +147,7 @@ class NodeReading:
     #: big blinds. Zero without a history, which reads as "never asked" rather than as clean.
     answered: int = 0
     cost: float = 0.0
+    diagnostic: str | None = None
 
     @property
     def gap_bb(self) -> float | None:
@@ -396,7 +397,8 @@ class StrategySurvey:
         """
         resolved = self.explorer.provider.resolve(node) or node
         hand = self.explorer.example_hand(resolved)
-        results = self.explorer.strategy(resolved, hand) if hand is not None else ()
+        reading = read_strategy(self.explorer.provider, resolved, hand) if hand is not None else None
+        results = reading.results if reading else ()
         chips_per_bb = self.explorer.metadata.chips_per_bb
         mix = tuple((result.action, result.frequency) for result in results)
         # Use the same complete-action and finite-EV check as trainer and Explorer. Frequencies
@@ -424,6 +426,7 @@ class StrategySurvey:
             graded=graded,
             answered=answered,
             cost=cost,
+            diagnostic=reading.diagnostic if reading else None,
         )
 
 

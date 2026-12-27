@@ -47,7 +47,7 @@ from .practice_study import POLICIES, StudyAssignment, StudyCandidate, StudyComp
 from .scoring import SCORING_VERSION
 from .settings import ConfigSource, get
 from .sizings import Sizing
-from .strategy import StrategyProvider, StrategyResult, node_for, node_identity, provider_for
+from .strategy import StrategyProvider, StrategyResult, node_for, node_identity, provider_for, read_strategy
 from .table_state import table_state
 from .trainer import Question, Session, Spot, Verdict, deal, gradable, grade, hand_for_key
 from .trainer_filters import FilterOptions, TrainerFilter, filtered_spots
@@ -536,6 +536,7 @@ class TrainerPanel(QWidget):
         self.question_study_item_id = None
         self.pending_study_item_id = None
         self.selection_reason = ""
+        self._range_diagnostic: str | None = None
         self.selection_reason_label.clear()
         self.selection_reason_label.hide()
         tree = self.tree_source()
@@ -552,7 +553,8 @@ class TrainerPanel(QWidget):
             return
 
         if question is None:
-            self.spot_label.setText(self.nothing_to_ask())
+            diagnostic = getattr(self, "_range_diagnostic", None)
+            self.spot_label.setText(f"Strategy unavailable: {diagnostic}" if diagnostic else self.nothing_to_ask())
             self.table.show_state(None)
             return
 
@@ -755,7 +757,10 @@ class TrainerPanel(QWidget):
     ) -> tuple[Question | None, str]:
         """Build a question only when the current node still has the reviewed strategy."""
         legal_actions = provider.legal_actions(node)
-        results = provider.strategy(node, hand)
+        reading = read_strategy(provider, node, hand)
+        if reading.diagnostic:
+            return None, f"strategy unavailable: {reading.diagnostic}"
+        results = reading.results
         if not gradable(results, self.chips_per_bb, legal_actions):
             return None, "the selected simulation has no complete priced action set for these cards"
         reviewed_results = reviewed.mix
@@ -964,7 +969,11 @@ class TrainerPanel(QWidget):
         if not self.filter.allows_hand(hand):
             return None
         legal_actions = provider.legal_actions(node)
-        results = provider.strategy(node, hand)
+        reading = read_strategy(provider, node, hand)
+        if reading.diagnostic:
+            self.spot_label.setText(f"Strategy unavailable: {reading.diagnostic}")
+            return None
+        results = reading.results
         if not self.asks(results, hand, legal_actions):
             return None
         return self.question_for(provider, spot, hand, results, legal_actions)
@@ -1242,7 +1251,10 @@ class TrainerPanel(QWidget):
 
         hand = deal(cards, self.rng)
         legal_actions = provider.legal_actions(node)
-        results = provider.strategy(node, hand)
+        reading = read_strategy(provider, node, hand)
+        if reading.diagnostic:
+            self._range_diagnostic = reading.diagnostic
+        results = reading.results
         if self.asks(results, hand, legal_actions):
             return self.question_for(provider, spot, hand, results, legal_actions)
 
@@ -1259,7 +1271,10 @@ class TrainerPanel(QWidget):
             held = hand_for_key(key, self.rng)
             if held is None or not self.filter.allows_hand(held):
                 continue
-            results = provider.strategy(node, held)
+            reading = read_strategy(provider, node, held)
+            if reading.diagnostic:
+                self._range_diagnostic = reading.diagnostic
+            results = reading.results
             if self.asks(results, held, legal_actions):
                 return self.question_for(provider, spot, held, results, legal_actions)
         return None

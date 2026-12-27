@@ -128,7 +128,7 @@ from .simulation_catalog import (
     raise_to_bb,
 )
 from .sizings import Sizing
-from .strategy import Node, SimulationMetadata, StrategyProvider, StrategyResult, node_for, node_identity
+from .strategy import Node, SimulationMetadata, StrategyProvider, StrategyResult, node_for, node_identity, read_strategy
 from .table_state import BIG_BLIND, SMALL_BLIND
 from .trainer import Spot
 from .trainer_filters import family_of
@@ -1326,7 +1326,15 @@ class NodeMatcher:
             return Match(reading.status, simulation=candidate.name, note=reading.note)
 
         node = reading.node
-        mix = provider.strategy(node, decision.hand.hero_cards)
+        strategy_read = read_strategy(provider, node, decision.hand.hero_cards)
+        if strategy_read.diagnostic:
+            return Match(
+                "no node",
+                simulation=candidate.name,
+                node=node,
+                note=f"strategy unavailable: {strategy_read.diagnostic}",
+            )
+        mix = strategy_read.results
         if not mix:
             return Match("no node", simulation=candidate.name, node=node, note="the node holds nothing for this hand")
 

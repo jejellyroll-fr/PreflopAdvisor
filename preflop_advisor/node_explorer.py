@@ -29,7 +29,7 @@ import random
 from dataclasses import dataclass
 from typing import Any
 
-from .strategy import Node, StrategyProvider, StrategyResult, node_for, node_identity
+from .strategy import Node, StrategyProvider, StrategyResult, node_for, node_identity, read_strategy
 from .table_state import TableState, table_state
 from .trainer import Spot, gradable, hand_for_key
 
@@ -182,7 +182,8 @@ class NodeExplorer:
         if not self.provider.has_node(resolved):
             notes.append("This tree holds no ranges for this line.")
 
-        strategy = self.provider.strategy(resolved, hand) if hand else ()
+        reading = read_strategy(self.provider, resolved, hand) if hand else None
+        strategy = reading.results if reading else ()
         by_action = {result.action: result for result in strategy}
         actions = []
         for action in self._node_actions(resolved):
@@ -199,7 +200,9 @@ class NodeExplorer:
             )
         if hand is None:
             notes.append("No hand of this node could be dealt back out, so there is nothing to drill.")
-        if hand and not strategy:
+        if reading and reading.diagnostic:
+            notes.append(f"Strategy unavailable: {reading.diagnostic}")
+        elif hand and not strategy:
             notes.append(f"This node does not hold {hand}.")
         legal_actions = self.provider.legal_actions(resolved)
         if strategy and not gradable(strategy, self.metadata.chips_per_bb, legal_actions):
