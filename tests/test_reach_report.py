@@ -250,3 +250,31 @@ def test_failed_replacement_cannot_export_the_previous_report(tmp_path, qtbot):
     assert not dialog.export.isEnabled()
     assert not dialog.coverage.isEnabled()
     assert "unavailable" in dialog.status.text()
+
+
+def test_keyboard_inspection_uses_sorted_source_identity_and_returns_to_selection(qtbot, monkeypatch):
+    from preflop_advisor.reach_report_dialog import ReachRowDialog
+
+    opened = []
+
+    def capture(dialog):
+        opened.append(json.loads(dialog.details.toPlainText()))
+        assert dialog.details.isReadOnly()
+        return 0
+
+    monkeypatch.setattr(ReachRowDialog, "exec", capture)
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: dialog.job is None and dialog.proxy is not None, timeout=5000)
+    dialog.table.sortByColumn(7, Qt.SortOrder.DescendingOrder)
+    dialog.table.selectRow(0)
+    dialog.table.setCurrentIndex(dialog.proxy.index(0, 0))
+    before = dialog.selected_indices()
+    dialog.table.setFocus()
+    qtbot.keyClick(dialog.table, Qt.Key.Key_Return)
+    assert len(opened) == 1
+    assert opened[0]["rows"] == [dialog.report.rows[before[0]]]
+    assert opened[0]["source_sha256"] == dialog.report.sha256
+    assert opened[0]["certified"] is False
+    assert dialog.selected_indices() == before
