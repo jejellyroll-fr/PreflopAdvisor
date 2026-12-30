@@ -126,3 +126,14 @@ uv run python -m scripts.benchmark_published_cache --host-class local-arm64 --ou
 uv run python -m scripts.benchmark_published_cache --host-class local-arm64 --output /tmp/after.json
 uv run python -m scripts.benchmark_published_cache --compare /tmp/before.json /tmp/after.json
 ```
+
+#### macOS measurement of the cache integrity change
+
+The [before](performance/published-cache-2026-12-30/before.json) and
+[after](performance/published-cache-2026-12-30/after.json) reports use the same
+31-file corpus, Apple M5 host and five repetitions of 1,000 lookups. The
+benchmark script from `5560df0` was also run against `9597336`, which adds
+published-cache content verification. The measured medians were 1,270 and
+1,291 ms for cold builds, 13.1 and 31.6 ms for warm reopens, and 0.0042 and
+0.0077 ms for point lookups. These sequential local measurements are descriptive.
+They do not establish a cross-platform threshold or full decision latency.
