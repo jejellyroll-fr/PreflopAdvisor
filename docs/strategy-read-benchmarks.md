@@ -59,6 +59,10 @@ The file fallback reports two folder fingerprints, cached action reads, and a
 complete decision as separate measurements. The complete decision includes
 snapshot verification and may retry if the tree changes.
 
+Temporary tree copies and SQLite databases are removed after each repetition.
+Peak disk usage still includes the current tree and its separate allocation
+measurement copy. Ensure sufficient space for both before running large trees.
+
 GitHub Actions has a manual `workflow_dispatch` entry for this benchmark. It
 does not run on normal pull requests. The JSON result is uploaded as a workflow
 artifact for review.

@@ -337,8 +337,14 @@ def _collect_samples(args: argparse.Namespace, source: Path, configs: dict[str, 
             samples["rebuild"].append(rebuilt)
             sqlite_store.clear_stores()
             clear_cache()
-            peak = _measure_allocation_peak(source, Path(temp_dir) / f"allocation-{iteration}")
+            allocation = Path(temp_dir) / f"allocation-{iteration}"
+            peak = _measure_allocation_peak(source, allocation)
             samples["python_peak"].append(float(peak))
+            # Release each repetition's source copies and SQLite databases before
+            # the next one. Large corpora otherwise multiply peak disk usage by
+            # the repetition count, even after the stores have been closed.
+            shutil.rmtree(allocation)
+            shutil.rmtree(folder)
     if corpus_fingerprint(source) != fingerprint:
         raise RuntimeError("benchmark corpus changed during measurement")
     return samples
