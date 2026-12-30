@@ -71,3 +71,21 @@ converted into physical-combination counts. When verified reach is absent or
 the producer marks weighted aggregation unsupported, the weighted fields are
 `None` and the unweighted row mean remains explicitly separate. Zero total reach
 mass is reported without division by zero.
+
+## Independent synthetic PLO4 pilot
+
+The byte-identical public native fixture in
+`tests/fixtures/poker-eval/plo4_profile_native_v1.jsonl` is checked against
+an independent Python Omaha enumeration. The test game, opponent weights,
+continuation policies and chip accounting come from the upstream
+`test_profile_strategy_row_export` fixture. The upstream test source SHA-256
+is `af0d0ef871319f21c86a5a4f9035fe0969ae1d88fca5a85d9c9af3d56b5d5d8f`.
+The local calculation gives check 1.8125 chips and bet 6.25 chips for the
+specific exported hand. The Analytics view shows the scoped comparison.
+
+The fixture's source references and reach remain unverified. Its numeric
+agreement establishes display evidence for this synthetic row only. It does
+not enable weighted aggregation, economic grading or navigation. A changed
+artifact, a frequency-only row or an abstraction key receives no pilot
+evidence. Production certification still requires independently verified
+context, units, action ordering, reach and EV provenance.
