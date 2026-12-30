@@ -120,7 +120,9 @@ class Difficulty:
     entropy: float = 0.0
 
 
-def difficulty(results: Sequence[StrategyResult], chips_per_bb: float = 1.0) -> Difficulty:
+def difficulty(
+    results: Sequence[StrategyResult], chips_per_bb: float = 1.0, *, legal_actions: Sequence[str] | None = None
+) -> Difficulty:
     """Measure one node's strategy for one hand.
 
     :param results: The provider's entries for the hand: an action, how often it is taken,
@@ -129,7 +131,7 @@ def difficulty(results: Sequence[StrategyResult], chips_per_bb: float = 1.0) -> 
     :param chips_per_bb: What the EVs are counted in, so the gap comes out in big blinds --
         the same unit the trainer grades in.
     """
-    gradeable = not strategy_issue(results, chips_per_bb=chips_per_bb)
+    gradeable = not strategy_issue(results, legal_actions, chips_per_bb)
     evs = (
         sorted((result.ev / chips_per_bb for result in results if result.ev is not None), reverse=True)
         if gradeable
@@ -263,7 +265,7 @@ def explain_weighting(
     if mode in HISTORY_MODES:
         return _explain_history_weighting(mode, question, record)
 
-    measured = difficulty(question.results, chips_per_bb)
+    measured = difficulty(question.results, chips_per_bb, legal_actions=question.legal_actions or None)
     if mode == "frequency":
         return (
             f"Frequency weighting: this strategy has {measured.entropy:.2f} nats of action-mix entropy; "
@@ -315,7 +317,7 @@ def _weight_of(mode: str, question: Question, chips_per_bb: float, record: Track
     if mode == "random":
         return 1.0
 
-    measured = difficulty(question.results, chips_per_bb)
+    measured = difficulty(question.results, chips_per_bb, legal_actions=question.legal_actions or None)
     if mode == "frequency":
         return 1.0 + measured.entropy
     if mode == "close":

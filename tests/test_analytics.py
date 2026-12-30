@@ -518,3 +518,19 @@ def test_a_node_identity_is_the_one_the_history_keys_on(explorer, history):
 
     assert reading_of(trained, AFTER_RAISE).answered == 1
     assert reading_of(trained, AFTER_RAISE).cost == pytest.approx(0.90)
+
+
+def test_survey_withholds_ev_gap_when_a_legal_action_is_missing(explorer, monkeypatch):
+    """A complete frequency sum cannot establish that all legal EVs were read."""
+    provider = explorer.provider
+    original = provider.legal_actions
+    monkeypatch.setattr(provider, "legal_actions", lambda node: (*original(node), "MissingAction"))
+
+    root = explorer.root()
+    assert root is not None
+    reading = StrategySurvey(explorer).read(root)
+
+    assert reading.mix == (("Raise75", 0.60), ("Call", 0.40))
+    assert reading.graded is False
+    assert reading.gap_bb is None
+    assert reading.difficulty.viable == 0
