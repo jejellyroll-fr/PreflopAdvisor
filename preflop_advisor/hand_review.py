@@ -1532,14 +1532,23 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
         if match.matched and match.comparable and match.node is not None and match.simulation:
             provider = _provider_of(matcher, match.simulation)
             if provider is not None:
-                mix = provider.strategy(match.node, decision.hand.hero_cards)
+                node = match.node
+                reading = read_strategy(provider, node, decision.hand.hero_cards)
+                if reading.diagnostic:
+                    match = replace(
+                        match, status="no node", taken_action=None, note=f"strategy unavailable: {reading.diagnostic}"
+                    )
+                    score = Score(None, None, None, None, "strategy_unavailable")
+                    reviewed.append(ReviewedDecision(decision=decision, match=match, score=score))
+                    continue
+                mix = reading.results
                 chips = provider.metadata().chips_per_bb
                 if match.taken_action is not None:
                     score = score_choice(
                         mix,
                         match.taken_action,
                         chips,
-                        legal_actions=provider.legal_actions(match.node),
+                        legal_actions=provider.legal_actions(node),
                     )
                     taken_ev = score.chosen_ev_bb
                     best_ev = score.best_ev_bb
