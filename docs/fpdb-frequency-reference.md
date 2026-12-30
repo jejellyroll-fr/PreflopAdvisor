@@ -14,8 +14,13 @@ The action index is the original FPDB index and may be zero.
 
 Each row reports compatibility, publication identity, context identity, legal
 action probabilities when eligible, the chosen action and any exclusion reason.
-Only exact matches with a complete distribution and a pinned publication are
-frequency eligible. Legacy sources and approximate matches remain excluded.
+Eligible rows also include action descriptors with raise-to amounts in big
+blinds and the source game, seats, stack, ante, actor, prefix and rake.
+Only exact matches with a complete distribution, unambiguous action sizes,
+known matching rake and a pinned publication are frequency eligible.
+Legacy sources, unknown rake and approximate matches remain excluded.
+The prefix uses the source's action labels. FPDB must independently validate
+the public prefix and sizing before joining a response to an observed decision.
 EV eligibility is counted separately; the response contains no EV values or
 frequency-derived score. Counts refer to submitted decisions, not hands. Each
 eligible decision has weight one. An empty eligible set has no frequency rate.
