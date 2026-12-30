@@ -172,7 +172,10 @@ def test_reference_refuses_decimal_incompatible_frequencies_without_rescaling(tm
     matcher.catalog.entries[0] = replace(entry, meta=replace(entry.meta, rake=Rake(5.0, 3.0, "bb", "test")))
     hand = hand_of(
         replace(act("SB", "Call"), to_call_bb=0.5),
-        rake_percent=5.0, rake_cap=3.0, rake_cap_unit="bb", rake_profile="test",
+        rake_percent=5.0,
+        rake_cap=3.0,
+        rake_cap_unit="bb",
+        rake_profile="test",
     )
     reviewed = review(hand.decisions(), matcher)
     row = reference_snapshot(MANIFEST, reviewed, matcher).rows[0]
