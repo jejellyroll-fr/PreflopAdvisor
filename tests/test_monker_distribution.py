@@ -145,3 +145,97 @@ def test_bom_prefixed_ranges_are_read_after_validation(tmp_path, tree_configs, u
     provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
     result = provider.strategy(node_for("SB", []), REFERENCE_HAND)
     assert result and not strategy_issue(result)
+
+
+@pytest.mark.parametrize("use_database", ["yes", "no"])
+@pytest.mark.parametrize("declared_complete", [True, False])
+def test_reader_rejects_changed_manifest_after_pinning(tmp_path, tree_configs, use_database, declared_complete):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source) if declared_complete else None)
+    configs = {**dict(tree_configs), "UseDatabase": use_database}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    node = node_for("SB", [])
+    assert provider.strategy(node, REFERENCE_HAND)
+    assert provider.generation is not None
+    (provider.generation.directory / "generation.json").write_text("changed", encoding="utf-8")
+
+    assert not provider.strategy(node, REFERENCE_HAND)
+    assert "manifest" in (provider.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("use_database", ["yes", "no"])
+@pytest.mark.parametrize("read_first", [True, False])
+def test_observed_publication_rejects_changed_range_files(tmp_path, tree_configs, use_database, read_first):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, None)
+    configs = {**dict(tree_configs), "UseDatabase": use_database}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    node = node_for("SB", [])
+    assert provider.generation is not None
+    assert not provider.generation.source_complete
+    if read_first:
+        assert provider.strategy(node, REFERENCE_HAND)
+
+    (provider.generation.directory / "2.rng").write_text("(3K)(4A)\n0.75;1200\n", encoding="utf-8")
+    assert not provider.strategy(node, REFERENCE_HAND)
+    assert "changed actions" in (provider.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("use_database", ["yes", "no"])
+@pytest.mark.parametrize("declared_complete", [True, False])
+def test_pinned_reads_hash_only_requested_files_once(
+    tmp_path, tree_configs, monkeypatch, use_database, declared_complete
+):
+    from preflop_advisor import strategy_generation
+
+    source = setup_source(tmp_path)
+    (source / "0.2.rng").write_text("(3K)(4A)\n1;10\n", encoding="utf-8")
+    if declared_complete:
+        completion = declaration(source)
+        completion["nodes"]["0"] = ["0.2.rng"]
+    else:
+        completion = None
+    repository = tmp_path / "published"
+    publish(source, repository, completion)
+    configs = {**dict(tree_configs), "UseDatabase": use_database}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    hashed = []
+    original = strategy_generation._sha256
+
+    def record_hash(path):
+        hashed.append(path.name)
+        return original(path)
+
+    monkeypatch.setattr(strategy_generation, "_sha256", record_hash)
+    node = node_for("SB", [])
+    first = provider.strategy(node, REFERENCE_HAND)
+    assert first
+    assert sorted(hashed) == ["0.rng", "2.rng"]
+    for _ in range(10):
+        assert provider.strategy(node, REFERENCE_HAND) == first
+    assert sorted(hashed) == ["0.rng", "2.rng"]
+
+
+@pytest.mark.parametrize("operation", ["current", "pin"])
+def test_manifest_changed_during_verification_cannot_be_pinned(tmp_path, monkeypatch, operation):
+    from preflop_advisor import strategy_generation
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    verify = strategy_generation.verify_generation
+
+    def replace_manifest_after_verification(directory):
+        manifest = verify(directory)
+        path = directory / "generation.json"
+        path.write_bytes(path.read_bytes() + b" ")
+        return manifest
+
+    monkeypatch.setattr(strategy_generation, "verify_generation", replace_manifest_after_verification)
+    resolve = (
+        strategy_generation.current_generation if operation == "current" else strategy_generation.pin_current_generation
+    )
+    with pytest.raises(GenerationError, match="changed while verifying"):
+        resolve(repository)
