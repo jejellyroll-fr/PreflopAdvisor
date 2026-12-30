@@ -1,5 +1,10 @@
 # Risk-based mutation campaign
 
+Each partition copies the complete `preflop_advisor` package into the
+mutation workspace before applying mutations. This keeps unmutated imports
+and mutated modules in the same checkout, including when an editable
+installation points to a different worktree.
+
 The campaign checks two high-risk areas without adding work to ordinary pull-request CI:
 
 - `generation`: whole-decision SQLite reads, whole-decision file fallback, and unstable-file refusal.
