@@ -76,37 +76,45 @@ def reference_snapshot(
     return snapshot
 
 
+def _compatibility(entry: ReviewedDecision) -> str:
+    match = entry.match
+    if match.status == EXACT and match.comparison is not None and match.comparison.status == EXACT:
+        return "exact"
+    return "approximate" if match.matched else "unmatched"
+
+
+def _exclusion_reason(comparison: str, generation: object, entry: ReviewedDecision, legal: tuple[str, ...]) -> str:
+    if comparison != "exact":
+        return "not_exact"
+    if not isinstance(generation, PinnedGeneration):
+        return "generation_unverified"
+    if not legal:
+        return "legal_actions_unavailable"
+    return distribution_issue(entry.mix, legal)
+
+
 def _reference_row(entry: ReviewedDecision, matcher: NodeMatcher) -> dict[str, Any]:
     match = entry.match
     candidate = next((item for item in matcher.candidates if item.name == match.simulation), None)
     provider = candidate.provider if candidate else None
     generation = getattr(provider, "generation", None)
-    comparison = "unmatched" if not match.matched else "approximate"
-    if match.status == EXACT and match.comparison is not None and match.comparison.status == EXACT:
-        comparison = "exact"
+    pinned = generation if isinstance(generation, PinnedGeneration) else None
+    comparison = _compatibility(entry)
     legal = tuple(provider.legal_actions(match.node)) if provider and match.node else ()
-    issue = distribution_issue(entry.mix, legal) if legal else "legal_actions_unavailable"
-    reason = (
-        "not_exact"
-        if comparison != "exact"
-        else "generation_unverified"
-        if not isinstance(generation, PinnedGeneration)
-        else issue
-    )
+    reason = _exclusion_reason(comparison, generation, entry, legal)
     eligible = not reason
+    actions = [{"action": result.action, "probability": result.frequency} for result in entry.mix] if eligible else []
     return {
         "row_reference": row_reference(entry.decision.hand.hand_id, entry.decision.index),
         "action_index": entry.decision.index,
-        "generation": generation.identity if isinstance(generation, PinnedGeneration) else None,
-        "context_id": generation.context_id if isinstance(generation, PinnedGeneration) else None,
+        "generation": pinned.identity if pinned else None,
+        "context_id": pinned.context_id if pinned else None,
         "compatibility": comparison,
         "frequency_eligible": eligible,
         "ev_eligible": eligible and entry.ev_loss_bb is not None,
         "exclusion_reason": reason or None,
         "chosen_action": match.taken_action if eligible else None,
-        "actions": [{"action": result.action, "probability": result.frequency} for result in entry.mix]
-        if eligible
-        else [],
+        "actions": actions,
     }
 
 
