@@ -181,3 +181,38 @@ def test_observed_publication_rejects_changed_range_files(tmp_path, tree_configs
     (provider.generation.directory / "2.rng").write_text("(3K)(4A)\n0.75;1200\n", encoding="utf-8")
     assert not provider.strategy(node, REFERENCE_HAND)
     assert "changed actions" in (provider.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("use_database", ["yes", "no"])
+@pytest.mark.parametrize("declared_complete", [True, False])
+def test_pinned_reads_hash_only_requested_files_once(
+    tmp_path, tree_configs, monkeypatch, use_database, declared_complete
+):
+    from preflop_advisor import strategy_generation
+
+    source = setup_source(tmp_path)
+    (source / "0.2.rng").write_text("(3K)(4A)\n1;10\n", encoding="utf-8")
+    if declared_complete:
+        completion = declaration(source)
+        completion["nodes"]["0"] = ["0.2.rng"]
+    else:
+        completion = None
+    repository = tmp_path / "published"
+    publish(source, repository, completion)
+    configs = {**dict(tree_configs), "UseDatabase": use_database}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    hashed = []
+    original = strategy_generation._sha256
+
+    def record_hash(path):
+        hashed.append(path.name)
+        return original(path)
+
+    monkeypatch.setattr(strategy_generation, "_sha256", record_hash)
+    node = node_for("SB", [])
+    first = provider.strategy(node, REFERENCE_HAND)
+    assert first
+    assert sorted(hashed) == ["0.rng", "2.rng"]
+    for _ in range(10):
+        assert provider.strategy(node, REFERENCE_HAND) == first
+    assert sorted(hashed) == ["0.rng", "2.rng"]
