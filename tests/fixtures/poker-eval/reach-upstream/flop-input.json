@@ -1,0 +1,28 @@
+{
+  "schema": "pe-reach-input/v1",
+  "mode": "flop_jobs",
+  "template": {
+    "tree": "example-template", "tree_family": "hu-river-sizing-v1",
+    "game": "nlhe", "generation": "average-template", "prefix": [[0, "check"]],
+    "actor": 1, "street": "flop", "board": [0, 1, 2],
+    "actions": ["check", "bet:1pot"], "utility": "net_chips", "averaging": "reach_average"
+  },
+  "targets": {
+    "a": {"board": [0, 1, 2], "weight": 1},
+    "b": {"board": [0, 13, 26], "weight": 3}
+  },
+  "rows": [
+    {"id": "a", "decision": {"identity": {
+      "tree": "tree-a", "tree_family": "hu-river-sizing-v1", "game": "nlhe",
+      "generation": "average-a", "prefix": [[0, "check"]], "actor": 1,
+      "street": "flop", "board": [0, 1, 2], "actions": ["check", "bet:1pot"],
+      "utility": "net_chips", "averaging": "reach_average"
+    }, "frequencies": [0.8, 0.2], "reach": 1}},
+    {"id": "b", "decision": {"identity": {
+      "tree": "tree-b", "tree_family": "hu-river-sizing-v1", "game": "nlhe",
+      "generation": "average-b", "prefix": [[0, "check"]], "actor": 1,
+      "street": "flop", "board": [0, 13, 26], "actions": ["check", "bet:1pot"],
+      "utility": "net_chips", "averaging": "reach_average"
+    }, "frequencies": [0.2, 0.8], "reach": 1}}
+  ]
+}
