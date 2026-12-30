@@ -112,20 +112,25 @@ class ReachFilter(QSortFilterProxyModel):
         changes = board_changes(identity["board"])
         if self.change and self.change not in changes:
             return False
-        text = " ".join(
-            (
-                _line(identity),
-                _board(identity["board"]),
-                *changes,
-                *(str(t) for t in record.get("textures", [])),
-                *(str(t) for t in record.get("quality", [])),
-                str(record.get("texture_id", "")),
-            )
-        )
+        text = _search_text(record, changes)
         return all(term in text.lower() for term in self.search.lower().split())
 
     def update(self, *_: Any) -> None:
         self.invalidateFilter()
+
+
+def _search_text(record: dict[str, Any], changes: tuple[str, ...]) -> str:
+    identity = record["identity"]
+    return " ".join(
+        (
+            _line(identity),
+            _board(identity["board"]),
+            *changes,
+            *(str(t) for t in record.get("textures", [])),
+            *(str(t) for t in record.get("quality", [])),
+            str(record.get("texture_id", "")),
+        )
+    )
 
 
 class ReachLoadJob(QThread):
@@ -177,6 +182,12 @@ class ReachReportDialog(QDialog):
         self.coverage.clicked.connect(self.show_coverage)
         buttons.addWidget(self.coverage)
         layout.addLayout(buttons)
+        self._add_filters(layout)
+        self._add_report_view(layout)
+        if path:
+            self.load(path)
+
+    def _add_filters(self, layout: QVBoxLayout) -> None:
         filters = QHBoxLayout()
         self.actor = QComboBox()
         self.actor.addItems(["Any actor", "0", "1"])
@@ -189,6 +200,8 @@ class ReachReportDialog(QDialog):
         for widget in (self.actor, self.street, self.change, self.search):
             filters.addWidget(widget)
         layout.addLayout(filters)
+
+    def _add_report_view(self, layout: QVBoxLayout) -> None:
         self.table = QTableView()
         self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
@@ -204,8 +217,6 @@ class ReachReportDialog(QDialog):
         for widget in (self.actor, self.street, self.change):
             widget.currentIndexChanged.connect(self.filter_changed)
         self.search.textChanged.connect(self.filter_changed)
-        if path:
-            self.load(path)
 
     def choose(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Open reach report", "", "Reach reports (*.json);;All files (*)")
@@ -287,6 +298,11 @@ class ReachReportDialog(QDialog):
             return
         if not self.report.unchanged():
             self.status.setText("Source changed. Reopen the report before exporting.")
+            return
+        self._write_selection(path, indices)
+
+    def _write_selection(self, path: str, indices: list[int]) -> None:
+        if self.report is None:
             return
         temporary: str | None = None
         try:
