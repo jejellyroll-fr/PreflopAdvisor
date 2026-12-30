@@ -947,7 +947,9 @@ class TrainerPanel(QWidget):
         context = {
             "simulation_id": self.simulation_id,
             "strategy_revision": self.strategy_revision,
-            "generation": self.study_generation.identity if self.study_generation else f"legacy:{self.legacy_study_session}",
+            "generation": self.study_generation.identity
+            if self.study_generation
+            else f"legacy:{self.legacy_study_session}",
             "economic_context_id": self.economic_context_id,
             "identity_status": self.identity_status,
             "game": self.game,
