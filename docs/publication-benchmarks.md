@@ -26,3 +26,13 @@ Python allocation peaks are measured on a separate publication and exclude
 native allocations. The synthetic worker's RSS also includes fixture creation.
 Publication and validation need temporary disk space. The tier generator
 limits inputs to 512 files and 128 MiB.
+
+## Local measurement
+
+The [macOS ARM64 report](performance/publication-2026-12-30/macos-arm64.json)
+records five repetitions on an Apple M5 at revision `6f2d0c0`. Observed
+publication medians for 3, 12 and 31 files were 3.9, 14.0 and 36.5 ms.
+Validated synthetic medians were 3.2, 8.4 and 18.4 ms. The synthetic files
+contain only 128 hands per action, so the two series have different byte
+volumes. The report includes verification, pinning, rollback and memory.
+These local measurements do not establish cross-platform performance.
