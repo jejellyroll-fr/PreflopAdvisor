@@ -1305,6 +1305,24 @@ def test_malformed_file_action_cannot_be_hidden_by_a_complete_remaining_frequenc
     assert "Malformed entry for Fold" in (processor.last_diagnostic or "")
 
 
+def test_refreshed_file_decision_reuses_the_matching_action_index(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
+    (Path(small_tree) / "1.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.5;400\n", encoding="utf-8")
+    scans = 0
+    original_scan = processor._range_file_names
+
+    def scan():
+        nonlocal scans
+        scans += 1
+        return original_scan()
+
+    monkeypatch.setattr(processor, "_range_file_names", scan)
+    expected = [["Fold", 0.25, -100.0], ["Call", 0.5, 400.0], ["RaisePot", 0.75, 1500.0]]
+    assert processor.get_results(REFERENCE_HAND, [], "SB") == expected
+    assert processor.get_results(REFERENCE_HAND, [], "SB") == expected
+    assert scans == 1
+
+
 def test_invalid_sqlite_distribution_does_not_retry_from_files(small_tree, tree_configs, monkeypatch):
     folder = Path(small_tree)
     (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n", encoding="utf-8")
