@@ -455,6 +455,9 @@ def test_missing_action_row_cannot_be_scored_even_when_present_frequencies_sum_t
     assert any(not row[0] for row in raw)
     assert provider.strategy(Node(hero="SB", path=()), REFERENCE_HAND) == ()
     assert "Missing hand rows" in (provider.last_diagnostic or "")
+    assert f"source={small_tree}" in (provider.last_diagnostic or "")
+    assert "Fold=0.rng" in (provider.last_diagnostic or "")
+    assert "RaisePot=2.rng" in (provider.last_diagnostic or "")
 
 
 @pytest.mark.parametrize("frequency", ["-0.001", "1.001", "nan", "inf"])
