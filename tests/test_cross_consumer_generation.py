@@ -152,8 +152,11 @@ def test_study_restart_restores_only_the_matching_publication(tmp_path, tree_con
     first.start_study()
     assert first.study_progress is not None, first.study_status_label.text()
     key = first.study_key
+    assert first.study_progress.next_item_id() is not None
+    first.study_progress.record(0.25)
     pending = first.study_progress.next_item_id()
     assert pending is not None
+    presented = list(first.study_progress.presented_ids)
     history.save_study(f"{key}:{first.study_progress.policy}", first.study_progress)
     history.close()
 
@@ -163,6 +166,8 @@ def test_study_restart_restores_only_the_matching_publication(tmp_path, tree_con
         assert restored.study_key == key
         assert restored.study_progress is not None
         assert restored.study_progress.next_item_id() == pending
+        assert restored.study_progress.losses_bb == [0.25]
+        assert restored.study_progress.presented_ids == presented
 
         (source / "0.rng").write_text("(3K)(4A)\n0.6;-100\n", encoding="utf-8")
         (source / "2.rng").write_text("(3K)(4A)\n0.4;1500\n", encoding="utf-8")
@@ -174,6 +179,7 @@ def test_study_restart_restores_only_the_matching_publication(tmp_path, tree_con
         previous = history.load_study(f"{key}:fixed")
         assert previous is not None
         assert previous.next_item_id() == pending
+        assert previous.losses_bb == [0.25]
     finally:
         history.close()
         sqlite_store.clear_stores()
