@@ -95,15 +95,11 @@ def _exclusion_reason(comparison: str, generation: object, entry: ReviewedDecisi
 
 def _reference_row(entry: ReviewedDecision, matcher: NodeMatcher) -> dict[str, Any]:
     match = entry.match
-    candidate = next((item for item in matcher.candidates if item.name == match.simulation), None)
-    provider = candidate.provider if candidate else None
-    generation = getattr(provider, "generation", None)
-    pinned = generation if isinstance(generation, PinnedGeneration) else None
+    pinned, legal = _reference_context(entry, matcher)
     comparison = _compatibility(entry)
-    legal = tuple(provider.legal_actions(match.node)) if provider and match.node else ()
-    reason = _exclusion_reason(comparison, generation, entry, legal)
+    reason = _exclusion_reason(comparison, pinned, entry, legal)
     eligible = not reason
-    actions = [{"action": result.action, "probability": result.frequency} for result in entry.mix] if eligible else []
+    actions = _reference_actions(entry) if eligible else []
     return {
         "row_reference": row_reference(entry.decision.hand.hand_id, entry.decision.index),
         "action_index": entry.decision.index,
@@ -116,6 +112,22 @@ def _reference_row(entry: ReviewedDecision, matcher: NodeMatcher) -> dict[str, A
         "chosen_action": match.taken_action if eligible else None,
         "actions": actions,
     }
+
+
+def _reference_context(
+    entry: ReviewedDecision, matcher: NodeMatcher
+) -> tuple[PinnedGeneration | None, tuple[str, ...]]:
+    match = entry.match
+    candidate = next((item for item in matcher.candidates if item.name == match.simulation), None)
+    provider = candidate.provider if candidate else None
+    generation = getattr(provider, "generation", None)
+    pinned = generation if isinstance(generation, PinnedGeneration) else None
+    legal = tuple(provider.legal_actions(match.node)) if provider and match.node else ()
+    return pinned, legal
+
+
+def _reference_actions(entry: ReviewedDecision) -> list[dict[str, Any]]:
+    return [{"action": result.action, "probability": result.frequency} for result in entry.mix]
 
 
 def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Callable[[], bool] | None = None) -> None:
