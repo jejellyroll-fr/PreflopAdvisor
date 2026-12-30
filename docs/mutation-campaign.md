@@ -115,3 +115,22 @@ The 62 remaining diffs match the earlier reviewed mutations after ignoring
 diff hunk locations. The sheet carries forward those assessments; potential
 defects and uncovered branches still require investigation. This is a local
 generation run, not a Linux campaign or release certification.
+
+## Comparing the archived generation diffs
+
+The [Linux generation artifact](mutation-reviews/0e8d54f-generation/) from
+[run 52754662260](https://github.com/jejellyroll-fr/PreflopAdvisor/actions/runs/52754662260)
+is archived with its revision, input fingerprint, results and compressed diff.
+All 62 survivor diffs from the later macOS `eee618e` run match the Linux
+diffs after removing hunk coordinates. The Linux run has 16 additional
+survivors and the macOS run has no changed or new diffs by mutant ID.
+
+```sh
+uv run python -m scripts.compare_mutation_diffs \
+  docs/mutation-reviews/0e8d54f-generation/survivors.diff.gz \
+  docs/mutation-reviews/eee618e-generation/survivors.diff.gz
+```
+
+This verifies the recorded changes, including their surrounding diff context.
+It does not prove equivalent execution or resolve the potential defects listed
+in the review sheets. The chronology review has not received this comparison.
