@@ -97,6 +97,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--warm-iterations", type=int, default=1000)
     parser.add_argument("--parallel-iterations", type=int, default=800)
     parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--host-class", help="Operator-declared comparable host class for later comparisons")
     parser.add_argument("--output", type=Path, help="write JSON output to this path")
     args = parser.parse_args()
     if min(args.repetitions, args.warm_iterations, args.parallel_iterations, args.threads) < 1:
@@ -177,6 +178,31 @@ def code_revision() -> tuple[str | None, bool | None]:
     except (OSError, subprocess.CalledProcessError):
         return os.environ.get("GITHUB_SHA"), None
     return revision.strip(), bool(status.strip())
+
+
+def cpu_model() -> str | None:
+    """Identify the CPU class without recording a hostname."""
+    if sys.platform == "linux":
+        try:
+            with Path("/proc/cpuinfo").open(encoding="utf-8") as source:
+                for line in source:
+                    if line.startswith(("model name", "Hardware", "Model")):
+                        return line.partition(":")[2].strip() or None
+        except OSError:
+            return None
+    elif sys.platform == "darwin":
+        sysctl = shutil.which("sysctl")
+        if sysctl:
+            try:
+                return (
+                    subprocess.check_output(  # nosec B603
+                        [sysctl, "-n", "machdep.cpu.brand_string"], text=True, timeout=2
+                    ).strip()
+                    or None
+                )
+            except (OSError, subprocess.SubprocessError):
+                return None
+    return None
 
 
 def _measure_serial(store: Any, processor: ActionProcessor, iterations: int) -> tuple[list[float], list[float], float]:
@@ -332,10 +358,22 @@ def _result_payload(
         "working_tree_dirty": dirty,
         "environment": {
             "os": platform.platform(),
+            "machine": platform.machine(),
+            "processor": platform.processor(),
+            "cpu_model": cpu_model(),
+            "host_class": args.host_class,
             "python": sys.version.split()[0],
             "sqlite": sqlite3.sqlite_version,
             "cpu_count": os.cpu_count(),
             "threads": args.threads,
+        },
+        "settings": {
+            "repetitions": args.repetitions,
+            "warm_iterations": args.warm_iterations,
+            "parallel_iterations": args.parallel_iterations,
+            "threads": args.threads,
+            "cache_state": "isolated-cold-and-warm",
+            "hand": USER_HAND,
         },
         "corpus": {
             "path": str(args.tree),

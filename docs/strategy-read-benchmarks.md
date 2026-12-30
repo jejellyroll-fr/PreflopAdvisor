@@ -28,6 +28,29 @@ For comparisons, use the same tree fingerprint, parameters, host class and
 software environment. Do not compare unlike corpora or claim cross-machine
 thresholds from one run.
 
+Declare a host class when producing reports intended for comparison and keep
+the output outside the checkout so the recorded revision stays clean.
+
+```sh
+uv run python scripts/benchmark_strategy_reads.py --host-class local-arm64 --output /tmp/before.json
+uv run python scripts/compare_strategy_benchmarks.py /tmp/before.json /tmp/after.json
+```
+
+The comparison refuses dirty revisions, missing host or CPU identity, changed
+corpus fingerprints, settings, environments or sample counts. It reports
+descriptive deltas without asserting a universal regression threshold.
+Older reports without the required metadata cannot be compared automatically.
+
+For three bounded sizes, copy deterministic root-first subsets of the same
+source tree. These measure different file counts and are not independent
+solver runs. The command accepts at most 512 files and 128 MiB of source data.
+
+```sh
+uv run python scripts/benchmark_strategy_tiers.py --host-class local-arm64 --output-dir /tmp/strategy-tiers
+```
+
+The manual workflow can also enable the three-size run with `size_tiers`.
+
 The corpus fingerprint hashes sorted range filenames and file contents. Local
 runs record the Git HEAD and whether the working tree is dirty when Git is
 available. Serial and parallel lock waits are reported separately. Allocation

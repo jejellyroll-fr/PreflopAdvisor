@@ -13,6 +13,11 @@ on:
         required: true
         default: "1000"
         type: string
+      size_tiers:
+        description: Also measure root-first subsets at three sizes
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -40,9 +45,26 @@ jobs:
           --warm-iterations "$WARM_ITERATIONS"
           --parallel-iterations 800
           --threads 8
+          --host-class github-hosted-ubuntu-latest
           --output strategy-read-benchmark.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: strategy-read-benchmark-${{ github.sha }}
           path: strategy-read-benchmark.json
+          if-no-files-found: error
+      - name: Benchmark three corpus sizes
+        if: inputs.size_tiers
+        env:
+          REPETITIONS: ${{ inputs.repetitions }}
+          WARM_ITERATIONS: ${{ inputs.warm_iterations }}
+        run: >-
+          uv run python scripts/benchmark_strategy_tiers.py
+          --tree ranges/HU-100bb-with-limp --output-dir "$RUNNER_TEMP/strategy-tiers"
+          --host-class github-hosted-ubuntu-latest
+          --repetitions "$REPETITIONS" --warm-iterations "$WARM_ITERATIONS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.size_tiers
+        with:
+          name: strategy-read-tiers-${{ github.sha }}
+          path: ${{ runner.temp }}/strategy-tiers/*.json
           if-no-files-found: error
