@@ -147,3 +147,17 @@ def test_export_cannot_replace_the_source_report(tmp_path, qtbot, monkeypatch):
     dialog.export_selected()
     assert path.read_bytes() == original
     assert "source report" in dialog.status.text()
+
+
+def test_view_shows_conditional_evs_and_utility_without_inventing_missing_values(tmp_path, qtbot):
+    data = document()
+    data["rows"][0]["ev"] = [1, 2]
+    path = write_report(tmp_path, data)
+    dialog = ReachReportDialog(None, str(path))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.model is not None, timeout=5000)
+    model = dialog.model
+    assert model is not None
+    assert model.data(model.index(0, 10)) == "check 1 / bet:1pot 2"
+    assert model.data(model.index(0, 11)) == "net_chips"
+    assert model.data(model.index(1, 10)) == "Unavailable"
