@@ -4,11 +4,19 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import multiprocessing
+import os
 import shutil
-import subprocess  # nosec B404
-import sys
 import tempfile
+from importlib import import_module
 from pathlib import Path
+
+benchmark_strategy_reads = (
+    import_module(".benchmark_strategy_reads", __package__)
+    if __package__
+    else import_module("benchmark_strategy_reads")
+)
 
 
 def copy_tiers(source: Path, destination: Path) -> dict[str, Path]:
@@ -28,6 +36,12 @@ def copy_tiers(source: Path, destination: Path) -> dict[str, Path]:
     return tiers
 
 
+def _run_tier(args: argparse.Namespace) -> None:
+    with open(os.devnull, "w", encoding="utf-8") as output, contextlib.redirect_stdout(output):
+        if benchmark_strategy_reads.run_benchmark(args):
+            raise RuntimeError("benchmark failed")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tree", type=Path, default=Path("ranges/HU-100bb-with-limp"))
@@ -41,25 +55,14 @@ def main() -> int:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="preflop-benchmark-tiers-") as directory:
         for label, source in copy_tiers(args.tree, Path(directory)).items():
-            command = [
-                sys.executable,
-                str(Path(__file__).with_name("benchmark_strategy_reads.py")),
-                "--tree",
-                str(source),
-                "--output",
-                str(args.output_dir / f"{label}.json"),
-                "--host-class",
-                args.host_class,
-                "--repetitions",
-                str(args.repetitions),
-                "--warm-iterations",
-                str(args.warm_iterations),
-                "--parallel-iterations",
-                str(args.parallel_iterations),
-                "--threads",
-                str(args.threads),
-            ]
-            subprocess.run(command, check=True, stdout=subprocess.DEVNULL)  # nosec B603
+            tier_args = argparse.Namespace(**vars(args))
+            tier_args.tree = source
+            tier_args.output = args.output_dir / f"{label}.json"
+            process = multiprocessing.get_context("spawn").Process(target=_run_tier, args=(tier_args,))
+            process.start()
+            process.join()
+            if process.exitcode != 0:
+                raise RuntimeError(f"{label} benchmark failed with exit code {process.exitcode}")
     return 0
 
 
