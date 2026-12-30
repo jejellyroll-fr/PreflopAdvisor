@@ -1,6 +1,9 @@
 """Catalog evidence stays explicit and survives a configuration round trip."""
 
+import os
 from pathlib import Path
+
+import pytest
 
 from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.poker_eval_analysis import inspect_analysis_jsonl
@@ -44,3 +47,29 @@ def test_jsonl_evidence_does_not_infer_capabilities(tmp_path):
     assert entry.evidence["Economic grading"] == "Unavailable"
     assert entry.evidence["Tree navigation"] == "Unavailable"
     assert "Unknown" in entry.details()
+
+
+@pytest.mark.parametrize("kind", ["jsonl", "reach"])
+def test_index_rejects_replaced_bytes_even_with_same_size_and_timestamp(tmp_path, kind):
+    if kind == "jsonl":
+        path = Path(write_rows(tmp_path, [row(0)]))
+        inspection = inspect_analysis_jsonl(path)
+        save = lambda: saved_from_inspection(inspection)
+    else:
+        path = tmp_path / "reach.json"
+        path.write_bytes(GOLDEN.read_bytes())
+        report = load_reach_report(path)
+        save = lambda: saved_from_reach(report)
+    original = path.stat()
+    data = path.read_bytes()
+    path.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+    os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+    with pytest.raises(ValueError, match="changed during indexing"):
+        save()
+
+
+def test_location_verification_can_be_cancelled(tmp_path):
+    path = write_rows(tmp_path, [row(0)])
+    inspection = inspect_analysis_jsonl(path)
+    with pytest.raises(InterruptedError):
+        saved_from_inspection(inspection, cancelled=lambda: True)

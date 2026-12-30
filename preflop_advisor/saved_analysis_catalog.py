@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .config_store import LayeredConfig
-from .poker_eval_analysis import AnalysisInspection
-from .reach_report import ReachReport
+from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
+from .reach_report import MAX_BYTES, ReachReport
 
 SECTION = "SavedAnalysis"
 
@@ -85,9 +87,45 @@ class SavedAnalysis:
         return "\n".join(f"{key}: {value}" for key, value in facts.items())
 
 
-def saved_from_inspection(inspection: AnalysisInspection) -> SavedAnalysis:
+def _file_version(stat: os.stat_result) -> tuple[int, int, int, int, int]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _verified_location(
+    path: Path, expected_digest: str, max_bytes: int, cancelled: Callable[[], bool] | None
+) -> os.stat_result:
+    """Bind location metadata to the validated bytes, even if the file was replaced."""
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        before = os.fstat(source.fileno())
+        if before.st_size > max_bytes:
+            raise ValueError("Analysis file exceeds the size limit")
+        remaining = max_bytes
+        while True:
+            if cancelled is not None and cancelled():
+                raise InterruptedError("Analysis indexing cancelled")
+            chunk = source.read(min(1024 * 1024, remaining + 1))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise ValueError("Analysis file exceeds the size limit")
+            digest.update(chunk)
+        after = os.fstat(source.fileno())
+    if (
+        digest.hexdigest() != expected_digest
+        or _file_version(before) != _file_version(after)
+        or _file_version(after) != _file_version(path.stat())
+    ):
+        raise ValueError("Analysis file changed during indexing; rescan the file")
+    return after
+
+
+def saved_from_inspection(
+    inspection: AnalysisInspection, *, cancelled: Callable[[], bool] | None = None
+) -> SavedAnalysis:
     """Record only facts exposed by the validated artifact."""
-    stat = inspection.path.stat()
+    stat = _verified_location(inspection.path, inspection.artifact_sha256, MAX_ANALYSIS_BYTES, cancelled)
     eligibility = inspection.producer_eligibility
     evidence: dict[str, str | int | float] = {
         "Hand mapping": inspection.hand_mapping or "Unknown",
@@ -116,9 +154,9 @@ def saved_from_inspection(inspection: AnalysisInspection) -> SavedAnalysis:
     )
 
 
-def saved_from_reach(report: ReachReport) -> SavedAnalysis:
+def saved_from_reach(report: ReachReport, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
     """Index a descriptive reach report using the existing local catalog."""
-    stat = report.path.stat()
+    stat = _verified_location(report.path, report.sha256, MAX_BYTES, cancelled)
     contexts = [row["identity"] for row in report.rows]
     context_hash = hashlib.sha256(
         json.dumps(contexts, sort_keys=True, separators=(",", ":")).encode("utf-8")
