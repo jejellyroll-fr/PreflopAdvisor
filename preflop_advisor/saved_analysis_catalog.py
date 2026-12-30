@@ -13,6 +13,8 @@ from typing import Any
 
 from .config_store import LayeredConfig
 from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
+from .preflop_ev_diagnostics import MAX_BYTES as MAX_PREFLOP_EV_BYTES
+from .preflop_ev_diagnostics import PreflopEVDiagnostics
 from .reach_report import MAX_BYTES, ReachReport
 from .strategy_generation import MANIFEST_NAME, MAX_MANIFEST_BYTES, current_generation_manifest, verify_generation
 
@@ -123,7 +125,7 @@ class SavedAnalysis:
     def details(self) -> str:
         facts = {
             "Artifact SHA-256": self.artifact_sha256,
-            "Source SHA-256": self.source_sha256,
+            "Source SHA-256": self.source_sha256 or "Unknown",
             "Frozen policy hash": self.policy_hash or "Unknown",
             "Context": self.context_status,
             "File modified (UTC)": self.file_date,
@@ -229,6 +231,42 @@ def saved_from_inspection(
         file_inode=stat.st_ino,
         file_ctime_ns=stat.st_ctime_ns,
         evidence=evidence,
+    )
+
+
+def saved_from_preflop_ev(
+    path: str | Path, report: PreflopEVDiagnostics, *, cancelled: Callable[[], bool] | None = None
+) -> SavedAnalysis:
+    """Index an incomplete-context EV export without promoting it to a policy."""
+    location = Path(path).resolve()
+    stat = _verified_location(location, report.sha256, MAX_PREFLOP_EV_BYTES, cancelled)
+    manifest = report.manifest
+    return SavedAnalysis(
+        path=str(location),
+        artifact_sha256=report.sha256,
+        source_sha256="",
+        policy_hash="",
+        context_hash="",
+        dimensions={"game_id": manifest["game"], "seat_count": manifest["players"], "schema": manifest["schema"]},
+        rows=report.row_count,
+        rows_with_ev=report.rows_with_ev,
+        context_status="incomplete game fingerprint",
+        file_mtime_ns=stat.st_mtime_ns,
+        file_size=stat.st_size,
+        file_device=stat.st_dev,
+        file_inode=stat.st_ino,
+        file_ctime_ns=stat.st_ctime_ns,
+        kind="preflop EV diagnostics",
+        evidence={
+            "Game fingerprint": manifest["context_identity"],
+            "Policy": manifest["policy"],
+            "EV units": manifest["units"],
+            "EV kind": manifest["ev_kind"],
+            "Scope complete": str(report.summary["scope_complete"]),
+            "Economic grading": "Unavailable",
+            "Tree navigation": "Unavailable",
+            "Practice": "Unavailable",
+        },
     )
 
 
