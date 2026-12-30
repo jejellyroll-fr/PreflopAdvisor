@@ -137,6 +137,7 @@ class TrainerPanel(QWidget):
         self.study_progress: StudyProgress | None = None
         self.study_key: str | None = None
         self.study_generation: PinnedGeneration | None = None
+        self.question_provider: StrategyProvider | None = None
         self.study_source_tree: dict[str, Any] | None = None
         self.study_tree: dict[str, Any] | None = None
         self.legacy_study_session = uuid.uuid4().hex
@@ -539,6 +540,7 @@ class TrainerPanel(QWidget):
         # go on offering the previous hand to grade, and asking whether there is a question
         # is how everything else in here -- and in the tests -- reads the panel's state.
         self.question = None
+        self.question_provider = None
         self.question_study_item_id = None
         self.pending_study_item_id = None
         self.selection_reason = ""
@@ -1368,6 +1370,9 @@ class TrainerPanel(QWidget):
             game=self.game,
             ante=self.ante,
         )
+        self.question_provider = (
+            provider if isinstance(getattr(provider, "generation", None), PinnedGeneration) else None
+        )
         return Question(spot, hand, results, state, node, tuple(legal_actions))
 
     #: The trainer's own reading of "this node can be graded", which the node explorer
@@ -1550,6 +1555,26 @@ class TrainerPanel(QWidget):
         question = self.question
         if question is None:  # pragma: no cover - the buttons only exist with a question
             return
+        provider = getattr(self, "question_provider", None)
+        if provider is not None and isinstance(getattr(provider, "generation", None), PinnedGeneration):
+            if question.node is None:
+                reason = "The published question has no resolved node."
+            else:
+                reading = read_strategy(provider, question.node, question.hand)
+                reason = reading.diagnostic or (
+                    "The published strategy changed after this question was dealt."
+                    if reading.results != question.results
+                    else ""
+                )
+            if reason:
+                if self.study_progress is not None:
+                    self.pause_study(reason)
+                self.question = None
+                self.question_provider = None
+                self.clear_answer()
+                self.spot_label.setText(f"Strategy unavailable: {reason}")
+                self.table.show_state(None)
+                return
         if self.study_progress is not None and self.study_generation is not None:
             try:
                 self.study_generation.check_available()
