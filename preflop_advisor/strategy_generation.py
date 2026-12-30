@@ -65,18 +65,22 @@ class PinnedGeneration:
             return False
         try:
             for name in names:
-                path = self.directory / name
-                version = _file_version(path)
-                previous = self.file_versions.get(name)
-                if previous is None:
-                    if _sha256(path) != self.file_hashes.get(name) or _file_version(path) != version:
-                        return False
-                    self.file_versions[name] = version
-                elif previous != version:
+                if not self._check_file(name):
                     return False
             return True
         except OSError:
             return False
+
+    def _check_file(self, name: str) -> bool:
+        path = self.directory / name
+        version = _file_version(path)
+        previous = self.file_versions.get(name)
+        if previous is not None:
+            return previous == version
+        if _sha256(path) != self.file_hashes.get(name) or _file_version(path) != version:
+            return False
+        self.file_versions[name] = version
+        return True
 
 
 def _file_version(path: Path) -> tuple[int, int, int, int, int]:
