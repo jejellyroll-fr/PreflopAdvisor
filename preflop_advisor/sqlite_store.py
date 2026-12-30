@@ -320,7 +320,7 @@ def _manifest_digest(manifest: Path) -> str:
 
 def _generation_cache_path(manifest: Path, ending: str, manifest_digest: str) -> Path:
     """Include the manifest and ingestion contract in the derived cache identity."""
-    identity = "\n".join((manifest.parent.name, manifest_digest, SCHEMA_VERSION, RANGE_READER_VERSION, ending))
+    identity = f"{manifest.parent.name}\n{manifest_digest}\n{SCHEMA_VERSION}\n{RANGE_READER_VERSION}\n{ending}"
     key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     return manifest.parent.parent.parent / "cache" / manifest.parent.name / key / DB_NAME
 
