@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -137,6 +138,12 @@ class SavedAnalysisDialog(QDialog):
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setSortingEnabled(True)
         layout.addWidget(self.table)
+        self.details = QTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setPlaceholderText("Select a report to inspect its evidence and source identity.")
+        self.details.setMaximumHeight(160)
+        self.table.itemSelectionChanged.connect(self.selection_changed)
+        layout.addWidget(self.details)
         buttons = QHBoxLayout()
         for label, action in (
             ("Index file…", self.index_file),
@@ -182,6 +189,10 @@ class SavedAnalysisDialog(QDialog):
     def selected(self) -> SavedAnalysis | None:
         items = self.table.selectedItems()
         return self.entries.get(items[0].data(Qt.ItemDataRole.UserRole)) if items else None
+
+    def selection_changed(self) -> None:
+        entry = self.selected()
+        self.details.setPlainText(entry.details() if entry else "")
 
     def index_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(

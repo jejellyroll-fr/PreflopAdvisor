@@ -1,0 +1,46 @@
+"""Catalog evidence stays explicit and survives a configuration round trip."""
+
+from pathlib import Path
+
+from preflop_advisor.config_store import LayeredConfig
+from preflop_advisor.poker_eval_analysis import inspect_analysis_jsonl
+from preflop_advisor.reach_report import load_reach_report
+from preflop_advisor.saved_analysis_catalog import (
+    save_analysis,
+    saved_analyses,
+    saved_from_inspection,
+    saved_from_reach,
+)
+from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
+
+from .test_poker_eval_analysis import producer_eligibility, row, write_rows
+
+GOLDEN = Path(__file__).parent / "fixtures/poker-eval/reach/flop-jobs-v1.json"
+
+
+def test_reach_evidence_is_searchable_and_persisted(tmp_path, qtbot):
+    preset, user = tmp_path / "preset.ini", tmp_path / "user.ini"
+    config = LayeredConfig(preset, user)
+    entry = saved_from_reach(load_reach_report(GOLDEN))
+    save_analysis(config, entry)
+    (restored,) = saved_analyses(LayeredConfig(preset, user))
+    assert restored == entry
+    assert restored.evidence["Generation count"] == 2
+    assert restored.evidence["Expected mass"] == 4
+    assert "average-a" in restored.searchable()
+    assert restored.file_date.lower() in restored.searchable()
+    assert "Quality target: Unknown" in restored.details()
+    dialog = SavedAnalysisDialog(config, None)
+    qtbot.addWidget(dialog)
+    dialog.table.selectRow(0)
+    assert restored.source_sha256 in dialog.details.toPlainText()
+    assert dialog.details.isReadOnly()
+
+
+def test_jsonl_evidence_does_not_infer_capabilities(tmp_path):
+    path = write_rows(tmp_path, [row(0, eligibility=producer_eligibility(display=False))])
+    entry = saved_from_inspection(inspect_analysis_jsonl(path))
+    assert entry.evidence["Producer display"] == "Refused"
+    assert entry.evidence["Economic grading"] == "Unavailable"
+    assert entry.evidence["Tree navigation"] == "Unavailable"
+    assert "Unknown" in entry.details()
