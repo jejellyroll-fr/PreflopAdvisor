@@ -222,8 +222,7 @@ def _with_straight_change(tags: list[str], board: list[int], before: list[int]) 
     return tuple(tags)
 
 
-def _read_document(path: str | Path, cancelled: Callable[[], bool]) -> tuple[Path, str, dict[str, Any], str]:
-    path = Path(path).resolve()
+def _read_report_bytes(path: Path, cancelled: Callable[[], bool]) -> tuple[bytearray, str]:
     raw = bytearray()
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -239,6 +238,12 @@ def _read_document(path: str | Path, cancelled: Callable[[], bool]) -> tuple[Pat
             digest.update(chunk)
     if cancelled():
         raise InterruptedError()
+    return raw, digest.hexdigest()
+
+
+def _read_document(path: str | Path, cancelled: Callable[[], bool]) -> tuple[Path, str, dict[str, Any], str]:
+    path = Path(path).resolve()
+    raw, digest = _read_report_bytes(path, cancelled)
 
     def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result = {}
@@ -264,7 +269,7 @@ def _read_document(path: str | Path, cancelled: Callable[[], bool]) -> tuple[Pat
     rows = document.get("rows")
     if not isinstance(rows, list):
         raise ValueError("missing report rows")
-    return path, digest.hexdigest(), document, mode
+    return path, digest, document, mode
 
 
 def _validate_rows(rows: list[Any], mode: str, cancelled: Callable[[], bool]) -> tuple[set[Any], set[Any], Any]:
