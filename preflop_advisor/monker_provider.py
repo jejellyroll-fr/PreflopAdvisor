@@ -96,7 +96,8 @@ class MonkerRangeProvider:
 
     def __init__(self, tree_infos: dict[str, Any], configs: ConfigSource) -> None:
         """Seat the table, resolve the folder and index the tree, or raise."""
-        self.generation: PinnedGeneration | None = None
+        pinned = tree_infos.get("_pinned_generation")
+        self.generation: PinnedGeneration | None = pinned if isinstance(pinned, PinnedGeneration) else None
         settings = normalize(configs)
         if settings.get("positions") is None:
             raise KeyError("Positions missing from the TreeReader configuration")
@@ -217,10 +218,24 @@ class MonkerRangeProvider:
         resolved = self.resolve(node)
         if resolved is None:
             return EMPTY_NODE
+        line = list(resolved.path)
+        generation = self.generation
+
+        def verified_node() -> bool:
+            if generation is None or not generation.source_complete:
+                return True
+            sequences = self.processor.action_sequences_at(line, resolved.hero)
+            names = [self.processor.get_filename(sequence) for sequence in sequences]
+            return generation.check_node(names)
+
+        if not verified_node():
+            self.processor.last_diagnostic = (
+                f"Published generation {generation.identity if generation else 'unknown'} "
+                f"has missing or changed actions for {line!r}."
+            )
+            return EMPTY_NODE
         results = []
-        for action, frequency, ev in self.processor.get_results(
-            hand, list(resolved.path), resolved.hero, require_complete=True
-        ):
+        for action, frequency, ev in self.processor.get_results(hand, line, resolved.hero, require_complete=True):
             if not action:
                 continue
             results.append(
@@ -228,11 +243,19 @@ class MonkerRangeProvider:
                     action=str(action),
                     frequency=float(frequency),
                     ev=None if ev is None else float(ev),
-                    # Neither a stable legacy folder nor the current publication
-                    # manifest proves that the solver finished exporting its EVs.
-                    economic_refusal="source_completion_unverified",
+                    # Only a publication validated against a producer declaration
+                    # can supply economic scores. Legacy snapshots remain readable.
+                    economic_refusal=(
+                        None if self.generation and self.generation.source_complete else "source_completion_unverified"
+                    ),
                 )
             )
+        if not verified_node():
+            self.processor.last_diagnostic = (
+                f"Published generation {generation.identity if generation else 'unknown'} "
+                f"changed during the decision read for {line!r}."
+            )
+            return EMPTY_NODE
         return tuple(results)
 
     def legal_actions(self, node: Node) -> tuple[str, ...]:

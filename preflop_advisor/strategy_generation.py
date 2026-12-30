@@ -14,11 +14,12 @@ import shutil
 import tempfile
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from .errors import PreflopAdvisorError
+from .monker_distribution import DistributionError, validate_declaration, validate_distributions
 
 MANIFEST_NAME = "generation.json"
 CURRENT_NAME = "CURRENT"
@@ -37,6 +38,10 @@ class PinnedGeneration:
     generation_id: str
     manifest_digest: str
     context_id: str
+    source_complete: bool = False
+    node_files: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False, compare=False)
+    file_hashes: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+    file_versions: dict[str, tuple[int, int, int, int, int]] = field(default_factory=dict, repr=False, compare=False)
 
     @property
     def identity(self) -> str:
@@ -51,13 +56,49 @@ class PinnedGeneration:
         if digest != self.manifest_digest:
             raise GenerationError("Pinned strategy manifest changed; start a new study.")
 
+    def check_node(self, names: list[str]) -> bool:
+        """Check that the requested action files still match the pinned publication."""
+        if not names or any(not name.endswith(".rng") for name in names):
+            return False
+        prefix = names[0][:-4].rpartition(".")[0]
+        if set(names) != set(self.node_files.get(prefix, ())):
+            return False
+        try:
+            for name in names:
+                path = self.directory / name
+                version = _file_version(path)
+                previous = self.file_versions.get(name)
+                if previous is None:
+                    if _sha256(path) != self.file_hashes.get(name) or _file_version(path) != version:
+                        return False
+                    self.file_versions[name] = version
+                elif previous != version:
+                    return False
+            return True
+        except OSError:
+            return False
+
+
+def _file_version(path: Path) -> tuple[int, int, int, int, int]:
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
 
 def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGeneration:
     """Resolve CURRENT and verify its inventory once before a unit of work."""
     directory = current_generation(repository)
     manifest = _read_manifest(directory)
+    contract = manifest.get("distribution_contract", {})
+    nodes = {prefix: tuple(names) for prefix, names in contract.get("nodes", {}).items()}
+    hashes = contract.get("files", {})
     return PinnedGeneration(
-        directory, str(manifest["generation_id"]), _sha256(directory / MANIFEST_NAME), str(manifest["context_id"])
+        directory,
+        str(manifest["generation_id"]),
+        _sha256(directory / MANIFEST_NAME),
+        str(manifest["context_id"]),
+        manifest["source_completion"] == "source-declared-validated",
+        nodes,
+        hashes,
     )
 
 
@@ -65,6 +106,10 @@ def pin_monker_tree(tree: dict[str, Any]) -> tuple[dict[str, Any], PinnedGenerat
     """Resolve a Monker publication repository, leaving legacy folders untouched."""
     from .paths import resolve_range_folder
 
+    pinned = tree.get("_pinned_generation")
+    if isinstance(pinned, PinnedGeneration):
+        pinned.check_available()
+        return tree, pinned
     folder_name = str(tree.get("folder", ""))
     resolved = resolve_range_folder(folder_name)
     if str(tree.get("kind", "")).lower() not in {"", "monker"} or resolved is None:
@@ -82,6 +127,7 @@ def pin_monker_tree(tree: dict[str, Any]) -> tuple[dict[str, Any], PinnedGenerat
         "table_key": tree.get("table_key") or folder_name,
         "strategy_revision": generation.identity,
         "economic_context_id": generation.context_id,
+        "_pinned_generation": generation,
     }, generation
 
 
@@ -168,8 +214,20 @@ def _validate_provenance(manifest: dict[str, Any]) -> None:
 def _validate_manifest_claims(manifest: dict[str, Any]) -> None:
     if manifest.get("confidence") != "artifact-integrity-verified":
         raise GenerationError("unsupported generation confidence label")
-    if manifest.get("source_completion") != "not-established-by-this-manifest":
+    claim = manifest.get("source_completion")
+    if claim == "not-established-by-this-manifest" and "distribution_contract" not in manifest:
+        return
+    if claim != "source-declared-validated":
         raise GenerationError("unsupported source completion claim")
+    try:
+        validate_declaration(
+            manifest.get("distribution_contract"),
+            manifest["files"],
+            manifest["context_id"],
+            manifest["provenance"]["source"],
+        )
+    except (DistributionError, KeyError, TypeError) as error:
+        raise GenerationError(f"invalid distribution contract: {error}") from error
 
 
 def _validate_manifest_identity(manifest: dict[str, Any]) -> None:
@@ -297,12 +355,13 @@ def publish_generation(
     *,
     context: dict[str, Any],
     provenance: dict[str, Any],
+    completion: dict[str, Any] | None = None,
 ) -> str:
     """Copy a stable tree into an immutable generation and atomically update CURRENT.
 
-    A source folder without its own completion marker is only an observed snapshot. The
-    resulting manifest records integrity of the copy, not completeness of the solver
-    export. The function refuses to replace CURRENT if the source changed while copied.
+    Without a producer completion declaration the copy remains an observed snapshot.
+    An optional declaration is checked against the copied files and their distributions.
+    The producer is responsible for the truth of its completion assertion.
     """
     source_root = Path(source).resolve(strict=True)
     repository_root = Path(repository).resolve()
@@ -323,7 +382,7 @@ def publish_generation(
     pointer_tmp = repository_root / f".{CURRENT_NAME}.{generation_id}.tmp"
     try:
         staged_inventory = _copy_stable_source(source_root, staging)
-        manifest = {
+        manifest: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
             "generation_id": generation_id,
             "context_id": _context_id(context),
@@ -333,6 +392,16 @@ def publish_generation(
             "provenance": provenance,
             "files": staged_inventory,
         }
+        if completion is not None:
+            try:
+                declaration = validate_declaration(
+                    completion, staged_inventory, manifest["context_id"], str(provenance.get("source", ""))
+                )
+                validate_distributions(staging, declaration)
+            except DistributionError as error:
+                raise GenerationError(f"invalid distribution contract: {error}") from error
+            manifest["source_completion"] = "source-declared-validated"
+            manifest["distribution_contract"] = declaration
         _write_manifest(staging, manifest)
         verify_generation(staging)
         os.replace(staging, final)

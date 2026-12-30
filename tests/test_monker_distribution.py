@@ -1,0 +1,125 @@
+"""Publication contract tests using synthetic Monker exports."""
+
+import hashlib
+
+import pytest
+
+from preflop_advisor.scoring import strategy_issue
+from preflop_advisor.strategy import node_for, provider_for
+from preflop_advisor.strategy_generation import (
+    GenerationError,
+    _context_id,
+    current_generation,
+    pin_current_generation,
+    publish_generation,
+)
+
+from .conftest import REFERENCE_HAND
+
+CONTEXT = {"game": "PLO4", "seats": 6, "stack_bb": 100}
+PROVENANCE = {"format": "Monker .rng", "source": "synthetic-producer"}
+
+
+def declaration(source):
+    return {
+        "schema": "monker-complete-rng/v1",
+        "source": PROVENANCE["source"],
+        "context_id": _context_id(CONTEXT),
+        "export_id": "run-1",
+        "status": "complete",
+        "ev_policy": "required-for-all-actions",
+        "files": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in source.glob("*.rng")},
+        "nodes": {"": ["0.rng", "2.rng"]},
+    }
+
+
+def setup_source(tmp_path, first="0.25;-100", second="0.75;1500"):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text(f"(3K)(4A)\n{first}\n", encoding="utf-8")
+    (source / "2.rng").write_text(f"(3K)(4A)\n{second}\n", encoding="utf-8")
+    return source
+
+
+def publish(source, repository, completion):
+    return publish_generation(source, repository, context=CONTEXT, provenance=PROVENANCE, completion=completion)
+
+
+def test_declared_complete_publication_is_pinned_and_legacy_is_not(tmp_path):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, None)
+    assert not pin_current_generation(repository).source_complete
+    publish(source, repository, declaration(source))
+    assert pin_current_generation(repository).source_complete
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("0.25;-100", "0.33;12"),
+        ("nan;1", "1;2"),
+        ("-0.1;1", "1.1;2"),
+        ("0.25", "0.75;1"),
+        ("0.25;inf", "0.75;1"),
+    ],
+)
+def test_invalid_distribution_keeps_previous_generation(tmp_path, first, second):
+    source = setup_source(tmp_path, first, second)
+    repository = tmp_path / "published"
+    previous = publish(source, repository, None)
+    with pytest.raises(GenerationError, match="invalid distribution contract"):
+        publish(source, repository, declaration(source))
+    assert current_generation(repository).name == previous
+
+
+@pytest.mark.parametrize("frequency", ["0.745", "0.755"])
+def test_precision_boundary_is_accepted_without_renormalizing(tmp_path, frequency):
+    source = setup_source(tmp_path, "0.25;-100", f"{frequency};1500")
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    assert frequency in (current_generation(repository) / "2.rng").read_text(encoding="utf-8")
+
+
+def test_declaration_rejects_mixed_ev_generation_and_missing_actions(tmp_path):
+    source = setup_source(tmp_path, "0.67;-1", "0.33;12")
+    complete = declaration(source)
+    (source / "2.rng").write_text("(3K)(4A)\n0.33;100\n", encoding="utf-8")
+    with pytest.raises(GenerationError, match="inventory"):
+        publish(source, tmp_path / "published", complete)
+    complete = declaration(source)
+    complete["nodes"] = {"": ["0.rng"]}
+    with pytest.raises(GenerationError, match="omits"):
+        publish(source, tmp_path / "published", complete)
+
+
+def test_missing_hand_and_duplicate_canonical_hand_are_rejected(tmp_path):
+    source = setup_source(tmp_path)
+    (source / "2.rng").write_text("AA(2A)\n0.75;1\n", encoding="utf-8")
+    with pytest.raises(GenerationError, match="of 2 actions"):
+        publish(source, tmp_path / "published", declaration(source))
+    (source / "2.rng").write_text("(3K)(4A)\n0.75;1\n(4A)(3K)\n0.75;1\n", encoding="utf-8")
+    with pytest.raises(GenerationError, match="duplicate canonical hand"):
+        publish(source, tmp_path / "published", declaration(source))
+
+
+@pytest.mark.parametrize("use_database", ["yes", "no"])
+def test_scoring_requires_the_pinned_complete_export(tmp_path, tree_configs, use_database):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    configs = {**dict(tree_configs), "UseDatabase": use_database}
+    tree = {"plrs": 2, "folder": str(repository)}
+    node = node_for("SB", [])
+
+    publish(source, repository, None)
+    legacy = provider_for(tree, configs).strategy(node, REFERENCE_HAND)
+    assert legacy and strategy_issue(legacy) == "source_completion_unverified"
+
+    publish(source, repository, declaration(source))
+    provider = provider_for(tree, configs)
+    result = provider.strategy(node, REFERENCE_HAND)
+    assert result and not strategy_issue(result)
+    assert provider.generation is not None
+    (provider.generation.directory / "2.rng").write_text("(3K)(4A)\n0.75;100\n", encoding="utf-8")
+    assert not provider.strategy(node, REFERENCE_HAND)
+    assert "changed actions" in (provider.last_diagnostic or "")

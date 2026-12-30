@@ -75,10 +75,37 @@ study keys are scoped to the current Trainer session and cannot resume after res
 
 ## Economic scoring and source completion
 
-The current Monker range format has no verified export completion evidence.
-Consequently both legacy folders and copied publications expose their EVs for
-inspection but refuse economic scoring with `source_completion_unverified`.
-A stable fingerprint, a complete frequency sum and a valid copied manifest cannot
-detect an EV-only transition between exports. Enabling scoring requires a source
-contract that establishes completion and binds the action inventory and EVs to
-one generation. This does not certify solver quality.
+Legacy folders and publications without a completion declaration expose EVs for
+inspection and refuse economic scoring with `source_completion_unverified`.
+A stable fingerprint and a frequency sum cannot detect an EV-only transition.
+
+An exporter may pass its own completion declaration to `publish_generation`.
+The optional `monker-complete-rng/v1` contract contains the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `monker-complete-rng/v1` |
+| `source` | The same producer identity as `provenance.source` |
+| `export_id` | Producer-owned identity for one finished export |
+| `context_id` | SHA-256 of the canonical JSON context used by the publisher |
+| `status` | `complete` |
+| `ev_policy` | `required-for-all-actions` |
+| `files` | Root range filenames mapped to their producer SHA-256 hashes |
+| `nodes` | Line prefixes mapped to their complete ordered action filenames, with the root represented by an empty prefix |
+
+For example, the root node can list `0.rng` and `2.rng`, while the node after
+action 0 can list `0.0.rng` and `0.2.rng`. The producer must supply its
+expected inventory after finishing the export. Constructing a declaration from
+an arbitrary legacy folder does not establish completion.
+
+Publication checks the declaration against the copied inventory and validates
+every hand across every declared action. Frequencies must be finite and within
+0 and 1, EVs must be finite and present, and sums must fall within the
+documented Monker precision tolerance of 0.005. Duplicate hands and missing
+actions are rejected. Validation never changes frequencies. Failed publication
+leaves the previous `CURRENT` selected. The validated declaration is retained
+in the manifest and bound to its context and file hashes.
+
+The producer remains responsible for the truth of its completion assertion.
+The local manifest is unsigned and assumes a trusted publisher. Structural
+validation does not independently certify solver quality or source authenticity.
