@@ -155,3 +155,12 @@ def test_export_refuses_hand_metadata_outside_declared_selection_scope(tmp_path)
 
     with pytest.raises(ValueError, match="conflicts with the PLO4 cash 6-max selection"):
         load_opportunities(path, NodeMatcher([]))
+
+
+def test_flat_review_accepts_the_hand_id_alias(tmp_path) -> None:
+    document = export_payload()
+    row = document["decisions"][0]  # type: ignore[index]
+    hand = row["review"]["hands"][0]
+    hand["id"] = hand.pop("hand_id")
+    row["review"] = hand
+    assert load_opportunities(write_export(tmp_path, document), NodeMatcher([])).exported_decisions == 1
