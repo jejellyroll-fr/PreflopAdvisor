@@ -109,3 +109,7 @@ in the manifest and bound to its context and file hashes.
 The producer remains responsible for the truth of its completion assertion.
 The local manifest is unsigned and assumes a trusted publisher. Structural
 validation does not independently certify solver quality or source authenticity.
+
+Published Monker read diagnostics include the producer source, pinned generation,
+hero and line, and the failed manifest or action-file invariant. An unavailable
+decision remains ineligible for scoring.
