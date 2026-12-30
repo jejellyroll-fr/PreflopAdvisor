@@ -11,6 +11,15 @@ from pathlib import Path
 HEADER = re.compile(r"^# (preflop_[^:]+): (\S+)[ \t]*$", re.MULTILINE)
 
 
+def _diff_body(text: str, matches: list[re.Match[str]], index: int) -> str:
+    match = matches[index]
+    end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+    body = text[match.end() : end]
+    if "\n--- " not in body or "\n+++ " not in body or "\n@@ " not in body:
+        raise ValueError(f"Incomplete diff for {match.group(1)}")
+    return "\n".join(line for line in body.splitlines() if not line.startswith("@@ "))
+
+
 def read_diffs(path: Path) -> dict[str, str]:
     """Read plain or gzip mutmut survivor diffs without interpreting their code."""
     opener = gzip.open if path.suffix == ".gz" else open
@@ -24,11 +33,7 @@ def read_diffs(path: Path) -> dict[str, str]:
         name, status = match.groups()
         if name in result or status != "survived":
             raise ValueError(f"Duplicate or non-surviving mutant: {name}")
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        body = text[match.end() : end]
-        if "\n--- " not in body or "\n+++ " not in body or "\n@@ " not in body:
-            raise ValueError(f"Incomplete diff for {name}")
-        result[name] = "\n".join(line for line in body.splitlines() if not line.startswith("@@ "))
+        result[name] = _diff_body(text, matches, index)
     return result
 
 
