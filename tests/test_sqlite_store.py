@@ -438,6 +438,25 @@ def test_provider_exposes_partial_distribution_diagnostic_without_inventing_fold
     assert "sum to 0.58" in (provider.last_diagnostic or "")
 
 
+@pytest.mark.parametrize("use_database", ["no", "yes"])
+def test_missing_action_row_cannot_be_scored_even_when_present_frequencies_sum_to_one(
+    small_tree, tree_configs, use_database
+):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n1.0;-100\n", encoding="utf-8")
+    (folder / "2.rng").write_text("AAAA\n1.0;12\n", encoding="utf-8")
+    provider = MonkerRangeProvider(
+        {"folder": small_tree, "plrs": 2, "game": "PLO", "bb": 100},
+        dict(tree_configs) | {"usedatabase": use_database},
+    )
+
+    raw = provider.processor.get_results(REFERENCE_HAND, [], "SB")
+    assert raw[0] == ["Fold", 1.0, -100.0]
+    assert any(not row[0] for row in raw)
+    assert provider.strategy(Node(hero="SB", path=()), REFERENCE_HAND) == ()
+    assert "Missing hand rows" in (provider.last_diagnostic or "")
+
+
 @pytest.mark.parametrize("frequency", ["-0.001", "1.001", "nan", "inf"])
 def test_out_of_bounds_action_frequency_is_unavailable(small_tree, tree_configs, frequency):
     folder = Path(small_tree)

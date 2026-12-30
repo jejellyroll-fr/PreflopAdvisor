@@ -564,15 +564,18 @@ class ActionProcessor:
     def _distribution_diagnostic(self, results: list[Result]) -> str | None:
         """Reject non-finite/out-of-range values and incomplete Monker distributions.
 
-        An empty action name is the legacy placeholder for a hand absent from one file;
-        it contributes no frequency. Empty strategies remain distinguishable from a
-        malformed non-empty distribution through the caller's normal no-strategy path.
+        An empty action name is the legacy placeholder for a hand absent from one file.
+        A partially missing vector is unavailable. An entirely absent hand remains
+        distinguishable through the caller's normal no-strategy path.
         """
         if self.ending.lower() != ".rng":
             return None
         present = [result for result in results if result[0]]
         if not present:
             return None
+        if len(present) != len(results):
+            missing = [str(index) for index, result in enumerate(results) if not result[0]]
+            return f"Missing hand rows for expected action positions: {', '.join(missing)}."
         total = 0.0
         for action, frequency, ev in present:
             diagnostic = self._distribution_value_diagnostic(action, frequency, ev)

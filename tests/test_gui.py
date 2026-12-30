@@ -1170,7 +1170,7 @@ def test_a_partial_action_set_is_not_offered_for_economic_grading(main_window, t
     main_window.trainer.next_hand()
 
     assert main_window.trainer.question is None
-    assert "No situation in this tree answered" in main_window.trainer.spot_label.text()
+    assert "Strategy unavailable: Missing hand rows" in main_window.trainer.spot_label.text()
 
 
 # --------------------------------------------------------------------------------------
