@@ -151,7 +151,8 @@ class StrategyRead:
 def read_strategy(provider: StrategyProvider, node: Node, hand: str) -> StrategyRead:
     """Read a decision and capture the provider's diagnostic on the same thread."""
     results = provider.strategy(node, hand)
-    return StrategyRead(results, getattr(provider, "last_diagnostic", None))
+    diagnostic = getattr(provider, "last_diagnostic", None)
+    return StrategyRead(() if diagnostic else results, diagnostic)
 
 
 @runtime_checkable

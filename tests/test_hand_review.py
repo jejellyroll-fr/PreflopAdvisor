@@ -1308,6 +1308,26 @@ def test_the_spot_of_a_reviewed_decision_is_the_node_not_the_real_hand(csv_simul
     assert "h1" in spot.label, "the hand it came from stays with it"
 
 
+def test_review_refuses_a_strategy_that_becomes_unavailable_after_matching(monkeypatch):
+    simulation = FakeSimulation(strategy={"Raise75": (0.5, 100), "Call": (0.5, 0), "Fold": (0, -50)})
+    matcher = matcher_over(simulation)
+    original_match = matcher.match
+
+    def match_then_invalidate(decision):
+        match = original_match(decision)
+        assert match.matched
+        simulation.last_diagnostic = "source generation changed"
+        return match
+
+    monkeypatch.setattr(matcher, "match", match_then_invalidate)
+    entry = review(hand_of(act("SB", "Fold")).decisions(), matcher)[0]
+    assert not entry.match.matched
+    assert "source generation changed" in entry.match.note
+    assert entry.mix == ()
+    assert entry.score is not None and not entry.score.eligible
+    assert entry.taken_ev is None and entry.best_ev is None
+
+
 def test_a_session_takes_one_spot_per_node_worst_first(csv_simulation):
     """Two hands played badly on one decision are one thing to work on, not two."""
     hands = [
