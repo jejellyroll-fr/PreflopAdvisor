@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .hand_convert_helper import normalize_monker_hand
 from .rng_format import parse_values
@@ -30,6 +30,14 @@ def validate_declaration(
     declaration: Any, inventory: list[dict[str, Any]], context_id: str, source: str
 ) -> dict[str, Any]:
     """Check the producer's declared inventory and node partition."""
+    actual = _validate_inventory(declaration, inventory, context_id, source)
+    _validate_nodes(declaration.get("nodes"), actual)
+    return cast(dict[str, Any], declaration)
+
+
+def _validate_inventory(
+    declaration: Any, inventory: list[dict[str, Any]], context_id: str, source: str
+) -> dict[str, str]:
     if not isinstance(declaration, dict):
         raise DistributionError("completion declaration must be an object")
     required = {
@@ -52,7 +60,10 @@ def validate_declaration(
         or any(not _FILE.fullmatch(name) for name in actual)
     ):
         raise DistributionError("completion declaration does not match the root .rng inventory")
-    nodes = declaration.get("nodes")
+    return actual
+
+
+def _validate_nodes(nodes: Any, actual: dict[str, str]) -> None:
     if not isinstance(nodes, dict) or not nodes:
         raise DistributionError("completion declaration requires nodes")
     seen: set[str] = set()
@@ -71,7 +82,6 @@ def validate_declaration(
             seen.add(name)
     if seen != set(actual):
         raise DistributionError("completion declaration omits action files")
-    return declaration
 
 
 def _rows(path: Path) -> Iterator[tuple[str, float]]:
