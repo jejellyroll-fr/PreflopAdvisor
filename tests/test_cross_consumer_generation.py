@@ -1,0 +1,100 @@
+"""One publication remains pinned across review, export and study identity."""
+
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
+from preflop_advisor import sqlite_store
+from preflop_advisor.hand_review import review
+from preflop_advisor.history import TrainingHistory
+from preflop_advisor.practice_study import StudyAssignment, StudyCandidate, StudyProgress
+from preflop_advisor.reference_export import reference_snapshot, write_reference
+from preflop_advisor.simulation_catalog import Rake
+from preflop_advisor.strategy import node_for, provider_for
+from preflop_advisor.strategy_generation import GenerationError, pin_monker_tree
+from preflop_advisor.trainer_panel import TrainerPanel
+
+from .conftest import REFERENCE_HAND
+from .test_hand_review import act, hand_of, matcher_over
+from .test_monker_distribution import declaration, publish, setup_source
+
+
+@pytest.mark.parametrize("database", ["yes", "no"])
+def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_configs, database):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
+    configs = dict(tree_configs) | {"usedatabase": database}
+    pinned_tree, generation = pin_monker_tree(tree)
+    assert generation is not None
+    provider = provider_for(pinned_tree, configs)
+    matcher = matcher_over(provider)
+    entry = matcher.catalog.entries[0]
+    matcher.catalog.entries[0] = replace(entry, meta=replace(entry.meta, rake=Rake(5.0, 3.0, "bb", "test")))
+    panel = SimpleNamespace(
+        simulation_id="sim0",
+        strategy_revision=pinned_tree["strategy_revision"],
+        study_generation=generation,
+        economic_context_id=generation.context_id,
+        identity_status="verified",
+        game="PLO",
+        stack=100,
+        seats=["SB", "BB"],
+        ante=0,
+        filter="all",
+        spot_choice=SimpleNamespace(currentText=lambda: "SB"),
+    )
+    study_key = TrainerPanel.study_context_key(panel, 123, 10)
+    history_path = str(tmp_path / "history.db")
+    history = TrainingHistory(history_path)
+    history.open()
+    assignment = StudyAssignment.create((StudyCandidate("a", "a"), StudyCandidate("b", "b")), seed=123, budget=10)
+    progress = StudyProgress.start(assignment, "fixed")
+    history.save_study(study_key, progress)
+    history.close()
+    node = node_for("SB", [])
+    original = provider.strategy(node, REFERENCE_HAND)
+    assert original
+    fold = act("SB", "Fold")
+    rake = {"rake_percent": 5.0, "rake_cap": 3.0, "rake_cap_unit": "bb", "rake_profile": "test"}
+    first = hand_of(fold, **rake).decisions()[0]
+    second = hand_of(fold, hand_id="h2", **rake).decisions()[0]
+
+    def publish_mid_batch():
+        yield first
+        (source / "0.rng").write_text("(3K)(4A)\n0.6;-100\n", encoding="utf-8")
+        (source / "2.rng").write_text("(3K)(4A)\n0.4;1500\n", encoding="utf-8")
+        publish(source, repository, declaration(source))
+        sqlite_store.clear_stores()
+        yield second
+
+    try:
+        reviewed = review(publish_mid_batch(), matcher)
+        snapshot = reference_snapshot({"content_hash": "sha256:" + "a" * 64}, reviewed, matcher)
+        assert [row["generation"] for row in snapshot.rows] == [generation.identity] * 2
+        assert all(row["frequency_eligible"] for row in snapshot.rows), [item.match.note for item in reviewed]
+        assert snapshot.rows[0]["actions"] == snapshot.rows[1]["actions"]
+        assert provider.strategy(node, REFERENCE_HAND) == original
+        assert TrainerPanel.study_context_key(panel, 123, 10) == study_key
+        newer_tree, newer = pin_monker_tree(tree)
+        assert newer is not None and newer.identity != generation.identity
+        assert provider_for(newer_tree, configs).strategy(node, REFERENCE_HAND) != original
+        panel.study_generation = newer
+        newer_key = TrainerPanel.study_context_key(panel, 123, 10)
+        assert newer_key != study_key
+        history = TrainingHistory(history_path)
+        history.open()
+        try:
+            assert history.load_study(study_key) == progress
+            assert history.load_study(newer_key) is None
+        finally:
+            history.close()
+        write_reference(snapshot, tmp_path / "reference.json")
+
+        (generation.directory / "generation.json").write_text("changed", encoding="utf-8")
+        with pytest.raises(GenerationError):
+            write_reference(snapshot, tmp_path / "reference.json")
+    finally:
+        sqlite_store.clear_stores()
