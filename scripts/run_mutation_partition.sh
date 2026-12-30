@@ -2,8 +2,8 @@
 set -euo pipefail
 
 partition="${1:-}"
-if [[ "$partition" != "generation" && "$partition" != "distribution" ]]; then
-  echo "Usage: $0 generation|distribution" >&2
+if [[ "$partition" != "generation" && "$partition" != "distribution" && "$partition" != "scoring" && "$partition" != "chronology" ]]; then
+  echo "Usage: $0 generation|distribution|scoring|chronology" >&2
   exit 2
 fi
 
@@ -84,7 +84,7 @@ CONFIG
     'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_read_file_decision*'
     'preflop_advisor.sqlite_store.xǁTreeStoreǁlookup_hands*'
   )
-else
+elif [[ "$partition" == "distribution" ]]; then
   cat > "$config_path" <<'CONFIG'
 [mutmut]
 source_paths =
@@ -112,9 +112,70 @@ CONFIG
     'preflop_advisor.tree_reader_helpers.xǁActionProcessorǁ_distribution_sum_diagnostic*'
     'preflop_advisor.rng_format.x_parse_values*'
   )
+elif [[ "$partition" == "scoring" ]]; then
+  cat > "$config_path" <<'CONFIG'
+[mutmut]
+source_paths =
+    preflop_advisor/scoring.py
+    preflop_advisor/monker_distribution.py
+pytest_add_cli_args =
+    -q
+    --no-cov
+pytest_add_cli_args_test_selection =
+    tests/test_monker_distribution.py
+    tests/test_trainer.py
+also_copy =
+    preflop_advisor/config.ini
+process_isolation = spawn
+max_children = 2
+CONFIG
+  patterns=(
+    'preflop_advisor.scoring.x_strategy_issue*'
+    'preflop_advisor.scoring.x_distribution_issue*'
+    'preflop_advisor.scoring.x_score_choice*'
+    'preflop_advisor.monker_distribution.x_validate_declaration*'
+  )
+else
+  cat > "$config_path" <<'CONFIG'
+[mutmut]
+source_paths =
+    preflop_advisor/pilot_validation_chronology.py
+    preflop_advisor/practice_study.py
+pytest_add_cli_args =
+    -q
+    --no-cov
+pytest_add_cli_args_test_selection =
+    tests/test_pilot_validation.py
+    tests/test_practice_study.py
+also_copy =
+    preflop_advisor/config.ini
+process_isolation = spawn
+max_children = 2
+CONFIG
+  patterns=(
+    'preflop_advisor.pilot_validation_chronology.x_record_presentation*'
+    'preflop_advisor.practice_study.x_validate_progress*'
+    'preflop_advisor.practice_study.x_validate_assessments*'
+  )
 fi
 
 printf 'mutants_dir = %s\n' "$state_dir" >> "$config_path"
 
 uv run --extra test --with 'mutmut==3.10.0' mutmut run "${patterns[@]}"
 uv run --extra test --with 'mutmut==3.10.0' mutmut results
+
+# Preserve survivor diffs alongside the status report for independent triage.
+report_dir="${MUTATION_REPORT_DIR:-$state_dir/report}"
+mkdir -p "$report_dir"
+cp "$state_dir/input.sha256" "$report_dir/input.sha256"
+git rev-parse HEAD > "$report_dir/revision.txt"
+uv run --extra test --with 'mutmut==3.10.0' mutmut results --all > "$report_dir/results.txt"
+if [[ -f "$state_dir/mutmut-cicd-stats.json" ]]; then
+  cp "$state_dir/mutmut-cicd-stats.json" "$report_dir/"
+fi
+printf 'mutant\tclassification\treviewer_notes\n' > "$report_dir/triage.tsv"
+while IFS= read -r mutant; do
+  [[ -n "$mutant" ]] || continue
+  printf '%s\tunreviewed\t\n' "$mutant" >> "$report_dir/triage.tsv"
+  uv run --extra test --with 'mutmut==3.10.0' mutmut show "$mutant" >> "$report_dir/survivors.diff"
+done < <(sed -n 's/^[[:space:]]*\([^[:space:]]*\): survived.*/\1/p' "$report_dir/results.txt")
