@@ -84,6 +84,36 @@ def test_source_replacement_and_cancellation(tmp_path):
         load_reach_report(path, cancelled=lambda: True)
 
 
+def test_large_report_read_can_be_cancelled_between_chunks(tmp_path):
+    path = tmp_path / "large.json"
+    path.write_bytes(GOLDEN.read_bytes() + b" " * (2 * 1024 * 1024))
+    checks = 0
+
+    def cancelled():
+        nonlocal checks
+        checks += 1
+        return checks == 2
+
+    with pytest.raises(InterruptedError):
+        load_reach_report(path, cancelled=cancelled)
+    assert checks == 2
+
+
+def test_report_size_limit_and_digest(tmp_path, monkeypatch):
+    import hashlib
+
+    from preflop_advisor import reach_report
+
+    raw = GOLDEN.read_bytes()
+    path = tmp_path / "report.json"
+    path.write_bytes(raw)
+    monkeypatch.setattr(reach_report, "MAX_BYTES", len(raw))
+    assert load_reach_report(path).sha256 == hashlib.sha256(raw).hexdigest()
+    path.write_bytes(raw + b" ")
+    with pytest.raises(ValueError, match="exceeds"):
+        load_reach_report(path)
+
+
 def test_board_change_filters_use_rank_and_suit():
     assert "paired board" in board_changes([0, 1, 13])
     assert "overcard" in board_changes([0, 1, 2, 3])

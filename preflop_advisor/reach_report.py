@@ -222,14 +222,28 @@ def _with_straight_change(tags: list[str], board: list[int], before: list[int]) 
     return tuple(tags)
 
 
-def _read_document(path: str | Path, cancelled: Callable[[], bool]) -> tuple[Path, bytes, dict[str, Any], str]:
-    path = Path(path).resolve()
+def _read_report_bytes(path: Path, cancelled: Callable[[], bool]) -> tuple[bytearray, str]:
+    raw = bytearray()
+    digest = hashlib.sha256()
     with path.open("rb") as source:
-        raw = source.read(MAX_BYTES + 1)
-    if len(raw) > MAX_BYTES:
-        raise ValueError("report exceeds the supported size")
+        while True:
+            if cancelled():
+                raise InterruptedError()
+            chunk = source.read(min(1024 * 1024, MAX_BYTES + 1 - len(raw)))
+            if not chunk:
+                break
+            raw.extend(chunk)
+            if len(raw) > MAX_BYTES:
+                raise ValueError("report exceeds the supported size")
+            digest.update(chunk)
     if cancelled():
         raise InterruptedError()
+    return raw, digest.hexdigest()
+
+
+def _read_document(path: str | Path, cancelled: Callable[[], bool]) -> tuple[Path, str, dict[str, Any], str]:
+    path = Path(path).resolve()
+    raw, digest = _read_report_bytes(path, cancelled)
 
     def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result = {}
@@ -255,7 +269,7 @@ def _read_document(path: str | Path, cancelled: Callable[[], bool]) -> tuple[Pat
     rows = document.get("rows")
     if not isinstance(rows, list):
         raise ValueError("missing report rows")
-    return path, raw, document, mode
+    return path, digest, document, mode
 
 
 def _validate_rows(rows: list[Any], mode: str, cancelled: Callable[[], bool]) -> tuple[set[Any], set[Any], Any]:
@@ -406,9 +420,9 @@ def _coverage_target(record: Any, mode: str, seen: set[Any], boards: set[Any]) -
 
 def load_reach_report(path: str | Path, cancelled: Callable[[], bool] = lambda: False) -> ReachReport:
     """Validate a producer report. Missing and excluded records remain visible."""
-    resolved, raw, document, mode = _read_document(path, cancelled)
+    resolved, digest, document, mode = _read_document(path, cancelled)
     rows = document["rows"]
     seen, boards, context = _validate_rows(rows, mode, cancelled)
     censored, excluded = _validate_totals(document, rows)
     _validate_coverage(document, mode, seen, boards, context, censored, excluded)
-    return ReachReport(resolved, hashlib.sha256(raw).hexdigest(), document, tuple(rows))
+    return ReachReport(resolved, digest, document, tuple(rows))
