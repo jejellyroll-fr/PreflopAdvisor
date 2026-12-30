@@ -35,3 +35,13 @@ The synthetic golden fixture in `tests/fixtures/poker-eval/reach` was produced
 from `research/runout_strategy_reports/example.json` at poker-eval commit
 `7d16ba0cb61858de5018208b90f2d757782ec9a0`. Its target weights 1 and 3
 produce a 65% bet frequency.
+
+## Upstream verification
+
+The [upstream fixtures](../tests/fixtures/poker-eval/reach-upstream/) retain
+unmodified CLI output from poker-eval commit
+`01b5f3f7c23837ced2788ced6890c58751e9969f`. Tests compare the 65% weighted
+flop result and the ordered turn/river result against independent arithmetic.
+Set `POKER_EVAL_SOURCE` to a prepared checkout of that revision to regenerate
+and compare the bytes. The examples are synthetic descriptive reports and do
+not establish an independently certified strategy provider.
