@@ -233,7 +233,9 @@ def test_a_hand_the_source_does_not_hold_is_no_strategy_at_all(tmp_path, tree_co
     provider = provider_for({"plrs": 2, "folder": str(folder)}, tree_configs)
     root = node_for("SB", [])
 
-    assert provider.strategy(root, REFERENCE_HAND) == (StrategyResult("Call", 1.0, 4000.0),)
+    assert provider.strategy(root, REFERENCE_HAND) == (
+        StrategyResult("Call", 1.0, 4000.0, economic_refusal="source_completion_unverified"),
+    )
     absent = hand_for_key("2345", random.Random(1))
     assert absent is not None
     assert provider.strategy(root, absent) == EMPTY_NODE

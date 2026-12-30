@@ -224,7 +224,14 @@ class MonkerRangeProvider:
             if not action:
                 continue
             results.append(
-                StrategyResult(action=str(action), frequency=float(frequency), ev=None if ev is None else float(ev))
+                StrategyResult(
+                    action=str(action),
+                    frequency=float(frequency),
+                    ev=None if ev is None else float(ev),
+                    # Neither a stable legacy folder nor the current publication
+                    # manifest proves that the solver finished exporting its EVs.
+                    economic_refusal="source_completion_unverified",
+                )
             )
         return tuple(results)
 

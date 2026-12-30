@@ -72,3 +72,13 @@ directory and keys its saved state by generation ID and manifest digest. Moving
 stops the study. A resumed study selects the current publication and can only load
 state with the same identity. Legacy folders have no publication identity; their
 study keys are scoped to the current Trainer session and cannot resume after restart.
+
+## Economic scoring and source completion
+
+The current Monker range format has no verified export completion evidence.
+Consequently both legacy folders and copied publications expose their EVs for
+inspection but refuse economic scoring with `source_completion_unverified`.
+A stable fingerprint, a complete frequency sum and a valid copied manifest cannot
+detect an EV-only transition between exports. Enabling scoring requires a source
+contract that establishes completion and binds the action inventory and EVs to
+one generation. This does not certify solver quality.

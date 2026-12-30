@@ -52,6 +52,9 @@ QUEEN_OF_HEARTS = (2, 0)
 JACK_OF_HEARTS = (3, 0)
 
 
+pytestmark = pytest.mark.usefixtures("assume_legacy_economics_for_ui")
+
+
 def click_card(qtbot, selector, row, column):
     qtbot.mouseClick(selector.button_list[column][row], Qt.LeftButton)
 

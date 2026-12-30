@@ -23,6 +23,9 @@ from preflop_advisor.paths import package_file
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 40"><rect x="2" y="2" width="16" height="36" fill="#ff0000"/></svg>'
 
 
+pytestmark = pytest.mark.usefixtures("assume_legacy_economics_for_ui")
+
+
 @pytest.fixture
 def deck_folder(tmp_path):
     folder = tmp_path / "faces"

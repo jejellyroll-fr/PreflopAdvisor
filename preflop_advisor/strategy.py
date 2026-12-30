@@ -107,6 +107,9 @@ class StrategyResult:
     action: str
     frequency: float
     ev: float | None = None
+    #: A source can expose values for inspection without establishing that its
+    #: export is complete enough for an economic comparison.
+    economic_refusal: str | None = None
 
 
 #: A node that exists but holds nothing for the hand asked: the read paths return exactly
