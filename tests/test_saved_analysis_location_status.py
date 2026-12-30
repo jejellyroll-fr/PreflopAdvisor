@@ -1,0 +1,60 @@
+"""Location indicators must not trust size and modification time alone."""
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from preflop_advisor.config_store import LayeredConfig
+from preflop_advisor.poker_eval_analysis import inspect_analysis_jsonl
+from preflop_advisor.reach_report import load_reach_report
+from preflop_advisor.saved_analysis_catalog import (
+    SECTION,
+    save_analysis,
+    saved_analyses,
+    saved_from_inspection,
+    saved_from_reach,
+)
+
+from .test_poker_eval_analysis import row, write_rows
+
+GOLDEN = Path(__file__).parent / "fixtures/poker-eval/reach/flop-jobs-v1.json"
+
+
+@pytest.mark.parametrize("kind", ["jsonl", "reach"])
+@pytest.mark.parametrize("replacement_mode", ["replace", "rewrite"])
+def test_changed_location_with_same_size_and_mtime_is_changed_after_restart(tmp_path, kind, replacement_mode):
+    if kind == "jsonl":
+        path = Path(write_rows(tmp_path, [row(0)]))
+        entry = saved_from_inspection(inspect_analysis_jsonl(path))
+    else:
+        path = tmp_path / "reach.json"
+        path.write_bytes(GOLDEN.read_bytes())
+        entry = saved_from_reach(load_reach_report(path))
+    preset, user = tmp_path / "preset.ini", tmp_path / "user.ini"
+    save_analysis(LayeredConfig(preset, user), entry)
+    assert entry.location_status == "available"
+
+    original = path.stat()
+    data = path.read_bytes()
+    replacement = tmp_path / "replacement" if replacement_mode == "replace" else path
+    replacement.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+    os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+    if replacement_mode == "replace":
+        replacement.replace(path)
+    (restored,) = saved_analyses(LayeredConfig(preset, user))
+    assert restored.location_status == "changed"
+
+
+def test_old_catalog_entries_without_file_identity_require_rescan(tmp_path):
+    path = Path(write_rows(tmp_path, [row(0)]))
+    entry = saved_from_inspection(inspect_analysis_jsonl(path))
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    save_analysis(config, entry)
+    raw = json.loads(config.section(SECTION)[entry.key])
+    for field in ("file_device", "file_inode", "file_ctime_ns"):
+        raw.pop(field, None)
+    config.set(SECTION, entry.key, json.dumps(raw))
+    (restored,) = saved_analyses(config)
+    assert restored.location_status == "unverified"
