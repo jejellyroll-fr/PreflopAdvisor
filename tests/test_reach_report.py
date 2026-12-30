@@ -108,3 +108,42 @@ def test_view_sort_filter_and_selection_keep_original_identity(qtbot):
     dialog.search.setText("check")
     assert dialog.proxy.rowCount() == 2
     assert dialog.detail.isReadOnly()
+
+
+@pytest.mark.parametrize("mode", ["next_card", "ordered_runout"])
+def test_coverage_targets_must_match_the_report_parent_and_cards(tmp_path, mode):
+    data = document()
+    data["mode"] = mode
+    for index, row in enumerate(data["rows"]):
+        identity = row["identity"]
+        identity.update(tree="same", generation="same", street="river")
+        identity["board"] = [0, 1, 2, 3, 4 + index]
+        row["id"] = 4 + index if mode == "next_card" else [3, 4 + index]
+    data["censored_mass"] = 1
+    data["expected_mass"] = 5
+    board = [5, 6, 7, 8, 9]
+    key = 9 if mode == "next_card" else [8, 9]
+    data["censored"] = [{"id": key, "board": board, "target_mass": 1, "reason": "missing"}]
+    with pytest.raises(ValueError, match="parent"):
+        load_reach_report(write_report(tmp_path, data))
+    data["censored"][0]["board"] = [0, 1, 2, 3, 9]
+    data["censored"][0]["id"] = 42
+    with pytest.raises(ValueError, match="match"):
+        load_reach_report(write_report(tmp_path, data))
+    data["censored"][0]["id"] = 9 if mode == "next_card" else [3, 9]
+    assert load_reach_report(write_report(tmp_path, data)).document["censored_mass"] == 1
+
+
+def test_export_cannot_replace_the_source_report(tmp_path, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    path = write_report(tmp_path, document())
+    original = path.read_bytes()
+    dialog = ReachReportDialog(None, str(path))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None, timeout=5000)
+    monkeypatch.setattr(dialog, "selected_indices", lambda: [0])
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
+    dialog.export_selected()
+    assert path.read_bytes() == original
+    assert "source report" in dialog.status.text()

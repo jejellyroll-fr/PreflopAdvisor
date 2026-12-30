@@ -19,7 +19,7 @@ from .strategy import DISTRIBUTION_TOLERANCE
 
 SCHEMA = "monker-complete-rng/v1"
 _FILE = re.compile(r"[0-9]+(?:\.[0-9]+)*\.rng")
-_HAND = re.compile(r"(?:[AKQJT98765432]|\([AKQJT98765432]{2,4}\))+")
+_HAND = re.compile(r"(?:[AKQJT98765432]|\([AKQJT98765432]{2,5}\))+")
 
 
 class DistributionError(ValueError):
