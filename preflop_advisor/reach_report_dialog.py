@@ -69,6 +69,14 @@ def _line_key(identity: dict[str, Any]) -> str:
     return json.dumps(identity["prefix"], separators=(",", ":"), ensure_ascii=False)
 
 
+def _frequency_text(values: tuple[tuple[str, float], ...] | None) -> str:
+    return " / ".join(f"{action} {value:.1%}" for action, value in values or ()) or "Unavailable"
+
+
+def _ev_text(values: tuple[tuple[str, float], ...] | None) -> str:
+    return " / ".join(f"{action} {value:.6g}" for action, value in values or ()) or "Unavailable"
+
+
 def _values(row: dict[str, Any]) -> tuple[Any, ...]:
     identity = row["identity"]
     actions = " / ".join(f"{a} {f:.1%}" for a, f in zip(identity["actions"], row["frequencies"], strict=True))
@@ -468,8 +476,8 @@ class ReachReportDialog(QDialog):
         summary = self.report.summary(indices if indices else None)
         scope = "Selected rows" if indices else "All supplied rows"
         comparison = "Independent board jobs" if self.report.document["mode"] == "flop_jobs" else "Shared prefix"
-        frequencies = " / ".join(f"{a} {p:.1%}" for a, p in summary.frequencies or ()) or "Unavailable"
-        evs = " / ".join(f"{a} {v:.6g}" for a, v in summary.conditional_evs or ()) or "Unavailable"
+        frequencies = _frequency_text(summary.frequencies)
+        evs = _ev_text(summary.conditional_evs)
         coverage = "Unknown" if summary.ev_coverage is None else f"{summary.ev_coverage:.1%}"
         utility = self.report.rows[0]["identity"]["utility"] if self.report.rows else "unknown"
         self.impact_summary.setText(

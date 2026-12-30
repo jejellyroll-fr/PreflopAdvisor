@@ -89,27 +89,36 @@ class ReachReport:
         }
 
 
+def _weighted_frequencies(
+    rows: list[dict[str, Any]], actions: list[str], exposure: float
+) -> tuple[tuple[str, float], ...]:
+    return tuple(
+        (action, math.fsum(row["exposure"] / exposure * row["frequencies"][i] for row in rows))
+        for i, action in enumerate(actions)
+    )
+
+
 def _summarize_rows(rows: tuple[dict[str, Any], ...]) -> ReachSummary:
     positive = [row for row in rows if row["exposure"] > 0]
     exposure = math.fsum(row["exposure"] for row in positive)
     if not exposure:
         return ReachSummary(0.0, None, None, None)
     actions = positive[0]["identity"]["actions"]
-    frequencies = tuple(
-        (action, math.fsum(row["exposure"] / exposure * row["frequencies"][i] for row in positive))
+    frequencies = _weighted_frequencies(positive, actions, exposure)
+    ev_mass, evs = _weighted_evs(positive, actions)
+    return ReachSummary(exposure, frequencies, ev_mass / exposure, evs)
+
+
+def _weighted_evs(rows: list[dict[str, Any]], actions: list[str]) -> tuple[float, tuple[tuple[str, float], ...] | None]:
+    priced = [row for row in rows if row.get("ev") is not None]
+    ev_mass = math.fsum(row["exposure"] for row in priced)
+    if not ev_mass:
+        return 0.0, None
+    evs = tuple(
+        (action, math.fsum(row["exposure"] / ev_mass * row["ev"][i] for row in priced))
         for i, action in enumerate(actions)
     )
-    priced = [row for row in positive if row.get("ev") is not None]
-    ev_mass = math.fsum(row["exposure"] for row in priced)
-    evs = (
-        tuple(
-            (action, math.fsum(row["exposure"] / ev_mass * row["ev"][i] for row in priced))
-            for i, action in enumerate(actions)
-        )
-        if ev_mass
-        else None
-    )
-    return ReachSummary(exposure, frequencies, ev_mass / exposure, evs)
+    return ev_mass, evs
 
 
 def _number(value: Any, label: str, *, maximum: float | None = None) -> float:
