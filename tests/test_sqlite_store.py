@@ -457,6 +457,17 @@ def test_sqlite_discards_decision_when_source_changes_during_lookup(small_tree, 
     assert "sum to 0.58" in (processor.last_diagnostic or "")
 
 
+def test_explicit_sqlite_decision_checks_only_its_candidate_files(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+    assert processor.store is not None
+
+    def unexpected_scan(*_args):
+        raise AssertionError("An explicit decision should not fingerprint the entire tree")
+
+    monkeypatch.setattr(sqlite_store, "tree_fingerprint", unexpected_scan)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+
+
 @pytest.mark.parametrize("use_database", ["no", "yes"])
 def test_live_reader_detects_same_size_rewrite_with_restored_mtime(small_tree, tree_configs, use_database):
     folder = Path(small_tree)
