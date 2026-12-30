@@ -19,6 +19,10 @@ when the format does not supply them. File timestamps identify the indexed
 file's modification time and flag a possibly changed location. Opening
 revalidates the artifact digest.
 
+Before saving an index entry, a bounded, cancellable digest check binds the
+location metadata to the validated report. If the file changes during indexing,
+the scan is refused and the user can rescan it.
+
 These entries are partial analysis reports. **Inspect** revalidates the artifact
 digest and opens a read-only preview of up to 100 rows, showing hand identities,
 action frequencies and available conditional EVs with their units. The preview

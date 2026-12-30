@@ -91,7 +91,7 @@ class AnalysisIndexJob(QThread):
             if Path(self.path).suffix.lower() == ".json":
                 report = load_reach_report(self.path, cancelled=self.isInterruptionRequested)
                 if not self.isInterruptionRequested():
-                    self.completed.emit(saved_from_reach(report), ())
+                    self.completed.emit(saved_from_reach(report, cancelled=self.isInterruptionRequested), ())
                 return
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
@@ -108,7 +108,7 @@ class AnalysisIndexJob(QThread):
                     inspection.weight_semantics_status,
                     inspection.conditional_ev_units,
                 )
-            self.completed.emit(saved_from_inspection(inspection), preview)
+            self.completed.emit(saved_from_inspection(inspection, cancelled=self.isInterruptionRequested), preview)
         except InterruptedError:
             return
         except (OSError, ValueError) as error:
