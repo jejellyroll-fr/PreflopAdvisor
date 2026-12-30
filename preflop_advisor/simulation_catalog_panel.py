@@ -50,7 +50,9 @@ from PySide6.QtWidgets import (
 
 from . import theme
 from .config_store import LayeredConfig
+from .history import TrainingHistory
 from .saved_analysis_dialog import SavedAnalysisDialog
+from .settings import ConfigSource
 from .simulation_catalog import (
     CatalogEntry,
     Rake,
@@ -108,11 +110,16 @@ class CatalogPanel(QWidget):
         trees_source: Callable[[], Sequence[Mapping[str, Any]]],
         tree_reader_configs: Any,
         parent: QWidget | None = None,
+        *,
+        output_configs: ConfigSource | None = None,
+        history: TrainingHistory | None = None,
     ) -> None:
         super().__init__(parent)
         self.config = config
         self.trees_source = trees_source
         self.tree_reader_configs = tree_reader_configs
+        self.output_configs = output_configs
+        self.history = history
         self.entries: list[CatalogEntry] = []
         self._filling = False
 
@@ -211,7 +218,13 @@ class CatalogPanel(QWidget):
         outer.addWidget(self.scroller)
 
     def show_saved_analyses(self) -> None:
-        SavedAnalysisDialog(self.config, self, tree_reader_configs=self.tree_reader_configs).exec()
+        SavedAnalysisDialog(
+            self.config,
+            self,
+            tree_reader_configs=self.tree_reader_configs,
+            output_configs=self.output_configs,
+            history=self.history,
+        ).exec()
 
     def metadata_form(self) -> QGridLayout:
         """The editable declarations of one simulation, as a grid of one line per theme."""

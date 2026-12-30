@@ -252,7 +252,13 @@ class MainWindow(QMainWindow):
         # The catalog screen edits what a user declares about their own simulations -- rake,
         # room aliases, cash or tournament -- which is what decides whether a real hand may be
         # compared against them. A save is a configuration change, so the window redraws.
-        self.simulations = CatalogPanel(self.configs, lambda: self.tree_selector.trees, tree_reader_settings)
+        self.simulations = CatalogPanel(
+            self.configs,
+            lambda: self.tree_selector.trees,
+            tree_reader_settings,
+            output_configs=output_settings,
+            history=self.history,
+        )
         self.simulations.catalogChanged.connect(self.on_configuration_changed)
 
         # The configuration tab edits the user layer of the config and, on save, asks the
