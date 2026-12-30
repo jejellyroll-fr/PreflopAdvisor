@@ -142,6 +142,7 @@ class AnalysisInspection:
     row_count: int
     rows_with_ev: int
     conditional_ev_units: str | None
+    context_dimensions: tuple[tuple[str, int | str], ...] = ()
     producer_eligibility: AnalysisEligibility | None = None
     trainer_compatible: bool = False
     scoring_state: str = "diagnostic-only"
@@ -331,6 +332,10 @@ def inspect_analysis_jsonl(path: str | Path, *, cancelled: Callable[[], bool] | 
         row_count=state.row_count,
         rows_with_ev=state.rows_with_ev,
         conditional_ev_units=state.ev_units,
+        context_dimensions=tuple(
+            (key, state.context[key])
+            for key in ("game_id", "variant_id", "street_id", "seat_count", "acting_seat", "board_mask")
+        ),
         producer_eligibility=state.eligibility,
         _snapshot=snapshot,
     )
