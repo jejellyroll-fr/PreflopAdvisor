@@ -174,32 +174,39 @@ class ReachLoadJob(QThread):
             self.failed.emit(str(error))
 
 
+def _check_export_destination(report: ReachReport, destination: Path) -> None:
+    if destination.resolve() == report.path or (destination.exists() and destination.samefile(report.path)):
+        raise ValueError("Choose a destination other than the source report.")
+
+
 def _write_reach_selection(report: ReachReport, path: str, indices: list[int], cancelled: Callable[[], bool]) -> None:
     """Write atomically after checking the source, with cancellation before publication."""
     destination = Path(path)
-    if destination.resolve() == report.path or (destination.exists() and destination.samefile(report.path)):
-        raise ValueError("Choose a destination other than the source report.")
+    _check_export_destination(report, destination)
     if not report.unchanged(cancelled):
         raise ValueError("Source changed. Reopen the report before exporting.")
     temporary: str | None = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as out:
             temporary = out.name
-            encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=2)
-            for index, chunk in enumerate(encoder.iterencode(report.selection(indices))):
-                if index % 1024 == 0 and cancelled():
-                    raise InterruptedError()
-                out.write(chunk)
+            _serialize_selection(out, report, indices, cancelled)
         if not report.unchanged(cancelled):
             raise ValueError("Source changed. Reopen the report before exporting.")
         if cancelled():
             raise InterruptedError()
-        if destination.resolve() == report.path or (destination.exists() and destination.samefile(report.path)):
-            raise ValueError("Choose a destination other than the source report.")
+        _check_export_destination(report, destination)
         os.replace(temporary, destination)
     finally:
         if temporary:
             Path(temporary).unlink(missing_ok=True)
+
+
+def _serialize_selection(output: Any, report: ReachReport, indices: list[int], cancelled: Callable[[], bool]) -> None:
+    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=2)
+    for index, chunk in enumerate(encoder.iterencode(report.selection(indices))):
+        if index % 1024 == 0 and cancelled():
+            raise InterruptedError()
+        output.write(chunk)
 
 
 class ReachExportJob(QThread):
