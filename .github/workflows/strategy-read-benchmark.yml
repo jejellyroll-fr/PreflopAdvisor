@@ -46,11 +46,11 @@ jobs:
           --parallel-iterations 800
           --threads 8
           --host-class github-hosted-ubuntu-latest
-          --output strategy-read-benchmark.json
+          --output "$RUNNER_TEMP/strategy-read-benchmark.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: strategy-read-benchmark-${{ github.sha }}
-          path: strategy-read-benchmark.json
+          path: ${{ runner.temp }}/strategy-read-benchmark.json
           if-no-files-found: error
       - name: Benchmark three corpus sizes
         if: inputs.size_tiers
