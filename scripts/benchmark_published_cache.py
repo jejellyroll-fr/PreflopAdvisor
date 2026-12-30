@@ -18,6 +18,51 @@ from preflop_advisor.strategy_generation import current_generation, publish_gene
 from scripts.benchmark_strategy_reads import HAND, code_revision, corpus_fingerprint, cpu_model, summarize
 
 
+def _publish_copy(source: Path, root: Path, fingerprint: str, files: list[Path]) -> tuple[Path, Path]:
+    copied = root / "source"
+    copied.mkdir()
+    for file in files:
+        shutil.copyfile(file, copied / file.name)
+    if corpus_fingerprint(copied) != fingerprint or corpus_fingerprint(source) != fingerprint:
+        raise RuntimeError("source changed while copying")
+    repository = root / "publication"
+    publish_generation(
+        copied, repository, context={"game": "PLO4"}, provenance={"source": "benchmark-copy", "format": "rng"}
+    )
+    return repository, current_generation(repository)
+
+
+def _open_store(generation: Path, samples: dict[str, list[float]], metric: str) -> sqlite_store.TreeStore:
+    started = time.perf_counter_ns()
+    store = sqlite_store.get_store(str(generation), ".rng")
+    samples[metric].append((time.perf_counter_ns() - started) / 1_000_000)
+    if store is None or store.lookup_hand("0.rng", HAND) is None:
+        raise RuntimeError("published store cannot serve the representative hand")
+    return store
+
+
+def _measure_reads(
+    repository: Path, generation: Path, repetitions: int, lookups: int, samples: dict[str, list[float]]
+) -> None:
+    try:
+        for _ in range(repetitions):
+            sqlite_store.clear_stores()
+            cache = repository / "cache"
+            if cache.exists():
+                shutil.rmtree(cache)
+            _open_store(generation, samples, "cold_build")
+            sqlite_store.clear_stores()
+            store = _open_store(generation, samples, "warm_reopen")
+            for _ in range(lookups):
+                started = time.perf_counter_ns()
+                row = store.lookup_hand("0.rng", HAND)
+                samples["lookup"].append((time.perf_counter_ns() - started) / 1_000_000)
+                if row is None:
+                    raise RuntimeError("published lookup failed")
+    finally:
+        sqlite_store.clear_stores()
+
+
 def measure(source: Path, repetitions: int, lookups: int, host_class: str | None = None) -> dict[str, Any]:
     """Publish a private copy and measure the actual published SQLite reader."""
     if repetitions < 1 or lookups < 1:
@@ -28,44 +73,8 @@ def measure(source: Path, repetitions: int, lookups: int, host_class: str | None
         raise ValueError("source has no range files")
     samples: dict[str, list[float]] = {"cold_build": [], "warm_reopen": [], "lookup": []}
     with tempfile.TemporaryDirectory(prefix="preflop-published-bench-") as temporary:
-        root = Path(temporary)
-        copied = root / "source"
-        copied.mkdir()
-        for file in files:
-            shutil.copyfile(file, copied / file.name)
-        if corpus_fingerprint(copied) != fingerprint or corpus_fingerprint(source) != fingerprint:
-            raise RuntimeError("source changed while copying")
-        repository = root / "publication"
-        publish_generation(
-            copied, repository, context={"game": "PLO4"}, provenance={"source": "benchmark-copy", "format": "rng"}
-        )
-        generation = current_generation(repository)
-
-        def open_store(metric: str) -> sqlite_store.TreeStore:
-            started = time.perf_counter_ns()
-            store = sqlite_store.get_store(str(generation), ".rng")
-            samples[metric].append((time.perf_counter_ns() - started) / 1_000_000)
-            if store is None or store.lookup_hand("0.rng", HAND) is None:
-                raise RuntimeError("published store cannot serve the representative hand")
-            return store
-
-        try:
-            for _ in range(repetitions):
-                sqlite_store.clear_stores()
-                cache = repository / "cache"
-                if cache.exists():
-                    shutil.rmtree(cache)
-                open_store("cold_build")
-                sqlite_store.clear_stores()
-                store = open_store("warm_reopen")
-                for _ in range(lookups):
-                    started = time.perf_counter_ns()
-                    row = store.lookup_hand("0.rng", HAND)
-                    samples["lookup"].append((time.perf_counter_ns() - started) / 1_000_000)
-                    if row is None:
-                        raise RuntimeError("published lookup failed")
-        finally:
-            sqlite_store.clear_stores()
+        repository, generation = _publish_copy(source, Path(temporary), fingerprint, files)
+        _measure_reads(repository, generation, repetitions, lookups, samples)
     revision, dirty = code_revision()
     return {
         "schema": "preflopadvisor-published-cache-benchmark/v1",
@@ -93,17 +102,21 @@ def measure(source: Path, repetitions: int, lookups: int, host_class: str | None
     }
 
 
+def _validate_report(report: dict[str, Any]) -> None:
+    if (
+        report.get("schema") != "preflopadvisor-published-cache-benchmark/v1"
+        or not report.get("revision")
+        or report.get("working_tree_dirty") is not False
+        or not report.get("environment", {}).get("host_class")
+        or not report.get("environment", {}).get("cpu_model")
+    ):
+        raise ValueError("comparison requires clean revisions and identified hosts")
+
+
 def compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, float]:
     """Return median percentage changes only for comparable clean runs."""
     for report in (before, after):
-        if (
-            report.get("schema") != "preflopadvisor-published-cache-benchmark/v1"
-            or not report.get("revision")
-            or report.get("working_tree_dirty") is not False
-            or not report.get("environment", {}).get("host_class")
-            or not report.get("environment", {}).get("cpu_model")
-        ):
-            raise ValueError("comparison requires clean revisions and identified hosts")
+        _validate_report(report)
     for key in ("environment", "corpus", "settings"):
         if before[key] != after[key]:
             raise ValueError(f"incomparable {key}")
