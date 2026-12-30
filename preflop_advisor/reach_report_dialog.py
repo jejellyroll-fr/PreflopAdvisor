@@ -28,6 +28,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QTableView,
+    QTableWidget,
+    QTableWidgetItem,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -189,13 +191,55 @@ class ReachRowDialog(QDialog):
         heading = QLabel(f"{scope} · Read only\nSource SHA-256: {report.sha256}")
         heading.setWordWrap(True)
         layout.addWidget(heading)
+        self._add_decision_context(layout, report, row)
+        self._add_action_table(layout, row)
+        self.raw_toggle = QPushButton("Show source details")
+        self.raw_toggle.setCheckable(True)
+        layout.addWidget(self.raw_toggle)
         self.details = QTextEdit()
         self.details.setReadOnly(True)
         self.details.setPlainText(json.dumps(report.selection([source_row]), indent=2, ensure_ascii=False))
+        self.details.hide()
+        self.raw_toggle.toggled.connect(self.details.setVisible)
         layout.addWidget(self.details)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _add_decision_context(self, layout: QVBoxLayout, report: ReachReport, row: dict[str, Any]) -> None:
+        identity = row["identity"]
+        coverage = "Sampled" if row.get("sampled") is True else "Exact" if row.get("sampled") is False else "Unknown"
+        context = QLabel(
+            f"{identity['game']} · {identity['street']} · {_board(identity['board'])} · Actor {identity['actor']}\n"
+            f"Line {_line(identity)}\nTree {identity['tree']} · Generation {identity['generation']}\n"
+            f"Coverage {coverage} · Utility {identity['utility']} · Averaging {identity['averaging']}\n"
+            f"Textures {', '.join(row['textures']) or 'unknown'} · Quality {', '.join(row['quality']) or 'unknown'}"
+        )
+        context.setWordWrap(True)
+        layout.addWidget(context)
+        evidence = QLabel(
+            f"Target mass {row['target_mass']:.6g} · Conditional reach {row['reach']:.6g} · "
+            f"Exposure {row['exposure']:.6g}\n"
+            f"Report completed {report.document['completed_mass']:.6g}/{report.document['expected_mass']:.6g} · "
+            f"Censored {report.document['censored_mass']:.6g} · "
+            f"Excluded {sum(report.document['excluded_mass'].values()):.6g} · "
+            f"Warnings {', '.join(report.document['warnings']) or 'none'}"
+        )
+        evidence.setWordWrap(True)
+        layout.addWidget(evidence)
+
+    def _add_action_table(self, layout: QVBoxLayout, row: dict[str, Any]) -> None:
+        identity = row["identity"]
+        self.action_table = QTableWidget(len(identity["actions"]), 3, self)
+        self.action_table.setHorizontalHeaderLabels(("Action / size", "Frequency", "Conditional EV"))
+        self.action_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        ev = row.get("ev")
+        for index, (action, frequency) in enumerate(zip(identity["actions"], row["frequencies"], strict=True)):
+            values = (action, f"{frequency:.2%}", f"{ev[index]:.6g}" if ev is not None else "Unavailable")
+            for column, value in enumerate(values):
+                self.action_table.setItem(index, column, QTableWidgetItem(value))
+        self.action_table.resizeColumnsToContents()
+        layout.addWidget(self.action_table)
 
 
 class ReachLoadJob(QThread):
