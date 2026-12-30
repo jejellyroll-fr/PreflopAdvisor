@@ -1,0 +1,25 @@
+{
+  "schema": "pe-plo4-native-turn-export-demo-manifest/v2",
+  "supersedes": "research/strategy_generalization/results/native-turn-average-policy-demo-v1.manifest.json",
+  "supersedes_reason": "v1 combo_policy_rows followed solver range order while its ranges array was independently sorted; v2 binds row indices to the canonical range masks.",
+  "export": "research/strategy_generalization/results/native-turn-average-policy-demo-v2.json",
+  "export_sha256": "be067a0660b9b2d1d8ad27fd3570162985ad797b33fb1e05c262e827976a5965",
+  "native_lane_binary_sha256": "a9fcf96130e77fd6658af5a978d605856d11c65999688cc1531ca00694d584bf",
+  "command": "pe-plo4-lane-a --board Ac8s6d4h --combos 32 --iterations 5 --exploitability-interval 1 --seed 9201 --turn-policy-export research/strategy_generalization/results/native-turn-average-policy-demo-v2.json --output /tmp/turn-report.json",
+  "board": "Ac8s6d4h",
+  "seed": 9201,
+  "iteration_budget": 5,
+  "solver_progress": {
+    "iterations": 5,
+    "complete": true,
+    "target_reached": false
+  },
+  "policy_rows": 4,
+  "combo_order_contract": "combo_policy_rows[combo_index] aligns with ranges[actor].combos[combo_index] in ascending numeric cards_mask order; the exporter applies an explicit permutation from solver-declared range order.",
+  "seed_9201_regression": {
+    "source_combo_index": 0,
+    "source_cards_mask": "0x0001000008000600",
+    "canonical_combo_index": 19
+  },
+  "scope": "bounded fixed-bet turn policy export; not a multi-street composition or convergence claim"
+}

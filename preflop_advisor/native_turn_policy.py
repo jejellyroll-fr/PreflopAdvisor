@@ -1,0 +1,295 @@
+"""Read-only inspection of the bounded poker-eval native turn policy export."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import struct
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+_RANKS = "23456789TJQKA"
+_SUITS = "cdhs"
+_ORDER = (
+    "combo_policy_rows[combo_index] aligns with ranges[actor].combos[combo_index] in ascending numeric "
+    "cards_mask order; the exporter applies an explicit permutation from solver-declared range order."
+)
+
+
+@dataclass(frozen=True)
+class NativeTurnDecision:
+    actor: int
+    facing_bet: bool
+    cards_mask: str
+    range_weight: float
+    actions: tuple[str, ...]
+    probabilities: tuple[float, ...] | None
+
+
+@dataclass(frozen=True)
+class NativeTurnInspection:
+    export_sha256: str
+    manifest_sha256: str
+    board: str
+    pot: float
+    bet_size: float
+    big_blind: float
+    invested: tuple[float, float]
+    stacks: tuple[float, float]
+    first_to_act: int
+    algorithm: str
+    seed: int
+    iteration_budget: int
+    iterations: int
+    target_reached: bool
+    compatible_pairs: int
+    decisions: tuple[NativeTurnDecision, ...]
+
+
+def _read_json(path: Path, limit: int) -> tuple[dict[str, Any], str]:
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("native policy document exceeds size limit")
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate JSON key: {key}")
+            result[key] = value
+        return result
+
+    def invalid_constant(value: str) -> None:
+        raise ValueError(f"invalid JSON number: {value}")
+
+    document = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant)
+    if not isinstance(document, dict):
+        raise ValueError("native policy document must be an object")  # noqa: TRY004
+    return document, hashlib.sha256(raw).hexdigest()
+
+
+def _number(value: Any) -> float:
+    if type(value) not in (int, float):
+        raise ValueError("expected finite native policy number")
+    try:
+        number = float(value)
+    except OverflowError as error:
+        raise ValueError("expected finite native policy number") from error
+    if not math.isfinite(number):
+        raise ValueError("expected finite native policy number")
+    return number
+
+
+def _seat(value: Any) -> int:
+    if type(value) is not int or value not in (0, 1):
+        raise ValueError("invalid native seat")
+    return value
+
+
+def _board_mask(board: Any) -> int:
+    if not isinstance(board, str) or len(board) != 8:
+        raise ValueError("invalid native turn board")
+    mask = 0
+    for index in range(0, 8, 2):
+        rank, suit = board[index], board[index + 1]
+        if rank not in _RANKS or suit not in _SUITS:
+            raise ValueError("invalid native turn card")
+        bit = 1 << (_SUITS.index(suit) * 13 + _RANKS.index(rank))
+        if mask & bit:
+            raise ValueError("duplicate native turn card")
+        mask |= bit
+    return mask
+
+
+def _range(value: Any, seat: int, board: int) -> list[tuple[str, int, float]]:
+    if not isinstance(value, dict) or _seat(value.get("seat")) != seat:
+        raise ValueError("native ranges must be seat ordered")
+    combos = value.get("combos")
+    if not isinstance(combos, list) or not 1 <= len(combos) <= 4096:
+        raise ValueError("invalid native range size")
+    digest = hashlib.sha256(f"pe-plo4-weighted-range/v1|{len(combos)}|".encode())
+    result = []
+    previous = -1
+    for combo in combos:
+        if not isinstance(combo, dict):
+            raise ValueError("invalid native combo")  # noqa: TRY004
+        text = combo.get("cards_mask")
+        if (
+            not isinstance(text, str)
+            or len(text) != 18
+            or not text.startswith("0x")
+            or any(char not in "0123456789abcdef" for char in text[2:])
+        ):
+            raise ValueError("invalid native mask")
+        mask = int(text, 16)
+        weight = _number(combo.get("weight"))
+        if mask <= previous or mask >= 1 << 52 or mask.bit_count() != 4 or mask & board or weight < 0:
+            raise ValueError("invalid or unordered native combo")
+        indices = ",".join(str(bit) for bit in range(52) if mask & (1 << bit))
+        bits = struct.pack(">d", weight).hex()
+        digest.update(f"[{indices}]:{bits};".encode())
+        result.append((text, mask, weight))
+        previous = mask
+    if value.get("hash") != "sha256:" + digest.hexdigest():
+        raise ValueError("native range hash mismatch")
+    return result
+
+
+def inspect_native_turn_policy(
+    policy_path: Path, manifest_path: Path, *, trusted_manifest_sha256: str
+) -> NativeTurnInspection:
+    """Inspect one manifest-bound v2 export. This does not certify EV, reach or convergence."""
+    manifest, manifest_hash = _read_json(manifest_path, 64 * 1024)
+    if manifest_hash != trusted_manifest_sha256:
+        raise ValueError("native manifest digest mismatch")
+    native, policy_hash = _read_json(policy_path, 16 * 1024 * 1024)
+    if (
+        manifest.get("schema") != "pe-plo4-native-turn-export-demo-manifest/v2"
+        or manifest.get("combo_order_contract") != _ORDER
+        or manifest.get("export_sha256") != policy_hash
+        or native.get("schema") != "pe-plo4-turn-average-policy-rows/v1"
+        or native.get("producer_status") != "native_solver_export"
+        or native.get("scope") != "fixed_bet_turn_state_check_bet_fold_call"
+        or native.get("chance_semantics") != "uniform_legal_river_per_compatible_hand_pair"
+        or native.get("combo_order_contract", "canonical_numeric_mask_index/v1") != "canonical_numeric_mask_index/v1"
+    ):
+        raise ValueError("unsupported or mismatched native policy contract")
+    board = native.get("board")
+    if not isinstance(board, str):
+        raise ValueError("invalid native turn board")  # noqa: TRY004
+    board_mask = _board_mask(board)
+    if manifest.get("board") != board:
+        raise ValueError("native board differs from manifest")
+    first = _seat(native.get("first_to_act"))
+    bet = _number(native.get("bet_size"))
+    blind = _number(native.get("big_blind"))
+    if bet <= 0 or blind <= 0:
+        raise ValueError("invalid native bet or blind")
+    pot = _number(native.get("pot"))
+    if pot < 0:
+        raise ValueError("invalid native pot")
+    amounts: dict[str, tuple[float, float]] = {}
+    for name in ("invested", "stacks"):
+        values = native.get(name)
+        if not isinstance(values, list) or len(values) != 2 or any(_number(value) < 0 for value in values):
+            raise ValueError(f"invalid native {name}")
+        amounts[name] = (_number(values[0]), _number(values[1]))
+    algorithm, seed = native.get("algorithm"), native.get("solver_seed")
+    if algorithm != "dcfr" or type(seed) is not int:
+        raise ValueError("unsupported native solver identity")
+    budget = native.get("iteration_budget")
+    progress = native.get("solver_progress")
+    if (
+        type(budget) is not int
+        or budget < 1
+        or not isinstance(progress, dict)
+        or type(progress.get("iterations")) is not int
+        or not 0 <= progress["iterations"] <= budget
+        or type(progress.get("complete")) is not bool
+        or not progress["complete"]
+        or type(progress.get("target_reached")) is not bool
+        or manifest.get("iteration_budget") != budget
+        or manifest.get("solver_progress") != progress
+        or manifest.get("seed") != native.get("solver_seed")
+    ):
+        raise ValueError("invalid or incomplete native solver progress")
+    ranges = native.get("ranges")
+    if not isinstance(ranges, list) or len(ranges) != 2:
+        raise ValueError("two native ranges required")
+    hands = [_range(value, seat, board_mask) for seat, value in enumerate(ranges)]
+    if len(hands[0]) * len(hands[1]) > 4096:
+        raise ValueError("native policy exceeds compatible-pair limit")
+    pairs = sum(not (a & b) and wa > 0 and wb > 0 for _, a, wa in hands[0] for _, b, wb in hands[1])
+    if not pairs:
+        raise ValueError("native ranges have no compatible positive-weight pair")
+    rows = native.get("rows")
+    if not isinstance(rows, list) or len(rows) != 4 or manifest.get("policy_rows") != 4:
+        raise ValueError("four native policy nodes required")
+    decisions = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("invalid native policy node")  # noqa: TRY004
+        actor = _seat(row.get("actor"))
+        facing = row.get("facing_bet")
+        key = row.get("infoset_key")
+        if type(facing) is not bool or type(key) is not int or key != actor * 2 + int(facing) or key in seen:
+            raise ValueError("invalid or duplicate native infoset")
+        seen.add(key)
+        actions = ("fold", "call") if facing else ("check", "bet")
+        if row.get("ordered_actions") != list(actions):
+            raise ValueError("native action order mismatch")
+        policies = row.get("combo_policy_rows")
+        if not isinstance(policies, list) or len(policies) != len(hands[actor]):
+            raise ValueError("native policy coverage mismatch")
+        for index, (policy, (mask, _, weight)) in enumerate(zip(policies, hands[actor])):
+            if (
+                not isinstance(policy, dict)
+                or type(policy.get("combo_index")) is not int
+                or policy["combo_index"] != index
+                or type(policy.get("present")) is not bool
+            ):
+                raise ValueError("invalid native combo index or presence")
+            values = policy.get("action_probabilities")
+            if not isinstance(values, list) or len(values) != 2:
+                raise ValueError("invalid native action vector")
+            probabilities = tuple(_number(value) for value in values)
+            if any(not 0 <= p <= 1 for p in probabilities) or abs(math.fsum(probabilities) - 1) > 1e-8:
+                raise ValueError("invalid native action probabilities")
+            decisions.append(
+                NativeTurnDecision(actor, facing, mask, weight, actions, probabilities if policy["present"] else None)
+            )
+    return NativeTurnInspection(
+        export_sha256=policy_hash,
+        manifest_sha256=manifest_hash,
+        board=board,
+        pot=pot,
+        bet_size=bet,
+        big_blind=blind,
+        invested=amounts["invested"],
+        stacks=amounts["stacks"],
+        first_to_act=first,
+        algorithm=algorithm,
+        seed=seed,
+        iteration_budget=budget,
+        iterations=progress["iterations"],
+        target_reached=progress["target_reached"],
+        compatible_pairs=pairs,
+        decisions=tuple(decisions),
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("policy", type=Path)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--manifest-sha256", required=True, help="Independently trusted manifest digest")
+    args = parser.parse_args()
+    try:
+        inspection = inspect_native_turn_policy(
+            args.policy, args.manifest, trusted_manifest_sha256=args.manifest_sha256
+        )
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(
+        json.dumps(
+            {
+                "inspection": asdict(inspection),
+                "capabilities": {
+                    "display": True,
+                    "verified_reach": False,
+                    "economic_grading": False,
+                    "tree_navigation": False,
+                },
+            },
+            indent=2,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()
