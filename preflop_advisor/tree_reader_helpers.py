@@ -15,6 +15,7 @@ from .path_identity import canonical_resource_path
 from .paths import resolve_range_folder
 from .rng_format import parse_values
 from .settings import ConfigSource, normalize
+from .strategy import DISTRIBUTION_TOLERANCE
 from .types import ActionSequence, Result
 
 logger = logging.getLogger(__name__)
@@ -29,10 +30,7 @@ CACHE: OrderedDict[str, tuple[tuple[int, int, int, int], dict[str, str]]] = Orde
 NORMALIZED_CACHE: dict[str, tuple[tuple[int, int, int, int], dict[str, str]]] = {}
 _CACHE_LOCK = threading.RLock()
 _DECISION_READ_ATTEMPTS = 3
-# Monker ``.rng`` frequencies are emitted to at most three decimal places by the
-# supported export. The worst-case sum error across rounded actions is bounded by
-# half a unit in the last place per action; 0.005 allows ten actions at that precision.
-_FREQUENCY_SUM_TOLERANCE = 0.005
+_FREQUENCY_SUM_TOLERANCE = DISTRIBUTION_TOLERANCE
 
 
 def clear_cache() -> None:
