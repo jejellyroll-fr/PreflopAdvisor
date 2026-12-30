@@ -113,3 +113,19 @@ verified realization reach. The export supplies no conditional action EV,
 independent convergence certificate or multi-street policy. It cannot enable
 economic grading, weighted reach aggregation or tree navigation. Its format
 remains separate from the `pe-strategy-analysis-row/v1` importer.
+
+## Preflop action EV diagnostics
+
+Analytics → Inspect poker-eval analysis also accepts the
+`pe-preflop-action-ev/v1` JSONL output from `pe-preflop-solve --ev-output`.
+The reader validates the manifest, decision vectors and final row count while
+streaming at most 64 MiB, 100,000 rows and 1 MiB per line. The UI retains the
+first 100 decisions and shows action probabilities, estimated values in big
+blinds, standard errors and sample counts. The artifact SHA-256 identifies
+the inspected bytes.
+
+The producer declares incomplete context identity and no trainer compatibility.
+These estimates cannot enable grading, reach aggregation or tree navigation.
+The game fingerprint does not establish a complete decision context. A real
+upstream Hold’em export and its generation details are recorded under
+`tests/fixtures/poker-eval/preflop-ev-v1/`. It does not certify native PLO4 EV.
