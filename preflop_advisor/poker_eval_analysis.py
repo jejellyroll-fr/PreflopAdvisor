@@ -335,10 +335,18 @@ def inspect_analysis_jsonl(path: str | Path, *, cancelled: Callable[[], bool] | 
         context_dimensions=tuple(
             (key, state.context[key])
             for key in (
-                "game_id", "variant_id", "street_id", "seat_count", "acting_seat", "board_mask",
-                "deck_card_count", "board_card_count", "legal_action_count",
+                "game_id",
+                "variant_id",
+                "street_id",
+                "seat_count",
+                "acting_seat",
+                "board_mask",
+                "deck_card_count",
+                "board_card_count",
+                "legal_action_count",
             )
-        ) + tuple((f"{key}_hash", hashes[key]) for key in _CONTEXT_HASHES),
+        )
+        + tuple((f"{key}_hash", hashes[key]) for key in _CONTEXT_HASHES),
         producer_eligibility=state.eligibility,
         _snapshot=snapshot,
     )

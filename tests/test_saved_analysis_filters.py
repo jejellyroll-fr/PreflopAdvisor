@@ -26,7 +26,9 @@ def test_context_hashes_and_combined_filters_survive_restart(tmp_path):
     save_analysis(config, entry)
     save_analysis(config, second)
     restored = saved_analyses(LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini"))
-    assert filter_analyses(restored, {"dimension:variant_id": "1", "dimension:rake_hash": entry.dimensions["rake_hash"]}) == [entry]
+    assert filter_analyses(
+        restored, {"dimension:variant_id": "1", "dimension:rake_hash": entry.dimensions["rake_hash"]}
+    ) == [entry]
     assert filter_analyses(restored, {"dimension:sizing_profile": None}) == restored
     assert filter_analyses(restored, {"dimension:sizing_profile": "invented"}) == []
     assert filter_analyses(restored, {}, "other.jsonl") == [second]

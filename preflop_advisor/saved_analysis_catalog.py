@@ -152,7 +152,8 @@ def filter_analyses(
     """Apply exact filters together, preserving catalog order."""
     terms = search.lower().split()
     return [
-        entry for entry in entries
+        entry
+        for entry in entries
         if all(entry.filter_value(key) == value for key, value in filters.items())
         and all(term in entry.searchable() for term in terms)
     ]
