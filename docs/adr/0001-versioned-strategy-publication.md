@@ -52,3 +52,13 @@ A stable fingerprint, a checksum, a total frequency of 100%, or a copied manifes
 ## Follow-up
 
 Track reader integration and session/batch pinning separately. Before enabling scored consumption, define format-specific required-action and numeric validation, source-completion evidence, rollback UX, and generation retention with active-reader protection. See issue #128.
+
+## SQLite cache location and invalidation
+
+For a published directory, the derived database lives under the repository's
+`cache/<generation ID>/<cache key>/` directory. The key includes the manifest's
+SHA-256, SQLite schema version, range reader version and file extension. A separate
+SQLite lock in that directory serializes builds across processes and is released
+on process exit. Cache files and SQLite journals never belong in the generation.
+If the cache cannot be created or opened, the reader falls back to the range files.
+Legacy folders retain their existing `preflop.db` behavior.

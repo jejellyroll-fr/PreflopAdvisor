@@ -65,6 +65,7 @@ class Ingestible(Protocol):
 
 
 DB_NAME = "preflop.db"
+RANGE_READER_VERSION = "range-parser-v2"
 
 #: Bumped when the schema or the ingestion changes in a way that invalidates a database
 #: built by an earlier version. Version 2 makes ``ev`` nullable and stops dropping the
@@ -211,11 +212,13 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
             folder_epoch = _FOLDER_EPOCHS.get(folder, 0)
             _BUILDING[folder] = thread_id
 
-        store = TreeStore(folder, ending, display_folder=display_folder)
+        store: TreeStore | None = None
         try:
+            store = TreeStore(folder, ending, display_folder=display_folder)
             store.ensure_ready()
         except (OSError, sqlite3.Error, RangeFilesChanging) as error:
-            store.close()
+            if store is not None:
+                store.close()
             with _REGISTRY_LOCK:
                 if _BUILDING.get(folder) == thread_id:
                     _BUILDING.pop(folder, None)
@@ -229,7 +232,8 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
                         _FAILED.popitem(last=False)
             return None
         except BaseException:
-            store.close()
+            if store is not None:
+                store.close()
             with _REGISTRY_LOCK:
                 if _BUILDING.get(folder) == thread_id:
                     _BUILDING.pop(folder, None)
@@ -295,6 +299,32 @@ def forget(folder: str, expected_store: "TreeStore | None" = None) -> None:
         store.close()
 
 
+def _published_manifest(folder: str) -> Path | None:
+    """Recognize the layout used by the generation publisher."""
+    root = Path(folder)
+    manifest = root / "generation.json"
+    if (
+        root.parent.name == "generations"
+        and len(root.name) == 32
+        and all(char in "0123456789abcdef" for char in root.name)
+    ):
+        if not manifest.is_file():
+            raise FileNotFoundError(f"Published generation manifest is missing: {manifest}")
+        return manifest
+    return None
+
+
+def _manifest_digest(manifest: Path) -> str:
+    return hashlib.sha256(manifest.read_bytes()).hexdigest()
+
+
+def _generation_cache_path(manifest: Path, ending: str, manifest_digest: str) -> Path:
+    """Include the manifest and ingestion contract in the derived cache identity."""
+    identity = "\n".join((manifest.parent.name, manifest_digest, SCHEMA_VERSION, RANGE_READER_VERSION, ending))
+    key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    return manifest.parent.parent.parent / "cache" / manifest.parent.name / key / DB_NAME
+
+
 def tree_fingerprint(folder: str, ending: str) -> str:
     """Identify the state of a folder's range files: each one's name, size and mtime.
 
@@ -315,7 +345,10 @@ def tree_fingerprint(folder: str, ending: str) -> str:
                 stat = os.stat(entry.path)
                 files.append((entry.name, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns))
     files.sort()
-    digest = hashlib.sha256(b"range-parser-v2\n")
+    digest = hashlib.sha256((RANGE_READER_VERSION + "\n").encode())
+    manifest = _published_manifest(folder)
+    if manifest is not None:
+        digest.update((_manifest_digest(manifest) + "\n").encode())
     for name, device, inode, size, mtime in files:
         digest.update(f"{name}:{device}:{inode}:{size}:{mtime}\n".encode())
     return f"{len(files)}:{digest.hexdigest()}"
@@ -404,18 +437,16 @@ class TreeStore:
         # selected by the caller so normalization never rewrites user-facing settings.
         self.display_folder = folder if display_folder is None else display_folder
         self.ending = ending
-        root = Path(self.folder)
-        if (
-            root.parent.name == "generations"
-            and len(root.name) == 32
-            and all(char in "0123456789abcdef" for char in root.name)
-            and (root / "generation.json").is_file()
-        ):
+        manifest = _published_manifest(self.folder)
+        if manifest is not None:
             # Derived databases must never modify an immutable generation.
-            cache = root.parent.parent / "cache" / root.name
-            self.db_path = str(cache / DB_NAME)
+            self._cache_manifest_digest = _manifest_digest(manifest)
+            self.db_path = str(_generation_cache_path(manifest, ending, self._cache_manifest_digest))
+            self._published_cache = True
         else:
             self.db_path = os.path.join(self.folder, DB_NAME)
+            self._published_cache = False
+            self._cache_manifest_digest = None
         self.fingerprint: str | None = None
         self._conn: sqlite3.Connection | None = None
         # Stores are process-wide and can be read by GUI worker threads. Keep one
@@ -430,7 +461,22 @@ class TreeStore:
 
     def ensure_ready(self) -> None:
         """Build the database if it is missing or no longer matches the range files."""
-        self.fingerprint = self._build_if_needed()
+        if self._published_cache:
+            # A separate SQLite lock coordinates builders across processes. SQLite
+            # releases it after a crash; all files live outside the generation.
+            cache_dir = os.path.dirname(self.db_path)
+            os.makedirs(cache_dir, exist_ok=True)
+            with contextlib.closing(sqlite3.connect(os.path.join(cache_dir, "build-lock.db"), timeout=30)) as lock:
+                lock.execute("BEGIN IMMEDIATE")
+                try:
+                    self.fingerprint = self._build_if_needed()
+                finally:
+                    lock.rollback()
+            manifest = _published_manifest(self.folder)
+            if manifest is None or _manifest_digest(manifest) != self._cache_manifest_digest:
+                raise RangeFilesChanging(f"Generation manifest changed while building {self.db_path}")
+        else:
+            self.fingerprint = self._build_if_needed()
 
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.execute("PRAGMA query_only=ON")
