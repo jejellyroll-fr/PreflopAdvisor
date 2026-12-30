@@ -12,6 +12,10 @@ validated artifact. Stack, rake, pot, sizing profile and solver date remain unkn
 when the format does not supply them. File timestamps are used only to flag a
 possibly changed location; opening revalidates the artifact digest.
 
-These entries are partial analysis reports. Inspection provides diagnostics only;
+These entries are partial analysis reports. **Inspect** revalidates the artifact
+digest and opens a read-only preview of up to 100 rows, showing hand identities,
+action frequencies and available conditional EVs with their units. The preview
+uses the validated snapshot and labels unavailable EVs explicitly.
+Inspection provides diagnostics only;
 the index does not infer a full policy, navigation, practice or economic grading
 from a single context or a producer capability flag.
