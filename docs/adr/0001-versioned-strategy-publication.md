@@ -69,6 +69,12 @@ signature against an actor able to replace both the database and its digest.
 If the cache cannot be created or opened, the reader falls back to the range files.
 Legacy folders retain their existing `preflop.db` behavior.
 
+A publication copied outside the repository uses a sibling
+`.preflopadvisor-cache/<manifest digest>/<cache key>/` directory. The cache key
+also includes the copy's physical path, so separate copies do not rebuild one
+another's caches. If the sibling directory is not writable, reads fall back to
+the range files.
+
 ## Study and batch selection
 
 For a Monker tree whose folder is a publication repository, the provider resolves
