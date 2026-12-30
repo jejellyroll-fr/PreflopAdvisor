@@ -35,6 +35,9 @@ class SavedAnalysis:
     file_size: int
     kind: str = "partial analysis report"
     evidence: dict[str, str | int | float] = field(default_factory=dict)
+    file_device: int | None = None
+    file_inode: int | None = None
+    file_ctime_ns: int | None = None
 
     @property
     def key(self) -> str:
@@ -43,11 +46,17 @@ class SavedAnalysis:
 
     @property
     def location_status(self) -> str:
+        """Show a cheap file-version hint. Opening a report still verifies its digest."""
         try:
             stat = Path(self.path).stat()
         except OSError:
             return "missing"
-        return "available" if (stat.st_size, stat.st_mtime_ns) == (self.file_size, self.file_mtime_ns) else "changed"
+        if (stat.st_size, stat.st_mtime_ns) != (self.file_size, self.file_mtime_ns):
+            return "changed"
+        identity = (self.file_device, self.file_inode, self.file_ctime_ns)
+        if any(value is None for value in identity):
+            return "unverified"
+        return "available" if (stat.st_dev, stat.st_ino, stat.st_ctime_ns) == identity else "changed"
 
     def searchable(self) -> str:
         return " ".join(
@@ -150,6 +159,9 @@ def saved_from_inspection(
         context_status=inspection.context_identity_status,
         file_mtime_ns=stat.st_mtime_ns,
         file_size=stat.st_size,
+        file_device=stat.st_dev,
+        file_inode=stat.st_ino,
+        file_ctime_ns=stat.st_ctime_ns,
         evidence=evidence,
     )
 
@@ -185,6 +197,9 @@ def saved_from_reach(report: ReachReport, *, cancelled: Callable[[], bool] | Non
         context_status="producer-declared",
         file_mtime_ns=stat.st_mtime_ns,
         file_size=stat.st_size,
+        file_device=stat.st_dev,
+        file_inode=stat.st_ino,
+        file_ctime_ns=stat.st_ctime_ns,
         kind="reach report",
         evidence=evidence,
     )
