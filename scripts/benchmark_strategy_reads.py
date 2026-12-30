@@ -191,17 +191,15 @@ def cpu_model() -> str | None:
         except OSError:
             return None
     elif sys.platform == "darwin":
-        sysctl = shutil.which("sysctl")
-        if sysctl:
-            try:
-                return (
-                    subprocess.check_output(  # nosec B603
-                        [sysctl, "-n", "machdep.cpu.brand_string"], text=True, timeout=2
-                    ).strip()
-                    or None
-                )
-            except (OSError, subprocess.SubprocessError):
-                return None
+        try:
+            return (
+                subprocess.check_output(  # nosec B603
+                    ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"], text=True, timeout=2
+                ).strip()
+                or None
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
     return None
 
 
@@ -423,7 +421,10 @@ def _summarize_samples(samples: dict[str, list[float]], rss_before: int) -> dict
 
 
 def main() -> int:
-    args = _arguments()
+    return run_benchmark(_arguments())
+
+
+def run_benchmark(args: argparse.Namespace) -> int:
     config = configparser.ConfigParser()
     config.read(Path("preflop_advisor/config.ini"))
     configs = dict(config["TreeReader"]) | {"usedatabase": "yes"}

@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass
 from itertools import combinations
 
-from .poker_eval_analysis import AnalysisInspection, AnalysisRow
+from .poker_eval_analysis import AnalysisAction, AnalysisInspection, AnalysisRow
 
 ARTIFACT_SHA256 = "8676eb8dce9656895b052e8647a6de719be2c3ff90e4be816a7f5cfa539e3cd7"
 ORACLE_SOURCE_SHA256 = "af0d0ef871319f21c86a5a4f9035fe0969ae1d88fca5a85d9c9af3d56b5d5d8f"
@@ -32,6 +32,11 @@ def _five(cards: tuple[str, ...]) -> tuple[int, ...]:
     if 14 in unique:
         unique.add(1)
     straight = next((high for high in range(14, 4, -1) if set(range(high - 4, high + 1)) <= unique), 0)
+    made = _made_five(groups, ranks, flush, straight)
+    return made if made is not None else _pair_or_high(groups, ranks)
+
+
+def _made_five(groups: list[tuple[int, int]], ranks: list[int], flush: bool, straight: int) -> tuple[int, ...] | None:
     if flush and straight:
         return (8, straight)
     if groups[0][0] == 4:
@@ -42,6 +47,10 @@ def _five(cards: tuple[str, ...]) -> tuple[int, ...]:
         return (5, *ranks)
     if straight:
         return (4, straight)
+    return None
+
+
+def _pair_or_high(groups: list[tuple[int, int]], ranks: list[int]) -> tuple[int, ...]:
     if groups[0][0] == 3:
         return (3, groups[0][1], *sorted((r for r in ranks if r != groups[0][1]), reverse=True))
     if groups[0][0] == groups[1][0] == 2:
@@ -99,14 +108,15 @@ def compare_pilot_row(row: AnalysisRow) -> tuple[tuple[str, float, float], ...]:
     if {a.descriptor for a in row.actions} != set(reference):
         raise ValueError("pilot action descriptors differ")
     for action in row.actions:
-        probability, ev = reference[action.descriptor]
-        if (
-            not math.isclose(action.probability, probability, abs_tol=1e-12)
-            or action.conditional_ev is None
-            or not math.isclose(action.conditional_ev, ev, abs_tol=1e-9)
-        ):
-            raise ValueError(f"pilot mismatch for {action.descriptor}")
+        _check_pilot_action(action, *reference[action.descriptor])
     return tuple((name, probability, ev) for name, (probability, ev) in reference.items())
+
+
+def _check_pilot_action(action: AnalysisAction, probability: float, ev: float) -> None:
+    if not math.isclose(action.probability, probability, abs_tol=1e-12):
+        raise ValueError(f"pilot mismatch for {action.descriptor}")
+    if action.conditional_ev is None or not math.isclose(action.conditional_ev, ev, abs_tol=1e-9):
+        raise ValueError(f"pilot mismatch for {action.descriptor}")
 
 
 def native_pilot_evidence(inspection: AnalysisInspection) -> PilotEvidence | None:
