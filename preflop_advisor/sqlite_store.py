@@ -329,10 +329,55 @@ def _check_generation_cache_path(database: Path) -> None:
     """Keep derived SQLite files out of published trees, including through symlinks."""
     cache_root = database.parents[2]
     directories = (cache_root, database.parent.parent, database.parent)
-    files = (database, database.parent / "build-lock.db")
+    files = (database, Path(f"{database}.sha256"), database.parent / "build-lock.db")
     sidecars = (Path(f"{file}{suffix}") for file in files for suffix in ("-journal", "-wal", "-shm"))
     if any(path.is_symlink() for path in (*directories, *files, *sidecars)):
         raise OSError("Published generation cache must not contain symbolic links")
+    if any(Path(f"{database}{suffix}").exists() for suffix in ("-journal", "-wal", "-shm")):
+        raise OSError("Published generation cache has an active SQLite sidecar")
+
+
+def _cache_file_version(path: Path) -> tuple[int, int, int, int, int]:
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _cache_content_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _verified_cache_version(database: Path) -> tuple[int, int, int, int, int] | None:
+    """Verify the published cache against the digest recorded by its builder."""
+    try:
+        before = _cache_file_version(database)
+        with Path(f"{database}.sha256").open(encoding="ascii") as marker:
+            expected = marker.read(66).strip()
+        if len(expected) != 64 or _cache_content_digest(database) != expected:
+            return None
+        return before if _cache_file_version(database) == before else None
+    except (OSError, UnicodeError):
+        return None
+
+
+def _write_cache_digest(database: Path, digest: str) -> None:
+    descriptor, temporary = tempfile.mkstemp(prefix=".cache-digest-", dir=database.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="ascii") as output:
+            output.write(digest + "\n")
+        os.replace(temporary, f"{database}.sha256")
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+
+
+def _read_only_cache_uri(path: str) -> str:
+    # Published caches are immutable while open. Ignore any SQLite WAL and
+    # never let a reader create journal files beside the cache.
+    return Path(path).as_uri() + "?mode=ro&immutable=1"
 
 
 def tree_fingerprint(folder: str, ending: str) -> str:
@@ -460,6 +505,7 @@ class TreeStore:
             self._cache_manifest_digest = None
         self.fingerprint: str | None = None
         self._conn: sqlite3.Connection | None = None
+        self._published_cache_version: tuple[int, int, int, int, int] | None = None
         # Stores are process-wide and can be read by GUI worker threads. Keep one
         # connection per store, but serialize its use and lifecycle explicitly.
         self._conn_lock = threading.RLock()
@@ -491,7 +537,14 @@ class TreeStore:
         else:
             self.fingerprint = self._build_if_needed()
 
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        if self._published_cache:
+            self._published_cache_version = _verified_cache_version(Path(self.db_path))
+            if self._published_cache_version is None:
+                raise RangeFilesChanging(f"Published cache changed while opening {self.db_path}")
+            self._conn = sqlite3.connect(_read_only_cache_uri(self.db_path), uri=True, check_same_thread=False)
+            self._check_cache_version()
+        else:
+            self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.execute("PRAGMA query_only=ON")
         cursor = self._conn.execute("SELECT DISTINCT filename FROM hands")
         self._filenames = frozenset(row[0] for row in cursor)
@@ -537,12 +590,16 @@ class TreeStore:
         """What the existing database was built from, or ``None`` if there is none to ask."""
         if not os.path.isfile(self.db_path):
             return None
+        if self._published_cache and _verified_cache_version(Path(self.db_path)) is None:
+            logger.warning("Published cache %s has no valid content digest; rebuilding", self.db_path)
+            return None
         try:
             # ``closing`` rather than the connection's own context manager, which commits
             # the transaction and leaves the connection open: Windows refuses to rename
             # over a file something still holds open, so the leak silently reduced every
             # rebuild to "no database" there.
-            with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
+            uri = _read_only_cache_uri(self.db_path) if self._published_cache else self.db_path
+            with contextlib.closing(sqlite3.connect(uri, uri=self._published_cache)) as conn:
                 stored = dict(conn.execute("SELECT key, value FROM meta"))
         except sqlite3.Error as error:
             logger.warning("Unreadable database %s (%s); rebuilding", self.db_path, error)
@@ -608,7 +665,10 @@ class TreeStore:
                 if tree_fingerprint(self.folder, self.ending) != fingerprint:
                     return False
                 if self._stored_fingerprint() != fingerprint:
+                    digest = _cache_content_digest(Path(temporary)) if self._published_cache else None
                     os.replace(temporary, self.db_path)
+                    if digest is not None:
+                        _write_cache_digest(Path(self.db_path), digest)
             return True
         finally:
             if os.path.exists(temporary):
@@ -642,6 +702,17 @@ class TreeStore:
                 self._conn.close()
                 self._conn = None
 
+    def _check_cache_version(self) -> None:
+        """Reject external changes to an already verified published cache."""
+        if not self._published_cache:
+            return
+        try:
+            version = _cache_file_version(Path(self.db_path))
+        except OSError as error:
+            raise sqlite3.DatabaseError("Published cache is unavailable") from error
+        if version != self._published_cache_version:
+            raise sqlite3.DatabaseError("Published cache changed after verification")
+
     @property
     def is_open(self) -> bool:
         """Whether this store still owns a live connection."""
@@ -674,11 +745,13 @@ class TreeStore:
                 # is, so the reader falls back to the range files rather than seeing an
                 # attribute error it does not catch.
                 raise sqlite3.ProgrammingError(f"The store of {self.folder} is closed")
+            self._check_cache_version()
             cursor = self._conn.execute(
                 "SELECT freq, ev FROM hands WHERE filename = ? AND hand = ?",
                 (basename, hand),
             )
             row = cursor.fetchone()
+            self._check_cache_version()
             return (row[0], row[1]) if row else None
 
     def lookup_hands(self, requests: Iterable[tuple[str, str]]) -> list[tuple[float, float | None] | None]:
@@ -691,6 +764,7 @@ class TreeStore:
         with self._conn_lock:
             if self._conn is None:
                 raise sqlite3.ProgrammingError(f"The store of {self.folder} is closed")
+            self._check_cache_version()
             rows = []
             for basename, hand in requests:
                 row = self._conn.execute(
@@ -698,4 +772,5 @@ class TreeStore:
                     (basename, hand),
                 ).fetchone()
                 rows.append((row[0], row[1]) if row else None)
+            self._check_cache_version()
             return rows
