@@ -221,19 +221,27 @@ class MonkerRangeProvider:
         line = list(resolved.path)
         generation = self.generation
 
-        def verified_node() -> bool:
+        def node_issue() -> str:
             if generation is None:
-                return True
-            if not generation.manifest_unchanged():
-                return False
+                return ""
             sequences = self.processor.action_sequences_at(line, resolved.hero)
             names = [self.processor.get_filename(sequence) for sequence in sequences]
-            return generation.check_node(names)
+            return generation.node_issue(names)
 
-        if not verified_node():
+        def context() -> str:
+            return (
+                (
+                    f"source={generation.source or generation.directory} generation={generation.identity} "
+                    f"hero={resolved.hero} line={line!r}"
+                )
+                if generation
+                else f"hero={resolved.hero} line={line!r}"
+            )
+
+        issue = node_issue()
+        if issue:
             self.processor.last_diagnostic = (
-                f"Published generation {generation.identity if generation else 'unknown'} "
-                f"has missing or changed actions or manifest for {line!r}."
+                f"Published generation has missing or changed actions or manifest. {context()} invariant={issue}"
             )
             return EMPTY_NODE
         results = []
@@ -252,12 +260,14 @@ class MonkerRangeProvider:
                     ),
                 )
             )
-        if not verified_node():
+        issue = node_issue()
+        if issue:
             self.processor.last_diagnostic = (
-                f"Published generation {generation.identity if generation else 'unknown'} "
-                f"changed during the decision read for {line!r}."
+                f"Published generation changed during the decision read. {context()} invariant={issue}"
             )
             return EMPTY_NODE
+        if generation and self.processor.last_diagnostic:
+            self.processor.last_diagnostic = f"{context()} invariant={self.processor.last_diagnostic}"
         return tuple(results)
 
     def legal_actions(self, node: Node) -> tuple[str, ...]:

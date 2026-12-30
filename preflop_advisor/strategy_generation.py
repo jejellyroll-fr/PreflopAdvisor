@@ -43,6 +43,7 @@ class PinnedGeneration:
     file_hashes: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
     file_versions: dict[str, tuple[int, int, int, int, int]] = field(default_factory=dict, repr=False, compare=False)
     manifest_version: tuple[int, int, int, int, int] | None = field(default=None, repr=False, compare=False)
+    source: str = field(default="", compare=False)
 
     @property
     def identity(self) -> str:
@@ -69,20 +70,25 @@ class PinnedGeneration:
 
     def check_node(self, names: list[str]) -> bool:
         """Check that the requested action files still match the pinned publication."""
+        return not self.node_issue(names)
+
+    def node_issue(self, names: list[str]) -> str:
+        """Identify the first failed publication invariant for this node."""
+        if not self.manifest_unchanged():
+            return f"manifest changed or unavailable: {MANIFEST_NAME}"
         if not names or any(not name.endswith(".rng") for name in names):
-            return False
+            return f"invalid action files: {names!r}"
         prefix = names[0][:-4].rpartition(".")[0]
-        if set(names) != set(self.node_files.get(prefix, ())):
-            return False
-        try:
-            if not self.manifest_unchanged():
-                return False
-            for name in names:
+        expected = set(self.node_files.get(prefix, ()))
+        if len(set(names)) != len(names) or set(names) != expected:
+            return f"action inventory mismatch: missing={sorted(expected - set(names))!r}, unexpected={sorted(set(names) - expected)!r}"
+        for name in names:
+            try:
                 if not self._check_file(name):
-                    return False
-            return True
-        except OSError:
-            return False
+                    return f"action file changed: {name}"
+            except OSError:
+                return f"action file unavailable: {name}"
+        return ""
 
     def _check_file(self, name: str) -> bool:
         path = self.directory / name
@@ -130,6 +136,7 @@ def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGenerati
         nodes,
         hashes,
         manifest_version=version,
+        source=str(manifest["provenance"]["source"]),
     )
 
 
