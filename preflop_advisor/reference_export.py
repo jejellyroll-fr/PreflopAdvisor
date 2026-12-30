@@ -13,11 +13,11 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from .hand_review import NodeMatcher, ReviewedDecision
+from .hand_review import NodeMatcher, ReviewedDecision, generations_of
 from .scoring import distribution_issue
 from .simulation_catalog import EXACT, Rake, _provider_action_kind, raise_to_bb
 from .strategy import StrategyProvider
-from .strategy_generation import PinnedGeneration
+from .strategy_generation import PinnedGeneration, require_output_outside_publications
 
 
 def _digest(value: object) -> str:
@@ -28,14 +28,6 @@ def _digest(value: object) -> str:
 def row_reference(manifest_digest: str, hand_id: int | str, action_index: int) -> str:
     """Match the identity used by FPDB's observed_from_export."""
     return _digest({"manifest": manifest_digest, "hand": hand_id, "action": action_index})
-
-
-def generations_of(matcher: NodeMatcher) -> tuple[PinnedGeneration, ...]:
-    return tuple(
-        generation
-        for candidate in matcher.candidates
-        if isinstance(generation := getattr(candidate.provider, "generation", None), PinnedGeneration)
-    )
 
 
 @dataclass(frozen=True)
@@ -279,6 +271,7 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
     snapshot.check_available()
     check_cancelled()
     destination = Path(path)
+    require_output_outside_publications(destination)
     fd, temporary = tempfile.mkstemp(prefix=".frequency-reference-", dir=destination.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
@@ -291,6 +284,7 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
         check_cancelled()
         snapshot.check_available()
         check_cancelled()
+        require_output_outside_publications(destination)
         os.replace(temporary, destination)
     finally:
         Path(temporary).unlink(missing_ok=True)

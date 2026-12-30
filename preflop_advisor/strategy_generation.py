@@ -31,6 +31,24 @@ class GenerationError(ValueError, PreflopAdvisorError):
     """A staged strategy generation is malformed or fails integrity checks."""
 
 
+def require_output_outside_publications(path: str | os.PathLike[str]) -> None:
+    """Prevent exports from modifying a published generation or its CURRENT pointer."""
+    destination = Path(path)
+    # Check both the directory entry being replaced and any existing link target.
+    candidates = (destination.parent.resolve() / destination.name, destination.resolve())
+    for candidate in candidates:
+        if candidate.name == CURRENT_NAME and (candidate.parent / "generations").is_dir():
+            raise GenerationError("Export destination is a publication pointer.")
+        for parent in candidate.parents:
+            canonical_generation = (
+                parent.parent.name == "generations"
+                and len(parent.name) == 32
+                and all(char in "0123456789abcdef" for char in parent.name)
+            )
+            if canonical_generation or (parent / MANIFEST_NAME).is_file():
+                raise GenerationError("Export destination is inside a strategy publication.")
+
+
 @dataclass(frozen=True)
 class PinnedGeneration:
     """A verified publication selected once for a batch or study."""

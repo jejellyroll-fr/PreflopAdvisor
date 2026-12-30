@@ -1,6 +1,7 @@
 """A review and its FPDB response must retain the selected publication."""
 
 import json
+import shutil
 from dataclasses import replace
 
 import pytest
@@ -14,6 +15,47 @@ from preflop_advisor.strategy_generation import GenerationError, pin_current_gen
 from .test_hand_review import FakeSimulation, act, hand_of, matcher_over
 
 MANIFEST = {"content_hash": "sha256:" + "a" * 64}
+
+
+def test_reference_cannot_overwrite_a_publication_or_current_pointer(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "repository"
+    publish(source, repository)
+    generation = pin_current_generation(repository)
+    snapshot = ReferenceSnapshot("synthetic", (), ())
+    for destination in (generation.directory / "generation.json", generation.directory / "0.rng", repository / "CURRENT"):
+        before = destination.read_bytes()
+        with pytest.raises(GenerationError, match="publication"):
+            write_reference(snapshot, destination)
+        assert destination.read_bytes() == before
+    with pytest.raises(GenerationError, match="publication"):
+        write_reference(snapshot, generation.directory / "new.json")
+    moved = tmp_path / "relocated"
+    shutil.copytree(generation.directory, moved)
+    with pytest.raises(GenerationError, match="publication"):
+        write_reference(snapshot, moved / "0.rng")
+    assert (moved / "0.rng").read_text(encoding="utf-8") == "range"
+    write_reference(snapshot, repository / "reference.json")
+    assert (repository / "reference.json").is_file()
+
+
+def test_reference_rejects_directory_alias_to_publication(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "repository"
+    publish(source, repository)
+    generation = pin_current_generation(repository)
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(generation.directory, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks are unavailable")
+    with pytest.raises(GenerationError, match="publication"):
+        write_reference(ReferenceSnapshot("synthetic", (), ()), alias / "new.json")
+    assert not (generation.directory / "new.json").exists()
 
 
 def publish(source, repository):

@@ -300,9 +300,11 @@ def forget(folder: str, expected_store: "TreeStore | None" = None) -> None:
 
 
 def _published_manifest(folder: str) -> Path | None:
-    """Recognize the layout used by the generation publisher."""
+    """Recognize published generations, including copies moved outside a repository."""
     root = Path(folder)
     manifest = root / "generation.json"
+    if manifest.is_file():
+        return manifest
     if (
         root.parent.name == "generations"
         and len(root.name) == 32
@@ -322,7 +324,15 @@ def _generation_cache_path(manifest: Path, ending: str, manifest_digest: str) ->
     """Include the manifest and ingestion contract in the derived cache identity."""
     identity = f"{manifest.parent.name}\n{manifest_digest}\n{SCHEMA_VERSION}\n{RANGE_READER_VERSION}\n{ending}"
     key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
-    return manifest.parent.parent.parent / "cache" / manifest.parent.name / key / DB_NAME
+    generation = manifest.parent
+    if generation.parent.name == "generations" and len(generation.name) == 32 and all(
+        char in "0123456789abcdef" for char in generation.name
+    ):
+        return generation.parent.parent / "cache" / generation.name / key / DB_NAME
+    # A saved publication may have been copied or renamed. Keep its cache
+    # beside the copy. Separate copies have different file fingerprints.
+    key = hashlib.sha256(f"{identity}\n{generation}".encode()).hexdigest()
+    return generation.parent / ".preflopadvisor-cache" / manifest_digest / key / DB_NAME
 
 
 def _check_generation_cache_path(database: Path) -> None:

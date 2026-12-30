@@ -11,7 +11,16 @@ from typing import Any
 from PySide6.QtCore import QThread, Signal
 
 from .analytics import StrategySurvey
-from .hand_review import NodeMatcher, Review, load_document, ranked_by_loss, review_hands
+from .hand_review import (
+    NodeMatcher,
+    Review,
+    check_review_generations,
+    generations_of,
+    load_document,
+    ranked_by_loss,
+    review_generation_confidence,
+    review_hands,
+)
 from .node_explorer import NodeExplorer
 from .observed_opportunities import load_opportunities
 from .poker_eval_analysis import inspect_analysis_jsonl
@@ -60,6 +69,8 @@ class HandReviewJob(QThread):
             candidates = candidates_of(self.trees, self.configs)
             catalog = catalog_of(candidates, profiles=self.profiles)
             matcher = NodeMatcher(candidates, catalog=catalog, manual=self.manual)
+            generations = generations_of(matcher)
+            check_review_generations(generations)
             self.stage.emit(self.request_id, "catalog_setup", perf_counter() - catalog_started)
             reviewed = []
             pending = []
@@ -82,12 +93,19 @@ class HandReviewJob(QThread):
             if self.isInterruptionRequested():
                 self.cancelled.emit(self.request_id)
                 return
+            check_review_generations(generations)
             if pending:
                 self.batch.emit(self.request_id, pending, report, candidate_labels)
             self.stage.emit(self.request_id, "matching", perf_counter() - matching_started)
             self.completed.emit(
                 self.request_id,
-                Review(decisions=ranked_by_loss(reviewed), report=report, path=self.path),
+                Review(
+                    decisions=ranked_by_loss(reviewed),
+                    report=report,
+                    path=self.path,
+                    generation_ids=tuple(generation.identity for generation in generations),
+                    generation_confidence=review_generation_confidence(matcher),
+                ),
                 candidate_labels,
             )
         except Exception as error:  # noqa: BLE001 - delivered to the owning panel

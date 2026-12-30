@@ -250,6 +250,25 @@ def test_cancelled_or_changed_export_never_publishes(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == [destination]
 
 
+def test_reach_export_cannot_replace_a_publication(tmp_path):
+    from preflop_advisor.reach_report_dialog import _write_reach_selection
+    from preflop_advisor.strategy_generation import GenerationError, pin_current_generation, publish_generation
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "repository"
+    publish_generation(
+        source, repository, context={"game": "PLO"}, provenance={"format": "synthetic", "source": "test"}
+    )
+    generation = pin_current_generation(repository)
+    destination = generation.directory / "generation.json"
+    before = destination.read_bytes()
+    with pytest.raises(GenerationError, match="publication"):
+        _write_reach_selection(load_reach_report(GOLDEN), str(destination), [0], lambda: False)
+    assert destination.read_bytes() == before
+
+
 def test_view_shows_conditional_evs_and_utility_without_inventing_missing_values(tmp_path, qtbot):
     data = document()
     data["rows"][0]["ev"] = [1, 2]
@@ -308,3 +327,29 @@ def test_keyboard_inspection_uses_sorted_source_identity_and_returns_to_selectio
     assert opened[0]["source_sha256"] == dialog.report.sha256
     assert opened[0]["certified"] is False
     assert dialog.selected_indices() == before
+
+
+@pytest.mark.parametrize("with_ev", [False, True])
+def test_covered_decision_displays_actions_and_evidence(qtbot, with_ev):
+    from dataclasses import replace
+
+    from preflop_advisor.reach_report_dialog import ReachRowDialog
+
+    report = load_reach_report(GOLDEN)
+    if with_ev:
+        row = dict(report.rows[0], ev=[-1.25, 2.5])
+        report = replace(report, rows=(row, *report.rows[1:]))
+    dialog = ReachRowDialog(report, 0, None)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    row = report.rows[0]
+    assert dialog.action_table.rowCount() == len(row["identity"]["actions"])
+    assert dialog.action_table.item(1, 0).text() == "bet:1pot"
+    assert dialog.action_table.item(1, 1).text() == "20.00%"
+    assert dialog.action_table.item(1, 2).text() == ("2.5" if with_ev else "Unavailable")
+    assert dialog.details.isHidden()
+    dialog.raw_toggle.click()
+    assert not dialog.details.isHidden()
+    assert json.loads(dialog.details.toPlainText())["rows"] == [row]
+    dialog.raw_toggle.click()
+    assert dialog.details.isHidden()
