@@ -1,7 +1,32 @@
 from argparse import Namespace
 from threading import RLock
 
+import pytest
+
 from scripts import benchmark_strategy_reads as benchmark
+from scripts import benchmark_strategy_tiers as tiers
+
+
+@pytest.mark.parametrize(
+    "setting,value",
+    [
+        ("repetitions", 0),
+        ("repetitions", 101),
+        ("warm_iterations", 100_001),
+        ("parallel_iterations", 0),
+        ("threads", 65),
+    ],
+)
+def test_tier_cli_rejects_unbounded_runs_before_creating_output(tmp_path, monkeypatch, setting, value):
+    output = tmp_path / "output"
+    flag = "--" + setting.replace("_", "-")
+    monkeypatch.setattr(
+        "sys.argv", ["benchmark_strategy_tiers", "--host-class", "test", "--output-dir", str(output), flag, str(value)]
+    )
+    with pytest.raises(SystemExit) as error:
+        tiers.main()
+    assert error.value.code == 2
+    assert not output.exists()
 
 
 def test_corpus_fingerprint_tracks_contents_not_location_or_timestamps(tmp_path):

@@ -90,6 +90,16 @@ def decision_ms(processor: ActionProcessor) -> float:
     return (time.perf_counter_ns() - started) / 1_000_000
 
 
+def validate_run_settings(args: argparse.Namespace) -> None:
+    """Apply the same runtime limits to single-tree and tiered runs."""
+    if min(args.repetitions, args.warm_iterations, args.parallel_iterations, args.threads) < 1:
+        raise ValueError("counts must be positive")
+    if args.repetitions > 100 or args.warm_iterations > 100_000 or args.parallel_iterations > 100_000:
+        raise ValueError("repetitions must be <=100 and warm/parallel iterations must be <=100000")
+    if args.threads > 64:
+        raise ValueError("threads must be <=64")
+
+
 def _arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tree", type=Path, default=Path("ranges/HU-100bb-with-limp"))
@@ -100,12 +110,10 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--host-class", help="Operator-declared comparable host class for later comparisons")
     parser.add_argument("--output", type=Path, help="write JSON output to this path")
     args = parser.parse_args()
-    if min(args.repetitions, args.warm_iterations, args.parallel_iterations, args.threads) < 1:
-        parser.error("counts must be positive")
-    if args.repetitions > 100 or args.warm_iterations > 100_000 or args.parallel_iterations > 100_000:
-        parser.error("repetitions must be <=100 and warm/parallel iterations must be <=100000")
-    if args.threads > 64:
-        parser.error("threads must be <=64")
+    try:
+        validate_run_settings(args)
+    except ValueError as error:
+        parser.error(str(error))
     if sys.platform not in {"darwin", "linux"} or resource is None:
         parser.error("RSS high-water measurement requires Linux or macOS")
     source = args.tree.resolve()
@@ -431,6 +439,7 @@ def main() -> int:
 
 
 def run_benchmark(args: argparse.Namespace) -> int:
+    validate_run_settings(args)
     config = configparser.ConfigParser()
     config.read(Path("preflop_advisor/config.ini"))
     configs = dict(config["TreeReader"]) | {"usedatabase": "yes"}
