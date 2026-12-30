@@ -17,7 +17,7 @@ from .hand_review import NodeMatcher, ReviewedDecision
 from .scoring import distribution_issue
 from .simulation_catalog import EXACT, Rake, _provider_action_kind, raise_to_bb
 from .strategy import StrategyProvider
-from .strategy_generation import PinnedGeneration
+from .strategy_generation import PinnedGeneration, require_output_outside_publications
 
 
 def _digest(value: object) -> str:
@@ -279,6 +279,7 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
     snapshot.check_available()
     check_cancelled()
     destination = Path(path)
+    require_output_outside_publications(destination)
     fd, temporary = tempfile.mkstemp(prefix=".frequency-reference-", dir=destination.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
@@ -291,6 +292,7 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
         check_cancelled()
         snapshot.check_available()
         check_cancelled()
+        require_output_outside_publications(destination)
         os.replace(temporary, destination)
     finally:
         Path(temporary).unlink(missing_ok=True)
