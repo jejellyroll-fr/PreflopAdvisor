@@ -75,7 +75,7 @@ pytest_add_cli_args_test_selection =
     tests/test_sqlite_store.py::test_concurrent_file_decisions_use_local_node_snapshots
     tests/test_sqlite_store.py::test_closed_store_fallback_discards_old_memory_cache_and_retries_whole_decision
 also_copy =
-    preflop_advisor/config.ini
+    preflop_advisor
 process_isolation = spawn
 max_children = 2
 CONFIG
@@ -103,7 +103,7 @@ pytest_add_cli_args_test_selection =
     tests/test_sqlite_store.py::test_frequency_sum_tolerance_is_inclusive_at_decimal_boundary
     tests/test_rng_format.py
 also_copy =
-    preflop_advisor/config.ini
+    preflop_advisor
 process_isolation = spawn
 max_children = 2
 CONFIG
@@ -133,7 +133,7 @@ pytest_add_cli_args_test_selection =
     tests/test_trainer.py::test_a_nonfinite_or_duplicate_ev_vector_cannot_be_graded
     tests/test_trainer.py::test_missing_legal_action_makes_an_otherwise_priced_vector_unavailable
 also_copy =
-    preflop_advisor/config.ini
+    preflop_advisor
 process_isolation = spawn
 max_children = 2
 CONFIG
@@ -156,7 +156,7 @@ pytest_add_cli_args_test_selection =
     tests/test_pilot_validation.py
     tests/test_practice_study.py
 also_copy =
-    preflop_advisor/config.ini
+    preflop_advisor
 process_isolation = spawn
 max_children = 2
 CONFIG
