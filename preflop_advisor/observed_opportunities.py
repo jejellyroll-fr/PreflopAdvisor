@@ -16,10 +16,11 @@ from .hand_review import (
     RealDecision,
     RealHand,
     ReviewedDecision,
+    generations_of,
     parse_document,
     review,
 )
-from .reference_export import ReferenceSnapshot, generations_of, reference_snapshot
+from .reference_export import ReferenceSnapshot, reference_snapshot
 
 SCHEMA = "fpdb-3.preflop-opportunities"
 KIND = "observed_preflop_opportunities"
