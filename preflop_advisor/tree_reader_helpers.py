@@ -448,7 +448,7 @@ class ActionProcessor:
             [sequence[-1][1], row[0], row[1]] if row is not None else ["", 0.0, 0.0]
             for sequence, row in zip(sequences, rows, strict=True)
         ]
-        if self._reject_incomplete_distribution(results, hand, require_complete):
+        if self._reject_incomplete_distribution(results, hand, require_complete, sequences):
             return True, []
         logger.debug("Results retrieved from one SQLite generation: %s", results)
         return True, results
@@ -499,7 +499,7 @@ class ActionProcessor:
                 _DECISION_READ_ATTEMPTS,
             )
             return False, []
-        if self._reject_incomplete_distribution(results, hand, require_complete):
+        if self._reject_incomplete_distribution(results, hand, require_complete, sequences):
             return True, []
         self.last_diagnostic = None
         with self._snapshot_lock:
@@ -531,7 +531,7 @@ class ActionProcessor:
         if issue:
             self.last_diagnostic = f"Published generation {generation.identity}: {issue}"
             return True, []
-        if results is None or self._reject_incomplete_distribution(results, hand, require_complete):
+        if results is None or self._reject_incomplete_distribution(results, hand, require_complete, sequences):
             return True, []
         return True, results
 
@@ -553,12 +553,15 @@ class ActionProcessor:
             logger.error("Decision for %s is unavailable: %s", hand, self.last_diagnostic)
             return None
 
-    def _reject_incomplete_distribution(self, results: list[Result], hand: str, require_complete: bool) -> bool:
+    def _reject_incomplete_distribution(
+        self, results: list[Result], hand: str, require_complete: bool, sequences: list[ActionSequence]
+    ) -> bool:
         diagnostic = self._distribution_diagnostic(results) if require_complete else None
         if diagnostic is None:
             return False
-        self.last_diagnostic = diagnostic
-        logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, diagnostic)
+        actions = ", ".join(f"{sequence[-1][1]}={self.get_filename(sequence)}" for sequence in sequences)
+        self.last_diagnostic = f"{diagnostic} source={self.path} actions=[{actions}]"
+        logger.error("Decision for %s in %s is unavailable: %s", hand, self.path, self.last_diagnostic)
         return True
 
     def _distribution_diagnostic(self, results: list[Result]) -> str | None:

@@ -11,6 +11,7 @@ from preflop_advisor.strategy_generation import (
     _context_id,
     current_generation,
     pin_current_generation,
+    pin_monker_tree,
     publish_generation,
 )
 
@@ -52,6 +53,26 @@ def test_declared_complete_publication_is_pinned_and_legacy_is_not(tmp_path):
     assert not pin_current_generation(repository).source_complete
     publish(source, repository, declaration(source))
     assert pin_current_generation(repository).source_complete
+
+
+@pytest.mark.parametrize("database", ["yes", "no"])
+def test_published_distribution_diagnostic_names_generation_and_action_files(tmp_path, tree_configs, database):
+    source = setup_source(tmp_path, "1.0;-100", "1.0;1500")
+    (source / "2.rng").write_text("AAAA\n1.0;1500\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    publish(source, repository, None)
+    tree, generation = pin_monker_tree(
+        {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
+    )
+    assert generation is not None
+    provider = provider_for(tree, dict(tree_configs) | {"usedatabase": database})
+
+    assert provider.strategy(node_for("SB", []), REFERENCE_HAND) == ()
+    diagnostic = provider.last_diagnostic or ""
+    assert f"generation={generation.identity}" in diagnostic
+    assert "Missing hand rows" in diagnostic
+    assert "Fold=0.rng" in diagnostic
+    assert "RaisePot=2.rng" in diagnostic
 
 
 @pytest.mark.parametrize(
