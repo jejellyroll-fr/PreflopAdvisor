@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ from .hand_review import (
     parse_document,
     review,
 )
+from .reference_export import ReferenceSnapshot, generations_of, reference_snapshot
 
 SCHEMA = "fpdb-3.preflop-opportunities"
 KIND = "observed_preflop_opportunities"
@@ -63,6 +64,7 @@ class OpportunityReport:
     decisions: tuple[ReviewedDecision, ...]
     decision_spots: tuple[str, ...]
     by_spot: tuple[SpotOutcome, ...]
+    reference: ReferenceSnapshot | None = None
 
     @property
     def matched(self) -> int:
@@ -279,9 +281,10 @@ def _payload_decision(
     # FPDB's opportunity row carries one v1 hand entry. Standalone review
     # exports carry the same entry inside the review document envelope.
     if "hands" not in payload:
-        if not (("hand_id" in payload or "id" in payload) and all(
-            key in payload for key in ("actions", "selected_decision")
-        )):
+        if not (
+            ("hand_id" in payload or "id" in payload)
+            and all(key in payload for key in ("actions", "selected_decision"))
+        ):
             raise ValueError(f"decision {row_number} has no hand-review entry")
         payload = {
             "schema": payload.get("schema", PAYLOAD_SCHEMA),
@@ -388,8 +391,13 @@ def load_opportunities(
     manifest = _read_json(manifest_path)
     total = len(document.get("decisions", []))
     rows = _validate(document, manifest, cancelled, progress)
+    for generation in generations_of(matcher):
+        generation.check_available()
     reviewed, spots = _review_rows(rows, matcher, total, cancelled, progress)
-    return _opportunity_report(document, reviewed, spots)
+    reference = reference_snapshot(manifest, reviewed, matcher)
+    if cancelled is not None and cancelled():
+        raise InterruptedError("opportunity import cancelled")
+    return replace(_opportunity_report(document, reviewed, spots), reference=reference)
 
 
 def _review_rows(

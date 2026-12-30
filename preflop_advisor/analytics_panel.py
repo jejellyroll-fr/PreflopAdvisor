@@ -70,6 +70,7 @@ from .history import HistoryFilter, TrainingHistory
 from .node_explorer import NodeExplorer
 from .observed_opportunities import OpportunityReport, load_opportunities
 from .poker_eval_analysis import AnalysisInspection, AnalysisRow, WeightedAnalysisSummary
+from .reference_export import write_reference
 from .sampler import VIABLE_GAP_BB, TrackRecord
 from .trainer import Spot
 
@@ -533,10 +534,28 @@ class AnalyticsPanel(QWidget):
         layout.addWidget(summary)
         layout.addWidget(self.opportunity_spot_table(report))
         layout.addWidget(self.opportunity_decision_table(report), stretch=1)
+        if report.reference is not None:
+            export = QPushButton("Export frequency references…")
+            export.clicked.connect(lambda: self.export_frequency_reference(report))
+            layout.addWidget(export)
         close = QPushButton("Close")
         close.clicked.connect(dialog.accept)
         layout.addWidget(close)
         dialog.exec()
+
+    def export_frequency_reference(self, report: OpportunityReport) -> None:
+        """Save the captured response only after the user selects a destination."""
+        if report.reference is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export frequency references", "frequency-reference.json", "JSON (*.json)"
+        )
+        if not path:
+            return
+        try:
+            write_reference(report.reference, path)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Export failed", str(error))
 
     @staticmethod
     def opportunity_summary_lines(report: OpportunityReport) -> list[str]:

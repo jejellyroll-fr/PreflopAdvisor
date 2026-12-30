@@ -54,6 +54,7 @@ from .paths import resolve_range_folder
 from .settings import ConfigSource, normalize, seats_for
 from .sizings import Sizing, sizings_for
 from .strategy import EMPTY_NODE, Node, NodePath, SimulationMetadata, StrategyResult
+from .strategy_generation import PinnedGeneration
 from .tree_reader_helpers import ActionProcessor
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,7 @@ class MonkerRangeProvider:
 
     def __init__(self, tree_infos: dict[str, Any], configs: ConfigSource) -> None:
         """Seat the table, resolve the folder and index the tree, or raise."""
+        self.generation: PinnedGeneration | None = None
         settings = normalize(configs)
         if settings.get("positions") is None:
             raise KeyError("Positions missing from the TreeReader configuration")

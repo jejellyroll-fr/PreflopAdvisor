@@ -41,15 +41,19 @@ def strategy_issue(
         return "invalid_chips_per_bb"
     if not results:
         return "no_actions"
-    action_issue = _action_set_issue(results, legal_actions)
-    if action_issue:
-        return action_issue
-    frequency_issue = _frequency_issue(results)
-    if frequency_issue:
-        return frequency_issue
+    distribution = distribution_issue(results, legal_actions)
+    if distribution:
+        return distribution
     if any(result.ev is None or not math.isfinite(result.ev) for result in results):
         return "incomplete_or_nonfinite_ev"
     return ""
+
+
+def distribution_issue(results: Sequence[StrategyResult], legal_actions: Sequence[str] | None = None) -> str:
+    """Check a complete frequency vector independently of EV availability."""
+    if not results:
+        return "no_actions"
+    return _action_set_issue(results, legal_actions) or _frequency_issue(results)
 
 
 def _frequency_issue(results: Sequence[StrategyResult]) -> str:
