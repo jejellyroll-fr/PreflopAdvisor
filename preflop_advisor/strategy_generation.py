@@ -185,27 +185,33 @@ def _context_id(context: Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _inventory_entry(
+    root: Path, path: Path, published: bool, cancelled: Callable[[], bool] | None
+) -> dict[str, Any] | None:
+    if cancelled and cancelled():
+        raise InterruptedError("Generation verification cancelled")
+    if path.is_symlink():
+        raise GenerationError(f"symbolic links are not allowed: {path.relative_to(root)}")
+    if path == root / MANIFEST_NAME:
+        if published and path.is_file():
+            return None
+        raise GenerationError(f"reserved manifest name in source: {MANIFEST_NAME}")
+    if path.is_dir():
+        return None
+    if not path.is_file():
+        raise GenerationError(f"unsupported source entry: {path.relative_to(root)}")
+    digest = _sha256(path, cancelled) if cancelled else _sha256(path)
+    return {"path": path.relative_to(root).as_posix(), "size": path.stat().st_size, "sha256": digest}
+
+
 def _inventory(
     root: Path, *, published: bool = False, cancelled: Callable[[], bool] | None = None
 ) -> list[dict[str, Any]]:
-    files: list[dict[str, Any]] = []
+    files = []
     for path in sorted(root.rglob("*")):
-        if cancelled and cancelled():
-            raise InterruptedError("Generation verification cancelled")
-        if path.is_symlink():
-            raise GenerationError(f"symbolic links are not allowed: {path.relative_to(root)}")
-        if path == root / MANIFEST_NAME:
-            if published and path.is_file():
-                continue
-            raise GenerationError(f"reserved manifest name in source: {MANIFEST_NAME}")
-        if path.is_dir():
-            continue
-        if not path.is_file():
-            raise GenerationError(f"unsupported source entry: {path.relative_to(root)}")
-        if path.is_file():
-            relative = path.relative_to(root).as_posix()
-            digest = _sha256(path, cancelled) if cancelled else _sha256(path)
-            files.append({"path": relative, "size": path.stat().st_size, "sha256": digest})
+        entry = _inventory_entry(root, path, published, cancelled)
+        if entry is not None:
+            files.append(entry)
     if not files:
         raise GenerationError("generation contains no strategy files")
     return files
