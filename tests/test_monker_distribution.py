@@ -216,3 +216,26 @@ def test_pinned_reads_hash_only_requested_files_once(
     for _ in range(10):
         assert provider.strategy(node, REFERENCE_HAND) == first
     assert sorted(hashed) == ["0.rng", "2.rng"]
+
+
+@pytest.mark.parametrize("operation", ["current", "pin"])
+def test_manifest_changed_during_verification_cannot_be_pinned(tmp_path, monkeypatch, operation):
+    from preflop_advisor import strategy_generation
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    verify = strategy_generation.verify_generation
+
+    def replace_manifest_after_verification(directory):
+        manifest = verify(directory)
+        path = directory / "generation.json"
+        path.write_bytes(path.read_bytes() + b" ")
+        return manifest
+
+    monkeypatch.setattr(strategy_generation, "verify_generation", replace_manifest_after_verification)
+    resolve = (
+        strategy_generation.current_generation if operation == "current" else strategy_generation.pin_current_generation
+    )
+    with pytest.raises(GenerationError, match="changed while verifying"):
+        resolve(repository)

@@ -103,13 +103,7 @@ def _file_version(path: Path) -> tuple[int, int, int, int, int]:
 
 def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGeneration:
     """Resolve CURRENT and verify its inventory once before a unit of work."""
-    directory = current_generation(repository)
-    manifest_path = directory / MANIFEST_NAME
-    version = _file_version(manifest_path)
-    manifest = _read_manifest(directory)
-    digest = _sha256(manifest_path)
-    if _file_version(manifest_path) != version:
-        raise GenerationError("Strategy manifest changed while pinning the generation.")
+    directory, manifest, digest, version = _verified_current_generation(repository)
     contract = manifest.get("distribution_contract", {})
     nodes = {prefix: tuple(names) for prefix, names in contract.get("nodes", {}).items()}
     hashes = contract.get("files", {})
@@ -453,8 +447,10 @@ def publish_generation(
         raise
 
 
-def current_generation(repository: str | os.PathLike[str]) -> Path:
-    """Resolve and verify CURRENT once; old generation directories are retained."""
+def _verified_current_generation(
+    repository: str | os.PathLike[str],
+) -> tuple[Path, dict[str, Any], str, tuple[int, int, int, int, int]]:
+    """Return the manifest and identity from the same verified file version."""
     repository_root = Path(repository).resolve(strict=True)
     try:
         generation_id = (repository_root / CURRENT_NAME).read_text(encoding="ascii").strip()
@@ -466,9 +462,23 @@ def current_generation(repository: str | os.PathLike[str]) -> Path:
     except ValueError as error:
         raise GenerationError("invalid CURRENT generation id") from error
     directory = _generation_directory(repository_root, generation_id)
-    manifest = verify_generation(directory)
+    manifest_path = directory / MANIFEST_NAME
+    try:
+        version = _file_version(manifest_path)
+        manifest = verify_generation(directory)
+        digest = _sha256(manifest_path)
+        if _file_version(manifest_path) != version:
+            raise GenerationError("Strategy manifest changed while verifying the generation.")
+    except OSError as error:
+        raise GenerationError(f"Cannot verify strategy manifest: {error}") from error
     if manifest["generation_id"] != generation_id:
         raise GenerationError("CURRENT does not match generation manifest")
+    return directory, manifest, digest, version
+
+
+def current_generation(repository: str | os.PathLike[str]) -> Path:
+    """Resolve and verify CURRENT once; old generation directories are retained."""
+    directory, _, _, _ = _verified_current_generation(repository)
     return directory
 
 
