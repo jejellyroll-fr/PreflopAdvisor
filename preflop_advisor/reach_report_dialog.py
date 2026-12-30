@@ -191,6 +191,22 @@ class ReachRowDialog(QDialog):
         heading = QLabel(f"{scope} · Read only\nSource SHA-256: {report.sha256}")
         heading.setWordWrap(True)
         layout.addWidget(heading)
+        self._add_decision_context(layout, report, row)
+        self._add_action_table(layout, row)
+        self.raw_toggle = QPushButton("Show source details")
+        self.raw_toggle.setCheckable(True)
+        layout.addWidget(self.raw_toggle)
+        self.details = QTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setPlainText(json.dumps(report.selection([source_row]), indent=2, ensure_ascii=False))
+        self.details.hide()
+        self.raw_toggle.toggled.connect(self.details.setVisible)
+        layout.addWidget(self.details)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _add_decision_context(self, layout: QVBoxLayout, report: ReachReport, row: dict[str, Any]) -> None:
         identity = row["identity"]
         coverage = "Sampled" if row.get("sampled") is True else "Exact" if row.get("sampled") is False else "Unknown"
         context = QLabel(
@@ -211,6 +227,9 @@ class ReachRowDialog(QDialog):
         )
         evidence.setWordWrap(True)
         layout.addWidget(evidence)
+
+    def _add_action_table(self, layout: QVBoxLayout, row: dict[str, Any]) -> None:
+        identity = row["identity"]
         self.action_table = QTableWidget(len(identity["actions"]), 3, self)
         self.action_table.setHorizontalHeaderLabels(("Action / size", "Frequency", "Conditional EV"))
         self.action_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -221,18 +240,6 @@ class ReachRowDialog(QDialog):
                 self.action_table.setItem(index, column, QTableWidgetItem(value))
         self.action_table.resizeColumnsToContents()
         layout.addWidget(self.action_table)
-        self.raw_toggle = QPushButton("Show source details")
-        self.raw_toggle.setCheckable(True)
-        layout.addWidget(self.raw_toggle)
-        self.details = QTextEdit()
-        self.details.setReadOnly(True)
-        self.details.setPlainText(json.dumps(report.selection([source_row]), indent=2, ensure_ascii=False))
-        self.details.hide()
-        self.raw_toggle.toggled.connect(self.details.setVisible)
-        layout.addWidget(self.details)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
 
 
 class ReachLoadJob(QThread):
