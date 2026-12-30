@@ -13,7 +13,7 @@ import os
 import shutil
 import tempfile
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -24,6 +24,7 @@ from .monker_distribution import DistributionError, validate_declaration, valida
 MANIFEST_NAME = "generation.json"
 CURRENT_NAME = "CURRENT"
 SCHEMA_VERSION = 1
+MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 
 
 class GenerationError(ValueError, PreflopAdvisorError):
@@ -169,10 +170,12 @@ def pin_monker_tree(tree: dict[str, Any]) -> tuple[dict[str, Any], PinnedGenerat
     }, generation
 
 
-def _sha256(path: Path) -> str:
+def _sha256(path: Path, cancelled: Callable[[], bool] | None = None) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            if cancelled and cancelled():
+                raise InterruptedError("Generation verification cancelled")
             digest.update(chunk)
     return digest.hexdigest()
 
@@ -182,22 +185,33 @@ def _context_id(context: Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _inventory(root: Path, *, published: bool = False) -> list[dict[str, Any]]:
-    files: list[dict[str, Any]] = []
+def _inventory_entry(
+    root: Path, path: Path, published: bool, cancelled: Callable[[], bool] | None
+) -> dict[str, Any] | None:
+    if cancelled and cancelled():
+        raise InterruptedError("Generation verification cancelled")
+    if path.is_symlink():
+        raise GenerationError(f"symbolic links are not allowed: {path.relative_to(root)}")
+    if path == root / MANIFEST_NAME:
+        if published and path.is_file():
+            return None
+        raise GenerationError(f"reserved manifest name in source: {MANIFEST_NAME}")
+    if path.is_dir():
+        return None
+    if not path.is_file():
+        raise GenerationError(f"unsupported source entry: {path.relative_to(root)}")
+    digest = _sha256(path, cancelled) if cancelled else _sha256(path)
+    return {"path": path.relative_to(root).as_posix(), "size": path.stat().st_size, "sha256": digest}
+
+
+def _inventory(
+    root: Path, *, published: bool = False, cancelled: Callable[[], bool] | None = None
+) -> list[dict[str, Any]]:
+    files = []
     for path in sorted(root.rglob("*")):
-        if path.is_symlink():
-            raise GenerationError(f"symbolic links are not allowed: {path.relative_to(root)}")
-        if path == root / MANIFEST_NAME:
-            if published and path.is_file():
-                continue
-            raise GenerationError(f"reserved manifest name in source: {MANIFEST_NAME}")
-        if path.is_dir():
-            continue
-        if not path.is_file():
-            raise GenerationError(f"unsupported source entry: {path.relative_to(root)}")
-        if path.is_file():
-            relative = path.relative_to(root).as_posix()
-            files.append({"path": relative, "size": path.stat().st_size, "sha256": _sha256(path)})
+        entry = _inventory_entry(root, path, published, cancelled)
+        if entry is not None:
+            files.append(entry)
     if not files:
         raise GenerationError("generation contains no strategy files")
     return files
@@ -205,7 +219,14 @@ def _inventory(root: Path, *, published: bool = False) -> list[dict[str, Any]]:
 
 def _read_manifest(root: Path) -> dict[str, Any]:
     try:
-        document = json.loads((root / MANIFEST_NAME).read_text(encoding="utf-8"))
+        path = root / MANIFEST_NAME
+        if path.stat().st_size > MAX_MANIFEST_BYTES:
+            raise GenerationError("Generation manifest exceeds the size limit")
+        with path.open("rb") as source:
+            raw = source.read(MAX_MANIFEST_BYTES + 1)
+        if len(raw) > MAX_MANIFEST_BYTES:
+            raise GenerationError("Generation manifest exceeds the size limit")
+        document = json.loads(raw.decode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise GenerationError(f"cannot read generation manifest: {error}") from error
     if not isinstance(document, dict):
@@ -320,15 +341,17 @@ def _expected_files(manifest: dict[str, Any]) -> dict[str, tuple[int, str]]:
     return expected
 
 
-def _validate_inventory(root: Path, manifest: dict[str, Any]) -> None:
+def _validate_inventory(root: Path, manifest: dict[str, Any], cancelled: Callable[[], bool] | None = None) -> None:
     expected = _expected_files(manifest)
-    actual = _inventory(root, published=True)
+    actual = _inventory(root, published=True, cancelled=cancelled)
     actual_map = {row["path"]: (row["size"], row["sha256"]) for row in actual}
     if actual_map != expected:
         raise GenerationError("generation files do not match the manifest inventory")
 
 
-def verify_generation(directory: str | os.PathLike[str]) -> dict[str, Any]:
+def verify_generation(
+    directory: str | os.PathLike[str], *, cancelled: Callable[[], bool] | None = None
+) -> dict[str, Any]:
     """Verify a generation manifest and all listed files; return its document."""
     try:
         root = Path(directory).resolve(strict=True)
@@ -338,7 +361,7 @@ def verify_generation(directory: str | os.PathLike[str]) -> dict[str, Any]:
         raise GenerationError("generation path is not a directory")
     manifest = _read_manifest(root)
     _validate_manifest_identity(manifest)
-    _validate_inventory(root, manifest)
+    _validate_inventory(root, manifest, cancelled)
     return manifest
 
 
@@ -456,6 +479,7 @@ def publish_generation(
 
 def _verified_current_generation(
     repository: str | os.PathLike[str],
+    cancelled: Callable[[], bool] | None = None,
 ) -> tuple[Path, dict[str, Any], str, tuple[int, int, int, int, int]]:
     """Return the manifest and identity from the same verified file version."""
     repository_root = Path(repository).resolve(strict=True)
@@ -472,10 +496,12 @@ def _verified_current_generation(
     manifest_path = directory / MANIFEST_NAME
     try:
         version = _file_version(manifest_path)
-        manifest = verify_generation(directory)
+        manifest = verify_generation(directory, cancelled=cancelled) if cancelled else verify_generation(directory)
         digest = _sha256(manifest_path)
         if _file_version(manifest_path) != version:
             raise GenerationError("Strategy manifest changed while verifying the generation.")
+    except InterruptedError:
+        raise
     except OSError as error:
         raise GenerationError(f"Cannot verify strategy manifest: {error}") from error
     if manifest["generation_id"] != generation_id:
@@ -483,10 +509,18 @@ def _verified_current_generation(
     return directory, manifest, digest, version
 
 
-def current_generation(repository: str | os.PathLike[str]) -> Path:
+def current_generation(repository: str | os.PathLike[str], *, cancelled: Callable[[], bool] | None = None) -> Path:
     """Resolve and verify CURRENT once; old generation directories are retained."""
-    directory, _, _, _ = _verified_current_generation(repository)
+    directory, _, _, _ = _verified_current_generation(repository, cancelled)
     return directory
+
+
+def current_generation_manifest(
+    repository: str | os.PathLike[str], *, cancelled: Callable[[], bool] | None = None
+) -> tuple[Path, dict[str, Any]]:
+    """Return the verified current directory and its manifest from one verification pass."""
+    directory, manifest, _, _ = _verified_current_generation(repository, cancelled)
+    return directory, manifest
 
 
 def select_generation(repository: str | os.PathLike[str], generation_id: str) -> Path:

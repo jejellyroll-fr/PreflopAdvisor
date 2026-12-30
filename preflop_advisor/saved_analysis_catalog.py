@@ -14,6 +14,7 @@ from typing import Any
 from .config_store import LayeredConfig
 from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
 from .reach_report import MAX_BYTES, ReachReport
+from .strategy_generation import MANIFEST_NAME, MAX_MANIFEST_BYTES, current_generation_manifest, verify_generation
 
 SECTION = "SavedAnalysis"
 
@@ -126,7 +127,9 @@ class SavedAnalysis:
             "Frozen policy hash": self.policy_hash or "Unknown",
             "Context": self.context_status,
             "File modified (UTC)": self.file_date,
-            "Rows with EV": f"{self.rows_with_ev}/{self.rows}",
+            "Rows with EV": "Unknown"
+            if self.kind == "published strategy generation"
+            else f"{self.rows_with_ev}/{self.rows}",
             "Quality target": "Unknown",
             "Context identity": self.context_hash or "Unknown",
             **{f"Context {key}": value for key, value in self.dimensions.items()},
@@ -265,6 +268,67 @@ def saved_from_reach(report: ReachReport, *, cancelled: Callable[[], bool] | Non
         file_ctime_ns=stat.st_ctime_ns,
         kind="reach report",
         evidence=evidence,
+    )
+
+
+def _indexed_publication_manifest(
+    path: str | Path, cancelled: Callable[[], bool] | None
+) -> tuple[Path, dict[str, Any], str, os.stat_result]:
+    selected = Path(path).resolve()
+    if cancelled and cancelled():
+        raise InterruptedError("Analysis indexing cancelled")
+    if not selected.is_dir() and selected.name != MANIFEST_NAME:
+        raise ValueError("Select a publication repository or generation manifest")
+    if selected.is_dir():
+        directory, manifest = current_generation_manifest(selected, cancelled=cancelled)
+    else:
+        directory = selected.parent
+        manifest = verify_generation(directory, cancelled=cancelled)
+    manifest_path = directory / MANIFEST_NAME
+    before = manifest_path.stat()
+    with manifest_path.open("rb") as source:
+        raw = source.read(MAX_MANIFEST_BYTES + 1)
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise ValueError("Generation manifest exceeds the size limit")
+    digest = hashlib.sha256(raw).hexdigest()
+    after = _verified_location(manifest_path, digest, MAX_MANIFEST_BYTES, cancelled)
+    if _file_version(before) != _file_version(after) or json.loads(raw) != manifest:
+        raise ValueError("Generation manifest changed during indexing")
+    return manifest_path, manifest, digest, after
+
+
+def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
+    """Index one verified generation, retaining its manifest rather than the mutable CURRENT pointer."""
+    manifest_path, manifest, digest, after = _indexed_publication_manifest(path, cancelled)
+    context = manifest["context"]
+    dimensions = {
+        key: value if type(value) in (str, int) else json.dumps(value, sort_keys=True, separators=(",", ":"))
+        for key, value in context.items()
+    }
+    return SavedAnalysis(
+        path=str(manifest_path),
+        artifact_sha256=digest,
+        source_sha256=digest,
+        policy_hash="",
+        context_hash=manifest["context_id"],
+        dimensions=dimensions,
+        rows=0,
+        rows_with_ev=0,
+        context_status="manifest-verified",
+        file_mtime_ns=after.st_mtime_ns,
+        file_size=after.st_size,
+        file_device=after.st_dev,
+        file_inode=after.st_ino,
+        file_ctime_ns=after.st_ctime_ns,
+        kind="published strategy generation",
+        evidence={
+            "Generation": manifest["generation_id"],
+            "Source": str(manifest["provenance"]["source"]),
+            "Source completion": manifest["source_completion"],
+            "Strategy certification": "Not independently certified",
+            "Economic grading": "Requires a complete source declaration",
+            "Tree navigation": "Requires a compatible simulation provider",
+        },
     )
 
 
