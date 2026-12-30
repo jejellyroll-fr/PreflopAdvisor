@@ -38,6 +38,17 @@ def validate_declaration(
 def _validate_inventory(
     declaration: Any, inventory: list[dict[str, Any]], context_id: str, source: str
 ) -> dict[str, str]:
+    _validate_header(declaration, context_id, source)
+    actual = {row["path"]: row["sha256"] for row in inventory if row["path"].lower().endswith(".rng")}
+    files = declaration.get("files")
+    if not actual or not isinstance(files, dict) or files != actual:
+        raise DistributionError("completion declaration does not match the root .rng inventory")
+    if any(not _FILE.fullmatch(name) for name in actual):
+        raise DistributionError("completion declaration does not match the root .rng inventory")
+    return actual
+
+
+def _validate_header(declaration: Any, context_id: str, source: str) -> None:
     if not isinstance(declaration, dict):
         raise DistributionError("completion declaration must be an object")
     required = {
@@ -51,16 +62,6 @@ def _validate_inventory(
         raise DistributionError("completion declaration does not match schema, source or context")
     if not isinstance(declaration.get("export_id"), str) or not declaration["export_id"].strip():
         raise DistributionError("completion declaration requires an export_id")
-    actual = {row["path"]: row["sha256"] for row in inventory if row["path"].lower().endswith(".rng")}
-    files = declaration.get("files")
-    if (
-        not actual
-        or not isinstance(files, dict)
-        or files != actual
-        or any(not _FILE.fullmatch(name) for name in actual)
-    ):
-        raise DistributionError("completion declaration does not match the root .rng inventory")
-    return actual
 
 
 def _validate_nodes(nodes: Any, actual: dict[str, str]) -> None:
@@ -68,20 +69,26 @@ def _validate_nodes(nodes: Any, actual: dict[str, str]) -> None:
         raise DistributionError("completion declaration requires nodes")
     seen: set[str] = set()
     for prefix, names in nodes.items():
-        if not isinstance(prefix, str) or (prefix and not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", prefix)):
-            raise DistributionError("invalid node prefix")
-        if not isinstance(names, list) or not names:
-            raise DistributionError(f"node {prefix!r} has no actions")
-        for name in names:
-            if not isinstance(name, str) or name not in actual or name in seen:
-                raise DistributionError(f"unknown or duplicate action file at node {prefix!r}")
-            stem = name[:-4]
-            parent = stem.rpartition(".")[0]
-            if parent != prefix:
-                raise DistributionError(f"file {name} does not belong to node {prefix!r}")
-            seen.add(name)
+        _validate_node(prefix, names, actual, seen)
     if seen != set(actual):
         raise DistributionError("completion declaration omits action files")
+
+
+def _validate_node(prefix: Any, names: Any, actual: dict[str, str], seen: set[str]) -> None:
+    if not isinstance(prefix, str) or (prefix and not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", prefix)):
+        raise DistributionError("invalid node prefix")
+    if not isinstance(names, list) or not names:
+        raise DistributionError(f"node {prefix!r} has no actions")
+    for name in names:
+        _validate_action_file(name, prefix, actual, seen)
+
+
+def _validate_action_file(name: Any, prefix: str, actual: dict[str, str], seen: set[str]) -> None:
+    if not isinstance(name, str) or name not in actual or name in seen:
+        raise DistributionError(f"unknown or duplicate action file at node {prefix!r}")
+    if name[:-4].rpartition(".")[0] != prefix:
+        raise DistributionError(f"file {name} does not belong to node {prefix!r}")
+    seen.add(name)
 
 
 def _rows(path: Path) -> Iterator[tuple[str, float]]:
