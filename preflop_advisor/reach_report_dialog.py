@@ -290,7 +290,13 @@ class ReachReportDialog(QDialog):
             return
         temporary: str | None = None
         try:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=Path(path).parent, delete=False) as out:
+            destination = Path(path)
+            if destination.resolve() == self.report.path or (
+                destination.exists() and destination.samefile(self.report.path)
+            ):
+                self.status.setText("Choose a destination other than the source report.")
+                return
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as out:
                 temporary = out.name
                 json.dump(self.report.selection(indices), out, ensure_ascii=False, allow_nan=False, indent=2)
             os.replace(temporary, path)

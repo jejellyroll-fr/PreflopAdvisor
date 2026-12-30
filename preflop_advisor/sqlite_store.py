@@ -356,7 +356,7 @@ def tree_fingerprint(folder: str, ending: str) -> str:
 
 def _strict_range_rows(path: str) -> Iterator[tuple[str, float, float | None]]:
     """Preserve malformed values as invalid rows so strict readers can reject them."""
-    with open(path, "r", encoding="utf-8") as handle:
+    with open(path, "r", encoding="utf-8-sig") as handle:
         lines = (line.strip() for line in handle if line.strip())
         for hand in lines:
             values = parse_values(next(lines, ""))
@@ -388,7 +388,7 @@ def parse_range_file(path: str, normalize: bool = True) -> Iterator[tuple[str, f
         way to ask whether a file *needed* normalising -- telling a Monker 2 export from
         a Monker 1 one is a question about exactly the spelling normalisation erases.
     """
-    with open(path, "r", encoding="utf-8") as handle:
+    with open(path, "r", encoding="utf-8-sig") as handle:
         pending = None
         for raw in handle:
             line = raw.strip()
