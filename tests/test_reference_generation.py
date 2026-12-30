@@ -25,7 +25,11 @@ def test_reference_cannot_overwrite_a_publication_or_current_pointer(tmp_path):
     publish(source, repository)
     generation = pin_current_generation(repository)
     snapshot = ReferenceSnapshot("synthetic", (), ())
-    for destination in (generation.directory / "generation.json", generation.directory / "0.rng", repository / "CURRENT"):
+    for destination in (
+        generation.directory / "generation.json",
+        generation.directory / "0.rng",
+        repository / "CURRENT",
+    ):
         before = destination.read_bytes()
         with pytest.raises(GenerationError, match="publication"):
             write_reference(snapshot, destination)
