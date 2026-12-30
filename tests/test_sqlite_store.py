@@ -1362,3 +1362,11 @@ def test_navigation_reuses_directory_index_until_names_change(small_tree, tree_c
     (Path(small_tree) / "1.rng").write_text("new", encoding="utf-8")
     processor.action_sequences_at([], "SB")
     assert len(scans) == 2
+
+
+def test_repeated_file_decisions_keep_the_same_actions(small_tree, tree_configs):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
+    first = processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+    second = processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+    assert first and second == first
+    assert processor.last_diagnostic is None
