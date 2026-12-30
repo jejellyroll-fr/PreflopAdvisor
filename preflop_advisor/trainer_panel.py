@@ -11,6 +11,7 @@ import json
 import logging
 import random
 import sqlite3
+import uuid
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -48,6 +49,7 @@ from .scoring import SCORING_VERSION
 from .settings import ConfigSource, get
 from .sizings import Sizing
 from .strategy import StrategyProvider, StrategyResult, node_for, node_identity, provider_for, read_strategy
+from .strategy_generation import GenerationError, PinnedGeneration, pin_monker_tree
 from .table_state import table_state
 from .trainer import Question, Session, Spot, Verdict, deal, gradable, grade, hand_for_key
 from .trainer_filters import FilterOptions, TrainerFilter, filtered_spots
@@ -134,6 +136,10 @@ class TrainerPanel(QWidget):
         self.session_source_decision_ids: list[str | None] = []
         self.study_progress: StudyProgress | None = None
         self.study_key: str | None = None
+        self.study_generation: PinnedGeneration | None = None
+        self.study_source_tree: dict[str, Any] | None = None
+        self.study_tree: dict[str, Any] | None = None
+        self.legacy_study_session = uuid.uuid4().hex
         self.study_question_phase: str = "training"
         self.pending_study_item_id: str | None = None
         self.question_study_item_id: str | None = None
@@ -546,7 +552,21 @@ class TrainerPanel(QWidget):
             return
 
         try:
+            if self.study_progress is not None and self.study_generation is not None:
+                if tree != self.study_source_tree:
+                    self.pause_study("Study paused because the selected tree changed.")
+                    self.spot_label.setText("Resume the study from its original tree.")
+                    self.table.show_state(None)
+                    return
+                self.study_generation.check_available()
+                if self.study_tree is not None:
+                    tree = dict(self.study_tree)
             question = self.draw(tree)
+        except GenerationError as error:
+            self.pause_study(str(error))
+            self.spot_label.setText(str(error))
+            self.table.show_state(None)
+            return
         except PreflopAdvisorError as error:
             self.spot_label.setText(str(error))
             self.table.show_state(None)
@@ -927,6 +947,7 @@ class TrainerPanel(QWidget):
         context = {
             "simulation_id": self.simulation_id,
             "strategy_revision": self.strategy_revision,
+            "generation": self.study_generation.identity if self.study_generation else f"legacy:{self.legacy_study_session}",
             "economic_context_id": self.economic_context_id,
             "identity_status": self.identity_status,
             "game": self.game,
@@ -988,6 +1009,12 @@ class TrainerPanel(QWidget):
         if tree is None:
             self.study_status_label.setText(EMPTY_STATE)
             return
+        source_tree = dict(tree)
+        try:
+            tree, generation = pin_monker_tree(tree)
+        except PreflopAdvisorError as error:
+            self.study_status_label.setText(str(error))
+            return
         provider = provider_for(tree, self.tree_reader_configs)
         metadata = provider.metadata()
         self.note_simulation(tree)
@@ -1003,10 +1030,14 @@ class TrainerPanel(QWidget):
         seed = self.study_seed.value()
         budget = self.study_budget.value()
         unique = self.study_candidates(provider, spots, metadata.game, seed)
+        self.study_generation = generation
         key = self.study_context_key(seed, budget)
         study_state = self.load_study_assignment(key, unique, seed, budget)
         if study_state is None:
             return
+        if generation is not None:
+            self.study_source_tree = source_tree
+            self.study_tree = dict(tree)
         assignment, arms = study_state
         policy = cast(StudyPolicy, self.study_policy_choice.currentData())
         self.activate_study(key, assignment, arms, policy, budget, seed)
@@ -1016,6 +1047,9 @@ class TrainerPanel(QWidget):
         self.pause_study("A new study is starting.")
         self.study_progress = None
         self.study_key = None
+        self.study_generation = None
+        self.study_source_tree = None
+        self.study_tree = None
         self.study_question_phase = "training"
         self.session_spots = []
         self.session_source_decision_ids = []
@@ -1056,6 +1090,7 @@ class TrainerPanel(QWidget):
         self.study_status_label.setText(
             f"{policy.title()} arm · {progress.completed}/{budget} answers · "
             f"shared family holdout: {len(assignment.holdout_ids)} items · seed {seed}"
+            + (" · legacy source, session only" if self.study_generation is None else "")
         )
         comparison = self.study_comparison_summary(key)
         if comparison:
@@ -1154,6 +1189,9 @@ class TrainerPanel(QWidget):
         self.history.save_study(f"{self.study_key}:{progress.policy}", progress)
         self.study_progress = None
         self.study_key = None
+        self.study_generation = None
+        self.study_source_tree = None
+        self.study_tree = None
         self.question_study_item_id = None
         self.pending_study_item_id = None
         self.study_status_label.setText(f"Study paused: {reason} Open Study to resume the pending item.")
