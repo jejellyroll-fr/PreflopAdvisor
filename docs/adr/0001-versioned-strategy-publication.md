@@ -60,6 +60,12 @@ For a published directory, the derived database lives under the repository's
 SHA-256, SQLite schema version, range reader version and file extension. A separate
 SQLite lock in that directory serializes builds across processes and is released
 on process exit. Cache files and SQLite journals never belong in the generation.
+The builder records the database SHA-256 in a sibling `.sha256` file. Opening a
+published cache verifies the digest and uses a read-only immutable SQLite
+connection. A missing or mismatched digest triggers a rebuild. A file-version
+check around each lookup rejects changes made after opening. Unexpected SQLite
+sidecars cause file fallback. This detects accidental cache changes and is not a
+signature against an actor able to replace both the database and its digest.
 If the cache cannot be created or opened, the reader falls back to the range files.
 Legacy folders retain their existing `preflop.db` behavior.
 

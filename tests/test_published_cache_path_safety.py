@@ -10,7 +10,7 @@ from preflop_advisor.strategy_generation import current_generation, verify_gener
 from .test_strategy_generation import _publish
 
 
-@pytest.mark.parametrize("linked_path", ["cache", "database", "lock", "journal"])
+@pytest.mark.parametrize("linked_path", ["cache", "database", "digest", "lock", "journal"])
 def test_published_cache_symlinks_cannot_write_into_generation(tmp_path, linked_path):
     source = tmp_path / "source"
     source.mkdir()
@@ -27,6 +27,7 @@ def test_published_cache_symlinks_cannot_write_into_generation(tmp_path, linked_
         database.parent.mkdir(parents=True)
         link = {
             "database": database,
+            "digest": Path(f"{database}.sha256"),
             "lock": database.parent / "build-lock.db",
             "journal": Path(f"{database}-journal"),
         }[linked_path]
