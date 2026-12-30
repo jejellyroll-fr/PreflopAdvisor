@@ -10,6 +10,7 @@ from typing import Any
 
 from .config_store import LayeredConfig
 from .poker_eval_analysis import AnalysisInspection
+from .reach_report import ReachReport
 
 SECTION = "SavedAnalysis"
 
@@ -76,6 +77,29 @@ def saved_from_inspection(inspection: AnalysisInspection) -> SavedAnalysis:
         context_status=inspection.context_identity_status,
         file_mtime_ns=stat.st_mtime_ns,
         file_size=stat.st_size,
+    )
+
+
+def saved_from_reach(report: ReachReport) -> SavedAnalysis:
+    """Index a descriptive reach report using the existing local catalog."""
+    stat = report.path.stat()
+    contexts = [row["identity"] for row in report.rows]
+    context_hash = hashlib.sha256(
+        json.dumps(contexts, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return SavedAnalysis(
+        path=str(report.path),
+        artifact_sha256=report.sha256,
+        source_sha256=report.sha256,
+        policy_hash="",
+        context_hash=context_hash,
+        dimensions={"mode": report.document["mode"], "schema": report.document["schema"]},
+        rows=len(report.rows),
+        rows_with_ev=sum(row.get("ev") is not None for row in report.rows),
+        context_status="producer-declared",
+        file_mtime_ns=stat.st_mtime_ns,
+        file_size=stat.st_size,
+        kind="reach report",
     )
 
 
