@@ -26,3 +26,15 @@ all mutant statuses, survivor diffs and an unreviewed triage sheet. Reviewers
 classify the survivors in the sheet before making any coverage claim.
 
 Classify surviving mutants as a potential user-visible defect, uncovered branch, equivalent mutation, defensive code, or no material business impact. Add a regression test when it expresses an observable invariant; do not add tests solely to kill a mutation. Record killed, survived, no-tests, skipped, timeout, and infrastructure-error counts separately. A mutation percentage alone is not a certification claim.
+
+## Scoring review
+
+The [scoring partition from run 52754662260](https://github.com/jejellyroll-fr/PreflopAdvisor/actions/runs/52754662260)
+used revision `0e8d54f899c30919ea397b3326df38d0ce7245ba` and input fingerprint
+`c44fbeff9aad80732af309871da442f908b73297f84365a208ea5fda25eef318`.
+Its report contained 90 killed, 19 survived and 252 not checked. The last
+category includes mutants outside the selected patterns and is not a count of
+executed tests. The [review sheet](mutation-reviews/0e8d54f-scoring.tsv) records
+the assessment of all 19 survivors. The added scoring contract tests cover
+observable refusal reasons, best-action selection and returned EVs. A new
+campaign is needed to measure the effect of those tests.
