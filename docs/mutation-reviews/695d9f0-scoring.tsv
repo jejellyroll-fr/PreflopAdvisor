@@ -1,0 +1,2 @@
+mutant	classification	reviewer_notes
+preflop_advisor.monker_distribution.x_validate_declaration__mutmut_17	equivalent	Inspected current diff. typing.cast returns its argument unchanged at runtime.

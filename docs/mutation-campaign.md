@@ -61,3 +61,35 @@ mutants include functions outside the selected patterns. The review identifies
 potential defects and defensive checks for follow-up. New restore tests cover
 held-out item leakage, invalid metrics, schedule isolation and completion times.
 Their effect on mutation results requires a fresh run.
+
+## Local macOS follow-up
+
+At revision `695d9f020959a9f217955811784467f1cd6cdd49`, all four partitions
+completed on macOS arm64 with `mutmut==3.10.0`. The checkout fingerprint was
+`44302db235921e608e647959e4fd541e79eb77e4ab83af28ae2ddfa399b1894b`.
+The runner copies the entire package into each mutation workspace to prevent
+imports from resolving to an unrelated editable installation.
+
+| Partition | Killed | Survived | Not checked | Review |
+| --- | ---: | ---: | ---: | --- |
+| Scoring | 108 | 1 | 274 | [Review](mutation-reviews/695d9f0-scoring.tsv) |
+| Generation | 162 | 78 | 1,497 | [Review](mutation-reviews/695d9f0-generation.tsv) |
+| Distribution | 58 | 0 | 1,034 | None |
+| Chronology | 119 | 38 | 882 | [Review](mutation-reviews/695d9f0-chronology.tsv) |
+
+Generation and chronology classifications carry forward the earlier review
+for matching mutant identifiers and unchanged function ASTs. They remain
+provisional until the corresponding mutation diffs are independently compared.
+The scoring survivor was inspected directly and changes only the type argument
+to `typing.cast`, which leaves the runtime value unchanged. Potential defects
+and uncovered branches in the review sheets remain follow-up work. These local
+results do not establish Linux results or release certification.
+
+SHA-256 of each `results.txt` and `survivors.diff`, respectively:
+
+| Partition | Results | Survivor diff |
+| --- | --- | --- |
+| Scoring | `82accca56d29238ef01c3a6b626a65e42ca9cb132a6cd7c9342b43eacd7339eb` | `d09f35d9d52338f7f99964f9b9c1698c3180773fbb10c6b113162e7354b67d10` |
+| Generation | `bf30cfb7765d74ad73b741ac6da65e83f58e827c74ec486b41872a71eebcbdae` | `e62ee5279be31632e9856157b0a52aee0c6fb1c473fa0bc78b788ab79013af1f` |
+| Distribution | `34170b39e75fac3fe465d9e3cc4623ac331b8510d25f8664f6c91a789ddddeaa` | No survivors |
+| Chronology | `305c6816e0025d4e33aa764f05582b1b0d749b8a6e428a5b5ed84bd6abc27bf3` | `8a0af2e4396cf1de838f4d0fef7a41567f95d42d3f2a6a7eb4aa49941af3120d` |
