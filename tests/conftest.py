@@ -175,3 +175,26 @@ def qapp():
     if app is None:
         app = QApplication([])
     yield app
+
+
+@pytest.fixture
+def assume_legacy_economics_for_ui(monkeypatch):
+    """Isolate UI behavior using legacy sample ranges with assumed EV provenance.
+
+    Publication eligibility is tested separately against real generation contracts.
+    """
+    from dataclasses import replace
+
+    from preflop_advisor.monker_provider import MonkerRangeProvider
+
+    original = MonkerRangeProvider.strategy
+
+    def strategy(provider, node, hand):
+        return tuple(
+            replace(result, economic_refusal=None)
+            if result.economic_refusal == "source_completion_unverified"
+            else result
+            for result in original(provider, node, hand)
+        )
+
+    monkeypatch.setattr(MonkerRangeProvider, "strategy", strategy)
