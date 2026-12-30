@@ -1,0 +1,429 @@
+{
+  "schema": "preflopadvisor-publication-benchmark/v1",
+  "revision": "6f2d0c004056449382bba3760f194430be66f0c3",
+  "working_tree_dirty": false,
+  "environment": {
+    "os": "macOS-27.0.1-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpu_model": "Apple M5",
+    "host_class": "local-arm64",
+    "python": "3.12.14",
+    "sqlite": "3.53.1"
+  },
+  "repetitions": 5,
+  "tiers": {
+    "small": {
+      "observed": {
+        "corpus": {
+          "fingerprint": "d15c4feb4ac0aea6dd5a732d7bea0c9d57f5d6bae539a434864916fae707d2fd",
+          "range_files": 3,
+          "range_bytes": 1330967
+        },
+        "samples": {
+          "publish": {
+            "n": 5,
+            "median": 3.863,
+            "mad": 0.138,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "publish_cpu": {
+            "n": 5,
+            "median": 3.84,
+            "mad": 0.139,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "verify": {
+            "n": 5,
+            "median": 0.803,
+            "mad": 0.0308,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "pin": {
+            "n": 5,
+            "median": 0.8117,
+            "mad": 0.002,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_first": {
+            "n": 5,
+            "median": 0.5393,
+            "mad": 0.0092,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_cached": {
+            "n": 5,
+            "median": 0.0185,
+            "mad": 0.0003,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "rollback": {
+            "n": 5,
+            "median": 0.9746,
+            "mad": 0.0414,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          }
+        },
+        "peak_process_rss_bytes": 29491200,
+        "publication_python_peak_bytes": 1576251
+      },
+      "synthetic_validated": {
+        "corpus": {
+          "fingerprint": "22a12907ba32bd1d001c45b29b15402cefa4f9fa20f5791759817636ae23018c",
+          "range_files": 3,
+          "range_bytes": 6912
+        },
+        "samples": {
+          "publish": {
+            "n": 5,
+            "median": 3.1503,
+            "mad": 0.1525,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "publish_cpu": {
+            "n": 5,
+            "median": 3.09,
+            "mad": 0.137,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "verify": {
+            "n": 5,
+            "median": 0.3075,
+            "mad": 0.0171,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "pin": {
+            "n": 5,
+            "median": 0.3437,
+            "mad": 0.0149,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_first": {
+            "n": 5,
+            "median": 0.0745,
+            "mad": 0.0023,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_cached": {
+            "n": 5,
+            "median": 0.019,
+            "mad": 0.0007,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "rollback": {
+            "n": 5,
+            "median": 0.5524,
+            "mad": 0.023,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          }
+        },
+        "peak_process_rss_bytes": 29032448,
+        "publication_python_peak_bytes": 1072714
+      }
+    },
+    "medium": {
+      "observed": {
+        "corpus": {
+          "fingerprint": "460d0356eadbeeed5042b7e7053855800a24ebf4e7faadcfb6e5c97436a4bb56",
+          "range_files": 12,
+          "range_bytes": 5856577
+        },
+        "samples": {
+          "publish": {
+            "n": 5,
+            "median": 13.9998,
+            "mad": 0.1676,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "publish_cpu": {
+            "n": 5,
+            "median": 13.95,
+            "mad": 0.145,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "verify": {
+            "n": 5,
+            "median": 2.8859,
+            "mad": 0.0421,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "pin": {
+            "n": 5,
+            "median": 2.8927,
+            "mad": 0.0574,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_first": {
+            "n": 5,
+            "median": 0.5377,
+            "mad": 0.0074,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_cached": {
+            "n": 5,
+            "median": 0.0186,
+            "mad": 0.0005,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "rollback": {
+            "n": 5,
+            "median": 3.2138,
+            "mad": 0.0488,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          }
+        },
+        "peak_process_rss_bytes": 30097408,
+        "publication_python_peak_bytes": 1593253
+      },
+      "synthetic_validated": {
+        "corpus": {
+          "fingerprint": "4b2aa6aabc5457c26f33cc6b4ecaa0583fab64bfec9dca73dea918d4d38af73d",
+          "range_files": 12,
+          "range_bytes": 27648
+        },
+        "samples": {
+          "publish": {
+            "n": 5,
+            "median": 8.4266,
+            "mad": 0.2285,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "publish_cpu": {
+            "n": 5,
+            "median": 8.323,
+            "mad": 0.264,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "verify": {
+            "n": 5,
+            "median": 0.8565,
+            "mad": 0.0627,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "pin": {
+            "n": 5,
+            "median": 0.8007,
+            "mad": 0.0452,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_first": {
+            "n": 5,
+            "median": 0.0747,
+            "mad": 0.001,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_cached": {
+            "n": 5,
+            "median": 0.019,
+            "mad": 0.001,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "rollback": {
+            "n": 5,
+            "median": 1.0378,
+            "mad": 0.0415,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          }
+        },
+        "peak_process_rss_bytes": 29212672,
+        "publication_python_peak_bytes": 1093658
+      }
+    },
+    "full": {
+      "observed": {
+        "corpus": {
+          "fingerprint": "1073ccc25b76adb1c11f83981ac2897da2102b2848b4c1f8190cdb3299c4f557",
+          "range_files": 31,
+          "range_bytes": 15386669
+        },
+        "samples": {
+          "publish": {
+            "n": 5,
+            "median": 36.5488,
+            "mad": 0.93,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "publish_cpu": {
+            "n": 5,
+            "median": 36.081,
+            "mad": 0.546,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "verify": {
+            "n": 5,
+            "median": 7.5854,
+            "mad": 0.1146,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "pin": {
+            "n": 5,
+            "median": 7.3829,
+            "mad": 0.0128,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_first": {
+            "n": 5,
+            "median": 0.5493,
+            "mad": 0.001,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_cached": {
+            "n": 5,
+            "median": 0.0198,
+            "mad": 0.0005,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "rollback": {
+            "n": 5,
+            "median": 7.9179,
+            "mad": 0.0198,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          }
+        },
+        "peak_process_rss_bytes": 30834688,
+        "publication_python_peak_bytes": 1635662
+      },
+      "synthetic_validated": {
+        "corpus": {
+          "fingerprint": "97aa57333e3f8e8a2891f809786954c76fc1035f79c7f986b4a119aba29ea986",
+          "range_files": 31,
+          "range_bytes": 71424
+        },
+        "samples": {
+          "publish": {
+            "n": 5,
+            "median": 18.4173,
+            "mad": 0.1936,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "publish_cpu": {
+            "n": 5,
+            "median": 18.264,
+            "mad": 0.173,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "verify": {
+            "n": 5,
+            "median": 1.9263,
+            "mad": 0.0073,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "pin": {
+            "n": 5,
+            "median": 1.68,
+            "mad": 0.0081,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_first": {
+            "n": 5,
+            "median": 0.0749,
+            "mad": 0.0022,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "node_check_cached": {
+            "n": 5,
+            "median": 0.0188,
+            "mad": 0.0009,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          },
+          "rollback": {
+            "n": 5,
+            "median": 2.1674,
+            "mad": 0.0931,
+            "p95": null,
+            "p99": null,
+            "unit": "ms"
+          }
+        },
+        "peak_process_rss_bytes": 29294592,
+        "publication_python_peak_bytes": 1142884
+      }
+    }
+  },
+  "limitations": [
+    "Observed publications have no producer completion declaration. Validated runs use 128 synthetic hands per action.",
+    "RSS is the isolated worker process high-water mark before allocation tracing.",
+    "Python allocation peak is measured in a separate publication and excludes native allocations."
+  ]
+}
