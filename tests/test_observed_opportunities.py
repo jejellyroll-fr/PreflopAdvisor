@@ -102,6 +102,23 @@ def test_export_refuses_a_document_that_does_not_match_the_manifest(tmp_path) ->
         load_opportunities(path, NodeMatcher([]))
 
 
+def test_fpdb_flat_review_entry_is_read_as_a_single_hand(tmp_path) -> None:
+    document = export_payload()
+    row = document["decisions"][0]  # type: ignore[index]
+    row["review"] = row["review"]["hands"][0]
+    report = load_opportunities(write_export(tmp_path, document), NodeMatcher([]))
+    assert report.exported_decisions == 1
+    assert report.decision_spots == ("bu_unopened",)
+
+
+def test_flat_review_with_an_unknown_version_is_refused(tmp_path) -> None:
+    document = export_payload()
+    row = document["decisions"][0]  # type: ignore[index]
+    row["review"] = {**row["review"]["hands"][0], "version": 999}
+    with pytest.raises(ValueError, match="version"):
+        load_opportunities(write_export(tmp_path, document), NodeMatcher([]))
+
+
 def test_export_refuses_duplicate_scoped_decision_ids(tmp_path) -> None:
     document = export_payload()
     document["decisions"].append(dict(document["decisions"][0]))  # type: ignore[index]
@@ -138,3 +155,12 @@ def test_export_refuses_hand_metadata_outside_declared_selection_scope(tmp_path)
 
     with pytest.raises(ValueError, match="conflicts with the PLO4 cash 6-max selection"):
         load_opportunities(path, NodeMatcher([]))
+
+
+def test_flat_review_accepts_the_hand_id_alias(tmp_path) -> None:
+    document = export_payload()
+    row = document["decisions"][0]  # type: ignore[index]
+    hand = row["review"]["hands"][0]
+    hand["id"] = hand.pop("hand_id")
+    row["review"] = hand
+    assert load_opportunities(write_export(tmp_path, document), NodeMatcher([])).exported_decisions == 1
