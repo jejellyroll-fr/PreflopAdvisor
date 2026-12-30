@@ -116,13 +116,7 @@ def _reference_row(
     match = entry.match
     pinned, legal, provider = _reference_context(entry, matcher)
     comparison = _compatibility(entry)
-    reason = _exclusion_reason(comparison, pinned, entry, legal)
-    rake = _verified_rake(entry, matcher) if not reason else None
-    if not reason and rake is None:
-        reason = "rake_unverified"
-    descriptors = _action_descriptors(entry, provider) if not reason else []
-    if descriptors is None:
-        reason = "action_sizing_unavailable"
+    reason, rake, descriptors = _reference_evidence(entry, matcher, comparison, pinned, legal, provider)
     eligible = not reason
     actions = _reference_actions(entry) if eligible else []
     identity = (entry.decision.hand.hand_id, entry.decision.index)
@@ -143,6 +137,26 @@ def _reference_row(
     }
 
 
+def _reference_evidence(
+    entry: ReviewedDecision,
+    matcher: NodeMatcher,
+    comparison: str,
+    pinned: PinnedGeneration | None,
+    legal: tuple[str, ...],
+    provider: StrategyProvider | None,
+) -> tuple[str, Rake | None, list[dict[str, Any]]]:
+    reason = _exclusion_reason(comparison, pinned, entry, legal)
+    if reason:
+        return reason, None, []
+    rake = _verified_rake(entry, matcher)
+    if rake is None:
+        return "rake_unverified", None, []
+    descriptors = _action_descriptors(entry, provider)
+    if descriptors is None:
+        return "action_sizing_unavailable", None, []
+    return "", rake, descriptors
+
+
 def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher) -> Rake | None:
     """Require a known, matching rake before exporting a frequency as exact."""
     catalog_entry = matcher.catalog.entry(entry.match.simulation)
@@ -153,16 +167,26 @@ def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher) -> Rake | None
     observed = Rake(hand.rake_percent, hand.rake_cap, hand.rake_cap_unit, hand.rake_profile).resolved(
         matcher.catalog.profiles
     )
-    if source.percent is None or observed.percent is None or source.cap is None or observed.cap is None:
-        return None
-    values = (source.percent, observed.percent, source.cap, observed.cap)
-    if not all(math.isfinite(value) and value >= 0 for value in values):
-        return None
-    if not source.cap_unit or source.cap_unit.casefold() != observed.cap_unit.casefold():
-        return None
-    if abs(source.percent - observed.percent) > 1e-9 or abs(source.cap - observed.cap) > 1e-9:
+    if not _matching_rakes(source, observed):
         return None
     return source
+
+
+def _matching_rakes(source: Rake, observed: Rake) -> bool:
+    if source.percent is None or observed.percent is None or source.cap is None or observed.cap is None:
+        return False
+    return _matching_rake_values(source, observed, source.percent, observed.percent, source.cap, observed.cap)
+
+
+def _matching_rake_values(
+    source: Rake, observed: Rake, source_percent: float, observed_percent: float, source_cap: float, observed_cap: float
+) -> bool:
+    values = (source_percent, observed_percent, source_cap, observed_cap)
+    if not all(math.isfinite(value) and value >= 0 for value in values):
+        return False
+    if not source.cap_unit or source.cap_unit.casefold() != observed.cap_unit.casefold():
+        return False
+    return abs(source_percent - observed_percent) <= 1e-9 and abs(source_cap - observed_cap) <= 1e-9
 
 
 def _source_context(entry: ReviewedDecision, provider: StrategyProvider | None, rake: Rake | None) -> dict[str, Any]:
@@ -198,30 +222,41 @@ def _action_descriptors(entry: ReviewedDecision, provider: StrategyProvider | No
     node = entry.match.node
     if provider is None or node is None:
         return None
-    metadata, sizings = provider.metadata(), provider.sizings()
     result: list[dict[str, Any]] = []
     seen: set[tuple[str, float | None]] = set()
     for action in provider.legal_actions(node):
-        kind = _provider_action_kind(action, sizings)
-        amount = None
-        if kind == "Raise":
-            amount = raise_to_bb(list(node.path), node.hero, action, metadata, sizings)
-            if amount is None or not math.isfinite(amount) or amount <= 0:
-                return None
-        elif kind not in {"Fold", "Call", "Check"}:
+        descriptor = _action_descriptor(entry, provider, action)
+        if descriptor is None:
             return None
-        elif kind == "Call":
-            to_call = entry.decision.taken.to_call_bb
-            if to_call is None or not math.isfinite(to_call) or to_call < 0:
-                return None
-            if to_call == 0:
-                kind = "Check"
+        kind, amount = descriptor
         identity = (kind, amount)
         if identity in seen:
             return None
         seen.add(identity)
         result.append({"action": action, "kind": kind, "to_bb": amount})
     return result
+
+
+def _action_descriptor(
+    entry: ReviewedDecision, provider: StrategyProvider, action: str
+) -> tuple[str, float | None] | None:
+    node = entry.match.node
+    if node is None:
+        return None
+    sizings = provider.sizings()
+    kind = _provider_action_kind(action, sizings)
+    if kind == "Raise":
+        amount = raise_to_bb(list(node.path), node.hero, action, provider.metadata(), sizings)
+        return (kind, amount) if amount is not None and math.isfinite(amount) and amount > 0 else None
+    if kind == "Call":
+        return _call_descriptor(entry.decision.taken.to_call_bb)
+    return (kind, None) if kind in {"Fold", "Check"} else None
+
+
+def _call_descriptor(to_call: float | None) -> tuple[str, float | None] | None:
+    if to_call is None or not math.isfinite(to_call) or to_call < 0:
+        return None
+    return ("Check" if to_call == 0 else "Call"), None
 
 
 def _reference_actions(entry: ReviewedDecision) -> list[dict[str, Any]]:
