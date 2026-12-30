@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -151,10 +150,13 @@ class SavedAnalysisDialog(QDialog):
     def scan_completed(self, entry: SavedAnalysis, actions: tuple[str, ...]) -> None:
         if self.job is None or self.job.isInterruptionRequested():
             return
-        if self.operation in {"inspect", "relocate"} and self.target is not None:
-            if entry.artifact_sha256 != self.target.artifact_sha256:
-                self.status.setText("The file differs from the indexed report. Rescan to add a new revision.")
-                return
+        if (
+            self.operation in {"inspect", "relocate"}
+            and self.target is not None
+            and entry.artifact_sha256 != self.target.artifact_sha256
+        ):
+            self.status.setText("The file differs from the indexed report. Rescan to add a new revision.")
+            return
         if self.operation == "inspect":
             self.status.setText(
                 f"Validated report · {entry.rows} rows · actions: {', '.join(actions)} · {entry.context_status}. Diagnostic only."
