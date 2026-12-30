@@ -205,6 +205,44 @@ def test_observed_publication_rejects_changed_range_files(tmp_path, tree_configs
 
 
 @pytest.mark.parametrize("use_database", ["yes", "no"])
+@pytest.mark.parametrize("changed_file", ["2.rng", "generation.json"])
+def test_pinned_processor_rejects_changes_without_provider_guard(tmp_path, tree_configs, use_database, changed_file):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    configs = {**dict(tree_configs), "UseDatabase": use_database}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    processor = provider.processor
+    assert provider.generation is not None
+    assert (processor.store is not None) == (use_database == "yes")
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+
+    (provider.generation.directory / changed_file).write_text("changed", encoding="utf-8")
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert provider.generation.identity in (processor.last_diagnostic or "")
+
+
+def test_pinned_processor_discards_sqlite_rows_if_publication_moves_during_read(tmp_path, tree_configs, monkeypatch):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    configs = {**dict(tree_configs), "UseDatabase": "yes"}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    processor = provider.processor
+    assert provider.generation is not None and processor.store is not None
+    lookup = processor.store.lookup_hands
+
+    def changing_lookup(requests):
+        rows = lookup(requests)
+        (provider.generation.directory / "2.rng").write_text("changed", encoding="utf-8")
+        return rows
+
+    monkeypatch.setattr(processor.store, "lookup_hands", changing_lookup)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert "2.rng" in (processor.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("use_database", ["yes", "no"])
 @pytest.mark.parametrize("declared_complete", [True, False])
 def test_pinned_reads_hash_only_requested_files_once(
     tmp_path, tree_configs, monkeypatch, use_database, declared_complete
