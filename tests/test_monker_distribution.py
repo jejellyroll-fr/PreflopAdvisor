@@ -123,3 +123,25 @@ def test_scoring_requires_the_pinned_complete_export(tmp_path, tree_configs, use
     (provider.generation.directory / "2.rng").write_text("(3K)(4A)\n0.75;100\n", encoding="utf-8")
     assert not provider.strategy(node, REFERENCE_HAND)
     assert "changed actions" in (provider.last_diagnostic or "")
+
+
+def test_five_card_suited_group_is_valid(tmp_path):
+    source = setup_source(tmp_path)
+    for name, frequency in (("0.rng", "0.25"), ("2.rng", "0.75")):
+        (source / name).write_text(f"(23456)\n{frequency};1\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    assert pin_current_generation(repository).source_complete
+
+
+@pytest.mark.parametrize("use_database", ["yes", "no"])
+def test_bom_prefixed_ranges_are_read_after_validation(tmp_path, tree_configs, use_database):
+    source = setup_source(tmp_path)
+    for path in source.glob("*.rng"):
+        path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    configs = {**dict(tree_configs), "UseDatabase": use_database}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    result = provider.strategy(node_for("SB", []), REFERENCE_HAND)
+    assert result and not strategy_issue(result)
