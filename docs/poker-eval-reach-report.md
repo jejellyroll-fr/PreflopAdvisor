@@ -11,9 +11,10 @@ where required, conditional reach and weighted totals. Independent jobs retain
 their individual tree and generation identities. A source change requires
 reindexing before reopening a saved report.
 
-The table displays action IDs and frequencies, conditional reach, exposure and
-declared sampling status. Selecting a row shows its full source identity,
-utility units and available conditional EVs. Coverage details retain excluded
+The table displays action IDs and frequencies, conditional reach, exposure,
+declared sampling status, conditional EVs and the source utility. Missing EVs
+are labeled unavailable. Selecting a row shows its full source identity.
+Coverage details retain excluded
 and censored targets. Filters use the actor, street, line, supplied texture labels
 and board characteristics. Board characteristics use clubs-first card indices.
 A straight change means the last card increases the maximum number of distinct

@@ -35,7 +35,20 @@ from .reach_report import ReachReport, board_changes, load_reach_report
 
 DISPLAY = Qt.ItemDataRole.DisplayRole
 SORT = Qt.ItemDataRole.UserRole
-HEADERS = ("Target", "Board", "Actor", "Street", "Line", "Actions", "Reach", "Exposure", "Coverage", "Generation")
+HEADERS = (
+    "Target",
+    "Board",
+    "Actor",
+    "Street",
+    "Line",
+    "Actions",
+    "Reach",
+    "Exposure",
+    "Coverage",
+    "Generation",
+    "Conditional EVs",
+    "Utility",
+)
 
 
 def _board(cards: list[int]) -> str:
@@ -50,6 +63,12 @@ def _line(identity: dict[str, Any]) -> str:
 def _values(row: dict[str, Any]) -> tuple[Any, ...]:
     identity = row["identity"]
     actions = " / ".join(f"{a} {f:.1%}" for a, f in zip(identity["actions"], row["frequencies"], strict=True))
+    ev = row.get("ev")
+    evs = (
+        " / ".join(f"{a} {v:.6g}" for a, v in zip(identity["actions"], ev, strict=True))
+        if ev is not None
+        else "Unavailable"
+    )
     coverage = "Sampled" if row.get("sampled") is True else "Exact" if row.get("sampled") is False else "Unknown"
     return (
         str(row["id"]),
@@ -62,6 +81,8 @@ def _values(row: dict[str, Any]) -> tuple[Any, ...]:
         row["exposure"],
         coverage,
         identity["generation"],
+        evs,
+        identity["utility"],
     )
 
 
@@ -227,6 +248,19 @@ class ReachReportDialog(QDialog):
     def load(self, path: str) -> None:
         if self.job is not None:
             return
+        # A failed or cancelled replacement must not leave the previous report
+        # available for export under the newly selected source.
+        old_model, old_proxy = self.model, self.proxy
+        self.table.setModel(None)
+        self.model = self.proxy = None
+        self.report = None
+        self.export.setEnabled(False)
+        self.coverage.setEnabled(False)
+        self.detail.clear()
+        if old_proxy:
+            old_proxy.deleteLater()
+        if old_model:
+            old_model.deleteLater()
         self.open_button.setEnabled(False)
         self.cancel.setEnabled(True)
         self.status.setText("Validating report…")
