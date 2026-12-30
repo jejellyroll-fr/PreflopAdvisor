@@ -35,7 +35,11 @@ jobs are labeled separately from cards under a shared prefix. These differences
 do not establish a causal effect or an economic grade.
 
 Selected rows can be exported locally as `preflop-reach-selection/v1` with
-the source digest, original identities and report assumptions. The report is
+the source digest, original identities and report assumptions. The additive
+`selected_summary` contains exposure-weighted frequencies, EV coverage and
+conditional EVs for the selected rows only. The aggregate values in
+`assumptions` describe the full source report. Empty or zero-exposure
+selections have no frequency or EV estimate. The report is
 descriptive. It cannot establish a full continuation or enable economic grading
 or training without an independently eligible provider. Missing EVs remain
 unavailable.

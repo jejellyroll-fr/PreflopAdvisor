@@ -79,12 +79,23 @@ class ReachReport:
 
     def selection(self, indices: list[int]) -> dict[str, Any]:
         """Preserve producer assumptions and original identities in a local selection."""
+        if any(type(index) is not int or not 0 <= index < len(self.rows) for index in indices):
+            raise ValueError("selection contains an invalid source row index")
+        selected = list(dict.fromkeys(indices))
+        summary = self.summary(selected)
         return {
             "schema": SELECTION_SCHEMA,
             "source_sha256": self.sha256,
             "source_schema": SCHEMA,
             "assumptions": {k: v for k, v in self.document.items() if k != "rows"},
-            "rows": [self.rows[i] for i in dict.fromkeys(indices)],
+            "rows": [self.rows[i] for i in selected],
+            "selected_summary": {
+                "scope": "selected_rows",
+                "exposure": summary.exposure,
+                "frequencies": dict(summary.frequencies) if summary.frequencies is not None else None,
+                "ev_coverage": summary.ev_coverage,
+                "conditional_evs": dict(summary.conditional_evs) if summary.conditional_evs is not None else None,
+            },
             "certified": False,
         }
 
