@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
@@ -14,12 +16,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from .config_store import LayeredConfig
-from .poker_eval_analysis import inspect_analysis_jsonl
+from .poker_eval_analysis import AnalysisRow, inspect_analysis_jsonl
 from .reach_report import load_reach_report
 from .reach_report_dialog import ReachReportDialog
 from .saved_analysis_catalog import (
@@ -30,14 +33,58 @@ from .saved_analysis_catalog import (
     saved_from_reach,
 )
 
+PREVIEW_ROWS = 100
+
+
+@dataclass(frozen=True)
+class AnalysisPreview:
+    """A bounded view of the same validated snapshot used for indexing."""
+
+    rows: tuple[AnalysisRow, ...]
+    hand_mapping: str
+    weight_status: str
+    ev_units: str | None
+
+
+class AnalysisPreviewDialog(QDialog):
+    """Display concrete report rows without enabling grading or tree navigation."""
+
+    def __init__(self, entry: SavedAnalysis, preview: AnalysisPreview, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Analysis diagnostics")
+        self.resize(900, 500)
+        layout = QVBoxLayout(self)
+        details = QLabel(
+            f"Read-only · Showing {len(preview.rows)} of {entry.rows} rows\n"
+            f"Artifact: {entry.artifact_sha256}\n"
+            f"Mapping: {preview.hand_mapping} · Reach: {preview.weight_status} · "
+            f"EV units: {preview.ev_units or 'unknown'}\n"
+            "Economic grading and adjacent-node navigation are unavailable."
+        )
+        details.setWordWrap(True)
+        layout.addWidget(details)
+        self.table = QTableWidget(len(preview.rows), 4, self)
+        self.table.setHorizontalHeaderLabels(("Row", "Hand identity", "Action frequencies", "Conditional EVs"))
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        for index, row in enumerate(preview.rows):
+            frequencies = " / ".join(f"{a.descriptor} {a.probability:.2%}" for a in row.actions)
+            evs = " / ".join(
+                f"{a.descriptor} {a.conditional_ev:g}" for a in row.actions if a.conditional_ev is not None
+            )
+            for column, value in enumerate((str(row.ordinal), row.hand_id, frequencies, evs or "Unavailable")):
+                self.table.setItem(index, column, QTableWidgetItem(value))
+        self.table.resizeColumnsToContents()
+        layout.addWidget(self.table)
+
 
 class AnalysisIndexJob(QThread):
     completed = Signal(object, object)
     failed = Signal(str)
 
-    def __init__(self, path: str, parent: QWidget) -> None:
+    def __init__(self, path: str, parent: QWidget, *, preview: bool = False) -> None:
         super().__init__(parent)
         self.path = path
+        self.preview = preview
 
     def run(self) -> None:
         try:
@@ -49,7 +96,19 @@ class AnalysisIndexJob(QThread):
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
                 return
-            self.completed.emit(saved_from_inspection(inspection), inspection.action_descriptors)
+            preview = None
+            if self.preview:
+                eligibility = inspection.producer_eligibility
+                if eligibility is not None and not eligibility.display:
+                    reasons = ", ".join(eligibility.refusal_reasons) or "no reason supplied"
+                    raise ValueError(f"Producer does not permit display: {reasons}")
+                preview = AnalysisPreview(
+                    tuple(islice(inspection.iter_rows(cancelled=self.isInterruptionRequested), PREVIEW_ROWS)),
+                    inspection.hand_mapping,
+                    inspection.weight_semantics_status,
+                    inspection.conditional_ev_units,
+                )
+            self.completed.emit(saved_from_inspection(inspection), preview)
         except InterruptedError:
             return
         except (OSError, ValueError) as error:
@@ -79,6 +138,12 @@ class SavedAnalysisDialog(QDialog):
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setSortingEnabled(True)
         layout.addWidget(self.table)
+        self.details = QTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setPlaceholderText("Select a report to inspect its evidence and source identity.")
+        self.details.setMaximumHeight(160)
+        self.table.itemSelectionChanged.connect(self.selection_changed)
+        layout.addWidget(self.details)
         buttons = QHBoxLayout()
         for label, action in (
             ("Index file…", self.index_file),
@@ -125,6 +190,10 @@ class SavedAnalysisDialog(QDialog):
         items = self.table.selectedItems()
         return self.entries.get(items[0].data(Qt.ItemDataRole.UserRole)) if items else None
 
+    def selection_changed(self) -> None:
+        entry = self.selected()
+        self.details.setPlainText(entry.details() if entry else "")
+
     def index_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Index analysis", "", "Analysis reports (*.jsonl *.json);;All files (*)"
@@ -159,7 +228,7 @@ class SavedAnalysisDialog(QDialog):
         if self.job is not None:
             return
         self.operation, self.target = operation, target
-        self.job = AnalysisIndexJob(path, self)
+        self.job = AnalysisIndexJob(path, self, preview=operation == "inspect")
         self.job.completed.connect(self.scan_completed)
         self.job.failed.connect(self.scan_failed)
         self.job.finished.connect(self.scan_finished)
@@ -167,7 +236,7 @@ class SavedAnalysisDialog(QDialog):
         self.cancel.setEnabled(True)
         self.job.start()
 
-    def scan_completed(self, entry: SavedAnalysis, actions: tuple[str, ...]) -> None:
+    def scan_completed(self, entry: SavedAnalysis, preview: AnalysisPreview | None) -> None:
         if self.job is None or self.job.isInterruptionRequested():
             return
         if (
@@ -178,9 +247,9 @@ class SavedAnalysisDialog(QDialog):
             self.status.setText("The file differs from the indexed report. Rescan to add a new revision.")
             return
         if self.operation == "inspect":
-            self.status.setText(
-                f"Validated report · {entry.rows} rows · actions: {', '.join(actions)} · {entry.context_status}. Diagnostic only."
-            )
+            self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
+            if preview is not None:
+                AnalysisPreviewDialog(entry, preview, self).exec()
         else:
             old_key = self.target.key if self.operation == "relocate" and self.target else None
             save_analysis(self.config, entry, old_key)

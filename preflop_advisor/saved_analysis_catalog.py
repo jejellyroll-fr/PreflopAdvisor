@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ class SavedAnalysis:
     file_mtime_ns: int
     file_size: int
     kind: str = "partial analysis report"
+    evidence: dict[str, str | int | float] = field(default_factory=dict)
 
     @property
     def key(self) -> str:
@@ -58,13 +60,46 @@ class SavedAnalysis:
                 self.context_status,
                 *self.dimensions.keys(),
                 *self.dimensions.values(),
+                self.file_date,
+                *self.evidence.keys(),
+                *self.evidence.values(),
             )
         ).lower()
+
+    @property
+    def file_date(self) -> str:
+        """UTC modification date of the indexed file, not a solve creation date."""
+        return datetime.fromtimestamp(self.file_mtime_ns / 1_000_000_000, timezone.utc).isoformat(timespec="seconds")
+
+    def details(self) -> str:
+        facts = {
+            "Artifact SHA-256": self.artifact_sha256,
+            "Source SHA-256": self.source_sha256,
+            "Frozen policy hash": self.policy_hash or "Unknown",
+            "Context": self.context_status,
+            "File modified (UTC)": self.file_date,
+            "Rows with EV": f"{self.rows_with_ev}/{self.rows}",
+            "Quality target": "Unknown",
+            **self.evidence,
+        }
+        return "\n".join(f"{key}: {value}" for key, value in facts.items())
 
 
 def saved_from_inspection(inspection: AnalysisInspection) -> SavedAnalysis:
     """Record only facts exposed by the validated artifact."""
     stat = inspection.path.stat()
+    eligibility = inspection.producer_eligibility
+    evidence: dict[str, str | int | float] = {
+        "Hand mapping": inspection.hand_mapping or "Unknown",
+        "Reach semantics": inspection.weight_semantics_status or "Unknown",
+        "EV units": inspection.conditional_ev_units or "Unknown",
+        "Economic grading": "Unavailable",
+        "Tree navigation": "Unavailable",
+    }
+    if eligibility is not None:
+        evidence["Producer display"] = "Allowed" if eligibility.display else "Refused"
+        evidence["Producer weighted aggregation"] = "Allowed" if eligibility.weighted_aggregation else "Refused"
+        evidence["Producer refusals"] = ", ".join(eligibility.refusal_reasons) or "None declared"
     return SavedAnalysis(
         path=str(inspection.path),
         artifact_sha256=inspection.artifact_sha256,
@@ -77,6 +112,7 @@ def saved_from_inspection(inspection: AnalysisInspection) -> SavedAnalysis:
         context_status=inspection.context_identity_status,
         file_mtime_ns=stat.st_mtime_ns,
         file_size=stat.st_size,
+        evidence=evidence,
     )
 
 
@@ -87,6 +123,18 @@ def saved_from_reach(report: ReachReport) -> SavedAnalysis:
     context_hash = hashlib.sha256(
         json.dumps(contexts, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
+    generations = sorted({row["identity"]["generation"] for row in report.rows})
+    evidence: dict[str, str | int | float] = {
+        "Generation count": len(generations),
+        "Generations": (", ".join(generations[:16]) or "Unknown") + (" (first 16)" if len(generations) > 16 else ""),
+        "Completed mass": report.document["completed_mass"],
+        "Expected mass": report.document["expected_mass"],
+        "Censored mass": report.document["censored_mass"],
+        "Chance model": report.document["chance_model"],
+        "Warnings": ", ".join(map(str, report.document["warnings"])) or "None declared",
+        "Economic grading": "Unavailable",
+        "Tree navigation": "Unavailable",
+    }
     return SavedAnalysis(
         path=str(report.path),
         artifact_sha256=report.sha256,
@@ -100,6 +148,7 @@ def saved_from_reach(report: ReachReport) -> SavedAnalysis:
         file_mtime_ns=stat.st_mtime_ns,
         file_size=stat.st_size,
         kind="reach report",
+        evidence=evidence,
     )
 
 
