@@ -281,7 +281,10 @@ def _payload_decision(
     # FPDB's opportunity row carries one v1 hand entry. Standalone review
     # exports carry the same entry inside the review document envelope.
     if "hands" not in payload:
-        if not all(key in payload for key in ("hand_id", "actions", "selected_decision")):
+        if not (
+            ("hand_id" in payload or "id" in payload)
+            and all(key in payload for key in ("actions", "selected_decision"))
+        ):
             raise ValueError(f"decision {row_number} has no hand-review entry")
         payload = {
             "schema": payload.get("schema", PAYLOAD_SCHEMA),
