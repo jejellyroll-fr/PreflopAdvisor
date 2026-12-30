@@ -1,0 +1,70 @@
+{
+  "config": {
+    "include_exact_times": false,
+    "include_hero_cards": true,
+    "include_hero_name": false,
+    "include_room": false,
+    "include_site_hand_no": false
+  },
+  "content_hash": "sha256:3156124e3aff80754a72d027a8baa7df809f80d5780db7a82576e9937e739d1a",
+  "counts": {
+    "decisions": 3,
+    "hands": 3
+  },
+  "coverage": {
+    "candidate_hands": 3,
+    "eligible_decisions": 3,
+    "eligible_hands": 3,
+    "exclusions": {},
+    "exported_decisions": 3,
+    "unavailable": 0
+  },
+  "generator": {
+    "name": "fpdb-3 research_preflop_opportunities",
+    "version": "3.11.1"
+  },
+  "kind": "observed_preflop_opportunities",
+  "redactions": [
+    {
+      "field": "hero_name",
+      "reason": "player names stay out of the export by default"
+    },
+    {
+      "field": "site",
+      "reason": "room names stay out of the export by default"
+    },
+    {
+      "field": "site_hand_no",
+      "reason": "site hand numbers stay out of the export by default"
+    },
+    {
+      "field": "table",
+      "reason": "table names stay out of the export by default"
+    },
+    {
+      "field": "tournament",
+      "reason": "event identifiers stay out of the export by default"
+    }
+  ],
+  "schema": "fpdb-3.preflop-opportunities",
+  "schema_version": 1,
+  "selection": {
+    "filters": {
+      "game": [
+        "omahahi"
+      ]
+    },
+    "hero": null,
+    "method": "all_eligible",
+    "scope": {
+      "game": "PLO",
+      "game_type": "ring",
+      "table_size": 6
+    },
+    "spots": [
+      "bu_unopened",
+      "bu_facing_limpers",
+      "bb_vs_bu_open"
+    ]
+  }
+}
