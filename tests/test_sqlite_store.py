@@ -1271,6 +1271,40 @@ def test_unreadable_snapshot_retries_and_preserves_cause(small_tree, tree_config
     assert "range access denied" in (processor.last_diagnostic or "")
 
 
+@pytest.mark.parametrize("recover", [False, True])
+def test_post_read_fingerprint_failure_retries_without_publishing_rows(small_tree, tree_configs, monkeypatch, recover):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
+    fingerprint = sqlite_store.tree_fingerprint
+    calls = 0
+
+    def intermittent_fingerprint(*args):
+        nonlocal calls
+        calls += 1
+        if calls % 2 == 0 and (not recover or calls == 2):
+            raise PermissionError("post-read access denied")
+        return fingerprint(*args)
+
+    monkeypatch.setattr(sqlite_store, "tree_fingerprint", intermittent_fingerprint)
+    rows = processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+    if recover:
+        assert calls == 4
+        assert rows == [["Fold", 0.25, -100.0], ["RaisePot", 0.75, 1500.0]]
+        assert processor.last_diagnostic is None
+    else:
+        assert calls == 6
+        assert rows == []
+        assert processor.last_diagnostic == "Range folder is unavailable: post-read access denied"
+
+
+def test_malformed_file_action_cannot_be_hidden_by_a_complete_remaining_frequency(small_tree, tree_configs):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;bad\n", encoding="utf-8")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n1.0;12\n", encoding="utf-8")
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert "Malformed entry for Fold" in (processor.last_diagnostic or "")
+
+
 def test_invalid_sqlite_distribution_does_not_retry_from_files(small_tree, tree_configs, monkeypatch):
     folder = Path(small_tree)
     (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n", encoding="utf-8")
