@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
 
 from . import theme
 from .config_store import LayeredConfig
+from .saved_analysis_dialog import SavedAnalysisDialog
 from .simulation_catalog import (
     CatalogEntry,
     Rake,
@@ -167,6 +168,9 @@ class CatalogPanel(QWidget):
         self.refresh_button.setMinimumHeight(38)
         self.refresh_button.clicked.connect(self.refresh)
         buttons.addWidget(self.refresh_button)
+        reports = QPushButton("Saved analysis reports…")
+        reports.clicked.connect(self.show_saved_analyses)
+        buttons.addWidget(reports)
         buttons.addStretch(1)
         layout.addLayout(buttons)
 
@@ -205,6 +209,9 @@ class CatalogPanel(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.scroller)
+
+    def show_saved_analyses(self) -> None:
+        SavedAnalysisDialog(self.config, self).exec()
 
     def metadata_form(self) -> QGridLayout:
         """The editable declarations of one simulation, as a grid of one line per theme."""
