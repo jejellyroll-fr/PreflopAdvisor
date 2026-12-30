@@ -32,3 +32,23 @@ eligible decision has weight one. An empty eligible set has no frequency rate.
 The response omits player names, notes, file paths and cards. Publication handles
 are checked before the atomic file replacement; cancellation or an unavailable
 manifest leaves the destination untouched.
+
+## Cross-reader verification
+
+The positive integration probe extends the synthetic FPDB fixture with declared
+cash context and rake and uses a synthetic pinned strategy. It checks two exact
+references with raise probabilities 0.2 and 0.8, one unmatched decision, reordered
+responses, and stale or incomplete references. The FPDB comparator reports an
+expected count of 1 and coverage of 2/3. The bridge in
+`tests/fpdb_reference_probe.py` is test-only and handles these fixture rules.
+It does not establish a production FPDB wire adapter or certify a real solve.
+
+To run against a prepared FPDB checkout at commit
+`23583a4b4246c7abc0786b27709362831c79bebc` with its dependencies installed
+in a separate Python environment, set `FPDB_SOURCE` to the checkout and
+`FPDB_PYTHON` to that environment's Python executable.
+
+```sh
+FPDB_SOURCE=/path/to/fpdb FPDB_PYTHON=/path/to/fpdb-venv/bin/python \
+  uv run pytest --no-cov tests/test_fpdb_positive_reference.py
+```
