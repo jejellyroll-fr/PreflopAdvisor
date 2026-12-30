@@ -34,6 +34,30 @@ def _timed(function: Any, *args: Any, **kwargs: Any) -> tuple[Any, float, float]
     return result, (time.perf_counter_ns() - wall) / 1_000_000, (time.process_time_ns() - cpu) / 1_000_000
 
 
+def _measure_iteration(publish: Any, repository: Path, samples: dict[str, list[float]]) -> None:
+    first, wall, cpu = _timed(publish, repository)
+    samples["publish"].append(wall)
+    samples["publish_cpu"].append(cpu)
+    generation = repository / "generations" / first
+    _, wall, _ = _timed(verify_generation, generation)
+    samples["verify"].append(wall)
+    pin, wall, _ = _timed(pin_current_generation, repository)
+    samples["pin"].append(wall)
+    names = list(pin.node_files.get("", ()))
+    if not names:
+        raise ValueError("source requires root range files")
+    for metric in ("node_check_first", "node_check_cached"):
+        valid, wall, _ = _timed(pin.check_node, names)
+        if not valid:
+            raise RuntimeError("published root node failed verification")
+        samples[metric].append(wall)
+    publish(repository)
+    _, wall, _ = _timed(select_generation, repository, first)
+    samples["rollback"].append(wall)
+    if pin_current_generation(repository).generation_id != first:
+        raise RuntimeError("rollback did not restore the selected generation")
+
+
 def measure(source: Path, repetitions: int, completion: dict[str, Any] | None = None) -> dict[str, Any]:
     """Measure observed publications without claiming source completion."""
     if not 1 <= repetitions <= 100:
@@ -57,27 +81,7 @@ def measure(source: Path, repetitions: int, completion: dict[str, Any] | None = 
         root = Path(directory)
         for index in range(repetitions):
             repository = root / str(index)
-            first, wall, cpu = _timed(publish, repository)
-            samples["publish"].append(wall)
-            samples["publish_cpu"].append(cpu)
-            generation = repository / "generations" / first
-            _, wall, _ = _timed(verify_generation, generation)
-            samples["verify"].append(wall)
-            pin, wall, _ = _timed(pin_current_generation, repository)
-            samples["pin"].append(wall)
-            names = list(pin.node_files.get("", ()))
-            if not names:
-                raise ValueError("source requires root range files")
-            for metric in ("node_check_first", "node_check_cached"):
-                valid, wall, _ = _timed(pin.check_node, names)
-                if not valid:
-                    raise RuntimeError("published root node failed verification")
-                samples[metric].append(wall)
-            publish(repository)
-            _, wall, _ = _timed(select_generation, repository, first)
-            samples["rollback"].append(wall)
-            if pin_current_generation(repository).generation_id != first:
-                raise RuntimeError("rollback did not restore the selected generation")
+            _measure_iteration(publish, repository, samples)
             shutil.rmtree(repository)
         peak_rss = rss_peak_bytes()
         tracemalloc.start()
@@ -147,6 +151,24 @@ def _worker(source: Path, repetitions: int, mode: str, pipe: Any) -> None:
         pipe.close()
 
 
+def _run_worker(source: Path, repetitions: int, mode: str, label: str) -> dict[str, Any]:
+    context = multiprocessing.get_context("spawn")
+    receive, send = context.Pipe(duplex=False)
+    process = context.Process(target=_worker, args=(source, repetitions, mode, send))
+    process.start()
+    send.close()
+    try:
+        success, result = receive.recv()
+    except EOFError as error:
+        raise RuntimeError(f"{label} {mode} worker exited without a result") from error
+    finally:
+        receive.close()
+        process.join()
+    if process.exitcode != 0 or not success or not isinstance(result, dict):
+        raise RuntimeError(f"{label} {mode} benchmark failed: {result}")
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tree", type=Path, default=Path("ranges/HU-100bb-with-limp"))
@@ -183,21 +205,7 @@ def main() -> None:
         for label, source in copy_tiers(args.tree, Path(directory)).items():
             report["tiers"][label] = {}
             for mode in ("observed", "synthetic_validated"):
-                context = multiprocessing.get_context("spawn")
-                receive, send = context.Pipe(duplex=False)
-                process = context.Process(target=_worker, args=(source, args.repetitions, mode, send))
-                process.start()
-                send.close()
-                try:
-                    success, result = receive.recv()
-                except EOFError as error:
-                    raise RuntimeError(f"{label} {mode} worker exited without a result") from error
-                finally:
-                    receive.close()
-                    process.join()
-                if process.exitcode != 0 or not success:
-                    raise RuntimeError(f"{label} {mode} benchmark failed: {result}")
-                report["tiers"][label][mode] = result
+                report["tiers"][label][mode] = _run_worker(source, args.repetitions, mode, label)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
