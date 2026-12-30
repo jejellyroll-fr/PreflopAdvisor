@@ -411,14 +411,15 @@ class SavedAnalysisDialog(QDialog):
         if isinstance(preview, AnalysisPreview):
             AnalysisPreviewDialog(entry, preview, self).exec()
 
+    def _matches_selected_artifact(self, entry: SavedAnalysis) -> bool:
+        if self.operation not in {"inspect", "relocate", "explore"} or self.target is None:
+            return True
+        return entry.artifact_sha256 == self.target.artifact_sha256
+
     def scan_completed(self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | None) -> None:
         if self.job is None or self.job.isInterruptionRequested():
             return
-        if (
-            self.operation in {"inspect", "relocate", "explore"}
-            and self.target is not None
-            and entry.artifact_sha256 != self.target.artifact_sha256
-        ):
+        if not self._matches_selected_artifact(entry):
             self.status.setText("The file differs from the indexed report. Rescan to add a new revision.")
             return
         if self.operation == "explore" and isinstance(preview, PublishedExplorer):
