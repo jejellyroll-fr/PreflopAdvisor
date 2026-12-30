@@ -1,0 +1,146 @@
+"""Measure isolated published-cache builds, reopens and point lookups."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import platform
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from preflop_advisor import sqlite_store
+from preflop_advisor.strategy_generation import current_generation, publish_generation
+from scripts.benchmark_strategy_reads import HAND, code_revision, corpus_fingerprint, cpu_model, summarize
+
+
+def measure(source: Path, repetitions: int, lookups: int, host_class: str | None = None) -> dict[str, Any]:
+    """Publish a private copy and measure the actual published SQLite reader."""
+    if repetitions < 1 or lookups < 1:
+        raise ValueError("repetitions and lookups must be positive")
+    fingerprint = corpus_fingerprint(source)
+    files = sorted(source.glob("*.rng"))
+    if not files:
+        raise ValueError("source has no range files")
+    samples: dict[str, list[float]] = {"cold_build": [], "warm_reopen": [], "lookup": []}
+    with tempfile.TemporaryDirectory(prefix="preflop-published-bench-") as temporary:
+        root = Path(temporary)
+        copied = root / "source"
+        copied.mkdir()
+        for file in files:
+            shutil.copyfile(file, copied / file.name)
+        if corpus_fingerprint(copied) != fingerprint or corpus_fingerprint(source) != fingerprint:
+            raise RuntimeError("source changed while copying")
+        repository = root / "publication"
+        publish_generation(
+            copied, repository, context={"game": "PLO4"}, provenance={"source": "benchmark-copy", "format": "rng"}
+        )
+        generation = current_generation(repository)
+
+        def open_store(metric: str) -> sqlite_store.TreeStore:
+            started = time.perf_counter_ns()
+            store = sqlite_store.get_store(str(generation), ".rng")
+            samples[metric].append((time.perf_counter_ns() - started) / 1_000_000)
+            if store is None or store.lookup_hand("0.rng", HAND) is None:
+                raise RuntimeError("published store cannot serve the representative hand")
+            return store
+
+        try:
+            for _ in range(repetitions):
+                sqlite_store.clear_stores()
+                cache = repository / "cache"
+                if cache.exists():
+                    shutil.rmtree(cache)
+                open_store("cold_build")
+                sqlite_store.clear_stores()
+                store = open_store("warm_reopen")
+                for _ in range(lookups):
+                    started = time.perf_counter_ns()
+                    row = store.lookup_hand("0.rng", HAND)
+                    samples["lookup"].append((time.perf_counter_ns() - started) / 1_000_000)
+                    if row is None:
+                        raise RuntimeError("published lookup failed")
+        finally:
+            sqlite_store.clear_stores()
+    revision, dirty = code_revision()
+    return {
+        "schema": "preflopadvisor-published-cache-benchmark/v1",
+        "revision": revision,
+        "working_tree_dirty": dirty,
+        "environment": {
+            "os": platform.platform(),
+            "machine": platform.machine(),
+            "python": sys.version.split()[0],
+            "sqlite": sqlite3.sqlite_version,
+            "cpu_model": cpu_model(),
+            "host_class": host_class,
+        },
+        "corpus": {
+            "fingerprint": fingerprint,
+            "range_files": len(files),
+            "range_bytes": sum(p.stat().st_size for p in files),
+        },
+        "settings": {"repetitions": repetitions, "lookups_per_repetition": lookups, "hand": HAND},
+        "samples": {key: summarize(values) for key, values in samples.items()},
+        "limitations": [
+            "Publication and source copying are excluded from timings.",
+            "Only the selected corpus and one representative lookup are measured.",
+        ],
+    }
+
+
+def compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, float]:
+    """Return median percentage changes only for comparable clean runs."""
+    for report in (before, after):
+        if (
+            report.get("schema") != "preflopadvisor-published-cache-benchmark/v1"
+            or not report.get("revision")
+            or report.get("working_tree_dirty") is not False
+            or not report.get("environment", {}).get("host_class")
+            or not report.get("environment", {}).get("cpu_model")
+        ):
+            raise ValueError("comparison requires clean revisions and identified hosts")
+    for key in ("environment", "corpus", "settings"):
+        if before[key] != after[key]:
+            raise ValueError(f"incomparable {key}")
+    for metric in ("cold_build", "warm_reopen", "lookup"):
+        if before["samples"][metric]["median"] <= 0 or after["samples"][metric]["median"] <= 0:
+            raise ValueError(f"invalid median for {metric}")
+    return {
+        metric: (after["samples"][metric]["median"] / before["samples"][metric]["median"] - 1) * 100
+        for metric in ("cold_build", "warm_reopen", "lookup")
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tree", type=Path, default=Path("ranges/HU-100bb-with-limp"))
+    parser.add_argument("--repetitions", type=int, default=5)
+    parser.add_argument("--lookups", type=int, default=1000)
+    parser.add_argument("--host-class", help="Operator-declared comparable host class")
+    parser.add_argument("--compare", nargs=2, type=Path, metavar=("BEFORE", "AFTER"))
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if not 1 <= args.repetitions <= 100 or not 1 <= args.lookups <= 100_000:
+        parser.error("repetitions must be 1..100 and lookups 1..100000")
+    try:
+        if args.compare:
+            before, after = (json.loads(path.read_text(encoding="utf-8")) for path in args.compare)
+            report = compare(before, after)
+        else:
+            report = measure(args.tree, args.repetitions, args.lookups, args.host_class)
+    except (OSError, ValueError, KeyError) as error:
+        parser.error(str(error))
+    result = json.dumps(report, indent=2) + "\n"
+    if args.output:
+        args.output.write_text(result, encoding="utf-8")
+    else:
+        print(result, end="")
+
+
+if __name__ == "__main__":
+    main()

@@ -101,3 +101,28 @@ increase over the measured starting high-water mark. This is process-wide
 `ru_maxrss`, not live or phase-attributed memory. Prior third-wave timings are
 not treated as directly comparable because their timing/sampling methodology
 and memory instrumentation differ.
+
+### Published cache benchmark
+
+Measure a privately copied publication separately from the legacy-folder benchmark.
+
+```sh
+uv run python -m scripts.benchmark_published_cache --tree ranges/HU-100bb-with-limp --repetitions 5 --lookups 1000 --output /tmp/published-cache.json
+```
+
+The report separates cold construction, reopening an existing cache and direct
+point lookups. Publication and copying are excluded. The representative hand
+must exist in `0.rng`. The report records the corpus fingerprint and environment.
+Run on the same host and corpus when assessing changes. Cache verification and
+lookup safety checks are included in the measured reader operations. This is
+a storage benchmark and does not certify strategy completeness.
+
+For comparisons, declare the same host class in both runs and compare their
+reports. The command rejects dirty revisions and mismatched environments,
+corpora or settings. Deltas are descriptive percentages of medians.
+
+```sh
+uv run python -m scripts.benchmark_published_cache --host-class local-arm64 --output /tmp/before.json
+uv run python -m scripts.benchmark_published_cache --host-class local-arm64 --output /tmp/after.json
+uv run python -m scripts.benchmark_published_cache --compare /tmp/before.json /tmp/after.json
+```
