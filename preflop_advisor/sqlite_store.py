@@ -522,10 +522,9 @@ class TreeStore:
             self._prepare_published_cache()
         else:
             self.fingerprint = self._build_if_needed()
-        self._open_cache_connection()
-        assert self._conn is not None
-        self._conn.execute("PRAGMA query_only=ON")
-        cursor = self._conn.execute("SELECT DISTINCT filename FROM hands")
+        conn = self._open_cache_connection()
+        conn.execute("PRAGMA query_only=ON")
+        cursor = conn.execute("SELECT DISTINCT filename FROM hands")
         self._filenames = frozenset(row[0] for row in cursor)
         try:
             with os.scandir(self.folder) as entries:
@@ -556,15 +555,16 @@ class TreeStore:
         if manifest is None or _manifest_digest(manifest) != self._cache_manifest_digest:
             raise RangeFilesChanging(f"Generation manifest changed while building {self.db_path}")
 
-    def _open_cache_connection(self) -> None:
+    def _open_cache_connection(self) -> sqlite3.Connection:
         if not self._published_cache:
             self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
-            return
+            return self._conn
         self._published_cache_version = _verified_cache_version(Path(self.db_path))
         if self._published_cache_version is None:
             raise RangeFilesChanging(f"Published cache changed while opening {self.db_path}")
         self._conn = sqlite3.connect(_read_only_cache_uri(self.db_path), uri=True, check_same_thread=False)
         self._check_cache_version()
+        return self._conn
 
     def _build_if_needed(self) -> str:
         """Bring the database in step with the range files, and say what it was built from.
