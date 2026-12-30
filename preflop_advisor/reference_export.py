@@ -22,9 +22,9 @@ def _digest(value: object) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def row_reference(hand_id: str, action_index: int) -> str:
-    """Reproducible opaque reference to an exported FPDB decision."""
-    return _digest({"hand_id": hand_id, "action_index": action_index})
+def row_reference(manifest_digest: str, hand_id: int | str, action_index: int) -> str:
+    """Match the identity used by FPDB's observed_from_export."""
+    return _digest({"manifest": manifest_digest, "hand": hand_id, "action": action_index})
 
 
 def generations_of(matcher: NodeMatcher) -> tuple[PinnedGeneration, ...]:
@@ -51,7 +51,7 @@ class ReferenceSnapshot:
         rows = self.rows
         return {
             "schema": "preflopadvisor.fpdb-frequency-reference",
-            "schema_version": 1,
+            "schema_version": 2,
             "source_manifest_digest": self.manifest_digest,
             "weighting": "one-per-exact-frequency-eligible-observed-decision",
             "counts": {
@@ -67,11 +67,18 @@ class ReferenceSnapshot:
 
 
 def reference_snapshot(
-    manifest: Mapping[str, Any], reviewed: Sequence[ReviewedDecision], matcher: NodeMatcher
+    manifest: Mapping[str, Any],
+    reviewed: Sequence[ReviewedDecision],
+    matcher: NodeMatcher,
+    *,
+    source_hand_ids: Mapping[tuple[str, int], int | str] | None = None,
 ) -> ReferenceSnapshot:
     generations = generations_of(matcher)
-    rows = tuple(_reference_row(entry, matcher) for entry in reviewed)
-    snapshot = ReferenceSnapshot(_digest(manifest), rows, generations)
+    digest = manifest.get("content_hash")
+    if not isinstance(digest, str) or not digest:
+        raise ValueError("FPDB source manifest content_hash is required")
+    rows = tuple(_reference_row(entry, matcher, digest, source_hand_ids) for entry in reviewed)
+    snapshot = ReferenceSnapshot(digest, rows, generations)
     snapshot.check_available()
     return snapshot
 
@@ -98,15 +105,22 @@ def _exclusion_reason(comparison: str, generation: object, entry: ReviewedDecisi
     return ""
 
 
-def _reference_row(entry: ReviewedDecision, matcher: NodeMatcher) -> dict[str, Any]:
+def _reference_row(
+    entry: ReviewedDecision,
+    matcher: NodeMatcher,
+    digest: str,
+    source_hand_ids: Mapping[tuple[str, int], int | str] | None,
+) -> dict[str, Any]:
     match = entry.match
     pinned, legal = _reference_context(entry, matcher)
     comparison = _compatibility(entry)
     reason = _exclusion_reason(comparison, pinned, entry, legal)
     eligible = not reason
     actions = _reference_actions(entry) if eligible else []
+    identity = (entry.decision.hand.hand_id, entry.decision.index)
+    hand_id = source_hand_ids[identity] if source_hand_ids is not None else identity[0]
     return {
-        "row_reference": row_reference(entry.decision.hand.hand_id, entry.decision.index),
+        "row_reference": row_reference(digest, hand_id, identity[1]),
         "action_index": entry.decision.index,
         "generation": pinned.identity if pinned else None,
         "context_id": pinned.context_id if pinned else None,

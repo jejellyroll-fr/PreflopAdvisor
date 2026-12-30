@@ -12,6 +12,8 @@ from preflop_advisor.strategy_generation import GenerationError, pin_current_gen
 
 from .test_hand_review import FakeSimulation, act, hand_of, matcher_over
 
+MANIFEST = {"content_hash": "sha256:" + "a" * 64}
+
 
 def publish(source, repository):
     return publish_generation(
@@ -55,14 +57,14 @@ def test_review_and_reference_keep_the_selected_generation_when_current_changes(
     reviewed = review(during_publication(), matcher)
     assert pin_current_generation(repository).generation_id != first
     assert generation.directory.joinpath("0.rng").read_text(encoding="utf-8") == "0.6"
-    snapshot = reference_snapshot({"sample": "synthetic"}, reviewed, matcher)
+    snapshot = reference_snapshot(MANIFEST, reviewed, matcher)
     assert all(row["generation"] == generation.identity for row in snapshot.rows)
     assert all(row["frequency_eligible"] for row in snapshot.rows)
     assert not any(row["ev_eligible"] for row in snapshot.rows)
     assert [row["actions"][0]["probability"] for row in snapshot.rows] == [0.6, 0.6]
     for action in (None, "NotALegalAction"):
         invalid = replace(reviewed[0], match=replace(reviewed[0].match, taken_action=action))
-        refused = reference_snapshot({"sample": "synthetic"}, [invalid], matcher).rows[0]
+        refused = reference_snapshot(MANIFEST, [invalid], matcher).rows[0]
         assert not refused["frequency_eligible"]
         assert not refused["ev_eligible"]
         assert refused["exclusion_reason"] == "chosen_action_unavailable"
@@ -88,7 +90,7 @@ def test_reference_does_not_replace_output_when_pinned_manifest_changes(tmp_path
     simulation.generation = generation
     matcher = matcher_over(simulation)
     reviewed = review(hand_of(act("SB", "Call")).decisions(), matcher)
-    snapshot = reference_snapshot({"sample": "synthetic"}, reviewed, matcher)
+    snapshot = reference_snapshot(MANIFEST, reviewed, matcher)
     output = tmp_path / "reference.json"
     output.write_text("previous", encoding="utf-8")
     (generation.directory / "generation.json").write_text("changed", encoding="utf-8")
