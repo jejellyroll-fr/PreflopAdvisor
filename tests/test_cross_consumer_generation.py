@@ -1,5 +1,6 @@
 """One publication remains pinned across review, export and study identity."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace
@@ -106,8 +107,21 @@ def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_conf
             history.close()
         write_reference(snapshot, tmp_path / "reference.json")
 
-        (generation.directory / "generation.json").write_text("changed", encoding="utf-8")
-        with pytest.raises(GenerationError):
-            write_reference(snapshot, tmp_path / "reference.json")
+        output = tmp_path / "reference.json"
+        previous = output.read_bytes()
+        manifest_path = generation.directory / "generation.json"
+        original_manifest = manifest_path.read_bytes()
+        changed_manifest = json.loads(original_manifest)
+        changed_manifest["annotation"] = "same generation label, changed bytes"
+        manifest_path.write_text(json.dumps(changed_manifest), encoding="utf-8")
+        with pytest.raises(GenerationError, match="manifest changed"):
+            write_reference(snapshot, output)
+        assert output.read_bytes() == previous
+
+        manifest_path.write_bytes(original_manifest)
+        generation.directory.rename(generation.directory.with_name("moved-generation"))
+        with pytest.raises(GenerationError, match="unavailable"):
+            write_reference(snapshot, output)
+        assert output.read_bytes() == previous
     finally:
         sqlite_store.clear_stores()
