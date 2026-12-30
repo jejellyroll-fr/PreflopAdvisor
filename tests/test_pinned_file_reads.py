@@ -35,10 +35,20 @@ def test_pinned_file_fallback_checks_only_the_requested_node(tmp_path, tree_conf
         assert provider.strategy(node, REFERENCE_HAND) == original
         assert provider.legal_actions(node)
 
+        read_actions = provider.processor._read_file_actions
+
+        def incomplete_read(*args, **kwargs):
+            results = read_actions(*args, **kwargs)
+            return [[action, 0.1, ev] for action, _, ev in results]
+
+        with monkeypatch.context() as patch:
+            patch.setattr(provider.processor, "_read_file_actions", incomplete_read)
+            assert provider.strategy(node, REFERENCE_HAND) == ()
+            assert "sum" in (provider.last_diagnostic or "")
+
         sequences = provider.processor.action_sequences_at([], "SB")
         filename = provider.processor.get_filename(sequences[0])
         path = generation.directory / filename
-        read_actions = provider.processor._read_file_actions
 
         def mutate_during_read(*args, **kwargs):
             results = read_actions(*args, **kwargs)

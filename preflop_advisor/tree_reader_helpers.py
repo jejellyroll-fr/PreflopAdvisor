@@ -531,7 +531,9 @@ class ActionProcessor:
         if issue:
             self.last_diagnostic = f"Published generation {generation.identity}: {issue}"
             return True, []
-        return True, results or []
+        if results is None or self._reject_incomplete_distribution(results, hand, require_complete):
+            return True, []
+        return True, results
 
     def _read_file_actions(
         self, hand: str, sequences: list[ActionSequence], require_complete: bool
