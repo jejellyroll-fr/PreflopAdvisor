@@ -11,6 +11,9 @@ where required, conditional reach and weighted totals. Independent jobs retain
 their individual tree and generation identities. A source change requires
 reindexing before reopening a saved report.
 
+Loading is limited to 128 MiB. Cancellation is checked between 1 MiB reads
+and during row validation. The JSON decoding step runs as one operation.
+
 The table displays action IDs and frequencies, conditional reach, exposure,
 declared sampling status, conditional EVs and the source utility. Missing EVs
 are labeled unavailable. Selecting a row shows its full source identity.
