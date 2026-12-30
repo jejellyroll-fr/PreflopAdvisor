@@ -9,6 +9,7 @@ import os
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +103,10 @@ def _exclusion_reason(comparison: str, generation: object, entry: ReviewedDecisi
     issue = distribution_issue(entry.mix, legal)
     if issue:
         return issue
+    # FPDB's normalized comparison requires decimal probabilities to sum to one.
+    # Check the values as serialized without changing the provider's frequencies.
+    if sum((Fraction(str(result.frequency)) for result in entry.mix), Fraction()) != 1:
+        return "frequency_precision_incompatible"
     if entry.match.taken_action not in legal:
         return "chosen_action_unavailable"
     return ""
