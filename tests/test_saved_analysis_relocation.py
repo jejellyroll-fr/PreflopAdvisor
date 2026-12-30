@@ -7,7 +7,7 @@ from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.saved_analysis_catalog import saved_analyses
 from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
 
-from .test_poker_eval_analysis import row, write_rows
+from .test_poker_eval_analysis import producer_eligibility, row, write_rows
 
 GOLDEN = Path(__file__).parent / "fixtures/poker-eval/reach/flop-jobs-v1.json"
 
@@ -84,3 +84,22 @@ def test_inspect_opens_bounded_readonly_rows_from_the_indexed_artifact(tmp_path,
     qtbot.waitUntil(lambda: dialog.job is None, timeout=5000)
     assert len(opened) == 1
     assert "differs" in dialog.status.text()
+
+
+def test_saved_report_does_not_display_rows_when_producer_refuses(tmp_path, qtbot, monkeypatch):
+    from preflop_advisor.saved_analysis_dialog import AnalysisPreviewDialog
+
+    path = write_rows(tmp_path, [row(0, eligibility=producer_eligibility(display=False))])
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    dialog = SavedAnalysisDialog(config, None)
+    qtbot.addWidget(dialog)
+    opened = []
+    monkeypatch.setattr(AnalysisPreviewDialog, "exec", lambda preview: opened.append(preview))
+    dialog.start_scan(path, "index", None)
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=5000)
+    dialog.table.selectRow(0)
+    dialog.inspect_selected()
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=5000)
+
+    assert not opened
+    assert "does not permit display" in dialog.status.text()

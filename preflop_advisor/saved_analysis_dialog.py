@@ -97,6 +97,10 @@ class AnalysisIndexJob(QThread):
                 return
             preview = None
             if self.preview:
+                eligibility = inspection.producer_eligibility
+                if eligibility is not None and not eligibility.display:
+                    reasons = ", ".join(eligibility.refusal_reasons) or "no reason supplied"
+                    raise ValueError(f"Producer does not permit display: {reasons}")
                 preview = AnalysisPreview(
                     tuple(islice(inspection.iter_rows(cancelled=self.isInterruptionRequested), PREVIEW_ROWS)),
                     inspection.hand_mapping,
