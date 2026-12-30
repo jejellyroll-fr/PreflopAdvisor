@@ -69,6 +69,8 @@ pytest_add_cli_args_test_selection =
     tests/test_sqlite_store.py::test_unstable_file_fallback_is_explicitly_unavailable
     tests/test_sqlite_store.py::test_post_read_fingerprint_failure_retries_without_publishing_rows
     tests/test_sqlite_store.py::test_malformed_file_action_cannot_be_hidden_by_a_complete_remaining_frequency
+    tests/test_sqlite_store.py::test_refreshed_file_decision_reuses_the_matching_action_index
+    tests/test_sqlite_store.py::test_stable_invalid_file_decision_is_not_retried
     tests/test_sqlite_store.py::test_partially_reexported_distribution_is_unavailable_until_complete
     tests/test_sqlite_store.py::test_provider_exposes_partial_distribution_diagnostic_without_inventing_fold
     tests/test_sqlite_store.py::test_batch_lookup_preserves_missing_rows
