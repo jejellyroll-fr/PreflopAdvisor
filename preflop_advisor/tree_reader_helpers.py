@@ -433,6 +433,22 @@ class ActionProcessor:
     def _read_store_decision(
         self, store: sqlite_store.TreeStore, sequences: list[ActionSequence], hand: str, require_complete: bool
     ) -> tuple[bool, list[Result]]:
+        generation = self._pinned_generation
+        names = [self.get_filename(sequence) for sequence in sequences] if generation else []
+
+        def publication_changed() -> bool:
+            if generation is None:
+                return False
+            issue = generation.node_issue(names)
+            if issue:
+                self.last_diagnostic = f"Published generation {generation.identity}: {issue}"
+                return True
+            return False
+
+        # A valid cache alone does not establish that its source publication is
+        # still the one pinned by the caller. Discard the whole decision if it moves.
+        if publication_changed():
+            return True, []
         try:
             rows = store.lookup_hands((self.get_filename(sequence), hand) for sequence in sequences)
         except sqlite3.Error as error:
@@ -444,6 +460,8 @@ class ActionProcessor:
             self.store = None
             sqlite_store.forget(self.path, expected_store=store)
             return False, []
+        if publication_changed():
+            return True, []
         results = [
             [sequence[-1][1], row[0], row[1]] if row is not None else ["", 0.0, 0.0]
             for sequence, row in zip(sequences, rows, strict=True)
