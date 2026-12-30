@@ -99,3 +99,19 @@ reads and malformed actions whose remaining frequencies sum to one. A targeted
 macOS run killed generation mutants 37, 57 and 58 of
 `ActionProcessor._read_file_decision`. This targeted run does not replace a
 fresh full campaign or certify the remaining survivors.
+
+## Generation follow-up on macOS
+
+The [full generation report](mutation-reviews/eee618e-generation/) was run on
+macOS arm64 at `eee618e24c8ec6bcb0ea3ab33dbc5227b95c1068` with the pinned
+`mutmut==3.10.0` runner. The input fingerprint is recorded in `input.sha256`.
+The report contains 178 killed, 62 survived and 1,497 not checked. At
+`61e1bb8`, before the added file-index and stable-refusal tests, the same
+partition had 170 killed and 70 survived. Not checked includes functions outside
+the selected patterns.
+
+The archive includes the raw results, survivor diffs and a review sheet.
+The 62 remaining diffs match the earlier reviewed mutations after ignoring
+diff hunk locations. The sheet carries forward those assessments; potential
+defects and uncovered branches still require investigation. This is a local
+generation run, not a Linux campaign or release certification.
