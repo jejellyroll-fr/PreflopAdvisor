@@ -519,32 +519,11 @@ class TreeStore:
     def ensure_ready(self) -> None:
         """Build the database if it is missing or no longer matches the range files."""
         if self._published_cache:
-            # A separate SQLite lock coordinates builders across processes. SQLite
-            # releases it after a crash; all files live outside the generation.
-            cache_dir = os.path.dirname(self.db_path)
-            _check_generation_cache_path(Path(self.db_path))
-            os.makedirs(cache_dir, exist_ok=True)
-            _check_generation_cache_path(Path(self.db_path))
-            with contextlib.closing(sqlite3.connect(os.path.join(cache_dir, "build-lock.db"), timeout=30)) as lock:
-                lock.execute("BEGIN IMMEDIATE")
-                try:
-                    self.fingerprint = self._build_if_needed()
-                finally:
-                    lock.rollback()
-            manifest = _published_manifest(self.folder)
-            if manifest is None or _manifest_digest(manifest) != self._cache_manifest_digest:
-                raise RangeFilesChanging(f"Generation manifest changed while building {self.db_path}")
+            self._prepare_published_cache()
         else:
             self.fingerprint = self._build_if_needed()
-
-        if self._published_cache:
-            self._published_cache_version = _verified_cache_version(Path(self.db_path))
-            if self._published_cache_version is None:
-                raise RangeFilesChanging(f"Published cache changed while opening {self.db_path}")
-            self._conn = sqlite3.connect(_read_only_cache_uri(self.db_path), uri=True, check_same_thread=False)
-            self._check_cache_version()
-        else:
-            self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._open_cache_connection()
+        assert self._conn is not None
         self._conn.execute("PRAGMA query_only=ON")
         cursor = self._conn.execute("SELECT DISTINCT filename FROM hands")
         self._filenames = frozenset(row[0] for row in cursor)
@@ -560,6 +539,32 @@ class TreeStore:
             self.close()
             raise RangeFilesChanging(f"Range files of {self.folder} changed while opening the database")
         logger.debug("SQLite store ready: %s, %d files indexed", self.db_path, len(self._filenames))
+
+    def _prepare_published_cache(self) -> None:
+        # A separate SQLite lock coordinates builders across processes.
+        cache_dir = os.path.dirname(self.db_path)
+        _check_generation_cache_path(Path(self.db_path))
+        os.makedirs(cache_dir, exist_ok=True)
+        _check_generation_cache_path(Path(self.db_path))
+        with contextlib.closing(sqlite3.connect(os.path.join(cache_dir, "build-lock.db"), timeout=30)) as lock:
+            lock.execute("BEGIN IMMEDIATE")
+            try:
+                self.fingerprint = self._build_if_needed()
+            finally:
+                lock.rollback()
+        manifest = _published_manifest(self.folder)
+        if manifest is None or _manifest_digest(manifest) != self._cache_manifest_digest:
+            raise RangeFilesChanging(f"Generation manifest changed while building {self.db_path}")
+
+    def _open_cache_connection(self) -> None:
+        if not self._published_cache:
+            self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            return
+        self._published_cache_version = _verified_cache_version(Path(self.db_path))
+        if self._published_cache_version is None:
+            raise RangeFilesChanging(f"Published cache changed while opening {self.db_path}")
+        self._conn = sqlite3.connect(_read_only_cache_uri(self.db_path), uri=True, check_same_thread=False)
+        self._check_cache_version()
 
     def _build_if_needed(self) -> str:
         """Bring the database in step with the range files, and say what it was built from.
@@ -634,47 +639,52 @@ class TreeStore:
         os.close(descriptor)
 
         try:
-            conn = sqlite3.connect(temporary)
-            try:
-                conn.executescript(SCHEMA_SQL)
-                conn.execute("PRAGMA journal_mode=OFF")
-                conn.execute("PRAGMA synchronous=OFF")
-                with conn:
-                    for done, path in enumerate(paths, start=1):
-                        self._ingest(conn, path)
-                        if progress is not None:
-                            progress.update(done, len(paths))
-                    conn.executemany(
-                        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
-                        [
-                            ("schema_version", SCHEMA_VERSION),
-                            ("fingerprint", fingerprint),
-                            ("file_count", str(len(paths))),
-                        ],
-                    )
-            finally:
-                conn.close()
-
-            # Checked against the folder one last time: publishing a database assembled
-            # from two exports, under a fingerprint claiming it is the newer one, would
-            # make it authoritative and wrong at once.
-            # Direct TreeStore builds can overlap too. Serialize publication and
-            # reuse an identical result so Windows never replaces a database
-            # another builder has just opened.
-            with _folder_lock(self.folder):
-                if tree_fingerprint(self.folder, self.ending) != fingerprint:
-                    return False
-                if self._stored_fingerprint() != fingerprint:
-                    digest = _cache_content_digest(Path(temporary)) if self._published_cache else None
-                    os.replace(temporary, self.db_path)
-                    if digest is not None:
-                        _write_cache_digest(Path(self.db_path), digest)
-            return True
+            self._populate_database(temporary, paths, fingerprint, progress)
+            return self._publish_built_database(temporary, fingerprint)
         finally:
             if os.path.exists(temporary):
                 os.remove(temporary)
             if progress is not None:
                 progress.close()
+
+    def _populate_database(self, temporary: str, paths: list[str], fingerprint: str, progress: Progress | None) -> None:
+        conn = sqlite3.connect(temporary)
+        try:
+            conn.executescript(SCHEMA_SQL)
+            conn.execute("PRAGMA journal_mode=OFF")
+            conn.execute("PRAGMA synchronous=OFF")
+            with conn:
+                for done, path in enumerate(paths, start=1):
+                    self._ingest(conn, path)
+                    if progress is not None:
+                        progress.update(done, len(paths))
+                conn.executemany(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                    [
+                        ("schema_version", SCHEMA_VERSION),
+                        ("fingerprint", fingerprint),
+                        ("file_count", str(len(paths))),
+                    ],
+                )
+        finally:
+            conn.close()
+
+    def _publish_built_database(self, temporary: str, fingerprint: str) -> bool:
+        # Checked against the folder one last time: publishing a database assembled
+        # from two exports, under a fingerprint claiming it is the newer one, would
+        # make it authoritative and wrong at once.
+        # Direct TreeStore builds can overlap too. Serialize publication and
+        # reuse an identical result so Windows never replaces a database
+        # another builder has just opened.
+        with _folder_lock(self.folder):
+            if tree_fingerprint(self.folder, self.ending) != fingerprint:
+                return False
+            if self._stored_fingerprint() != fingerprint:
+                digest = _cache_content_digest(Path(temporary)) if self._published_cache else None
+                os.replace(temporary, self.db_path)
+                if digest is not None:
+                    _write_cache_digest(Path(self.db_path), digest)
+        return True
 
     def _ingest(self, conn: Ingestible, path: str) -> None:
         """Load one range file into the open database.
