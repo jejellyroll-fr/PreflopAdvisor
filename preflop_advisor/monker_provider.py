@@ -226,8 +226,6 @@ class MonkerRangeProvider:
                 return True
             if not generation.manifest_unchanged():
                 return False
-            if not generation.source_complete:
-                return True
             sequences = self.processor.action_sequences_at(line, resolved.hero)
             names = [self.processor.get_filename(sequence) for sequence in sequences]
             return generation.check_node(names)

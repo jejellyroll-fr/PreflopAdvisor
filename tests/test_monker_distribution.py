@@ -162,3 +162,22 @@ def test_reader_rejects_changed_manifest_after_pinning(tmp_path, tree_configs, u
 
     assert not provider.strategy(node, REFERENCE_HAND)
     assert "manifest" in (provider.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("use_database", ["yes", "no"])
+@pytest.mark.parametrize("read_first", [True, False])
+def test_observed_publication_rejects_changed_range_files(tmp_path, tree_configs, use_database, read_first):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, None)
+    configs = {**dict(tree_configs), "UseDatabase": use_database}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    node = node_for("SB", [])
+    assert provider.generation is not None
+    assert not provider.generation.source_complete
+    if read_first:
+        assert provider.strategy(node, REFERENCE_HAND)
+
+    (provider.generation.directory / "2.rng").write_text("(3K)(4A)\n0.75;1200\n", encoding="utf-8")
+    assert not provider.strategy(node, REFERENCE_HAND)
+    assert "changed actions" in (provider.last_diagnostic or "")

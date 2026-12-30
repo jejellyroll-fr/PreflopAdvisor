@@ -113,6 +113,20 @@ def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGenerati
     contract = manifest.get("distribution_contract", {})
     nodes = {prefix: tuple(names) for prefix, names in contract.get("nodes", {}).items()}
     hashes = contract.get("files", {})
+    if manifest["source_completion"] != "source-declared-validated":
+        # An observed publication has an artifact inventory even when it has no
+        # producer declaration of strategy completeness. Use it for integrity
+        # checks without granting economic eligibility.
+        grouped: dict[str, list[str]] = {}
+        hashes = {}
+        for item in manifest["files"]:
+            name = item["path"]
+            if "/" in name or not name.endswith(".rng"):
+                continue
+            prefix = name[:-4].rpartition(".")[0]
+            grouped.setdefault(prefix, []).append(name)
+            hashes[name] = item["sha256"]
+        nodes = {prefix: tuple(names) for prefix, names in grouped.items()}
     return PinnedGeneration(
         directory,
         str(manifest["generation_id"]),
