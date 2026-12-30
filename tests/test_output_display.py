@@ -21,7 +21,7 @@ from preflop_advisor.outputframe import (
 )
 from preflop_advisor.tree_reader import TreeReader
 
-from .conftest import REFERENCE_HAND
+from .conftest import REFERENCE_HAND, REFERENCE_HAND_MONKER
 
 # Trash in the shipped HU tree: folds 100% of the time facing a raise.
 FOLDING_HAND = "2c3d4h9s"
@@ -39,6 +39,23 @@ def info(row_label, *columns):
     row = [{"isInfo": True, "Text": row_label}]
     row.extend({"isInfo": False, "Results": results} for results in columns)
     return row
+
+
+@pytest.mark.parametrize("database", ["yes", "no"])
+def test_advisor_marks_incomplete_strategy_unavailable(frame, tmp_path, tree_configs, database):
+    folder = tmp_path / "tree"
+    folder.mkdir()
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;-100\n", encoding="utf-8")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n", encoding="utf-8")
+    frame.tree_reader_configs = dict(tree_configs) | {"usedatabase": database}
+    tree = {"folder": str(folder), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
+
+    frame.update_output_frame(REFERENCE_HAND, "SB", tree)
+    frame.set_roll(50)
+    cell = frame.table_entries[1][0]
+    assert cell.info_text.text() == "Unavailable"
+    assert "sum to 0.58" in cell.toolTip()
+    assert "RaisePot=2.rng" in cell.toolTip()
 
 
 # --------------------------------------------------------------------------------------
