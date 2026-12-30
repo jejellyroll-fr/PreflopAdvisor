@@ -25,6 +25,15 @@ ranks in a five-rank window to at least three. A flush change means the last
 card brings its suit to at least three board cards. These are descriptive
 board filters and do not establish strategy or equity.
 
+Sort the `Δ vs report (pp)` column to find rows with the largest absolute
+action-frequency difference from the report's exposure-weighted mean. This is
+descriptive for the supplied rows and is unavailable for zero-exposure rows.
+The summary switches to the selected rows when a selection is made. It weights
+frequencies by exposure and reports conditional EV means only over rows with
+EVs, alongside the fraction of exposure covered by those EVs. Independent flop
+jobs are labeled separately from cards under a shared prefix. These differences
+do not establish a causal effect or an economic grade.
+
 Selected rows can be exported locally as `preflop-reach-selection/v1` with
 the source digest, original identities and report assumptions. The report is
 descriptive. It cannot establish a full continuation or enable economic grading

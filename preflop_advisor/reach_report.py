@@ -9,6 +9,7 @@ import json
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +20,39 @@ STREET_CARDS = {"flop": 3, "turn": 4, "river": 5}
 
 
 @dataclass(frozen=True)
+class ReachSummary:
+    """Exposure-weighted evidence for the supplied rows only."""
+
+    exposure: float
+    frequencies: tuple[tuple[str, float], ...] | None
+    ev_coverage: float | None
+    conditional_evs: tuple[tuple[str, float], ...] | None
+
+
+@dataclass(frozen=True)
 class ReachReport:
     path: Path
     sha256: str
     document: dict[str, Any]
     rows: tuple[dict[str, Any], ...]
+
+    @cached_property
+    def full_summary(self) -> ReachSummary:
+        return _summarize_rows(self.rows)
+
+    def summary(self, indices: list[int] | None = None) -> ReachSummary:
+        """Summarize selected rows using exposure, retaining partial EV coverage."""
+        if indices is None:
+            return self.full_summary
+        return _summarize_rows(tuple(self.rows[i] for i in dict.fromkeys(indices)))
+
+    def deviation_pp(self, index: int) -> float | None:
+        """Maximum action-frequency difference from the report's weighted mean."""
+        row = self.rows[index]
+        baseline = self.document.get("frequencies")
+        if row["exposure"] <= 0 or baseline is None:
+            return None
+        return float(100 * max(abs(value - mean) for value, mean in zip(row["frequencies"], baseline, strict=True)))
 
     def unchanged(self, cancelled: Callable[[], bool] = lambda: False) -> bool:
         try:
@@ -58,6 +87,38 @@ class ReachReport:
             "rows": [self.rows[i] for i in dict.fromkeys(indices)],
             "certified": False,
         }
+
+
+def _weighted_frequencies(
+    rows: list[dict[str, Any]], actions: list[str], exposure: float
+) -> tuple[tuple[str, float], ...]:
+    return tuple(
+        (action, math.fsum(row["exposure"] / exposure * row["frequencies"][i] for row in rows))
+        for i, action in enumerate(actions)
+    )
+
+
+def _summarize_rows(rows: tuple[dict[str, Any], ...]) -> ReachSummary:
+    positive = [row for row in rows if row["exposure"] > 0]
+    exposure = math.fsum(row["exposure"] for row in positive)
+    if not exposure:
+        return ReachSummary(0.0, None, None, None)
+    actions = positive[0]["identity"]["actions"]
+    frequencies = _weighted_frequencies(positive, actions, exposure)
+    ev_mass, evs = _weighted_evs(positive, actions)
+    return ReachSummary(exposure, frequencies, ev_mass / exposure, evs)
+
+
+def _weighted_evs(rows: list[dict[str, Any]], actions: list[str]) -> tuple[float, tuple[tuple[str, float], ...] | None]:
+    priced = [row for row in rows if row.get("ev") is not None]
+    ev_mass = math.fsum(row["exposure"] for row in priced)
+    if not ev_mass:
+        return 0.0, None
+    evs = tuple(
+        (action, math.fsum(row["exposure"] / ev_mass * row["ev"][i] for row in priced))
+        for i, action in enumerate(actions)
+    )
+    return ev_mass, evs
 
 
 def _number(value: Any, label: str, *, maximum: float | None = None) -> float:
