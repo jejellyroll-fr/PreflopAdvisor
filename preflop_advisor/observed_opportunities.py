@@ -281,8 +281,11 @@ def _payload_decision(
     if "hands" not in payload:
         if not all(key in payload for key in ("hand_id", "actions", "selected_decision")):
             raise ValueError(f"decision {row_number} has no hand-review entry")
-        payload = {"schema": payload.get("schema", PAYLOAD_SCHEMA),
-                   "version": payload.get("version", PAYLOAD_VERSION), "hands": [dict(payload)]}
+        payload = {
+            "schema": payload.get("schema", PAYLOAD_SCHEMA),
+            "version": payload.get("version", PAYLOAD_VERSION),
+            "hands": [dict(payload)],
+        }
     hands, report = parse_document(payload, path=f"decision {row_number}")
     hand = _validate_review_hand(hands, report.problems, hand_id, action_index, row_number)
     decision = _review_decision(hand, action_index, row_number)
