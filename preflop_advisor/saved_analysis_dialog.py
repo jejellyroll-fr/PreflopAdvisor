@@ -249,7 +249,7 @@ class SavedAnalysisDialog(QDialog):
         self.filter_value.clear()
         self.filter_value.addItem("Unknown / unavailable", None)
         if key is not None:
-            values = {entry.filter_value(key) for entry in saved_analyses(self.config)}
+            values = {value for entry in saved_analyses(self.config) for value in entry.filter_values(key)}
             for value in sorted(value for value in values if value is not None):
                 self.filter_value.addItem(value, value)
             if key in self.filters:
