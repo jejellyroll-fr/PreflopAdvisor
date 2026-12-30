@@ -531,7 +531,7 @@ class ActionProcessor:
         if issue:
             self.last_diagnostic = f"Published generation {generation.identity}: {issue}"
             return True, []
-        if results is None or self._reject_incomplete_distribution(results, hand, require_complete):
+        if results is None or self._reject_incomplete_distribution(results, hand, require_complete, sequences):
             return True, []
         return True, results
 
