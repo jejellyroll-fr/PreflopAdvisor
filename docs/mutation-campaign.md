@@ -38,3 +38,21 @@ executed tests. The [review sheet](mutation-reviews/0e8d54f-scoring.tsv) records
 the assessment of all 19 survivors. The added scoring contract tests cover
 observable refusal reasons, best-action selection and returned EVs. A new
 campaign is needed to measure the effect of those tests.
+
+## Generation, distribution and chronology review
+
+The same [Linux campaign](https://github.com/jejellyroll-fr/PreflopAdvisor/actions/runs/52754662260)
+completed all four partitions. At revision `0e8d54f899c30919ea397b3326df38d0ce7245ba` the remaining reports contained
+the following results.
+
+| Partition | Killed | Survived | Not checked | Reviewed survivors |
+| --- | ---: | ---: | ---: | --- |
+| Generation | 162 | 78 | 1,473 | [Review](mutation-reviews/0e8d54f-generation.tsv) |
+| Distribution | 58 | 0 | 1,034 | None |
+| Chronology | 93 | 64 | 882 | [Review](mutation-reviews/0e8d54f-chronology.tsv) |
+
+The input fingerprints are recorded in the workflow artifacts. Not-checked
+mutants include functions outside the selected patterns. The review identifies
+potential defects and defensive checks for follow-up. New restore tests cover
+held-out item leakage, invalid metrics, schedule isolation and completion times.
+Their effect on mutation results requires a fresh run.
