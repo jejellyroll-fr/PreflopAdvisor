@@ -725,6 +725,7 @@ class TrainerPanel(QWidget):
         self, reviewed: ReviewedDecision, decision: RealDecision, match: Match, hand: str, tree: dict[str, Any]
     ) -> tuple[Question | None, Spot | None, str]:
         """Read the selected provider and validate a replay against its current strategy."""
+        tree, _ = pin_monker_tree(tree)
         provider = provider_for(tree, self.tree_reader_configs)
         metadata = provider.metadata()
         context_error = self.replay_economic_context_error(decision, metadata)
@@ -855,6 +856,7 @@ class TrainerPanel(QWidget):
         five more draws would miss them as surely as the first. A spot the tree holds no
         node for is passed over without dealing at all, since no hand can conjure a file.
         """
+        tree, _ = pin_monker_tree(tree)
         provider = provider_for(tree, self.tree_reader_configs)
         metadata = provider.metadata()
         self.note_simulation(tree)
@@ -1529,6 +1531,16 @@ class TrainerPanel(QWidget):
         question = self.question
         if question is None:  # pragma: no cover - the buttons only exist with a question
             return
+        if self.study_progress is not None and self.study_generation is not None:
+            try:
+                self.study_generation.check_available()
+            except GenerationError as error:
+                self.pause_study(str(error))
+                self.question = None
+                self.clear_answer()
+                self.spot_label.setText(str(error))
+                self.table.show_state(None)
+                return
         blind_assessment = self.study_question_phase == "assessment" and self.question_study_item_id is not None
 
         verdict = grade(
