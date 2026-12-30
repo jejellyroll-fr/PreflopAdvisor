@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -240,3 +241,50 @@ def test_progress_rejects_malformed_or_out_of_budget_state():
 
     with pytest.raises(ValueError, match="budget must be positive"):
         StudyProgress.from_json(state)
+
+
+@pytest.mark.parametrize(
+    "case,reason",
+    [
+        ("practice_in_assessment", "non-holdout"),
+        ("negative_loss", "nonnegative"),
+        ("invalid_brier", "Brier"),
+        ("invalid_mix", "total variation"),
+        ("invalid_cursor", "invalid practice item"),
+        ("adaptive_schedule", "fixed schedule"),
+        ("holdout_schedule", "holdout"),
+    ],
+)
+def test_restored_study_rejects_leaked_or_invalid_evidence(case, reason):
+    plan = assignment()
+    policy = "adaptive" if case == "adaptive_schedule" else "random"
+    state = json.loads(StudyProgress.start(plan, policy).to_json())
+    if case == "practice_in_assessment":
+        state["assessment_results"] = {plan.practice_ids[0]: [0.0, None, None]}
+    elif case in {"negative_loss", "invalid_brier", "invalid_mix"}:
+        scores = {
+            "negative_loss": [-1.0, None, None],
+            "invalid_brier": [0.0, 3.0, None],
+            "invalid_mix": [0.0, None, 2.0],
+        }
+        state["assessment_results"] = {plan.holdout_ids[0]: scores[case]}
+    elif case == "invalid_cursor":
+        state["presented_ids"] = [plan.holdout_ids[0]]
+    elif case == "adaptive_schedule":
+        state["scheduled_ids"] = [plan.practice_ids[0]]
+    else:
+        state["scheduled_ids"][0] = plan.holdout_ids[0]
+    with pytest.raises(ValueError, match=reason):
+        StudyProgress.from_json(json.dumps(state))
+
+
+@pytest.mark.parametrize("completed_at", [None, "invalid", "2026-01-01T00:00:00"])
+def test_restored_completed_study_requires_a_valid_timezone(completed_at):
+    progress = StudyProgress.start(assignment(), "fixed")
+    for _ in range(progress.assignment.budget):
+        progress.next_item_id()
+        progress.record(0.0)
+    state = json.loads(progress.to_json())
+    state["completed_at"] = completed_at
+    with pytest.raises(ValueError, match="completion time"):
+        StudyProgress.from_json(json.dumps(state))
