@@ -287,7 +287,9 @@ class TableEntry(QWidget):
         # header text to the top of the cell with dead space under it.
         self.tiles.hide()
 
-    def set_result_label(self, results: list[Result], tooltip: str = "", highlight: str | None = None) -> None:
+    def set_result_label(
+        self, results: list[Result], tooltip: str = "", highlight: str | None = None, diagnostic: str | None = None
+    ) -> None:
         """Renders up to two actions, tinted by frequency and coloured by EV.
 
         The tint carries the frequency, which is the figure a player scans for: a line
@@ -302,7 +304,7 @@ class TableEntry(QWidget):
 
         if not results:
             if highlight is None:
-                self.info_text.setText(EMPTY_CELL_TEXT)
+                self.info_text.setText("Unavailable" if diagnostic else EMPTY_CELL_TEXT)
                 self.info_text.setStyleSheet(f"color: {theme.TEXT_MUTED};")
                 self.info_text.show()
             else:
@@ -484,10 +486,12 @@ class OutputFrame(QWidget):
                 else:
                     scenario = self.describe_cell(results, row_index, column_index)
                     strategy = self.describe_strategy(cell["Results"])
+                    diagnostic = cell.get("Diagnostic")
                     entry.set_result_label(
                         self.preprocess_results(cell["Results"]),
-                        tooltip="\n".join(part for part in (scenario, strategy) if part),
+                        tooltip="\n".join(part for part in (scenario, strategy, diagnostic) if part),
                         highlight=self.action_for_roll(cell["Results"]),
+                        diagnostic=diagnostic,
                     )
         logger.debug("Output frame updated: %dx%d", rows, columns)
 

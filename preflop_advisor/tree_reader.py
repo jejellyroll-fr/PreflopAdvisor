@@ -12,10 +12,18 @@ import logging
 from typing import Any
 
 from .settings import ConfigSource, normalize, seats_for
-from .strategy import StrategyProvider, StrategyResult, node_for, provider_for
+from .strategy import StrategyProvider, node_for, provider_for, read_strategy
 from .types import ActionSequence, Grid, Result, Row
 
 logger = logging.getLogger(__name__)
+
+
+class NodeResults(list[Result]):
+    """Grid rows with the integrity diagnostic for this specific decision."""
+
+    def __init__(self, rows: list[Result], diagnostic: str | None) -> None:
+        super().__init__(rows)
+        self.diagnostic = diagnostic
 
 
 class TreeReader:
@@ -82,8 +90,9 @@ class TreeReader:
         :param line: The line of play before the hero acts, as the scenarios speak it.
         :param hero: The seat whose decision is read.
         """
-        entries: tuple[StrategyResult, ...] = self.provider.strategy(node_for(hero, line), self.hand)
-        return [[entry.action, entry.frequency, entry.ev] for entry in entries]
+        reading = read_strategy(self.provider, node_for(hero, line), self.hand)
+        rows = [] if reading.diagnostic else [[entry.action, entry.frequency, entry.ev] for entry in reading.results]
+        return NodeResults(rows, reading.diagnostic)
 
     def init_position_list(self, num_players: int, positions: list[str]) -> None:
         """
@@ -151,6 +160,10 @@ class TreeReader:
             for cell in row:
                 if not isinstance(cell, dict) or "isInfo" not in cell:
                     logger.warning("Invalid cell format: %s", cell)
+                    continue
+                diagnostic = getattr(cell.get("Results"), "diagnostic", None)
+                if diagnostic:
+                    cell["Diagnostic"] = diagnostic
         return self.results
 
     def fill_position_results(self) -> None:

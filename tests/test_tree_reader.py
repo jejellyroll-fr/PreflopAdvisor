@@ -1,9 +1,11 @@
 import os
 from configparser import ConfigParser
+from types import SimpleNamespace
 
 import pytest
 
 from preflop_advisor.hand_convert_helper import convert_hand
+from preflop_advisor.strategy import StrategyResult
 from preflop_advisor.tree_reader import TreeReader
 from preflop_advisor.tree_reader_helpers import ActionProcessor
 
@@ -53,6 +55,17 @@ def test_tree_reader(configs):
     reader = TreeReader("AhKs4h3s", "SB", tree_infos, tree_reader_configs)
     results = reader.get_results()
     assert len(results) > 0
+
+
+def test_grid_discards_rows_when_provider_reports_an_integrity_failure(configs, tmp_path):
+    reader = TreeReader("AhKs4h3s", "SB", {"folder": str(tmp_path), "plrs": 2}, configs["TreeReader"])
+    reader.provider = SimpleNamespace(  # type: ignore[assignment]
+        strategy=lambda *_: (StrategyResult("Fold", 1.0, 0.0),),
+        last_diagnostic="invalid distribution",
+    )
+    rows = reader.node_results([], "SB")
+    assert rows == []
+    assert rows.diagnostic == "invalid distribution"
 
 
 def test_a_hand_without_an_ev_keeps_its_frequency(configs, tmp_path):
