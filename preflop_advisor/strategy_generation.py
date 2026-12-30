@@ -111,6 +111,27 @@ def _file_version(path: Path) -> tuple[int, int, int, int, int]:
 def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGeneration:
     """Resolve CURRENT and verify its inventory once before a unit of work."""
     directory, manifest, digest, version = _verified_current_generation(repository)
+    return _pin_verified_generation(directory, manifest, digest, version)
+
+
+def pin_saved_generation(
+    manifest_path: str | os.PathLike[str], expected_digest: str, *, cancelled: Callable[[], bool] | None = None
+) -> tuple[PinnedGeneration, dict[str, Any]]:
+    """Verify and pin the indexed manifest itself, independently of CURRENT."""
+    path = Path(manifest_path).resolve(strict=True)
+    if path.name != MANIFEST_NAME:
+        raise GenerationError("Select a generation manifest")
+    version = _file_version(path)
+    manifest = verify_generation(path.parent, cancelled=cancelled)
+    digest = _sha256(path, cancelled)
+    if _file_version(path) != version or digest != expected_digest:
+        raise GenerationError("Generation manifest differs from the indexed report; rescan it.")
+    return _pin_verified_generation(path.parent, manifest, digest, version), manifest
+
+
+def _pin_verified_generation(
+    directory: Path, manifest: dict[str, Any], digest: str, version: tuple[int, int, int, int, int]
+) -> PinnedGeneration:
     contract = manifest.get("distribution_contract", {})
     nodes = {prefix: tuple(names) for prefix, names in contract.get("nodes", {}).items()}
     hashes = contract.get("files", {})

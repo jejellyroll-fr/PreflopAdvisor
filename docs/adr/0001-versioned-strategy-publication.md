@@ -79,6 +79,15 @@ stops the study. A resumed study selects the current publication and can only lo
 state with the same identity. Legacy folders have no publication identity; their
 study keys are scoped to the current Trainer session and cannot resume after restart.
 
+The saved analysis catalog can open a selected publication in the read-only
+Explorer. It verifies the indexed manifest and inventory and pins that exact
+generation even if `CURRENT` moves. The context must declare `game` (PLO4,
+PLO, PLO5 or NL), `seat_order` (unique seats in acting order ending in SB, BB),
+`stack_bb` and `chips_per_bb`. An optional `ante_bb` is preserved when
+declared. Incomplete contexts remain available for manifest inspection.
+Explorer uses the configured Monker action mappings and cannot launch training
+from this view.
+
 ## Economic scoring and source completion
 
 Legacy folders and publications without a completion declaration expose EVs for

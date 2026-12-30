@@ -1,0 +1,77 @@
+"""Adapt an explicitly described publication to the read-only Explorer."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Any
+
+from .settings import ConfigSource, normalize
+from .strategy_generation import PinnedGeneration
+
+
+@dataclass(frozen=True)
+class PublishedExplorer:
+    tree: dict[str, Any]
+    configs: dict[str, Any]
+
+
+def published_explorer(
+    generation: PinnedGeneration, manifest: dict[str, Any], configs: ConfigSource
+) -> PublishedExplorer:
+    """Use only declared table dimensions and EV units for a saved publication."""
+    context = manifest["context"]
+    if str(manifest["provenance"]["format"]).lower() != "monker .rng":
+        raise ValueError("This publication is not a Monker range export.")
+    declared_game = context.get("game")
+    game = (
+        {"PLO4": "PLO", "PLO": "PLO", "PLO5": "PLO5", "NL": "NL"}.get(declared_game)
+        if isinstance(declared_game, str)
+        else None
+    )
+    seats = context.get("seat_order")
+    known = {"UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BU", "BTN", "SB", "BB"}
+    if (
+        not game
+        or not isinstance(seats, list)
+        or not 2 <= len(seats) <= 9
+        or any(not isinstance(seat, str) or seat not in known for seat in seats)
+        or len(set(seats)) != len(seats)
+        or seats[-2:] != ["SB", "BB"]
+        or ("seats" in context and context["seats"] != len(seats))
+    ):
+        raise ValueError("Explorer requires a supported game and an explicit seat_order in acting order.")
+
+    def positive(name: str) -> float:
+        value = context.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"Explorer requires a positive declared {name}.")
+        return float(value)
+
+    stack = positive("stack_bb")
+    chips = positive("chips_per_bb")
+    ante = context.get("ante_bb")
+    if ante is not None and (
+        isinstance(ante, bool) or not isinstance(ante, (int, float)) or not math.isfinite(ante) or ante < 0
+    ):
+        raise ValueError("Declared ante_bb must be a nonnegative number.")
+    settings = normalize(configs)
+    settings.update(
+        positions=",".join(reversed(seats)),
+        chipsperbb=chips,
+        usedatabase="false",
+    )
+    settings[f"positions{len(seats)}"] = ",".join(reversed(seats))
+    tree = {
+        "kind": "monker",
+        "folder": str(generation.directory),
+        "table_key": generation.identity,
+        "strategy_revision": generation.identity,
+        "economic_context_id": generation.context_id,
+        "_pinned_generation": generation,
+        "game": game,
+        "plrs": len(seats),
+        "bb": stack,
+        "ante": ante,
+    }
+    return PublishedExplorer(tree, settings)

@@ -56,10 +56,13 @@ class NodeExplorerPanel(QWidget):
         tree_source: Callable[[], dict[str, Any] | None],
         tree_reader_configs: ConfigSource,
         parent: QWidget | None = None,
+        *,
+        read_only: bool = False,
     ) -> None:
         super().__init__(parent)
         self.tree_source = tree_source
         self.tree_reader_configs = tree_reader_configs
+        self.read_only = read_only
         self.explorer: NodeExplorer | None = None
         self.current: Node | None = None
         self.current_spot: Spot | None = None
@@ -310,11 +313,11 @@ class NodeExplorerPanel(QWidget):
         # Only where the trainer could actually ask: an enabled button on a node with no
         # priced hand deals nothing and reports that nothing answered, which reads as the
         # application failing rather than the decision being unaskable.
-        if self.explorer is not None and view.gradable:
+        if not self.read_only and self.explorer is not None and view.gradable:
             self.current_spot = self.explorer.spot_for(self.current or Node(hero=view.hero, path=view.path))
             self.train_button.setEnabled(True)
 
     def request_train(self) -> None:
         """Ask the window to drill this decision."""
-        if self.current_spot is not None:
+        if not self.read_only and self.current_spot is not None:
             self.trainRequested.emit(self.current_spot)
