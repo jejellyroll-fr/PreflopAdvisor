@@ -181,6 +181,17 @@ def validate_tree(
     folder = parts[3]
     if resolve_range_folder(folder) is None:
         return False, f"folder not found: {folder}"
+    if kind == SOURCE_MONKER:
+        # Validate the selected publication using the same directory the reader
+        # will open. Keep the repository path in the saved configuration.
+        from .strategy_generation import GenerationError, pin_monker_tree
+
+        try:
+            pinned, _ = pin_monker_tree({"folder": folder, "kind": kind})
+        except GenerationError as error:
+            return False, str(error)
+        folder = str(pinned["folder"])
+        parts = [*parts[:3], folder, *parts[4:]]
     if not holds_range_files(folder):
         if kind != SOURCE_CSV:
             return False, f"folder holds no .rng files: {folder}{_native_hint(folder)}"
