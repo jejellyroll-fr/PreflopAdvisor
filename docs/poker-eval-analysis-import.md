@@ -89,3 +89,27 @@ not enable weighted aggregation, economic grading or navigation. A changed
 artifact, a frequency-only row or an abstraction key receives no pilot
 evidence. Production certification still requires independently verified
 context, units, action ordering, reach and EV provenance.
+
+## Bounded native turn policy inspection
+
+The separate read-only inspector supports the poker-eval
+`pe-plo4-turn-average-policy-rows/v1` export paired with its v2 demo manifest.
+It checks the policy hash, range hashes, canonical mask ordering, action vectors,
+board blockers and the fixed-bet context. The manifest digest must be obtained
+from a trusted source independently of the files being inspected.
+
+```sh
+uv run python -m preflop_advisor.native_turn_policy policy.json manifest.json --manifest-sha256 TRUSTED_SHA256
+```
+
+The [pinned upstream native sample](https://github.com/jejellyroll-fr/poker-eval/tree/86de7b2fd6e9bbd3ce34fd7f6411846483b41f33/research/strategy_generalization/results)
+and its manifest are retained under `tests/fixtures/poker-eval/native-turn-v2`.
+The manifest binds the corrected index permutation. The sample has five
+iterations and `target_reached: false`. Missing solver rows are reported with
+no probabilities, even when the producer wrote a fallback distribution.
+
+This inspector exposes frequency diagnostics only. Range weights are not
+verified realization reach. The export supplies no conditional action EV,
+independent convergence certificate or multi-street policy. It cannot enable
+economic grading, weighted reach aggregation or tree navigation. Its format
+remains separate from the `pe-strategy-analysis-row/v1` importer.
