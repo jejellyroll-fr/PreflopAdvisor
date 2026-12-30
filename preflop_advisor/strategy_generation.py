@@ -42,6 +42,7 @@ class PinnedGeneration:
     node_files: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False, compare=False)
     file_hashes: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
     file_versions: dict[str, tuple[int, int, int, int, int]] = field(default_factory=dict, repr=False, compare=False)
+    manifest_version: tuple[int, int, int, int, int] | None = field(default=None, repr=False, compare=False)
 
     @property
     def identity(self) -> str:
@@ -56,6 +57,16 @@ class PinnedGeneration:
         if digest != self.manifest_digest:
             raise GenerationError("Pinned strategy manifest changed; start a new study.")
 
+    def manifest_unchanged(self) -> bool:
+        """Check the pinned manifest's file version without rereading it per hand."""
+        try:
+            return (
+                self.manifest_version is not None
+                and _file_version(self.directory / MANIFEST_NAME) == self.manifest_version
+            )
+        except OSError:
+            return False
+
     def check_node(self, names: list[str]) -> bool:
         """Check that the requested action files still match the pinned publication."""
         if not names or any(not name.endswith(".rng") for name in names):
@@ -64,6 +75,8 @@ class PinnedGeneration:
         if set(names) != set(self.node_files.get(prefix, ())):
             return False
         try:
+            if not self.manifest_unchanged():
+                return False
             for name in names:
                 if not self._check_file(name):
                     return False
@@ -91,18 +104,24 @@ def _file_version(path: Path) -> tuple[int, int, int, int, int]:
 def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGeneration:
     """Resolve CURRENT and verify its inventory once before a unit of work."""
     directory = current_generation(repository)
+    manifest_path = directory / MANIFEST_NAME
+    version = _file_version(manifest_path)
     manifest = _read_manifest(directory)
+    digest = _sha256(manifest_path)
+    if _file_version(manifest_path) != version:
+        raise GenerationError("Strategy manifest changed while pinning the generation.")
     contract = manifest.get("distribution_contract", {})
     nodes = {prefix: tuple(names) for prefix, names in contract.get("nodes", {}).items()}
     hashes = contract.get("files", {})
     return PinnedGeneration(
         directory,
         str(manifest["generation_id"]),
-        _sha256(directory / MANIFEST_NAME),
+        digest,
         str(manifest["context_id"]),
         manifest["source_completion"] == "source-declared-validated",
         nodes,
         hashes,
+        manifest_version=version,
     )
 
 

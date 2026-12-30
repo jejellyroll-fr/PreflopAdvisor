@@ -222,7 +222,11 @@ class MonkerRangeProvider:
         generation = self.generation
 
         def verified_node() -> bool:
-            if generation is None or not generation.source_complete:
+            if generation is None:
+                return True
+            if not generation.manifest_unchanged():
+                return False
+            if not generation.source_complete:
                 return True
             sequences = self.processor.action_sequences_at(line, resolved.hero)
             names = [self.processor.get_filename(sequence) for sequence in sequences]
@@ -231,7 +235,7 @@ class MonkerRangeProvider:
         if not verified_node():
             self.processor.last_diagnostic = (
                 f"Published generation {generation.identity if generation else 'unknown'} "
-                f"has missing or changed actions for {line!r}."
+                f"has missing or changed actions or manifest for {line!r}."
             )
             return EMPTY_NODE
         results = []

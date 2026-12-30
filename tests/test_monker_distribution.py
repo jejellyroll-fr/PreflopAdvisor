@@ -145,3 +145,20 @@ def test_bom_prefixed_ranges_are_read_after_validation(tmp_path, tree_configs, u
     provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
     result = provider.strategy(node_for("SB", []), REFERENCE_HAND)
     assert result and not strategy_issue(result)
+
+
+@pytest.mark.parametrize("use_database", ["yes", "no"])
+@pytest.mark.parametrize("declared_complete", [True, False])
+def test_reader_rejects_changed_manifest_after_pinning(tmp_path, tree_configs, use_database, declared_complete):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source) if declared_complete else None)
+    configs = {**dict(tree_configs), "UseDatabase": use_database}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    node = node_for("SB", [])
+    assert provider.strategy(node, REFERENCE_HAND)
+    assert provider.generation is not None
+    (provider.generation.directory / "generation.json").write_text("changed", encoding="utf-8")
+
+    assert not provider.strategy(node, REFERENCE_HAND)
+    assert "manifest" in (provider.last_diagnostic or "")
