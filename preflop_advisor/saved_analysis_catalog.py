@@ -142,7 +142,9 @@ class SavedAnalysis:
                 contextual[key] = value
             elif self.filter_value(field_name) != value:
                 return False
-        return not contextual or any(all(context.get(key) == value for key, value in contextual.items()) for context in self.contexts)
+        return not contextual or any(
+            all(context.get(key) == value for key, value in contextual.items()) for context in self.contexts
+        )
 
     @property
     def file_date(self) -> str:
@@ -164,13 +166,23 @@ class SavedAnalysis:
             **{f"Context {key}": value for key, value in self.dimensions.items()},
             **self.evidence,
         }
-        if self.contexts:
-            facts["Covered contexts"] = str(len(self.contexts))
-            for key in sorted({key for context in self.contexts for key in context}):
-                values = sorted({context[key] for context in self.contexts if key in context})
-                suffix = f" … ({len(values)} values)" if len(values) > 8 else ""
-                facts[f"Covered {key}"] = ", ".join(values[:8]) + suffix
+        facts.update(_covered_context_facts(self.contexts))
         return "\n".join(f"{key}: {value}" for key, value in facts.items())
+
+
+def _covered_context_facts(contexts: list[dict[str, str]]) -> dict[str, str]:
+    if not contexts:
+        return {}
+    values_by_key: dict[str, set[str]] = {}
+    for context in contexts:
+        for key, value in context.items():
+            values_by_key.setdefault(key, set()).add(value)
+    facts = {"Covered contexts": str(len(contexts))}
+    for key, distinct in sorted(values_by_key.items()):
+        values = sorted(distinct)
+        suffix = f" … ({len(values)} values)" if len(values) > 8 else ""
+        facts[f"Covered {key}"] = ", ".join(values[:8]) + suffix
+    return facts
 
 
 def analysis_filter_fields(entries: list[SavedAnalysis]) -> dict[str, str]:
@@ -195,8 +207,7 @@ def filter_analyses(
     return [
         entry
         for entry in entries
-        if entry.matches_filters(filters)
-        and all(term in entry.searchable() for term in terms)
+        if entry.matches_filters(filters) and all(term in entry.searchable() for term in terms)
     ]
 
 
