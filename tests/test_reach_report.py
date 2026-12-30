@@ -159,7 +159,9 @@ def test_impact_column_sorts_numerically_and_selection_updates_summary(tmp_path,
     assert dialog.proxy is not None
     index = dialog.proxy.index(0, 0)
     assert dialog.proxy.mapToSource(index).row() == 0
-    dialog.table.selectionModel().select(index, QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+    dialog.table.selectionModel().select(
+        index, QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+    )
     assert "Selected rows" in dialog.impact_summary.text()
     assert "20.0%" in dialog.impact_summary.text()
 
