@@ -403,6 +403,14 @@ class SavedAnalysisDialog(QDialog):
         layout.addWidget(close)
         dialog.exec()
 
+    def show_inspection(self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | None) -> None:
+        if entry.kind == "published strategy generation":
+            self.show_manifest(entry)
+            return
+        self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
+        if isinstance(preview, AnalysisPreview):
+            AnalysisPreviewDialog(entry, preview, self).exec()
+
     def scan_completed(self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | None) -> None:
         if self.job is None or self.job.isInterruptionRequested():
             return
@@ -417,12 +425,7 @@ class SavedAnalysisDialog(QDialog):
             self.show_published_explorer(preview)
             return
         if self.operation == "inspect":
-            if entry.kind == "published strategy generation":
-                self.show_manifest(entry)
-            else:
-                self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
-                if isinstance(preview, AnalysisPreview):
-                    AnalysisPreviewDialog(entry, preview, self).exec()
+            self.show_inspection(entry, preview)
         else:
             old_key = self.target.key if self.operation == "relocate" and self.target else None
             save_analysis(self.config, entry, old_key)

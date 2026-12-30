@@ -16,6 +16,18 @@ class PublishedExplorer:
     configs: dict[str, Any]
 
 
+def _seat_order(context: dict[str, Any]) -> list[str]:
+    seats = context.get("seat_order")
+    known = {"UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BU", "BTN", "SB", "BB"}
+    if not isinstance(seats, list) or not 2 <= len(seats) <= 9:
+        raise ValueError("Explorer requires a supported game and an explicit seat_order in acting order.")
+    if any(not isinstance(seat, str) or seat not in known for seat in seats):
+        raise ValueError("Explorer requires a supported game and an explicit seat_order in acting order.")
+    if len(set(seats)) != len(seats) or seats[-2:] != ["SB", "BB"] or context.get("seats", len(seats)) != len(seats):
+        raise ValueError("Explorer requires a supported game and an explicit seat_order in acting order.")
+    return seats
+
+
 def _declared_table(manifest: dict[str, Any]) -> tuple[str, list[str]]:
     context = manifest["context"]
     if str(manifest["provenance"]["format"]).lower() != "monker .rng":
@@ -26,19 +38,9 @@ def _declared_table(manifest: dict[str, Any]) -> tuple[str, list[str]]:
         if isinstance(declared_game, str)
         else None
     )
-    seats = context.get("seat_order")
-    known = {"UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BU", "BTN", "SB", "BB"}
-    if (
-        not game
-        or not isinstance(seats, list)
-        or not 2 <= len(seats) <= 9
-        or any(not isinstance(seat, str) or seat not in known for seat in seats)
-        or len(set(seats)) != len(seats)
-        or seats[-2:] != ["SB", "BB"]
-        or ("seats" in context and context["seats"] != len(seats))
-    ):
+    if not game:
         raise ValueError("Explorer requires a supported game and an explicit seat_order in acting order.")
-    return game, seats
+    return game, _seat_order(context)
 
 
 def _positive_dimension(context: dict[str, Any], name: str) -> float:
