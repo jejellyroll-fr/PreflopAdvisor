@@ -16,10 +16,7 @@ class PublishedExplorer:
     configs: dict[str, Any]
 
 
-def published_explorer(
-    generation: PinnedGeneration, manifest: dict[str, Any], configs: ConfigSource
-) -> PublishedExplorer:
-    """Use only declared table dimensions and EV units for a saved publication."""
+def _declared_table(manifest: dict[str, Any]) -> tuple[str, list[str]]:
     context = manifest["context"]
     if str(manifest["provenance"]["format"]).lower() != "monker .rng":
         raise ValueError("This publication is not a Monker range export.")
@@ -41,20 +38,34 @@ def published_explorer(
         or ("seats" in context and context["seats"] != len(seats))
     ):
         raise ValueError("Explorer requires a supported game and an explicit seat_order in acting order.")
+    return game, seats
 
-    def positive(name: str) -> float:
-        value = context.get(name)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
-            raise ValueError(f"Explorer requires a positive declared {name}.")
-        return float(value)
 
-    stack = positive("stack_bb")
-    chips = positive("chips_per_bb")
+def _positive_dimension(context: dict[str, Any], name: str) -> float:
+    value = context.get(name)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f"Explorer requires a positive declared {name}.")
+    return float(value)
+
+
+def _declared_ante(context: dict[str, Any]) -> float | None:
     ante = context.get("ante_bb")
     if ante is not None and (
         isinstance(ante, bool) or not isinstance(ante, (int, float)) or not math.isfinite(ante) or ante < 0
     ):
         raise ValueError("Declared ante_bb must be a nonnegative number.")
+    return ante
+
+
+def published_explorer(
+    generation: PinnedGeneration, manifest: dict[str, Any], configs: ConfigSource
+) -> PublishedExplorer:
+    """Use only declared table dimensions and EV units for a saved publication."""
+    game, seats = _declared_table(manifest)
+    context = manifest["context"]
+    stack = _positive_dimension(context, "stack_bb")
+    chips = _positive_dimension(context, "chips_per_bb")
+    ante = _declared_ante(context)
     settings = normalize(configs)
     settings.update(
         positions=",".join(reversed(seats)),

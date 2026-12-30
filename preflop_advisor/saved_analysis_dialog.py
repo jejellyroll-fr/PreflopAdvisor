@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from .config_store import LayeredConfig
 from .node_explorer_panel import NodeExplorerPanel
-from .poker_eval_analysis import AnalysisRow, inspect_analysis_jsonl
+from .poker_eval_analysis import AnalysisInspection, AnalysisRow, inspect_analysis_jsonl
 from .published_explorer import PublishedExplorer, published_explorer
 from .reach_report import load_reach_report
 from .reach_report_dialog import ReachReportDialog
@@ -106,19 +106,7 @@ class AnalysisIndexJob(QThread):
 
     def run(self) -> None:
         try:
-            if self.explore_target is not None and self.tree_reader_configs is not None:
-                generation, manifest = pin_saved_generation(
-                    self.path, self.explore_target.artifact_sha256, cancelled=self.isInterruptionRequested
-                )
-                explorer = published_explorer(generation, manifest, self.tree_reader_configs)
-                if not self.isInterruptionRequested():
-                    self.completed.emit(self.explore_target, explorer)
-                return
-            path = Path(self.path)
-            if path.is_dir() or path.name == MANIFEST_NAME:
-                entry = saved_from_publication(path, cancelled=self.isInterruptionRequested)
-                if not self.isInterruptionRequested():
-                    self.completed.emit(entry, None)
+            if self._run_publication():
                 return
             if Path(self.path).suffix.lower() == ".json":
                 report = load_reach_report(self.path, cancelled=self.isInterruptionRequested)
@@ -128,23 +116,41 @@ class AnalysisIndexJob(QThread):
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
                 return
-            preview = None
-            if self.preview:
-                eligibility = inspection.producer_eligibility
-                if eligibility is not None and not eligibility.display:
-                    reasons = ", ".join(eligibility.refusal_reasons) or "no reason supplied"
-                    raise ValueError(f"Producer does not permit display: {reasons}")
-                preview = AnalysisPreview(
-                    tuple(islice(inspection.iter_rows(cancelled=self.isInterruptionRequested), PREVIEW_ROWS)),
-                    inspection.hand_mapping,
-                    inspection.weight_semantics_status,
-                    inspection.conditional_ev_units,
-                )
+            preview = self._analysis_preview(inspection) if self.preview else None
             self.completed.emit(saved_from_inspection(inspection, cancelled=self.isInterruptionRequested), preview)
         except InterruptedError:
             return
         except (OSError, ValueError) as error:
             self.failed.emit(str(error))
+
+    def _run_publication(self) -> bool:
+        if self.explore_target is not None and self.tree_reader_configs is not None:
+            generation, manifest = pin_saved_generation(
+                self.path, self.explore_target.artifact_sha256, cancelled=self.isInterruptionRequested
+            )
+            explorer = published_explorer(generation, manifest, self.tree_reader_configs)
+            if not self.isInterruptionRequested():
+                self.completed.emit(self.explore_target, explorer)
+            return True
+        path = Path(self.path)
+        if path.is_dir() or path.name == MANIFEST_NAME:
+            entry = saved_from_publication(path, cancelled=self.isInterruptionRequested)
+            if not self.isInterruptionRequested():
+                self.completed.emit(entry, None)
+            return True
+        return False
+
+    def _analysis_preview(self, inspection: AnalysisInspection) -> AnalysisPreview:
+        eligibility = inspection.producer_eligibility
+        if eligibility is not None and not eligibility.display:
+            reasons = ", ".join(eligibility.refusal_reasons) or "no reason supplied"
+            raise ValueError(f"Producer does not permit display: {reasons}")
+        return AnalysisPreview(
+            tuple(islice(inspection.iter_rows(cancelled=self.isInterruptionRequested), PREVIEW_ROWS)),
+            inspection.hand_mapping,
+            inspection.weight_semantics_status,
+            inspection.conditional_ev_units,
+        )
 
 
 class SavedAnalysisDialog(QDialog):
@@ -367,6 +373,36 @@ class SavedAnalysisDialog(QDialog):
         self.cancel.setEnabled(True)
         self.job.start()
 
+    def show_published_explorer(self, preview: PublishedExplorer) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Published strategy Explorer")
+        dialog.resize(1050, 650)
+        layout = QVBoxLayout(dialog)
+        identity = QLabel(f"Read only · Generation {preview.tree['table_key']}")
+        identity.setWordWrap(True)
+        layout.addWidget(identity)
+        panel = NodeExplorerPanel(lambda: preview.tree, preview.configs, dialog, read_only=True)
+        layout.addWidget(panel)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        self.status.setText("Published generation verified. Explorer is read only.")
+        dialog.exec()
+
+    def show_manifest(self, entry: SavedAnalysis) -> None:
+        self.status.setText("Published generation verified. Read-only manifest inspection.")
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Published strategy generation")
+        layout = QVBoxLayout(dialog)
+        details = QTextEdit()
+        details.setReadOnly(True)
+        details.setPlainText(f"Manifest: {entry.path}\nContext identity: {entry.context_hash}\n{entry.details()}")
+        layout.addWidget(details)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
+
     def scan_completed(self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | None) -> None:
         if self.job is None or self.job.isInterruptionRequested():
             return
@@ -378,37 +414,11 @@ class SavedAnalysisDialog(QDialog):
             self.status.setText("The file differs from the indexed report. Rescan to add a new revision.")
             return
         if self.operation == "explore" and isinstance(preview, PublishedExplorer):
-            dialog = QDialog(self)
-            dialog.setWindowTitle("Published strategy Explorer")
-            dialog.resize(1050, 650)
-            layout = QVBoxLayout(dialog)
-            identity = QLabel(f"Read only · Generation {preview.tree['table_key']}")
-            identity.setWordWrap(True)
-            layout.addWidget(identity)
-            panel = NodeExplorerPanel(lambda: preview.tree, preview.configs, dialog, read_only=True)
-            layout.addWidget(panel)
-            close = QPushButton("Close")
-            close.clicked.connect(dialog.accept)
-            layout.addWidget(close)
-            self.status.setText("Published generation verified. Explorer is read only.")
-            dialog.exec()
+            self.show_published_explorer(preview)
             return
         if self.operation == "inspect":
             if entry.kind == "published strategy generation":
-                self.status.setText("Published generation verified. Read-only manifest inspection.")
-                dialog = QDialog(self)
-                dialog.setWindowTitle("Published strategy generation")
-                layout = QVBoxLayout(dialog)
-                details = QTextEdit()
-                details.setReadOnly(True)
-                details.setPlainText(
-                    f"Manifest: {entry.path}\nContext identity: {entry.context_hash}\n{entry.details()}"
-                )
-                layout.addWidget(details)
-                close = QPushButton("Close")
-                close.clicked.connect(dialog.accept)
-                layout.addWidget(close)
-                dialog.exec()
+                self.show_manifest(entry)
             else:
                 self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
                 if isinstance(preview, AnalysisPreview):
