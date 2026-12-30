@@ -212,7 +212,7 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
             folder_epoch = _FOLDER_EPOCHS.get(folder, 0)
             _BUILDING[folder] = thread_id
 
-        store: TreeStore | None = None
+        store = None
         try:
             store = TreeStore(folder, ending, display_folder=display_folder)
             store.ensure_ready()
@@ -440,8 +440,9 @@ class TreeStore:
         manifest = _published_manifest(self.folder)
         if manifest is not None:
             # Derived databases must never modify an immutable generation.
-            self._cache_manifest_digest = _manifest_digest(manifest)
-            self.db_path = str(_generation_cache_path(manifest, ending, self._cache_manifest_digest))
+            manifest_digest = _manifest_digest(manifest)
+            self._cache_manifest_digest: str | None = manifest_digest
+            self.db_path = str(_generation_cache_path(manifest, ending, manifest_digest))
             self._published_cache = True
         else:
             self.db_path = os.path.join(self.folder, DB_NAME)
