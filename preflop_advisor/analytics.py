@@ -420,7 +420,7 @@ class StrategySurvey:
             # holds for this hand comes back together with the share it is taken at.
             actions=tuple(result.action for result in results),
             mix=mix,
-            difficulty=difficulty(results, chips_per_bb),
+            difficulty=difficulty(results, chips_per_bb, legal_actions=legal_actions),
             example_hand=hand,
             spot=self.explorer.spot_for(resolved),
             graded=graded,

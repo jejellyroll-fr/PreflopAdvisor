@@ -531,3 +531,12 @@ def test_a_draw_never_picks_outside_the_pool_it_was_given():
     drawn = [pick(pool, "mixed", CHIPS_PER_BB, rng=rng) for _ in range(50)]
 
     assert all(candidate in pool for candidate in drawn)
+
+
+def test_close_weight_withholds_gap_for_missing_legal_actions():
+    candidate = question(("Raise", 0.55, 133.1), ("Call", 0.45, 132.6))
+    candidate = Question(candidate.spot, candidate.hand, candidate.results, legal_actions=("Raise", "Call", "Fold"))
+
+    assert difficulty(candidate.results, CHIPS_PER_BB, legal_actions=candidate.legal_actions).gap is None
+    assert weight_of("close", candidate, CHIPS_PER_BB) == FLOOR
+    assert "unavailable" in explain_weighting("close", candidate, CHIPS_PER_BB)
