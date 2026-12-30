@@ -10,6 +10,7 @@ import inspect
 import os
 import sqlite3
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -210,11 +211,12 @@ def test_one_decision_never_mixes_sqlite_and_file_generations(small_tree, tree_c
         processor_b = rebuild.result(timeout=5)
         assert processor_b.store is not None
 
-    v1 = [["Fold", 0.25, -100.0], ["RaisePot", 0.75, 1500.0]]
-    assert result == v1
+    # The source changed while the cache was being read. The entire result
+    # must come from the new files, even if the old connection stayed open.
+    assert result == [["Fold", 0.67, -1.0], ["RaisePot", 0.33, 12.0]]
 
 
-def test_sqlite_node_index_uses_the_store_generation_after_actions_change(small_tree, tree_configs):
+def test_sqlite_node_index_refreshes_after_actions_change(small_tree, tree_configs):
     (Path(small_tree) / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;-100\n")
     (Path(small_tree) / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.75;1500\n")
     files = {"folder": small_tree, "sb": 50, "bb": 100, "game": "PLO", "infos": "no Rake"}
@@ -226,14 +228,12 @@ def test_sqlite_node_index_uses_the_store_generation_after_actions_change(small_
     old_result = old_processor.get_results(REFERENCE_HAND, [], "SB")
     new_processor = ActionProcessor(HU_POSITIONS, dict(files), configs)
 
-    assert old_result == [
-        ["Fold", 0.25, -100.0],
-        ["RaisePot", 0.75, 1500.0],
-    ]
-    assert new_processor.get_results(REFERENCE_HAND, [], "SB") == [
+    expected = [
         ["Fold", 0.25, -100.0],
         ["Call", 0.5, 400.0],
     ]
+    assert old_result == expected
+    assert new_processor.get_results(REFERENCE_HAND, [], "SB") == expected
 
 
 def test_closed_store_fallback_discards_old_memory_cache_and_retries_whole_decision(
@@ -423,6 +423,61 @@ def test_partially_reexported_distribution_is_unavailable_until_complete(small_t
         ["RaisePot", 0.33, 12.0],
     ]
     assert complete_reader.last_diagnostic is None
+
+
+@pytest.mark.parametrize("use_database", ["no", "yes"])
+def test_live_reader_rechecks_source_after_partial_reexport(small_tree, tree_configs, use_database):
+    folder = Path(small_tree)
+    processor = ActionProcessor(
+        HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": use_database}
+    )
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n", encoding="utf-8")
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert "sum to 0.58" in (processor.last_diagnostic or "")
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.67;-1\n", encoding="utf-8")
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == [
+        ["Fold", 0.67, -1.0],
+        ["RaisePot", 0.33, 12.0],
+    ]
+
+
+def test_sqlite_discards_decision_when_source_changes_during_lookup(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+    assert processor.store is not None
+    original = processor.store.lookup_hands
+
+    def changed(requests):
+        rows = original(requests)
+        (Path(small_tree) / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n", encoding="utf-8")
+        return rows
+
+    monkeypatch.setattr(processor.store, "lookup_hands", changed)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert "sum to 0.58" in (processor.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("use_database", ["no", "yes"])
+def test_live_reader_detects_same_size_rewrite_with_restored_mtime(small_tree, tree_configs, use_database):
+    folder = Path(small_tree)
+    path = folder / "0.rng"
+    path.write_text(f"{REFERENCE_HAND_MONKER}\n0.25;-100\n", encoding="utf-8")
+    processor = ActionProcessor(
+        HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": use_database}
+    )
+    assert processor.get_results(REFERENCE_HAND, [], "SB")[0] == ["Fold", 0.25, -100.0]
+    original = path.stat()
+    path.write_text(f"{REFERENCE_HAND_MONKER}\n0.25;-200\n", encoding="utf-8")
+    deadline = time.monotonic() + 3
+    while True:
+        os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+        if path.stat().st_ctime_ns != original.st_ctime_ns:
+            break
+        if time.monotonic() >= deadline:
+            pytest.skip("Filesystem does not expose a changing ctime for in-place writes")
+        time.sleep(0.01)
+    assert path.stat().st_size == original.st_size
+    assert processor.get_results(REFERENCE_HAND, [], "SB")[0] == ["Fold", 0.25, -200.0]
 
 
 def test_provider_exposes_partial_distribution_diagnostic_without_inventing_fold(small_tree, tree_configs):
