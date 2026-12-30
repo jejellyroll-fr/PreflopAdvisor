@@ -36,6 +36,12 @@ uv run python scripts/benchmark_strategy_reads.py --host-class local-arm64 --out
 uv run python scripts/compare_strategy_benchmarks.py /tmp/before.json /tmp/after.json
 ```
 
+Add `--csv-output /tmp/before.csv` to a single-tree run for a spreadsheet-ready
+metric summary. Each row includes the revision, host class and corpus fingerprint.
+The three-tier command writes both JSON and CSV for each tier. JSON remains the
+input to the comparison command because it contains the full environment and
+settings. Report paths must be outside the source range tree.
+
 The comparison refuses dirty revisions, missing host or CPU identity, changed
 corpus fingerprints, settings, environments or sample counts. It reports
 descriptive deltas without asserting a universal regression threshold.

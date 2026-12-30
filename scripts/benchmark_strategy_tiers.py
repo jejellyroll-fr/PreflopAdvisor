@@ -54,6 +54,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         benchmark_strategy_reads.validate_run_settings(args)
+        benchmark_strategy_reads.validate_output_location(args.tree, [args.output_dir])
     except ValueError as error:
         parser.error(str(error))
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -62,6 +63,7 @@ def main() -> int:
             tier_args = argparse.Namespace(**vars(args))
             tier_args.tree = source
             tier_args.output = args.output_dir / f"{label}.json"
+            tier_args.csv_output = args.output_dir / f"{label}.csv"
             process = multiprocessing.get_context("spawn").Process(target=_run_tier, args=(tier_args,))
             process.start()
             process.join()
