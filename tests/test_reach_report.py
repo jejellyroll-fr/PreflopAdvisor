@@ -250,6 +250,25 @@ def test_cancelled_or_changed_export_never_publishes(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == [destination]
 
 
+def test_reach_export_cannot_replace_a_publication(tmp_path):
+    from preflop_advisor.reach_report_dialog import _write_reach_selection
+    from preflop_advisor.strategy_generation import GenerationError, pin_current_generation, publish_generation
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "repository"
+    publish_generation(
+        source, repository, context={"game": "PLO"}, provenance={"format": "synthetic", "source": "test"}
+    )
+    generation = pin_current_generation(repository)
+    destination = generation.directory / "generation.json"
+    before = destination.read_bytes()
+    with pytest.raises(GenerationError, match="publication"):
+        _write_reach_selection(load_reach_report(GOLDEN), str(destination), [0], lambda: False)
+    assert destination.read_bytes() == before
+
+
 def test_view_shows_conditional_evs_and_utility_without_inventing_missing_values(tmp_path, qtbot):
     data = document()
     data["rows"][0]["ev"] = [1, 2]

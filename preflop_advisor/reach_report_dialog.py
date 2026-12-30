@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from .reach_report import ReachReport, board_changes, load_reach_report
+from .strategy_generation import require_output_outside_publications
 
 DISPLAY = Qt.ItemDataRole.DisplayRole
 SORT = Qt.ItemDataRole.UserRole
@@ -262,6 +263,7 @@ class ReachLoadJob(QThread):
 
 
 def _check_export_destination(report: ReachReport, destination: Path) -> None:
+    require_output_outside_publications(destination)
     if destination.resolve() == report.path or (destination.exists() and destination.samefile(report.path)):
         raise ValueError("Choose a destination other than the source report.")
 
