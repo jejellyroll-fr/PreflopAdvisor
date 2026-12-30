@@ -67,6 +67,7 @@ from .hand_convert_helper import looks_like_cards
 from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_status
 from .hand_review import NodeMatcher
 from .history import HistoryFilter, TrainingHistory
+from .native_pilot import native_pilot_evidence
 from .node_explorer import NodeExplorer
 from .observed_opportunities import OpportunityReport, load_opportunities
 from .poker_eval_analysis import AnalysisInspection, AnalysisRow, WeightedAnalysisSummary
@@ -411,6 +412,16 @@ class AnalyticsPanel(QWidget):
         metadata = QLabel("\n".join(self.strategy_analysis_metadata_lines(inspection, summary)))
         metadata.setWordWrap(True)
         layout.addWidget(metadata)
+        pilot = native_pilot_evidence(inspection)
+        if pilot is not None:
+            evidence = QLabel(
+                f"Independent synthetic PLO4 pilot · {pilot.display}. "
+                f"Weighted aggregation {pilot.weighted_aggregation}. "
+                f"Economic grading {pilot.economic_grading}. "
+                f"Navigation {pilot.full_tree_navigation}."
+            )
+            evidence.setWordWrap(True)
+            layout.addWidget(evidence)
         layout.addWidget(self.strategy_analysis_action_table(inspection, summary))
         row_table, row_caption = self.strategy_analysis_row_table(inspection, preview)
         layout.addWidget(row_caption)
