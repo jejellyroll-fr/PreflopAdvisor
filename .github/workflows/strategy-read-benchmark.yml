@@ -47,10 +47,13 @@ jobs:
           --threads 8
           --host-class github-hosted-ubuntu-latest
           --output "$RUNNER_TEMP/strategy-read-benchmark.json"
+          --csv-output "$RUNNER_TEMP/strategy-read-benchmark.csv"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: strategy-read-benchmark-${{ github.sha }}
-          path: ${{ runner.temp }}/strategy-read-benchmark.json
+          path: |
+            ${{ runner.temp }}/strategy-read-benchmark.json
+            ${{ runner.temp }}/strategy-read-benchmark.csv
           if-no-files-found: error
       - name: Benchmark three corpus sizes
         if: inputs.size_tiers
@@ -66,5 +69,7 @@ jobs:
         if: inputs.size_tiers
         with:
           name: strategy-read-tiers-${{ github.sha }}
-          path: ${{ runner.temp }}/strategy-tiers/*.json
+          path: |
+            ${{ runner.temp }}/strategy-tiers/*.json
+            ${{ runner.temp }}/strategy-tiers/*.csv
           if-no-files-found: error

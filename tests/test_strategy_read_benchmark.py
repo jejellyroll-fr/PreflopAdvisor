@@ -1,3 +1,4 @@
+import csv
 from argparse import Namespace
 from threading import RLock
 
@@ -91,3 +92,46 @@ def test_repetitions_release_temporary_databases_before_next_run(tmp_path, tree_
     assert seen == ["tree-0", "tree-1"]
     assert len(samples["cold_build"]) == len(samples["python_peak"]) == 2
     assert sorted(path.name for path in source.iterdir()) == ["0.rng", "1.rng", "2.rng"]
+
+
+def test_csv_report_preserves_statistics_and_corpus_identity(tmp_path):
+    report = {
+        "revision": "abc",
+        "environment": {"host_class": "local"},
+        "corpus": {"fingerprint": "def", "range_files": 3, "range_bytes": 42},
+        "samples": {
+            "decision": {"n": 100, "median": 2.5, "mad": 0.1, "p95": 3, "p99": 4, "unit": "ms"},
+            "rss": {"value": 1000, "baseline_bytes": 800, "delta_bytes": 200, "unit": "bytes"},
+        },
+    }
+    path = tmp_path / "report.csv"
+    benchmark.write_csv_report(path, report)
+    with path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [row["metric"] for row in rows] == ["decision", "rss"]
+    assert all(row["revision"] == "abc" and row["corpus_fingerprint"] == "def" for row in rows)
+    assert rows[0]["p99"] == "4" and rows[1]["delta_bytes"] == "200"
+    assert rows[1]["median"] == ""
+
+
+def test_outputs_cannot_write_into_source_even_through_symlinks(tmp_path):
+    source = tmp_path / "tree"
+    source.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(source, target_is_directory=True)
+    with pytest.raises(ValueError, match="outside the source tree"):
+        benchmark.validate_output_location(source, [alias / "report.csv"])
+    benchmark.validate_output_location(source, [tmp_path / "report.csv"])
+
+
+def test_tiers_refuse_output_in_source_before_creating_it(tmp_path, monkeypatch):
+    source = tmp_path / "tree"
+    source.mkdir()
+    output = source / "reports"
+    monkeypatch.setattr(
+        "sys.argv", ["tiers", "--tree", str(source), "--host-class", "test", "--output-dir", str(output)]
+    )
+    with pytest.raises(SystemExit) as error:
+        tiers.main()
+    assert error.value.code == 2
+    assert not output.exists()

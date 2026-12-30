@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import csv
 import hashlib
 import json
 import os
@@ -100,6 +101,13 @@ def validate_run_settings(args: argparse.Namespace) -> None:
         raise ValueError("threads must be <=64")
 
 
+def validate_output_location(source: Path, outputs: list[Path]) -> None:
+    """Keep generated reports outside the source range tree, including via symlinks."""
+    source = source.resolve()
+    if any(path.resolve().is_relative_to(source) for path in outputs):
+        raise ValueError("benchmark output must be outside the source tree")
+
+
 def _arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tree", type=Path, default=Path("ranges/HU-100bb-with-limp"))
@@ -109,6 +117,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--host-class", help="Operator-declared comparable host class for later comparisons")
     parser.add_argument("--output", type=Path, help="write JSON output to this path")
+    parser.add_argument("--csv-output", type=Path, help="write a metric summary CSV to this path")
     args = parser.parse_args()
     try:
         validate_run_settings(args)
@@ -119,6 +128,12 @@ def _arguments() -> argparse.Namespace:
     source = args.tree.resolve()
     if not source.is_dir():
         parser.error(f"tree directory not found: {source}")
+    if args.output and args.csv_output and args.output.resolve() == args.csv_output.resolve():
+        parser.error("JSON and CSV output paths must differ")
+    try:
+        validate_output_location(source, [path for path in (args.output, args.csv_output) if path])
+    except ValueError as error:
+        parser.error(str(error))
     return args
 
 
@@ -438,6 +453,39 @@ def main() -> int:
     return run_benchmark(_arguments())
 
 
+def write_csv_report(path: Path, report: dict[str, Any]) -> None:
+    """Export the same summary statistics as JSON, with comparison identity on every row."""
+    fields = (
+        "revision",
+        "host_class",
+        "corpus_fingerprint",
+        "range_files",
+        "range_bytes",
+        "metric",
+        "unit",
+        "n",
+        "median",
+        "mad",
+        "p95",
+        "p99",
+        "value",
+        "baseline_bytes",
+        "delta_bytes",
+    )
+    identity = {
+        "revision": report["revision"],
+        "host_class": report["environment"]["host_class"],
+        "corpus_fingerprint": report["corpus"]["fingerprint"],
+        "range_files": report["corpus"]["range_files"],
+        "range_bytes": report["corpus"]["range_bytes"],
+    }
+    with path.open("w", encoding="utf-8", newline="") as output:
+        writer = csv.DictWriter(output, fieldnames=fields)
+        writer.writeheader()
+        for name, metric in sorted(report["samples"].items()):
+            writer.writerow(identity | {"metric": name} | {key: metric.get(key) for key in fields if key in metric})
+
+
 def run_benchmark(args: argparse.Namespace) -> int:
     validate_run_settings(args)
     config = configparser.ConfigParser()
@@ -451,6 +499,8 @@ def run_benchmark(args: argparse.Namespace) -> int:
     print(rendered)
     if args.output:
         args.output.write_text(rendered + "\n", encoding="utf-8")
+    if csv_output := getattr(args, "csv_output", None):
+        write_csv_report(csv_output, result)
     return 0
 
 
