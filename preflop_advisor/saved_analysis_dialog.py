@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -27,6 +28,8 @@ from .reach_report import load_reach_report
 from .reach_report_dialog import ReachReportDialog
 from .saved_analysis_catalog import (
     SavedAnalysis,
+    analysis_filter_fields,
+    filter_analyses,
     save_analysis,
     saved_analyses,
     saved_from_inspection,
@@ -125,6 +128,7 @@ class SavedAnalysisDialog(QDialog):
         self.operation = ""
         self.target: SavedAnalysis | None = None
         self.entries: dict[str, SavedAnalysis] = {}
+        self.filters: dict[str, str | None] = {}
         self.setWindowTitle("Saved analysis reports")
         self.resize(1050, 550)
         layout = QVBoxLayout(self)
@@ -132,6 +136,25 @@ class SavedAnalysisDialog(QDialog):
         self.search.setPlaceholderText("Filter by context, board, source, policy or location")
         self.search.textChanged.connect(self.refresh)
         layout.addWidget(self.search)
+        filter_row = QHBoxLayout()
+        self.filter_field = QComboBox()
+        self.filter_value = QComboBox()
+        self.filter_value.setMinimumContentsLength(18)
+        self.filter_field.currentIndexChanged.connect(self.update_filter_values)
+        filter_row.addWidget(self.filter_field)
+        filter_row.addWidget(self.filter_value, 1)
+        for label, action in (
+            ("Apply filter", self.apply_filter),
+            ("Remove selected filter", self.remove_filter),
+            ("Clear filters", self.clear_filters),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(action)
+            filter_row.addWidget(button)
+        layout.addLayout(filter_row)
+        self.active_filters = QLabel("No structured filters")
+        self.active_filters.setWordWrap(True)
+        layout.addWidget(self.active_filters)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["Context", "Report", "Rows / EV", "Location status", "File"])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -162,16 +185,65 @@ class SavedAnalysisDialog(QDialog):
         self.status = QLabel("Reports are read only. Select a file to index it.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.update_filter_fields()
+        self.refresh()
+
+    def update_filter_fields(self) -> None:
+        selected = self.filter_field.currentData()
+        self.filter_field.blockSignals(True)
+        self.filter_field.clear()
+        for key, label in analysis_filter_fields(saved_analyses(self.config)).items():
+            self.filter_field.addItem(label, key)
+        index = self.filter_field.findData(selected)
+        if index >= 0:
+            self.filter_field.setCurrentIndex(index)
+        self.filter_field.blockSignals(False)
+        self.update_filter_values()
+
+    def update_filter_values(self) -> None:
+        key = self.filter_field.currentData()
+        self.filter_value.clear()
+        self.filter_value.addItem("Unknown / unavailable", None)
+        if key is not None:
+            values = {entry.filter_value(key) for entry in saved_analyses(self.config)}
+            for value in sorted(value for value in values if value is not None):
+                self.filter_value.addItem(value, value)
+            if key in self.filters:
+                index = self.filter_value.findData(self.filters[key])
+                if index >= 0:
+                    self.filter_value.setCurrentIndex(index)
+
+    def apply_filter(self) -> None:
+        key = self.filter_field.currentData()
+        if key is not None:
+            self.filters[key] = self.filter_value.currentData()
+            self.refresh()
+
+    def remove_filter(self) -> None:
+        self.filters.pop(self.filter_field.currentData(), None)
+        self.update_filter_values()
+        self.refresh()
+
+    def clear_filters(self) -> None:
+        self.filters.clear()
+        self.update_filter_values()
         self.refresh()
 
     def refresh(self) -> None:
-        terms = self.search.text().lower().split()
-        entries = [entry for entry in saved_analyses(self.config) if all(t in entry.searchable() for t in terms)]
+        catalog = saved_analyses(self.config)
+        entries = filter_analyses(catalog, self.filters, self.search.text())
+        labels = analysis_filter_fields(catalog)
+        self.active_filters.setText(
+            " · ".join(f"{labels.get(key, key)} = {value or 'Unknown'}" for key, value in self.filters.items())
+            or "No structured filters"
+        )
         self.entries = {entry.key: entry for entry in entries}
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(entries))
         for row, entry in enumerate(entries):
-            dimensions = ", ".join(f"{key}={value}" for key, value in entry.dimensions.items())
+            dimensions = ", ".join(
+                f"{key}={value}" for key, value in entry.dimensions.items() if not key.endswith("_hash")
+            )
             for column, value in enumerate(
                 (
                     dimensions,
@@ -253,6 +325,7 @@ class SavedAnalysisDialog(QDialog):
         else:
             old_key = self.target.key if self.operation == "relocate" and self.target else None
             save_analysis(self.config, entry, old_key)
+            self.update_filter_fields()
             self.refresh()
             self.status.setText("Analysis indexed.")
 

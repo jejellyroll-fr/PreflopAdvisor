@@ -1,0 +1,58 @@
+"""Exact catalog filters preserve unknown identities and stable ordering."""
+
+from dataclasses import replace
+
+from preflop_advisor.config_store import LayeredConfig
+from preflop_advisor.poker_eval_analysis import inspect_analysis_jsonl
+from preflop_advisor.saved_analysis_catalog import (
+    analysis_filter_fields,
+    filter_analyses,
+    save_analysis,
+    saved_analyses,
+    saved_from_inspection,
+)
+from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
+
+from .test_poker_eval_analysis import row, write_rows
+
+
+def test_context_hashes_and_combined_filters_survive_restart(tmp_path):
+    entry = saved_from_inspection(inspect_analysis_jsonl(write_rows(tmp_path, [row(0)])))
+    assert entry.dimensions["rake_hash"]
+    assert entry.dimensions["pot_commitments_stacks_hash"]
+    assert entry.dimensions["range_provenance_hash"]
+    second = replace(entry, path=str(tmp_path / "other.jsonl"), dimensions={**entry.dimensions, "variant_id": 2})
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    save_analysis(config, entry)
+    save_analysis(config, second)
+    restored = saved_analyses(LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini"))
+    assert filter_analyses(
+        restored, {"dimension:variant_id": "1", "dimension:rake_hash": entry.dimensions["rake_hash"]}
+    ) == [entry]
+    assert filter_analyses(restored, {"dimension:sizing_profile": None}) == restored
+    assert filter_analyses(restored, {"dimension:sizing_profile": "invented"}) == []
+    assert filter_analyses(restored, {}, "other.jsonl") == [second]
+    assert "evidence:Hand mapping" in analysis_filter_fields(restored)
+    assert "rake_hash" in entry.details()
+
+
+def test_dialog_applies_and_removes_exact_filters(tmp_path, qtbot):
+    entry = saved_from_inspection(inspect_analysis_jsonl(write_rows(tmp_path, [row(0)])))
+    other = replace(entry, path=str(tmp_path / "other.jsonl"), dimensions={**entry.dimensions, "variant_id": 2})
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    save_analysis(config, entry)
+    save_analysis(config, other)
+    dialog = SavedAnalysisDialog(config, None)
+    qtbot.addWidget(dialog)
+    dialog.filter_field.setCurrentIndex(dialog.filter_field.findData("dimension:variant_id"))
+    dialog.filter_value.setCurrentIndex(dialog.filter_value.findData("2"))
+    dialog.apply_filter()
+    assert dialog.table.rowCount() == 1
+    assert "Variant ID = 2" in dialog.active_filters.text()
+    dialog.filter_field.setCurrentIndex(dialog.filter_field.findData("dimension:sizing_profile"))
+    dialog.apply_filter()
+    assert dialog.table.rowCount() == 1
+    dialog.remove_filter()
+    assert len(dialog.filters) == 1
+    dialog.clear_filters()
+    assert dialog.table.rowCount() == 2
