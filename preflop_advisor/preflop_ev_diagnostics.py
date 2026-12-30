@@ -8,8 +8,8 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -76,16 +76,18 @@ def _number(value: Any, name: str, *, minimum: float | None = None) -> float:
 
 
 def _manifest(record: dict[str, Any]) -> None:
+    expected = {
+        "schema": SCHEMA,
+        "source_kind": "in-memory-pe-preflop-solve",
+        "context_identity_kind": "game_fingerprint",
+        "units": "big_blinds",
+        "policy": "average_strategy",
+        "ev_kind": "empirical conditional action value",
+    }
+    if any(record.get(key) != value for key, value in expected.items()) or not _diagnostic_only(record):
+        raise ValueError("Unsupported preflop EV manifest or capability declaration")
     if (
-        record.get("schema") != SCHEMA
-        or record.get("source_kind") != "in-memory-pe-preflop-solve"
-        or record.get("trainer_compatible") is not False
-        or record.get("context_identity_complete") is not False
-        or record.get("context_identity_kind") != "game_fingerprint"
-        or record.get("units") != "big_blinds"
-        or record.get("policy") != "average_strategy"
-        or record.get("ev_kind") != "empirical conditional action value"
-        or type(record.get("players")) is not int
+        type(record.get("players")) is not int
         or record["players"] < 2
         or not isinstance(record.get("game"), str)
         or not re.fullmatch(r"0x[0-9a-fA-F]{16}", str(record.get("context_identity", "")))
@@ -93,14 +95,25 @@ def _manifest(record: dict[str, Any]) -> None:
         raise ValueError("Unsupported preflop EV manifest or capability declaration")
 
 
-def _decision(record: dict[str, Any], players: int) -> bool:
+def _diagnostic_only(record: dict[str, Any]) -> bool:
+    return record.get("trainer_compatible") is False and record.get("context_identity_complete") is False
+
+
+def _decision_subject(record: dict[str, Any], players: int) -> None:
     if (
         not re.fullmatch(r"0x[0-9a-fA-F]{16}", str(record.get("infoset_key", "")))
         or not isinstance(record.get("hand"), str)
         or not record["hand"]
         or type(record.get("actor")) is not int
         or not 0 <= record["actor"] < players
-        or (record.get("board") is not None and not isinstance(record["board"], str))
+    ):
+        raise ValueError("Invalid preflop EV decision identity")
+
+
+def _decision_identity(record: dict[str, Any], players: int) -> None:
+    _decision_subject(record, players)
+    if (
+        (record.get("board") is not None and not isinstance(record["board"], str))
         or type(record.get("tree_node_index")) is not int
         or record.get("context_identity") is not None
         or record.get("status") not in ("estimated", "unavailable")
@@ -108,43 +121,99 @@ def _decision(record: dict[str, Any], players: int) -> bool:
         raise ValueError("Invalid preflop EV decision identity")
     _number(record.get("pot_bb"), "pot_bb", minimum=0)
     _number(record.get("to_call_bb"), "to_call_bb", minimum=0)
+
+
+def _action_evidence(action: Any, descriptors: set[str], estimated: bool) -> float:
+    if not isinstance(action, dict):
+        raise ValueError("Invalid preflop EV action")
+    descriptor = action.get("descriptor")
+    if not isinstance(descriptor, str) or not descriptor or descriptor in descriptors:
+        raise ValueError("Duplicate or missing action descriptor")
+    descriptors.add(descriptor)
+    probability = _number(action.get("probability"), "probability", minimum=0)
+    if probability > 1:
+        raise ValueError("Invalid probability")
+    _ev_samples(action, estimated)
+    return probability
+
+
+def _ev_samples(action: dict[str, Any], estimated: bool) -> None:
+    samples = action.get("samples")
+    if type(samples) is not int or samples < (1 if estimated else 0):
+        raise ValueError("Invalid EV sample count")
+    if estimated:
+        _number(action.get("ev_bb"), "ev_bb")
+        _number(action.get("standard_error_bb"), "standard_error_bb", minimum=0)
+    elif action.get("ev_bb") is not None or action.get("standard_error_bb") is not None or samples != 0:
+        raise ValueError("Unavailable EV has inconsistent evidence")
+
+
+def _decision(record: dict[str, Any], players: int) -> bool:
+    _decision_identity(record, players)
     actions = record.get("actions")
     if not isinstance(actions, list) or not 1 <= len(actions) <= 64:
         raise ValueError("Invalid preflop EV actions")
     descriptors: set[str] = set()
-    probabilities = []
     estimated = bool(record["status"] == "estimated")
-    for action in actions:
-        if not isinstance(action, dict):
-            raise ValueError("Invalid preflop EV action")
-        descriptor = action.get("descriptor")
-        if not isinstance(descriptor, str) or not descriptor or descriptor in descriptors:
-            raise ValueError("Duplicate or missing action descriptor")
-        descriptors.add(descriptor)
-        probability = _number(action.get("probability"), "probability", minimum=0)
-        if probability > 1:
-            raise ValueError("Invalid probability")
-        probabilities.append(probability)
-        samples = action.get("samples")
-        if type(samples) is not int or samples < (1 if estimated else 0):
-            raise ValueError("Invalid EV sample count")
-        if estimated:
-            _number(action.get("ev_bb"), "ev_bb")
-            _number(action.get("standard_error_bb"), "standard_error_bb", minimum=0)
-        elif action.get("ev_bb") is not None or action.get("standard_error_bb") is not None or samples != 0:
-            raise ValueError("Unavailable EV has inconsistent evidence")
+    probabilities = [_action_evidence(action, descriptors, estimated) for action in actions]
     if abs(math.fsum(probabilities) - 1) > 1e-6:
         raise ValueError("Incomplete action probabilities")
     return estimated
 
 
-def inspect_preflop_ev(path: str | Path, *, cancelled: Callable[[], bool] = lambda: False) -> PreflopEVDiagnostics:
-    """Validate the stream and retain a bounded preview. No economic grade is possible."""
-    digest = hashlib.sha256()
-    manifest = summary = None
-    preview: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    total = count = with_ev = 0
+def _summary(record: dict[str, Any], count: int) -> None:
+    if type(record.get("emitted_rows")) is not int or record["emitted_rows"] != count:
+        raise ValueError("Preflop EV summary count differs")
+    if type(record.get("scope_complete")) is not bool:
+        raise ValueError("Invalid preflop EV coverage status")
+
+
+def _decision_key(record: dict[str, Any], seen: set[str]) -> None:
+    key = record["infoset_key"].lower()
+    if key in seen or len(seen) >= MAX_ROWS:
+        raise ValueError("Duplicate infoset or too many preflop EV rows")
+    seen.add(key)
+
+
+@dataclass
+class _InspectionState:
+    manifest: dict[str, Any] | None = None
+    summary: dict[str, Any] | None = None
+    preview: list[dict[str, Any]] = field(default_factory=list)
+    seen: set[str] = field(default_factory=set)
+    count: int = 0
+    with_ev: int = 0
+
+    def consume(self, record: dict[str, Any]) -> None:
+        kind = record.get("record")
+        if self.manifest is None:
+            if kind != "manifest":
+                raise ValueError("Missing preflop EV manifest")
+            _manifest(record)
+            self.manifest = record
+            return
+        if self.summary is not None:
+            raise ValueError("Records after preflop EV summary")
+        if kind == "decision":
+            self._add_decision(record)
+        elif kind == "summary":
+            _summary(record, self.count)
+            self.summary = record
+        else:
+            raise ValueError("Unexpected preflop EV record")
+
+    def _add_decision(self, record: dict[str, Any]) -> None:
+        if self.manifest is None:
+            raise ValueError("Missing preflop EV manifest")
+        self.with_ev += _decision(record, self.manifest["players"])
+        _decision_key(record, self.seen)
+        self.count += 1
+        if len(self.preview) < PREVIEW_ROWS:
+            self.preview.append(record)
+
+
+def _records(path: str | Path, cancelled: Callable[[], bool]) -> Iterator[bytes]:
+    total = 0
     with Path(path).open("rb") as source:
         while raw := source.readline(MAX_LINE + 1):
             if cancelled():
@@ -152,35 +221,20 @@ def inspect_preflop_ev(path: str | Path, *, cancelled: Callable[[], bool] = lamb
             total += len(raw)
             if len(raw) > MAX_LINE or total > MAX_BYTES:
                 raise ValueError("Preflop EV report exceeds size limits")
-            digest.update(raw)
-            record = _decode(raw)
-            kind = record.get("record")
-            if manifest is None:
-                if kind != "manifest":
-                    raise ValueError("Missing preflop EV manifest")
-                _manifest(record)
-                manifest = record
-            elif summary is not None:
-                raise ValueError("Records after preflop EV summary")
-            elif kind == "decision":
-                with_ev += _decision(record, manifest["players"])
-                key = record["infoset_key"].lower()
-                if key in seen or count >= MAX_ROWS:
-                    raise ValueError("Duplicate infoset or too many preflop EV rows")
-                seen.add(key)
-                count += 1
-                if len(preview) < PREVIEW_ROWS:
-                    preview.append(record)
-            elif kind == "summary":
-                if type(record.get("emitted_rows")) is not int or record["emitted_rows"] != count:
-                    raise ValueError("Preflop EV summary count differs")
-                if type(record.get("scope_complete")) is not bool:
-                    raise ValueError("Invalid preflop EV coverage status")
-                summary = record
-            else:
-                raise ValueError("Unexpected preflop EV record")
+            yield raw
+
+
+def inspect_preflop_ev(path: str | Path, *, cancelled: Callable[[], bool] = lambda: False) -> PreflopEVDiagnostics:
+    """Validate the stream and retain a bounded preview. No economic grade is possible."""
+    digest = hashlib.sha256()
+    state = _InspectionState()
+    for raw in _records(path, cancelled):
+        digest.update(raw)
+        state.consume(_decode(raw))
     if cancelled():
         raise InterruptedError("Preflop EV inspection cancelled")
-    if manifest is None or summary is None:
+    if state.manifest is None or state.summary is None:
         raise ValueError("Incomplete preflop EV report")
-    return PreflopEVDiagnostics(digest.hexdigest(), manifest, summary, count, with_ev, tuple(preview))
+    return PreflopEVDiagnostics(
+        digest.hexdigest(), state.manifest, state.summary, state.count, state.with_ev, tuple(state.preview)
+    )
