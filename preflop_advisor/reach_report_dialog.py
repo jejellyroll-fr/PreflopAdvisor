@@ -1,0 +1,329 @@
+"""Read-only, virtualized view of a poker-eval reach report."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QModelIndex,
+    QPersistentModelIndex,
+    QSortFilterProxyModel,
+    Qt,
+    QThread,
+    Signal,
+)
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTableView,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .reach_report import ReachReport, board_changes, load_reach_report
+
+DISPLAY = Qt.ItemDataRole.DisplayRole
+SORT = Qt.ItemDataRole.UserRole
+HEADERS = ("Target", "Board", "Actor", "Street", "Line", "Actions", "Reach", "Exposure", "Coverage", "Generation")
+
+
+def _board(cards: list[int]) -> str:
+    ranks, suits = "23456789TJQKA", "cdhs"
+    return " ".join(ranks[c % 13] + suits[c // 13] for c in cards)
+
+
+def _line(identity: dict[str, Any]) -> str:
+    return " · ".join(f"{seat} {action}" for seat, action in identity["prefix"]) or "Root"
+
+
+def _values(row: dict[str, Any]) -> tuple[Any, ...]:
+    identity = row["identity"]
+    actions = " / ".join(f"{a} {f:.1%}" for a, f in zip(identity["actions"], row["frequencies"], strict=True))
+    coverage = "Sampled" if row.get("sampled") is True else "Exact" if row.get("sampled") is False else "Unknown"
+    return (
+        str(row["id"]),
+        _board(identity["board"]),
+        identity["actor"],
+        identity["street"],
+        _line(identity),
+        actions,
+        row["reach"],
+        row["exposure"],
+        coverage,
+        identity["generation"],
+    )
+
+
+class ReachModel(QAbstractTableModel):
+    def __init__(self, report: ReachReport, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.report = report
+
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex | None = None) -> int:
+        return 0 if parent is not None and parent.isValid() else len(self.report.rows)
+
+    def columnCount(self, parent: QModelIndex | QPersistentModelIndex | None = None) -> int:
+        return 0 if parent is not None and parent.isValid() else len(HEADERS)
+
+    def headerData(self, section: int, orientation: Qt.Orientation, role: int = DISPLAY) -> Any:
+        if role == DISPLAY and orientation == Qt.Orientation.Horizontal:
+            return HEADERS[section]
+        return None
+
+    def data(self, index: QModelIndex | QPersistentModelIndex, role: int = DISPLAY) -> Any:
+        if not index.isValid() or role not in (DISPLAY, SORT):
+            return None
+        value = _values(self.report.rows[index.row()])[index.column()]
+        if role == DISPLAY and index.column() in (6, 7):
+            return f"{value:.6g}"
+        return value
+
+
+class ReachFilter(QSortFilterProxyModel):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.actor = ""
+        self.street = ""
+        self.change = ""
+        self.search = ""
+        self.setSortRole(SORT)
+
+    def filterAcceptsRow(self, row: int, parent: QModelIndex | QPersistentModelIndex) -> bool:
+        model = self.sourceModel()
+        if not isinstance(model, ReachModel):
+            return False
+        record = model.report.rows[row]
+        identity = record["identity"]
+        if self.actor and str(identity["actor"]) != self.actor:
+            return False
+        if self.street and identity["street"] != self.street:
+            return False
+        changes = board_changes(identity["board"])
+        if self.change and self.change not in changes:
+            return False
+        text = " ".join(
+            (
+                _line(identity),
+                _board(identity["board"]),
+                *changes,
+                *(str(t) for t in record.get("textures", [])),
+                *(str(t) for t in record.get("quality", [])),
+                str(record.get("texture_id", "")),
+            )
+        )
+        return all(term in text.lower() for term in self.search.lower().split())
+
+    def update(self, *_: Any) -> None:
+        self.invalidateFilter()
+
+
+class ReachLoadJob(QThread):
+    loaded = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, path: str, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.path = path
+
+    def run(self) -> None:
+        try:
+            report = load_reach_report(self.path, self.isInterruptionRequested)
+            if not self.isInterruptionRequested():
+                self.loaded.emit(report)
+        except InterruptedError:
+            pass
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            self.failed.emit(str(error))
+
+
+class ReachReportDialog(QDialog):
+    """Inspect covered rows only. No continuation or training is inferred."""
+
+    def __init__(self, parent: QWidget, path: str | None = None, expected_sha256: str | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Postflop reach report")
+        self.resize(1100, 680)
+        self.report: ReachReport | None = None
+        self.job: ReachLoadJob | None = None
+        self.expected_sha256 = expected_sha256
+        self.model: ReachModel | None = None
+        self.proxy: ReachFilter | None = None
+        layout = QVBoxLayout(self)
+        buttons = QHBoxLayout()
+        self.open_button = QPushButton("Open report…")
+        self.open_button.clicked.connect(self.choose)
+        buttons.addWidget(self.open_button)
+        self.cancel = QPushButton("Cancel loading")
+        self.cancel.setEnabled(False)
+        self.cancel.clicked.connect(self.cancel_load)
+        buttons.addWidget(self.cancel)
+        self.export = QPushButton("Export selected…")
+        self.export.setEnabled(False)
+        self.export.clicked.connect(self.export_selected)
+        buttons.addWidget(self.export)
+        self.coverage = QPushButton("Coverage details")
+        self.coverage.setEnabled(False)
+        self.coverage.clicked.connect(self.show_coverage)
+        buttons.addWidget(self.coverage)
+        layout.addLayout(buttons)
+        filters = QHBoxLayout()
+        self.actor = QComboBox()
+        self.actor.addItems(["Any actor", "0", "1"])
+        self.street = QComboBox()
+        self.street.addItems(["Any street", "flop", "turn", "river"])
+        self.change = QComboBox()
+        self.change.addItems(["Any board", "paired board", "overcard", "flush change", "straight change"])
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Filter line or declared texture")
+        for widget in (self.actor, self.street, self.change, self.search):
+            filters.addWidget(widget)
+        layout.addLayout(filters)
+        self.table = QTableView()
+        self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
+        self.table.setSortingEnabled(True)
+        layout.addWidget(self.table, stretch=3)
+        self.detail = QTextEdit()
+        self.detail.setReadOnly(True)
+        self.detail.setPlaceholderText("Select a covered row to inspect its exact context and conditional EVs.")
+        layout.addWidget(self.detail, stretch=1)
+        self.status = QLabel("Read only. No training or continuation is inferred.")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        for widget in (self.actor, self.street, self.change):
+            widget.currentIndexChanged.connect(self.filter_changed)
+        self.search.textChanged.connect(self.filter_changed)
+        if path:
+            self.load(path)
+
+    def choose(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Open reach report", "", "Reach reports (*.json);;All files (*)")
+        if path:
+            self.expected_sha256 = None
+            self.load(path)
+
+    def load(self, path: str) -> None:
+        if self.job is not None:
+            return
+        self.open_button.setEnabled(False)
+        self.cancel.setEnabled(True)
+        self.status.setText("Validating report…")
+        self.job = ReachLoadJob(path, self)
+        self.job.loaded.connect(self.loaded)
+        self.job.failed.connect(self.failed)
+        self.job.finished.connect(self.load_finished)
+        self.job.start()
+
+    def loaded(self, report: ReachReport) -> None:
+        if self.job is None or self.job.isInterruptionRequested():
+            return
+        if self.expected_sha256 and self.expected_sha256 != report.sha256:
+            self.status.setText("The file differs from the saved report. Index the new revision first.")
+            return
+        old_model, old_proxy = self.model, self.proxy
+        self.report = report
+        self.coverage.setEnabled(True)
+        self.model = ReachModel(report, self)
+        self.proxy = ReachFilter(self)
+        self.proxy.setSourceModel(self.model)
+        self.table.setModel(self.proxy)
+        self.table.selectionModel().selectionChanged.connect(self.selection_changed)
+        if old_proxy:
+            old_proxy.deleteLater()
+        if old_model:
+            old_model.deleteLater()
+        self.detail.clear()
+        self.filter_changed()
+        doc = report.document
+        self.status.setText(
+            f"{doc['mode']} · {doc['chance_model']} · completed {doc['completed_mass']:.6g}/"
+            f"{doc['expected_mass']:.6g} · censored {doc['censored_mass']:.6g} · "
+            f"excluded {doc['excluded_mass']} · warnings {doc['warnings']} · descriptive only"
+        )
+
+    def filter_changed(self, *_: Any) -> None:
+        if self.proxy is None:
+            return
+        self.proxy.actor = "" if self.actor.currentIndex() == 0 else self.actor.currentText()
+        self.proxy.street = "" if self.street.currentIndex() == 0 else self.street.currentText()
+        self.proxy.change = "" if self.change.currentIndex() == 0 else self.change.currentText()
+        self.proxy.search = self.search.text()
+        self.proxy.update()
+
+    def selected_indices(self) -> list[int]:
+        if self.proxy is None or self.table.selectionModel() is None:
+            return []
+        return [self.proxy.mapToSource(i).row() for i in self.table.selectionModel().selectedRows()]
+
+    def selection_changed(self, *_: Any) -> None:
+        indices = self.selected_indices()
+        self.export.setEnabled(bool(indices))
+        if self.report and indices:
+            row = self.report.rows[indices[0]]
+            self.detail.setPlainText(json.dumps(row, indent=2, ensure_ascii=False))
+        else:
+            self.detail.clear()
+
+    def export_selected(self) -> None:
+        indices = self.selected_indices()
+        if self.report is None or not indices:
+            return
+        if not self.report.unchanged():
+            self.status.setText("Source changed. Reopen the report before exporting.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export selected rows", "reach-selection.json", "JSON (*.json)")
+        if not path:
+            return
+        if not self.report.unchanged():
+            self.status.setText("Source changed. Reopen the report before exporting.")
+            return
+        temporary: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=Path(path).parent, delete=False) as out:
+                temporary = out.name
+                json.dump(self.report.selection(indices), out, ensure_ascii=False, allow_nan=False, indent=2)
+            os.replace(temporary, path)
+        except OSError as error:
+            self.status.setText(f"Export failed: {error}")
+        finally:
+            if temporary:
+                Path(temporary).unlink(missing_ok=True)
+
+    def show_coverage(self) -> None:
+        if self.report:
+            summary = {k: v for k, v in self.report.document.items() if k != "rows"}
+            self.detail.setPlainText(json.dumps(summary, indent=2, ensure_ascii=False))
+
+    def failed(self, message: str) -> None:
+        self.status.setText(f"Report unavailable: {message}")
+
+    def load_finished(self) -> None:
+        if self.job:
+            if self.job.isInterruptionRequested():
+                self.status.setText("Loading cancelled.")
+            self.job.deleteLater()
+            self.job = None
+        self.open_button.setEnabled(True)
+        self.cancel.setEnabled(False)
+
+    def cancel_load(self) -> None:
+        if self.job:
+            self.job.requestInterruption()
+            self.cancel.setEnabled(False)
+
+    def reject(self) -> None:
+        if self.job:
+            self.cancel_load()
+            return
+        super().reject()

@@ -70,6 +70,7 @@ from .history import HistoryFilter, TrainingHistory
 from .node_explorer import NodeExplorer
 from .observed_opportunities import OpportunityReport, load_opportunities
 from .poker_eval_analysis import AnalysisInspection, AnalysisRow, WeightedAnalysisSummary
+from .reach_report_dialog import ReachReportDialog
 from .reference_export import write_reference
 from .sampler import VIABLE_GAP_BB, TrackRecord
 from .trainer import Spot
@@ -205,6 +206,12 @@ class AnalyticsPanel(QWidget):
         )
         self.strategy_analysis_button.clicked.connect(self.choose_strategy_analysis)
         heading.addWidget(self.strategy_analysis_button)
+        self.reach_button = QPushButton("Inspect runouts…")
+        self.reach_button.setToolTip(
+            "Inspect a read-only poker-eval reach report with its coverage and source context."
+        )
+        self.reach_button.clicked.connect(self.inspect_reach)
+        heading.addWidget(self.reach_button)
         layout.addLayout(heading)
 
         self.sections = QTabWidget()
@@ -216,6 +223,9 @@ class AnalyticsPanel(QWidget):
         ):
             self.sections.addTab(scrolled(section), title)
         layout.addWidget(self.sections, stretch=1)
+
+    def inspect_reach(self) -> None:
+        ReachReportDialog(self).exec()
 
     def choose_opportunities(self) -> None:
         """Load a verified FPDB export and show only its contributing decisions."""

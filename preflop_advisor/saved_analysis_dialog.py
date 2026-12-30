@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QDialog,
@@ -18,7 +20,15 @@ from PySide6.QtWidgets import (
 
 from .config_store import LayeredConfig
 from .poker_eval_analysis import inspect_analysis_jsonl
-from .saved_analysis_catalog import SavedAnalysis, save_analysis, saved_analyses, saved_from_inspection
+from .reach_report import load_reach_report
+from .reach_report_dialog import ReachReportDialog
+from .saved_analysis_catalog import (
+    SavedAnalysis,
+    save_analysis,
+    saved_analyses,
+    saved_from_inspection,
+    saved_from_reach,
+)
 
 
 class AnalysisIndexJob(QThread):
@@ -31,6 +41,11 @@ class AnalysisIndexJob(QThread):
 
     def run(self) -> None:
         try:
+            if Path(self.path).suffix.lower() == ".json":
+                report = load_reach_report(self.path, cancelled=self.isInterruptionRequested)
+                if not self.isInterruptionRequested():
+                    self.completed.emit(saved_from_reach(report), ())
+                return
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
                 return
@@ -111,13 +126,18 @@ class SavedAnalysisDialog(QDialog):
         return self.entries.get(items[0].data(Qt.ItemDataRole.UserRole)) if items else None
 
     def index_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Index analysis", "", "Analysis JSONL (*.jsonl);;All files (*)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Index analysis", "", "Analysis reports (*.jsonl *.json);;All files (*)"
+        )
         if path:
             self.start_scan(path, "index", None)
 
     def inspect_selected(self) -> None:
         entry = self.selected()
         if entry:
+            if entry.kind == "reach report":
+                ReachReportDialog(self, entry.path, entry.artifact_sha256).exec()
+                return
             self.start_scan(entry.path, "inspect", entry)
 
     def rescan(self) -> None:
@@ -130,7 +150,7 @@ class SavedAnalysisDialog(QDialog):
         if entry is None:
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Locate the same analysis", "", "Analysis JSONL (*.jsonl);;All files (*)"
+            self, "Locate the same analysis", "", "Analysis reports (*.jsonl *.json);;All files (*)"
         )
         if path:
             self.start_scan(path, "relocate", entry)

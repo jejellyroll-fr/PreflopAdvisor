@@ -1,0 +1,33 @@
+# Poker-eval reach reports
+
+Analytics can open a `pe-reach-report/v1` JSON report produced by the offline
+`research.runout_strategy_reports` command in poker-eval. The saved analysis
+catalog also indexes these reports by their file digest and can reopen a
+specific revision. Existing JSONL analysis remains supported.
+
+The reader distinguishes next cards, ordered turn/river runouts and independent
+flop jobs. It checks ordered cards, action identities, generation consistency
+where required, conditional reach and weighted totals. Independent jobs retain
+their individual tree and generation identities. A source change requires
+reindexing before reopening a saved report.
+
+The table displays action IDs and frequencies, conditional reach, exposure and
+declared sampling status. Selecting a row shows its full source identity,
+utility units and available conditional EVs. Coverage details retain excluded
+and censored targets. Filters use the actor, street, line, supplied texture labels
+and board characteristics. Board characteristics use clubs-first card indices.
+A straight change means the last card increases the maximum number of distinct
+ranks in a five-rank window to at least three. A flush change means the last
+card brings its suit to at least three board cards. These are descriptive
+board filters and do not establish strategy or equity.
+
+Selected rows can be exported locally as `preflop-reach-selection/v1` with
+the source digest, original identities and report assumptions. The report is
+descriptive. It cannot establish a full continuation or enable economic grading
+or training without an independently eligible provider. Missing EVs remain
+unavailable.
+
+The synthetic golden fixture in `tests/fixtures/poker-eval/reach` was produced
+from `research/runout_strategy_reports/example.json` at poker-eval commit
+`7d16ba0cb61858de5018208b90f2d757782ec9a0`. Its target weights 1 and 3
+produce a 65% bet frequency.
