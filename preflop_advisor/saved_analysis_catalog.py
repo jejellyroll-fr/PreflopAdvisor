@@ -271,8 +271,9 @@ def saved_from_reach(report: ReachReport, *, cancelled: Callable[[], bool] | Non
     )
 
 
-def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
-    """Index one verified generation, retaining its manifest rather than the mutable CURRENT pointer."""
+def _indexed_publication_manifest(
+    path: str | Path, cancelled: Callable[[], bool] | None
+) -> tuple[Path, dict[str, Any], str, os.stat_result]:
     selected = Path(path).resolve()
     if cancelled and cancelled():
         raise InterruptedError("Analysis indexing cancelled")
@@ -293,6 +294,12 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
     after = _verified_location(manifest_path, digest, MAX_MANIFEST_BYTES, cancelled)
     if _file_version(before) != _file_version(after) or json.loads(raw) != manifest:
         raise ValueError("Generation manifest changed during indexing")
+    return manifest_path, manifest, digest, after
+
+
+def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
+    """Index one verified generation, retaining its manifest rather than the mutable CURRENT pointer."""
+    manifest_path, manifest, digest, after = _indexed_publication_manifest(path, cancelled)
     context = manifest["context"]
     dimensions = {
         key: value if type(value) in (str, int) else json.dumps(value, sort_keys=True, separators=(",", ":"))
