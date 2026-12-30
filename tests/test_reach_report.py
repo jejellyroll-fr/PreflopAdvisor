@@ -175,8 +175,49 @@ def test_export_cannot_replace_the_source_report(tmp_path, qtbot, monkeypatch):
     monkeypatch.setattr(dialog, "selected_indices", lambda: [0])
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
     dialog.export_selected()
+    qtbot.waitUntil(lambda: dialog.export_job is None, timeout=5000)
     assert path.read_bytes() == original
     assert "source report" in dialog.status.text()
+
+
+def test_export_runs_in_background_and_preserves_selection(tmp_path, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.job is None and dialog.report is not None, timeout=5000)
+    destination = tmp_path / "selection.json"
+    monkeypatch.setattr(dialog, "selected_indices", lambda: [1])
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(destination), ""))
+    dialog.export_selected()
+    qtbot.waitUntil(lambda: dialog.export_job is None, timeout=5000)
+    exported = json.loads(destination.read_text())
+    assert exported["rows"][0]["id"] == "b"
+    assert not exported["certified"]
+    assert dialog.status.text() == "Selection exported."
+
+
+def test_cancelled_or_changed_export_never_publishes(tmp_path, monkeypatch):
+    from preflop_advisor.reach_report import ReachReport
+    from preflop_advisor.reach_report_dialog import _write_reach_selection
+
+    report = load_reach_report(GOLDEN)
+    destination = tmp_path / "selection.json"
+    destination.write_text("existing")
+    with pytest.raises(InterruptedError):
+        _write_reach_selection(report, str(destination), [0], lambda: True)
+    calls = 0
+
+    def unchanged(_report, _cancelled):
+        nonlocal calls
+        calls += 1
+        return calls == 1
+
+    monkeypatch.setattr(ReachReport, "unchanged", unchanged)
+    with pytest.raises(ValueError, match="Source changed"):
+        _write_reach_selection(report, str(destination), [0], lambda: False)
+    assert destination.read_text() == "existing"
+    assert list(tmp_path.iterdir()) == [destination]
 
 
 def test_view_shows_conditional_evs_and_utility_without_inventing_missing_values(tmp_path, qtbot):
