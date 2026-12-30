@@ -1,0 +1,116 @@
+import hashlib
+
+import pytest
+
+from preflop_advisor.published_explorer import published_explorer
+from preflop_advisor.saved_analysis_catalog import saved_from_publication
+from preflop_advisor.strategy import node_for, provider_for
+from preflop_advisor.strategy_generation import GenerationError, pin_saved_generation, publish_generation
+
+from .conftest import REFERENCE_HAND
+
+
+def publish(source, repository, context):
+    return publish_generation(
+        source, repository, context=context, provenance={"format": "Monker .rng", "source": "synthetic"}
+    )
+
+
+@pytest.fixture
+def publication(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("(3K)(4A)\n0.25;-100\n", encoding="utf-8")
+    (source / "2.rng").write_text("(3K)(4A)\n0.75;1500\n", encoding="utf-8")
+    context = {"game": "PLO4", "seat_order": ["SB", "BB"], "stack_bb": 100, "chips_per_bb": 100}
+    repository = tmp_path / "repository"
+    publish(source, repository, context)
+    return source, repository, context
+
+
+def test_saved_explorer_pins_selected_revision_after_current_changes(publication, tree_configs):
+    source, repository, context = publication
+    entry = saved_from_publication(repository)
+    (source / "0.rng").write_text("(3K)(4A)\n0.6;-100\n", encoding="utf-8")
+    (source / "2.rng").write_text("(3K)(4A)\n0.4;1500\n", encoding="utf-8")
+    publish(source, repository, context)
+    generation, manifest = pin_saved_generation(entry.path, entry.artifact_sha256)
+    explorer = published_explorer(generation, manifest, tree_configs)
+    provider = provider_for(explorer.tree, explorer.configs)
+    result = provider.strategy(node_for("SB", []), REFERENCE_HAND)
+    assert result
+    assert provider.metadata().chips_per_bb == 100
+    assert provider.metadata().ante_bb is None
+    assert provider.metadata().seats == ("SB", "BB")
+    newer = saved_from_publication(repository)
+    new_generation, new_manifest = pin_saved_generation(newer.path, newer.artifact_sha256)
+    other = published_explorer(new_generation, new_manifest, tree_configs)
+    assert provider_for(other.tree, other.configs).strategy(node_for("SB", []), REFERENCE_HAND) != result
+    assert provider.strategy(node_for("SB", []), REFERENCE_HAND) == result
+    assert not list(generation.directory.glob("*.db"))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"seat_order": None},
+        {"seat_order": ["BB", "SB"]},
+        {"seat_order": ["SB", "SB", "BB"]},
+        {"chips_per_bb": None},
+        {"chips_per_bb": True},
+        {"stack_bb": -1},
+        {"ante_bb": -1},
+        {"game": "unknown"},
+    ],
+)
+def test_explorer_refuses_incomplete_context(publication, changes, tree_configs):
+    _, repository, _ = publication
+    entry = saved_from_publication(repository)
+    generation, manifest = pin_saved_generation(entry.path, entry.artifact_sha256)
+    manifest["context"].update(changes)
+    with pytest.raises(ValueError):
+        published_explorer(generation, manifest, tree_configs)
+
+
+def test_saved_pin_rejects_wrong_digest_and_cancellation(publication):
+    _, repository, _ = publication
+    entry = saved_from_publication(repository)
+    with pytest.raises(GenerationError, match="indexed"):
+        pin_saved_generation(entry.path, hashlib.sha256(b"wrong").hexdigest())
+    with pytest.raises(InterruptedError):
+        pin_saved_generation(entry.path, entry.artifact_sha256, cancelled=lambda: True)
+
+
+def test_catalog_opens_only_the_selected_publication_read_only(publication, tmp_path, tree_configs, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+
+    from preflop_advisor.config_store import LayeredConfig
+    from preflop_advisor.node_explorer_panel import NodeExplorerPanel
+    from preflop_advisor.saved_analysis_catalog import save_analysis
+    from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
+
+    _, repository, _ = publication
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    entry = saved_from_publication(repository)
+    save_analysis(config, entry)
+    dialog = SavedAnalysisDialog(config, None, tree_reader_configs=tree_configs)
+    qtbot.addWidget(dialog)
+    dialog.table.selectRow(0)
+    assert dialog.explore.isEnabled()
+    opened = []
+
+    def inspect_dialog(window):
+        panel = window.findChild(NodeExplorerPanel)
+        assert panel is not None
+        panel.refresh()
+        assert panel.tree.topLevelItemCount() == 1
+        assert not panel.train_button.isEnabled()
+        assert panel.explorer is not None
+        assert panel.explorer.provider.generation.identity.endswith(entry.artifact_sha256)
+        opened.append(True)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", inspect_dialog)
+    dialog.open_explorer()
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=5000)
+    assert opened == [True]

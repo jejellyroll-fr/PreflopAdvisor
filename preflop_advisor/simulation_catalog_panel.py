@@ -211,7 +211,7 @@ class CatalogPanel(QWidget):
         outer.addWidget(self.scroller)
 
     def show_saved_analyses(self) -> None:
-        SavedAnalysisDialog(self.config, self).exec()
+        SavedAnalysisDialog(self.config, self, tree_reader_configs=self.tree_reader_configs).exec()
 
     def metadata_form(self) -> QGridLayout:
         """The editable declarations of one simulation, as a grid of one line per theme."""

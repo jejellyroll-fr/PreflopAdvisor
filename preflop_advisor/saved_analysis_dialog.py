@@ -23,7 +23,9 @@ from PySide6.QtWidgets import (
 )
 
 from .config_store import LayeredConfig
-from .poker_eval_analysis import AnalysisRow, inspect_analysis_jsonl
+from .node_explorer_panel import NodeExplorerPanel
+from .poker_eval_analysis import AnalysisInspection, AnalysisRow, inspect_analysis_jsonl
+from .published_explorer import PublishedExplorer, published_explorer
 from .reach_report import load_reach_report
 from .reach_report_dialog import ReachReportDialog
 from .saved_analysis_catalog import (
@@ -36,7 +38,8 @@ from .saved_analysis_catalog import (
     saved_from_publication,
     saved_from_reach,
 )
-from .strategy_generation import MANIFEST_NAME
+from .settings import ConfigSource
+from .strategy_generation import MANIFEST_NAME, pin_saved_generation
 
 PREVIEW_ROWS = 100
 
@@ -86,18 +89,24 @@ class AnalysisIndexJob(QThread):
     completed = Signal(object, object)
     failed = Signal(str)
 
-    def __init__(self, path: str, parent: QWidget, *, preview: bool = False) -> None:
+    def __init__(
+        self,
+        path: str,
+        parent: QWidget,
+        *,
+        preview: bool = False,
+        explore_target: SavedAnalysis | None = None,
+        tree_reader_configs: ConfigSource | None = None,
+    ) -> None:
         super().__init__(parent)
         self.path = path
         self.preview = preview
+        self.explore_target = explore_target
+        self.tree_reader_configs = tree_reader_configs
 
     def run(self) -> None:
         try:
-            path = Path(self.path)
-            if path.is_dir() or path.name == MANIFEST_NAME:
-                entry = saved_from_publication(path, cancelled=self.isInterruptionRequested)
-                if not self.isInterruptionRequested():
-                    self.completed.emit(entry, None)
+            if self._run_publication():
                 return
             if Path(self.path).suffix.lower() == ".json":
                 report = load_reach_report(self.path, cancelled=self.isInterruptionRequested)
@@ -107,31 +116,52 @@ class AnalysisIndexJob(QThread):
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
                 return
-            preview = None
-            if self.preview:
-                eligibility = inspection.producer_eligibility
-                if eligibility is not None and not eligibility.display:
-                    reasons = ", ".join(eligibility.refusal_reasons) or "no reason supplied"
-                    raise ValueError(f"Producer does not permit display: {reasons}")
-                preview = AnalysisPreview(
-                    tuple(islice(inspection.iter_rows(cancelled=self.isInterruptionRequested), PREVIEW_ROWS)),
-                    inspection.hand_mapping,
-                    inspection.weight_semantics_status,
-                    inspection.conditional_ev_units,
-                )
+            preview = self._analysis_preview(inspection) if self.preview else None
             self.completed.emit(saved_from_inspection(inspection, cancelled=self.isInterruptionRequested), preview)
         except InterruptedError:
             return
         except (OSError, ValueError) as error:
             self.failed.emit(str(error))
 
+    def _run_publication(self) -> bool:
+        if self.explore_target is not None and self.tree_reader_configs is not None:
+            generation, manifest = pin_saved_generation(
+                self.path, self.explore_target.artifact_sha256, cancelled=self.isInterruptionRequested
+            )
+            explorer = published_explorer(generation, manifest, self.tree_reader_configs)
+            if not self.isInterruptionRequested():
+                self.completed.emit(self.explore_target, explorer)
+            return True
+        path = Path(self.path)
+        if path.is_dir() or path.name == MANIFEST_NAME:
+            entry = saved_from_publication(path, cancelled=self.isInterruptionRequested)
+            if not self.isInterruptionRequested():
+                self.completed.emit(entry, None)
+            return True
+        return False
+
+    def _analysis_preview(self, inspection: AnalysisInspection) -> AnalysisPreview:
+        eligibility = inspection.producer_eligibility
+        if eligibility is not None and not eligibility.display:
+            reasons = ", ".join(eligibility.refusal_reasons) or "no reason supplied"
+            raise ValueError(f"Producer does not permit display: {reasons}")
+        return AnalysisPreview(
+            tuple(islice(inspection.iter_rows(cancelled=self.isInterruptionRequested), PREVIEW_ROWS)),
+            inspection.hand_mapping,
+            inspection.weight_semantics_status,
+            inspection.conditional_ev_units,
+        )
+
 
 class SavedAnalysisDialog(QDialog):
     """Index only files explicitly selected by the user; retain older revisions."""
 
-    def __init__(self, config: LayeredConfig, parent: QWidget) -> None:
+    def __init__(
+        self, config: LayeredConfig, parent: QWidget, *, tree_reader_configs: ConfigSource | None = None
+    ) -> None:
         super().__init__(parent)
         self.config = config
+        self.tree_reader_configs = tree_reader_configs
         self.job: AnalysisIndexJob | None = None
         self.operation = ""
         self.target: SavedAnalysis | None = None
@@ -186,6 +216,11 @@ class SavedAnalysisDialog(QDialog):
             button = QPushButton(label)
             button.clicked.connect(action)
             buttons.addWidget(button)
+        self.explore = QPushButton("Open in Explorer")
+        self.explore.setEnabled(False)
+        self.explore.setToolTip("Open the selected published generation read only.")
+        self.explore.clicked.connect(self.open_explorer)
+        buttons.addWidget(self.explore)
         self.cancel = QPushButton("Cancel scan")
         self.cancel.clicked.connect(self.cancel_scan)
         self.cancel.setEnabled(False)
@@ -276,6 +311,14 @@ class SavedAnalysisDialog(QDialog):
     def selection_changed(self) -> None:
         entry = self.selected()
         self.details.setPlainText(entry.details() if entry else "")
+        self.explore.setEnabled(
+            self.tree_reader_configs is not None and entry is not None and entry.kind == "published strategy generation"
+        )
+
+    def open_explorer(self) -> None:
+        entry = self.selected()
+        if entry and entry.kind == "published strategy generation" and self.tree_reader_configs is not None:
+            self.start_scan(entry.path, "explore", entry)
 
     def index_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -316,7 +359,13 @@ class SavedAnalysisDialog(QDialog):
         if self.job is not None:
             return
         self.operation, self.target = operation, target
-        self.job = AnalysisIndexJob(path, self, preview=operation == "inspect")
+        self.job = AnalysisIndexJob(
+            path,
+            self,
+            preview=operation == "inspect",
+            explore_target=target if operation == "explore" else None,
+            tree_reader_configs=self.tree_reader_configs,
+        )
         self.job.completed.connect(self.scan_completed)
         self.job.failed.connect(self.scan_failed)
         self.job.finished.connect(self.scan_finished)
@@ -324,36 +373,60 @@ class SavedAnalysisDialog(QDialog):
         self.cancel.setEnabled(True)
         self.job.start()
 
-    def scan_completed(self, entry: SavedAnalysis, preview: AnalysisPreview | None) -> None:
+    def show_published_explorer(self, preview: PublishedExplorer) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Published strategy Explorer")
+        dialog.resize(1050, 650)
+        layout = QVBoxLayout(dialog)
+        identity = QLabel(f"Read only · Generation {preview.tree['table_key']}")
+        identity.setWordWrap(True)
+        layout.addWidget(identity)
+        panel = NodeExplorerPanel(lambda: preview.tree, preview.configs, dialog, read_only=True)
+        layout.addWidget(panel)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        self.status.setText("Published generation verified. Explorer is read only.")
+        dialog.exec()
+
+    def show_manifest(self, entry: SavedAnalysis) -> None:
+        self.status.setText("Published generation verified. Read-only manifest inspection.")
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Published strategy generation")
+        layout = QVBoxLayout(dialog)
+        details = QTextEdit()
+        details.setReadOnly(True)
+        details.setPlainText(f"Manifest: {entry.path}\nContext identity: {entry.context_hash}\n{entry.details()}")
+        layout.addWidget(details)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
+
+    def show_inspection(self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | None) -> None:
+        if entry.kind == "published strategy generation":
+            self.show_manifest(entry)
+            return
+        self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
+        if isinstance(preview, AnalysisPreview):
+            AnalysisPreviewDialog(entry, preview, self).exec()
+
+    def _matches_selected_artifact(self, entry: SavedAnalysis) -> bool:
+        if self.operation not in {"inspect", "relocate", "explore"} or self.target is None:
+            return True
+        return entry.artifact_sha256 == self.target.artifact_sha256
+
+    def scan_completed(self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | None) -> None:
         if self.job is None or self.job.isInterruptionRequested():
             return
-        if (
-            self.operation in {"inspect", "relocate"}
-            and self.target is not None
-            and entry.artifact_sha256 != self.target.artifact_sha256
-        ):
+        if not self._matches_selected_artifact(entry):
             self.status.setText("The file differs from the indexed report. Rescan to add a new revision.")
             return
+        if self.operation == "explore" and isinstance(preview, PublishedExplorer):
+            self.show_published_explorer(preview)
+            return
         if self.operation == "inspect":
-            if entry.kind == "published strategy generation":
-                self.status.setText("Published generation verified. Read-only manifest inspection.")
-                dialog = QDialog(self)
-                dialog.setWindowTitle("Published strategy generation")
-                layout = QVBoxLayout(dialog)
-                details = QTextEdit()
-                details.setReadOnly(True)
-                details.setPlainText(
-                    f"Manifest: {entry.path}\nContext identity: {entry.context_hash}\n{entry.details()}"
-                )
-                layout.addWidget(details)
-                close = QPushButton("Close")
-                close.clicked.connect(dialog.accept)
-                layout.addWidget(close)
-                dialog.exec()
-            else:
-                self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
-                if preview is not None:
-                    AnalysisPreviewDialog(entry, preview, self).exec()
+            self.show_inspection(entry, preview)
         else:
             old_key = self.target.key if self.operation == "relocate" and self.target else None
             save_analysis(self.config, entry, old_key)
