@@ -62,6 +62,10 @@ def _line(identity: dict[str, Any]) -> str:
     return " · ".join(f"{seat} {action}" for seat, action in identity["prefix"]) or "Root"
 
 
+def _line_key(identity: dict[str, Any]) -> str:
+    return json.dumps(identity["prefix"], separators=(",", ":"), ensure_ascii=False)
+
+
 def _values(row: dict[str, Any]) -> tuple[Any, ...]:
     identity = row["identity"]
     actions = " / ".join(f"{a} {f:.1%}" for a, f in zip(identity["actions"], row["frequencies"], strict=True))
@@ -119,6 +123,8 @@ class ReachFilter(QSortFilterProxyModel):
         self.actor = ""
         self.street = ""
         self.change = ""
+        self.line = ""
+        self.texture = ""
         self.search = ""
         self.setSortRole(SORT)
 
@@ -131,6 +137,10 @@ class ReachFilter(QSortFilterProxyModel):
         if self.actor and str(identity["actor"]) != self.actor:
             return False
         if self.street and identity["street"] != self.street:
+            return False
+        if self.line and _line_key(identity) != self.line:
+            return False
+        if self.texture and self.texture not in record["textures"]:
             return False
         changes = board_changes(identity["board"])
         if self.change and self.change not in changes:
@@ -308,9 +318,13 @@ class ReachReportDialog(QDialog):
         self.street.addItems(["Any street", "flop", "turn", "river"])
         self.change = QComboBox()
         self.change.addItems(["Any board", "paired board", "overcard", "flush change", "straight change"])
+        self.line = QComboBox()
+        self.line.addItem("Any line", "")
+        self.texture = QComboBox()
+        self.texture.addItem("Any declared texture", "")
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter line or declared texture")
-        for widget in (self.actor, self.street, self.change, self.search):
+        for widget in (self.actor, self.street, self.change, self.line, self.texture, self.search):
             filters.addWidget(widget)
         layout.addLayout(filters)
 
@@ -329,7 +343,7 @@ class ReachReportDialog(QDialog):
         self.status = QLabel("Read only. No training or continuation is inferred.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        for widget in (self.actor, self.street, self.change):
+        for widget in (self.actor, self.street, self.change, self.line, self.texture):
             widget.currentIndexChanged.connect(self.filter_changed)
         self.search.textChanged.connect(self.filter_changed)
 
@@ -372,6 +386,7 @@ class ReachReportDialog(QDialog):
             return
         old_model, old_proxy = self.model, self.proxy
         self.report = report
+        self._set_filter_options(report)
         self.coverage.setEnabled(True)
         self.model = ReachModel(report, self)
         self.proxy = ReachFilter(self)
@@ -397,8 +412,27 @@ class ReachReportDialog(QDialog):
         self.proxy.actor = "" if self.actor.currentIndex() == 0 else self.actor.currentText()
         self.proxy.street = "" if self.street.currentIndex() == 0 else self.street.currentText()
         self.proxy.change = "" if self.change.currentIndex() == 0 else self.change.currentText()
+        self.proxy.line = self.line.currentData() or ""
+        self.proxy.texture = self.texture.currentData() or ""
         self.proxy.search = self.search.text()
         self.proxy.update()
+
+    def _set_filter_options(self, report: ReachReport) -> None:
+        """List exact line identities and producer-declared texture labels for this report."""
+        lines = {_line_key(row["identity"]): _line(row["identity"]) for row in report.rows}
+        textures = {texture for row in report.rows for texture in row["textures"]}
+        for combo, default, options in (
+            (self.line, "Any line", sorted((label, key) for key, label in lines.items())),
+            (self.texture, "Any declared texture", [(label, label) for label in sorted(textures)]),
+        ):
+            combo.blockSignals(True)
+            try:
+                combo.clear()
+                combo.addItem(default, "")
+                for label, key in options:
+                    combo.addItem(label, key)
+            finally:
+                combo.blockSignals(False)
 
     def selected_indices(self) -> list[int]:
         if self.proxy is None or self.table.selectionModel() is None:

@@ -140,6 +140,36 @@ def test_view_sort_filter_and_selection_keep_original_identity(qtbot):
     assert dialog.detail.isReadOnly()
 
 
+def test_exact_line_and_declared_texture_filters_follow_the_loaded_report(tmp_path, qtbot):
+    data = document()
+    data["rows"][0]["textures"] = ["dry", "rainbow"]
+    data["rows"][1]["textures"] = ["paired"]
+    path = write_report(tmp_path, data)
+    dialog = ReachReportDialog(None, str(path))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert dialog.proxy is not None
+    assert dialog.line.count() == 2
+    assert dialog.texture.count() == 4
+    dialog.line.setCurrentIndex(1)
+    dialog.texture.setCurrentIndex(dialog.texture.findData("dry"))
+    assert dialog.proxy.rowCount() == 1
+    assert dialog.proxy.mapToSource(dialog.proxy.index(0, 0)).row() == 0
+    dialog.texture.setCurrentIndex(dialog.texture.findData("paired"))
+    assert dialog.proxy.rowCount() == 1
+    assert dialog.proxy.mapToSource(dialog.proxy.index(0, 0)).row() == 1
+
+    data["rows"][0]["textures"] = ["new texture"]
+    data["rows"][1]["textures"] = []
+    path.write_text(json.dumps(data), encoding="utf-8")
+    dialog.load(str(path))
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert dialog.texture.currentIndex() == 0
+    assert dialog.texture.findData("dry") == -1
+    assert dialog.texture.findData("new texture") != -1
+    assert dialog.proxy is not None and dialog.proxy.rowCount() == 2
+
+
 @pytest.mark.parametrize("mode", ["next_card", "ordered_runout"])
 def test_coverage_targets_must_match_the_report_parent_and_cards(tmp_path, mode):
     data = document()
