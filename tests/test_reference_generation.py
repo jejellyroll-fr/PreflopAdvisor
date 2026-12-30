@@ -7,10 +7,13 @@ import pytest
 
 from preflop_advisor.hand_review import review
 from preflop_advisor.reference_export import reference_snapshot, write_reference
+from preflop_advisor.simulation_catalog import Rake
 from preflop_advisor.strategy import StrategyResult
 from preflop_advisor.strategy_generation import GenerationError, pin_current_generation, publish_generation
 
 from .test_hand_review import FakeSimulation, act, hand_of, matcher_over
+
+MANIFEST = {"content_hash": "sha256:" + "a" * 64}
 
 
 def publish(source, repository):
@@ -43,26 +46,50 @@ def test_review_and_reference_keep_the_selected_generation_when_current_changes(
     simulation.generation = generation
     matcher = matcher_over(simulation)
     assert matcher.catalog.entry("sim0").provider is simulation
-    hand = hand_of(act("SB", "Call"))
+    catalog_entry = matcher.catalog.entries[0]
+    matcher.catalog.entries[0] = replace(
+        catalog_entry, meta=replace(catalog_entry.meta, rake=Rake(5.0, 3.0, "bb", "test"))
+    )
+    call = replace(act("SB", "Call"), to_call_bb=0.5)
+    rake = {"rake_percent": 5.0, "rake_cap": 3.0, "rake_cap_unit": "bb", "rake_profile": "test"}
+    hand = hand_of(call, **rake)
     decisions = hand.decisions()
 
     def during_publication():
         yield decisions[0]
         (source / "0.rng").write_text("0.2", encoding="utf-8")
         publish(source, repository)
-        yield hand_of(act("SB", "Call"), hand_id="h2").decisions()[0]
+        yield hand_of(call, hand_id="h2", **rake).decisions()[0]
 
     reviewed = review(during_publication(), matcher)
     assert pin_current_generation(repository).generation_id != first
     assert generation.directory.joinpath("0.rng").read_text(encoding="utf-8") == "0.6"
-    snapshot = reference_snapshot({"sample": "synthetic"}, reviewed, matcher)
+    snapshot = reference_snapshot(MANIFEST, reviewed, matcher)
     assert all(row["generation"] == generation.identity for row in snapshot.rows)
     assert all(row["frequency_eligible"] for row in snapshot.rows)
     assert not any(row["ev_eligible"] for row in snapshot.rows)
     assert [row["actions"][0]["probability"] for row in snapshot.rows] == [0.6, 0.6]
+    descriptors = snapshot.rows[0]["action_descriptors"]
+    assert [item["kind"] for item in descriptors] == ["Raise", "Call", "Fold"]
+    assert descriptors[0]["to_bb"] > 0
+    assert descriptors[1]["to_bb"] is None
+    assert snapshot.rows[0]["source_context"]["rake"]["percent"] == 5.0
+    unknown_rake = replace(reviewed[0].decision.hand, rake_percent=None, rake_cap=None, rake_profile="")
+    unverified = replace(reviewed[0], decision=replace(reviewed[0].decision, hand=unknown_rake))
+    refused = reference_snapshot(MANIFEST, [unverified], matcher).rows[0]
+    assert refused["exclusion_reason"] == "rake_unverified"
+    assert not refused["frequency_eligible"]
+    wrong_unit = replace(reviewed[0].decision.hand, rake_cap_unit="USD")
+    unverified = replace(reviewed[0], decision=replace(reviewed[0].decision, hand=wrong_unit))
+    assert reference_snapshot(MANIFEST, [unverified], matcher).rows[0]["exclusion_reason"] == "rake_unverified"
+    unknown_call = replace(reviewed[0].decision.taken, to_call_bb=None)
+    unverified = replace(reviewed[0], decision=replace(reviewed[0].decision, taken=unknown_call))
+    refused = reference_snapshot(MANIFEST, [unverified], matcher).rows[0]
+    assert refused["exclusion_reason"] == "action_sizing_unavailable"
+    assert refused["action_descriptors"] == []
     for action in (None, "NotALegalAction"):
         invalid = replace(reviewed[0], match=replace(reviewed[0].match, taken_action=action))
-        refused = reference_snapshot({"sample": "synthetic"}, [invalid], matcher).rows[0]
+        refused = reference_snapshot(MANIFEST, [invalid], matcher).rows[0]
         assert not refused["frequency_eligible"]
         assert not refused["ev_eligible"]
         assert refused["exclusion_reason"] == "chosen_action_unavailable"
@@ -88,7 +115,7 @@ def test_reference_does_not_replace_output_when_pinned_manifest_changes(tmp_path
     simulation.generation = generation
     matcher = matcher_over(simulation)
     reviewed = review(hand_of(act("SB", "Call")).decisions(), matcher)
-    snapshot = reference_snapshot({"sample": "synthetic"}, reviewed, matcher)
+    snapshot = reference_snapshot(MANIFEST, reviewed, matcher)
     output = tmp_path / "reference.json"
     output.write_text("previous", encoding="utf-8")
     (generation.directory / "generation.json").write_text("changed", encoding="utf-8")
