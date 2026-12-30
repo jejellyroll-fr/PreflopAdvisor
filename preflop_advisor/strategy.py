@@ -257,5 +257,7 @@ def provider_for(tree: dict[str, Any], configs: ConfigSource) -> StrategyProvide
     from .monker_provider import MonkerRangeProvider
     from .strategy_generation import pin_monker_tree
 
-    pinned_tree, _ = pin_monker_tree(tree)
-    return MonkerRangeProvider(dict(pinned_tree), configs)
+    pinned_tree, generation = pin_monker_tree(tree)
+    provider = MonkerRangeProvider(dict(pinned_tree), configs)
+    provider.generation = generation
+    return provider
