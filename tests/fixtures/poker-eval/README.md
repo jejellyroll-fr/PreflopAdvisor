@@ -11,6 +11,12 @@ profile, not evidence from a production solve. Its context references and reach
 weights are unverified, and its conditional action values are in chips with an
 unverified source digest. The test therefore requires diagnostic display only;
 it must not enable reach-weighted aggregation or economic grading.
+
+Two additional examples are synthetic derivatives, not native solver exports.
+The frequency-only example removes conditional EV fields. The abstraction
+example replaces the concrete hand with an opaque key and retains diagnostic
+EVs. Both declare display-only eligibility and preserve unverified reach and
+context. They exercise refusal of grading, navigation and weighted aggregation.
 The row's `source_sha256` equals its frozen-policy identity. The hash of the
 producer test file is kept separately in the upstream fixture documentation.
 

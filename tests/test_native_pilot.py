@@ -49,3 +49,26 @@ def test_pilot_does_not_promote_a_modified_or_frequency_only_artifact(tmp_path):
     inspection = inspect_analysis_jsonl(path)
     assert inspection.rows_with_ev == 0
     assert native_pilot_evidence(inspection) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "mapping", "rows_with_ev", "reason"),
+    [
+        ("plo4_frequency_only_synthetic_v1.jsonl", "concrete_mask", 0, "units"),
+        ("plo4_abstraction_synthetic_v1.jsonl", "abstraction_key", 1, "identity"),
+    ],
+)
+def test_capability_examples_remain_diagnostic(name, mapping, rows_with_ev, reason):
+    inspection = inspect_analysis_jsonl(FIXTURE.parent / name)
+    assert inspection.hand_mapping == mapping
+    assert inspection.rows_with_ev == rows_with_ev
+    assert inspection.producer_eligibility is not None
+    assert inspection.producer_eligibility.display
+    assert not inspection.producer_eligibility.weighted_aggregation
+    assert not inspection.producer_eligibility.economic_grading
+    assert not inspection.producer_eligibility.full_tree_navigation
+    assert inspection.weighted_summary().weighted_action_probabilities is None
+    assert not inspection.trainer_compatible
+    assert native_pilot_evidence(inspection) is None
+    with pytest.raises(ValueError, match=reason):
+        compare_pilot_row(next(inspection.iter_rows()))
