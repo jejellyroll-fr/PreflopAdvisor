@@ -15,7 +15,6 @@ from preflop_advisor.scoring import score_choice
 from preflop_advisor.strategy import StrategyResult, node_for, provider_for
 from preflop_advisor.trainer import (
     DECK,
-    Question,
     Session,
     Verdict,
     deal,
@@ -24,8 +23,6 @@ from preflop_advisor.trainer import (
     hand_for_key,
     spots_for,
 )
-
-from .conftest import REFERENCE_HAND
 
 CHIPS_PER_BB = 2000.0
 
@@ -273,16 +270,13 @@ def test_mix_fidelity_waits_for_repeated_identical_context_and_updates_per_conte
 # --------------------------------------------------------------------------------------
 
 
-def test_every_spot_of_the_shipped_tree_can_be_asked_and_graded(hu_tree, tree_configs):
-    """End to end on real ranges: each spot yields a node, and each node grades.
+def test_shipped_tree_is_readable_without_claiming_verified_economics(hu_tree, tree_configs):
+    """Legacy ranges can be inspected, but cannot establish economic scores."""
+    from preflop_advisor.scoring import strategy_issue
 
-    Read through the provider, exactly as the panel does -- so this also pins that the
-    nodes the trainer identifies are the ones the strategy reads come back from.
-    """
     provider = provider_for(hu_tree, tree_configs)
     rng = random.Random(20240710)
-
-    asked = 0
+    read = 0
     for spot in spots_for(list(provider.metadata().seats)):
         spot_node = provider.resolve(node_for(spot.hero, spot.line))
         if spot_node is None:
@@ -290,15 +284,9 @@ def test_every_spot_of_the_shipped_tree_can_be_asked_and_graded(hu_tree, tree_co
         results = provider.strategy(spot_node, deal(4, rng))
         if not results:
             continue
-        asked += 1
-        question = Question(spot, REFERENCE_HAND, results)
-        assert question.actions(), "a question may only offer named actions"
-        for action in question.actions():
-            verdict = grade(results, action, CHIPS_PER_BB)
-            assert verdict.loss >= 0
-            assert verdict.label in ("Correct", "Inaccuracy", "Mistake", "Blunder")
-
-    assert asked >= 3, "the heads-up tree should answer at least open, defend and 3bet"
+        read += 1
+        assert strategy_issue(results)
+    assert read >= 3
 
 
 # --------------------------------------------------------------------------------------
