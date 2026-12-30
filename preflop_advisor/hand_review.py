@@ -129,6 +129,7 @@ from .simulation_catalog import (
 )
 from .sizings import Sizing
 from .strategy import Node, SimulationMetadata, StrategyProvider, StrategyResult, node_for, node_identity, read_strategy
+from .strategy_generation import PinnedGeneration
 from .table_state import BIG_BLIND, SMALL_BLIND
 from .trainer import Spot
 from .trainer_filters import family_of
@@ -1589,9 +1590,28 @@ def ranked_by_loss(reviewed: Iterable[ReviewedDecision], limit: int | None = Non
     return ranked if limit is None else ranked[:limit]
 
 
+def generations_of(matcher: NodeMatcher) -> tuple[PinnedGeneration, ...]:
+    """Return the immutable publications selected by the review's providers."""
+    return tuple(
+        generation
+        for candidate in matcher.candidates
+        if isinstance(generation := getattr(candidate.provider, "generation", None), PinnedGeneration)
+    )
+
+
+def check_review_generations(generations: Sequence[PinnedGeneration]) -> None:
+    """Fail the whole review if a selected publication has been retired or changed."""
+    for generation in generations:
+        generation.check_available()
+
+
 def review_hands(hands: Iterable[RealHand], matcher: NodeMatcher) -> list[ReviewedDecision]:
     """Review every preflop decision of every hand, in the order the hands were played."""
-    return review((decision for hand in hands for decision in hand.decisions()), matcher)
+    generations = generations_of(matcher)
+    check_review_generations(generations)
+    results = review((decision for hand in hands for decision in hand.decisions()), matcher)
+    check_review_generations(generations)
+    return results
 
 
 def mistakes(
@@ -1670,6 +1690,8 @@ class Review:
     decisions: list[ReviewedDecision] = field(default_factory=list)
     report: DocumentReport | None = None
     path: str = ""
+    generation_ids: tuple[str, ...] = ()
+    generation_confidence: str = "unverified"
 
     @property
     def matched(self) -> list[ReviewedDecision]:
@@ -1695,6 +1717,7 @@ class Review:
         unpriced = total - len(priced)
         lines = [
             f"Decisions reviewed: {total:,}",
+            f"Strategy generation confidence: {self.generation_confidence}",
             f"Matched decisions: {matched:,} / {total:,}",
             f"Priced decisions: {len(priced):,} / {total:,}",
             f"Exact EV unavailable: {unpriced:,} / {total:,}",
@@ -1713,4 +1736,15 @@ def review_document(path: str | Path, matcher: NodeMatcher) -> Review:
     """Read a document and review it, keeping the document's own problems with the result."""
     hands, report = load_document(path)
     reviewed = ranked_by_loss(review_hands(hands, matcher))
-    return Review(decisions=reviewed, report=report, path=str(path))
+    return Review(
+        decisions=reviewed,
+        report=report,
+        path=str(path),
+        generation_ids=tuple(generation.identity for generation in generations_of(matcher)),
+        generation_confidence=review_generation_confidence(matcher),
+    )
+
+
+def review_generation_confidence(matcher: NodeMatcher) -> str:
+    """Identify reviews that include sources without a pinned publication."""
+    return "pinned" if matcher.candidates and len(generations_of(matcher)) == len(matcher.candidates) else "unverified"
