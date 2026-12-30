@@ -121,6 +121,49 @@ def test_board_change_filters_use_rank_and_suit():
     assert "straight change" in board_changes([0, 1, 3, 4])
 
 
+def test_exposure_weighted_summary_and_partial_ev_coverage(tmp_path):
+    data = document()
+    data["rows"][1]["ev"] = [2.0, 4.0]
+    report = load_reach_report(write_report(tmp_path, data))
+    summary = report.summary()
+    assert dict(summary.frequencies) == pytest.approx({"check": 0.35, "bet:1pot": 0.65})
+    assert summary.ev_coverage == pytest.approx(0.75)
+    assert dict(summary.conditional_evs) == {"check": 2.0, "bet:1pot": 4.0}
+    assert report.deviation_pp(0) == pytest.approx(45)
+    assert report.deviation_pp(1) == pytest.approx(15)
+    assert report.summary([1, 1]).exposure == 3
+    assert report.summary([]).frequencies is None
+    assert report.summary([0]).conditional_evs is None
+    assert report.summary([0]).ev_coverage == 0
+
+
+def test_zero_exposure_has_no_comparison_or_ev_coverage(tmp_path):
+    data = document()
+    data["rows"][0].update(target_mass=0, exposure=0)
+    data["completed_mass"] = data["expected_mass"] = 3
+    data["exposure"] = 3
+    data["frequencies"] = data["rows"][1]["frequencies"]
+    report = load_reach_report(write_report(tmp_path, data))
+    assert report.deviation_pp(0) is None
+    assert report.summary([0]).ev_coverage is None
+
+
+def test_impact_column_sorts_numerically_and_selection_updates_summary(tmp_path, qtbot):
+    from preflop_advisor.reach_report_dialog import HEADERS
+
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None, timeout=5000)
+    assert "65.0%" in dialog.impact_summary.text()
+    dialog.table.sortByColumn(len(HEADERS) - 1, Qt.SortOrder.DescendingOrder)
+    assert dialog.proxy is not None
+    index = dialog.proxy.index(0, 0)
+    assert dialog.proxy.mapToSource(index).row() == 0
+    dialog.table.selectionModel().select(index, QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
+    assert "Selected rows" in dialog.impact_summary.text()
+    assert "20.0%" in dialog.impact_summary.text()
+
+
 def test_view_sort_filter_and_selection_keep_original_identity(qtbot):
     dialog = ReachReportDialog(None, str(GOLDEN))
     qtbot.addWidget(dialog)

@@ -52,6 +52,7 @@ HEADERS = (
     "Generation",
     "Conditional EVs",
     "Utility",
+    "Δ vs report (pp)",
 )
 
 
@@ -113,6 +114,11 @@ class ReachModel(QAbstractTableModel):
     def data(self, index: QModelIndex | QPersistentModelIndex, role: int = DISPLAY) -> Any:
         if not index.isValid() or role not in (DISPLAY, SORT):
             return None
+        if index.column() == len(HEADERS) - 1:
+            deviation = self.report.deviation_pp(index.row())
+            if role == SORT:
+                return -1.0 if deviation is None else deviation
+            return "Unavailable" if deviation is None else f"{deviation:.2f}"
         value = _values(self.report.rows[index.row()])[index.column()]
         if role == DISPLAY and index.column() in (6, 7):
             return f"{value:.6g}"
@@ -253,6 +259,7 @@ class ReachLoadJob(QThread):
     def run(self) -> None:
         try:
             report = load_reach_report(self.path, self.isInterruptionRequested)
+            report.summary()
             if not self.isInterruptionRequested():
                 self.loaded.emit(report)
         except InterruptedError:
@@ -380,6 +387,9 @@ class ReachReportDialog(QDialog):
         self.table.setSortingEnabled(True)
         self.table.activated.connect(self.inspect_row)
         layout.addWidget(self.table, stretch=3)
+        self.impact_summary = QLabel("No report loaded.")
+        self.impact_summary.setWordWrap(True)
+        layout.addWidget(self.impact_summary)
         self.detail = QTextEdit()
         self.detail.setReadOnly(True)
         self.detail.setPlaceholderText("Select a covered row to inspect its exact context and conditional EVs.")
@@ -409,6 +419,7 @@ class ReachReportDialog(QDialog):
         self.export.setEnabled(False)
         self.coverage.setEnabled(False)
         self.detail.clear()
+        self.impact_summary.setText("No report loaded.")
         if old_proxy:
             old_proxy.deleteLater()
         if old_model:
@@ -448,6 +459,24 @@ class ReachReportDialog(QDialog):
             f"{doc['mode']} · {doc['chance_model']} · completed {doc['completed_mass']:.6g}/"
             f"{doc['expected_mass']:.6g} · censored {doc['censored_mass']:.6g} · "
             f"excluded {doc['excluded_mass']} · warnings {doc['warnings']} · descriptive only"
+        )
+        self._show_impact_summary([])
+
+    def _show_impact_summary(self, indices: list[int]) -> None:
+        if self.report is None:
+            return
+        summary = self.report.summary(indices if indices else None)
+        scope = "Selected rows" if indices else "All supplied rows"
+        comparison = "Independent board jobs" if self.report.document["mode"] == "flop_jobs" else "Shared prefix"
+        frequencies = " / ".join(f"{a} {p:.1%}" for a, p in summary.frequencies or ()) or "Unavailable"
+        evs = " / ".join(f"{a} {v:.6g}" for a, v in summary.conditional_evs or ()) or "Unavailable"
+        coverage = "Unknown" if summary.ev_coverage is None else f"{summary.ev_coverage:.1%}"
+        utility = self.report.rows[0]["identity"]["utility"] if self.report.rows else "unknown"
+        self.impact_summary.setText(
+            f"{scope} · {comparison} · Exposure {summary.exposure:.6g}\n"
+            f"Exposure-weighted frequencies {frequencies} · EV coverage {coverage}\n"
+            f"Conditional EV over supplied EV rows ({utility}) {evs}. "
+            "Δ is the largest action difference from the full report mean, in percentage points."
         )
 
     def filter_changed(self, *_: Any) -> None:
@@ -495,6 +524,7 @@ class ReachReportDialog(QDialog):
 
     def selection_changed(self, *_: Any) -> None:
         indices = self.selected_indices()
+        self._show_impact_summary(indices)
         self.export.setEnabled(bool(indices) and self.export_job is None)
         if self.report and indices:
             row = self.report.rows[indices[0]]
