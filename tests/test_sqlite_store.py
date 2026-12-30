@@ -1488,6 +1488,30 @@ def test_navigation_detects_action_changes_with_identical_directory_timestamps(s
     assert names() == {"1.rng", "2.rng"}
 
 
+def test_navigation_detects_new_earlier_raise_prefix_with_frozen_timestamps(small_tree, tree_configs, monkeypatch):
+    from preflop_advisor import tree_reader_helpers
+
+    folder = Path(small_tree)
+    (folder / "2.0.rng").write_text("old", encoding="utf-8")
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
+    original_version = tree_reader_helpers._file_version
+    frozen = original_version(processor.path)
+    monkeypatch.setattr(
+        tree_reader_helpers,
+        "_file_version",
+        lambda path: frozen if path == processor.path else original_version(path),
+    )
+
+    def names():
+        return {processor.get_filename(sequence) for sequence in processor.action_sequences_at([("SB", "Raise")], "BB")}
+
+    assert names() == {"2.0.rng"}
+    (folder / "40075.0.rng").write_text("new", encoding="utf-8")
+    assert names() == {"40075.0.rng"}
+    (folder / "40075.0.rng").unlink()
+    assert names() == {"2.0.rng"}
+
+
 def test_repeated_file_decisions_keep_the_same_actions(small_tree, tree_configs):
     processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
     first = processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)

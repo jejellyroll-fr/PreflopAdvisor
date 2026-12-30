@@ -655,7 +655,14 @@ class ActionProcessor:
             if store is not None and store.fingerprint == node_fingerprint:
                 range_filenames = store.range_filenames
             else:
-                range_filenames, node_index = self._navigation_index()
+                # A generic raise is resolved using descendant prefixes, which
+                # may exist without a file at the prefix itself. On a mutable
+                # legacy tree only a new inventory can detect such additions
+                # when directory timestamps have not advanced.
+                resolve_raises = self._pinned_generation is None and any(
+                    action == "Raise" for _, action in action_before_list
+                )
+                range_filenames, node_index = self._navigation_index(refresh=resolve_raises)
                 check_navigation = self._pinned_generation is None
         prefix = self.find_valid_raise_sizes(self.get_action_sequence(action_before_list), node_index)
         candidates: ActionSequence = []
