@@ -6,7 +6,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .strategy import StrategyResult
+from .strategy import DISTRIBUTION_TOLERANCE, StrategyResult
 
 PRACTICE_THRESHOLD_BB = 0.02
 MISTAKE_THRESHOLD_BB = 0.25
@@ -44,8 +44,21 @@ def strategy_issue(
     action_issue = _action_set_issue(results, legal_actions)
     if action_issue:
         return action_issue
+    frequency_issue = _frequency_issue(results)
+    if frequency_issue:
+        return frequency_issue
     if any(result.ev is None or not math.isfinite(result.ev) for result in results):
         return "incomplete_or_nonfinite_ev"
+    return ""
+
+
+def _frequency_issue(results: Sequence[StrategyResult]) -> str:
+    """Reject partial distributions and invalid shares without renormalizing them."""
+    if any(not math.isfinite(result.frequency) or not 0 <= result.frequency <= 1 for result in results):
+        return "invalid_frequency"
+    total = math.fsum(result.frequency for result in results)
+    if not 1 - DISTRIBUTION_TOLERANCE <= total <= 1 + DISTRIBUTION_TOLERANCE:
+        return "incomplete_frequency_distribution"
     return ""
 
 

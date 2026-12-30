@@ -46,6 +46,10 @@ from .sizings import Sizing
 #: resolves: one concrete action per seat, what happened, not a choice the next seat faces.
 NodePath = list[tuple[str, str]]
 
+# Monker rounds each action to three decimal places. Providers of normalized
+# shares may use this bound without modifying the reported frequencies.
+DISTRIBUTION_TOLERANCE = 0.005
+
 
 @dataclass(frozen=True)
 class SimulationMetadata:
