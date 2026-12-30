@@ -9,7 +9,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .hand_review import NodeMatcher, RealDecision, RealHand, ReviewedDecision, parse_document, review
+from .hand_review import (
+    PAYLOAD_SCHEMA,
+    PAYLOAD_VERSION,
+    NodeMatcher,
+    RealDecision,
+    RealHand,
+    ReviewedDecision,
+    parse_document,
+    review,
+)
 
 SCHEMA = "fpdb-3.preflop-opportunities"
 KIND = "observed_preflop_opportunities"
@@ -267,6 +276,13 @@ def _payload_decision(
     row_number: int,
     signatures: dict[str, str],
 ) -> RealDecision:
+    # FPDB's opportunity row carries one v1 hand entry. Standalone review
+    # exports carry the same entry inside the review document envelope.
+    if "hands" not in payload:
+        if not all(key in payload for key in ("hand_id", "actions", "selected_decision")):
+            raise ValueError(f"decision {row_number} has no hand-review entry")
+        payload = {"schema": payload.get("schema", PAYLOAD_SCHEMA),
+                   "version": payload.get("version", PAYLOAD_VERSION), "hands": [dict(payload)]}
     hands, report = parse_document(payload, path=f"decision {row_number}")
     hand = _validate_review_hand(hands, report.problems, hand_id, action_index, row_number)
     decision = _review_decision(hand, action_index, row_number)
