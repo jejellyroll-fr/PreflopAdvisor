@@ -56,6 +56,13 @@ def test_fold_ev_is_subtracted_when_adjustment_is_enabled(qapp, tree_configs):
     assert formatted[0][2] == "1.00"
 
 
+@pytest.mark.parametrize("fold", [[], [["Fold", 0.0, None]]])
+def test_adjusted_ev_is_unknown_without_a_fold_baseline(qapp, tree_configs, fold):
+    frame = OutputFrame(None, {"AdjustFoldEV": "yes"}, tree_configs)
+    formatted = frame.preprocess_results([*fold, ["Call", 1.0, 1000.0]])
+    assert formatted == [["Call", "100", None]]
+
+
 def test_actions_survive_when_the_node_has_no_fold(raw_frame):
     """A node without a Fold file must not lose its first real action.
 
