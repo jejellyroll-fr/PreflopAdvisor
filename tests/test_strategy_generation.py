@@ -375,6 +375,79 @@ def test_sqlite_cache_does_not_modify_immutable_generation(tmp_path):
         sqlite_store.clear_stores()
 
 
+def test_published_cache_rebuilds_corruption_without_writing_readonly_generation(tmp_path):
+    from preflop_advisor import sqlite_store
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("(3K)(4A)\n0.25;-100\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    _publish(source, repository)
+    generation = current_generation(repository)
+    original = verify_generation(generation)
+    range_file = generation / "0.rng"
+    range_file.chmod(0o444)
+    generation.chmod(0o555)
+    try:
+        store = sqlite_store.get_store(str(generation), ".rng")
+        assert store is not None
+        database = Path(store.db_path)
+        assert database.is_relative_to(repository / "cache")
+        sqlite_store.clear_stores()
+        database.write_bytes(b"corrupt cache")
+
+        rebuilt = sqlite_store.get_store(str(generation), ".rng")
+        assert rebuilt is not None
+        assert rebuilt.lookup_hand("0.rng", "(3K)(4A)") == pytest.approx((0.25, -100))
+        assert verify_generation(generation) == original
+        assert {p.name for p in generation.iterdir()} == {"0.rng", "generation.json"}
+    finally:
+        sqlite_store.clear_stores()
+        generation.chmod(0o755)
+        range_file.chmod(0o644)
+
+
+def test_published_cache_builds_are_coordinated_and_versioned(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Lock
+
+    from preflop_advisor import sqlite_store
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("(3K)(4A)\n0.25;-100\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    _publish(source, repository)
+    generation = current_generation(repository)
+    builds = []
+    lock = Lock()
+    original_build = sqlite_store.TreeStore.build
+
+    def count_build(store, fingerprint):
+        with lock:
+            builds.append(store.db_path)
+        return original_build(store, fingerprint)
+
+    monkeypatch.setattr(sqlite_store.TreeStore, "build", count_build)
+
+    def read(_):
+        store = sqlite_store.TreeStore(str(generation), ".rng")
+        try:
+            store.ensure_ready()
+            return store.db_path, store.lookup_hand("0.rng", "(3K)(4A)")
+        finally:
+            store.close()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(read, range(4)))
+    assert len(builds) == 1
+    assert all(path == builds[0] and row == pytest.approx((0.25, -100)) for path, row in results)
+    monkeypatch.setattr(sqlite_store, "RANGE_READER_VERSION", "different-reader")
+    changed = sqlite_store.TreeStore(str(generation), ".rng")
+    assert changed.db_path != builds[0]
+    verify_generation(generation)
+
+
 def test_repository_rejects_linked_generation_storage(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
