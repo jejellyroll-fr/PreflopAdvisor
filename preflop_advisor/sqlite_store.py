@@ -325,6 +325,16 @@ def _generation_cache_path(manifest: Path, ending: str, manifest_digest: str) ->
     return manifest.parent.parent.parent / "cache" / manifest.parent.name / key / DB_NAME
 
 
+def _check_generation_cache_path(database: Path) -> None:
+    """Keep derived SQLite files out of published trees, including through symlinks."""
+    cache_root = database.parents[2]
+    directories = (cache_root, database.parent.parent, database.parent)
+    files = (database, database.parent / "build-lock.db")
+    sidecars = (Path(f"{file}{suffix}") for file in files for suffix in ("-journal", "-wal", "-shm"))
+    if any(path.is_symlink() for path in (*directories, *files, *sidecars)):
+        raise OSError("Published generation cache must not contain symbolic links")
+
+
 def tree_fingerprint(folder: str, ending: str) -> str:
     """Identify the state of a folder's range files: each one's name, size and mtime.
 
@@ -466,7 +476,9 @@ class TreeStore:
             # A separate SQLite lock coordinates builders across processes. SQLite
             # releases it after a crash; all files live outside the generation.
             cache_dir = os.path.dirname(self.db_path)
+            _check_generation_cache_path(Path(self.db_path))
             os.makedirs(cache_dir, exist_ok=True)
+            _check_generation_cache_path(Path(self.db_path))
             with contextlib.closing(sqlite3.connect(os.path.join(cache_dir, "build-lock.db"), timeout=30)) as lock:
                 lock.execute("BEGIN IMMEDIATE")
                 try:
