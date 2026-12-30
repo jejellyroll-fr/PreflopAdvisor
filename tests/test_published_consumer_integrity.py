@@ -25,6 +25,9 @@ def test_published_mutation_is_unavailable_to_consumers(tmp_path, tree_configs, 
     explorer = NodeExplorer(provider)
     assert explorer.describe(node, REFERENCE_HAND).gradable
     assert StrategySurvey(explorer).read(node).graded
+    decisions = hand_of(act("SB", "Fold")).decisions()
+    matcher = matcher_over(provider)
+    assert review(decisions, matcher)[0].ev_loss_bb is not None
 
     assert provider.generation is not None
     filename = "2.rng" if changed == "ev" else "generation.json"
@@ -39,5 +42,5 @@ def test_published_mutation_is_unavailable_to_consumers(tmp_path, tree_configs, 
     assert not reading.graded and reading.gap_bb is None and not reading.mix
     score = score_choice(provider.strategy(node, REFERENCE_HAND), "Fold", provider.metadata().chips_per_bb)
     assert score.loss_bb is None and score.reason
-    reviewed = review(hand_of(act("SB", "Call")).decisions(), matcher_over(provider))
+    reviewed = review(decisions, matcher)
     assert reviewed[0].ev_loss_bb is None
