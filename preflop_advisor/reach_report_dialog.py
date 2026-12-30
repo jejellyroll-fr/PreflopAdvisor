@@ -21,6 +21,7 @@ from PySide6.QtCore import (
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -141,6 +142,15 @@ class ReachFilter(QSortFilterProxyModel):
         self.invalidateFilter()
 
 
+class ReachTableView(QTableView):
+    def keyPressEvent(self, event: Any) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.currentIndex().isValid():
+            self.activated.emit(self.currentIndex())
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 def _search_text(record: dict[str, Any], changes: tuple[str, ...]) -> str:
     identity = record["identity"]
     return " ".join(
@@ -153,6 +163,29 @@ def _search_text(record: dict[str, Any], changes: tuple[str, ...]) -> str:
             str(record.get("texture_id", "")),
         )
     )
+
+
+class ReachRowDialog(QDialog):
+    """Inspect exactly one covered decision without opening a continuation."""
+
+    def __init__(self, report: ReachReport, source_row: int, parent: QWidget) -> None:
+        super().__init__(parent)
+        row = report.rows[source_row]
+        self.setWindowTitle(f"Covered decision · {row['id']}")
+        self.resize(760, 520)
+        layout = QVBoxLayout(self)
+        mode = report.document["mode"]
+        scope = "Independent board jobs" if mode == "flop_jobs" else "Cards under a shared prefix"
+        heading = QLabel(f"{scope} · Read only\nSource SHA-256: {report.sha256}")
+        heading.setWordWrap(True)
+        layout.addWidget(heading)
+        self.details = QTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setPlainText(json.dumps(report.selection([source_row]), indent=2, ensure_ascii=False))
+        layout.addWidget(self.details)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
 
 
 class ReachLoadJob(QThread):
@@ -243,17 +276,21 @@ class ReachReportDialog(QDialog):
         layout = QVBoxLayout(self)
         buttons = QHBoxLayout()
         self.open_button = QPushButton("Open report…")
+        self.open_button.setAutoDefault(False)
         self.open_button.clicked.connect(self.choose)
         buttons.addWidget(self.open_button)
         self.cancel = QPushButton("Cancel operation")
+        self.cancel.setAutoDefault(False)
         self.cancel.setEnabled(False)
         self.cancel.clicked.connect(self.cancel_operation)
         buttons.addWidget(self.cancel)
         self.export = QPushButton("Export selected…")
+        self.export.setAutoDefault(False)
         self.export.setEnabled(False)
         self.export.clicked.connect(self.export_selected)
         buttons.addWidget(self.export)
         self.coverage = QPushButton("Coverage details")
+        self.coverage.setAutoDefault(False)
         self.coverage.setEnabled(False)
         self.coverage.clicked.connect(self.show_coverage)
         buttons.addWidget(self.coverage)
@@ -278,10 +315,12 @@ class ReachReportDialog(QDialog):
         layout.addLayout(filters)
 
     def _add_report_view(self, layout: QVBoxLayout) -> None:
-        self.table = QTableView()
+        self.table = ReachTableView()
+        self.table.setToolTip("Double-click a row or press Enter to inspect the covered decision.")
         self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
         self.table.setSortingEnabled(True)
+        self.table.activated.connect(self.inspect_row)
         layout.addWidget(self.table, stretch=3)
         self.detail = QTextEdit()
         self.detail.setReadOnly(True)
@@ -365,6 +404,16 @@ class ReachReportDialog(QDialog):
         if self.proxy is None or self.table.selectionModel() is None:
             return []
         return [self.proxy.mapToSource(i).row() for i in self.table.selectionModel().selectedRows()]
+
+    def inspect_row(self, index: QModelIndex) -> None:
+        """Map the activated view index back to the pinned report before opening it."""
+        if self.report is None or self.proxy is None or not index.isValid():
+            return
+        source = self.proxy.mapToSource(index)
+        if not source.isValid():
+            return
+        ReachRowDialog(self.report, source.row(), self).exec()
+        self.table.setFocus()
 
     def selection_changed(self, *_: Any) -> None:
         indices = self.selected_indices()
