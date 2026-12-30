@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
 from .config_store import LayeredConfig
 from .node_explorer_panel import NodeExplorerPanel
 from .poker_eval_analysis import AnalysisInspection, AnalysisRow, inspect_analysis_jsonl
+from .preflop_ev_diagnostics import PreflopEVDiagnostics, inspect_preflop_ev, is_preflop_ev
+from .preflop_ev_dialog import PreflopEVDialog
 from .published_explorer import PublishedExplorer, published_explorer
 from .reach_report import load_reach_report
 from .reach_report_dialog import ReachReportDialog
@@ -35,6 +37,7 @@ from .saved_analysis_catalog import (
     save_analysis,
     saved_analyses,
     saved_from_inspection,
+    saved_from_preflop_ev,
     saved_from_publication,
     saved_from_reach,
 )
@@ -112,6 +115,12 @@ class AnalysisIndexJob(QThread):
                 report = load_reach_report(self.path, cancelled=self.isInterruptionRequested)
                 if not self.isInterruptionRequested():
                     self.completed.emit(saved_from_reach(report, cancelled=self.isInterruptionRequested), ())
+                return
+            if is_preflop_ev(self.path):
+                ev_report = inspect_preflop_ev(self.path, cancelled=self.isInterruptionRequested)
+                entry = saved_from_preflop_ev(self.path, ev_report, cancelled=self.isInterruptionRequested)
+                if not self.isInterruptionRequested():
+                    self.completed.emit(entry, ev_report if self.preview else None)
                 return
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
@@ -403,20 +412,26 @@ class SavedAnalysisDialog(QDialog):
         layout.addWidget(close)
         dialog.exec()
 
-    def show_inspection(self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | None) -> None:
+    def show_inspection(
+        self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | PreflopEVDiagnostics | None
+    ) -> None:
         if entry.kind == "published strategy generation":
             self.show_manifest(entry)
             return
         self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
         if isinstance(preview, AnalysisPreview):
             AnalysisPreviewDialog(entry, preview, self).exec()
+        elif isinstance(preview, PreflopEVDiagnostics):
+            PreflopEVDialog(preview, self).exec()
 
     def _matches_selected_artifact(self, entry: SavedAnalysis) -> bool:
         if self.operation not in {"inspect", "relocate", "explore"} or self.target is None:
             return True
         return entry.artifact_sha256 == self.target.artifact_sha256
 
-    def scan_completed(self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | None) -> None:
+    def scan_completed(
+        self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | PreflopEVDiagnostics | None
+    ) -> None:
         if self.job is None or self.job.isInterruptionRequested():
             return
         if not self._matches_selected_artifact(entry):

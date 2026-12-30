@@ -36,3 +36,9 @@ uses the validated snapshot and labels unavailable EVs explicitly.
 Inspection provides diagnostics only;
 the index does not infer a full policy, navigation, practice or economic grading
 from a single context or a producer capability flag.
+
+Preflop action EV JSONL exports can also be indexed and reopened in the same
+catalog. Their game fingerprint is displayed as evidence, and is not treated as
+a complete decision identity or a frozen policy hash. The preview shows the
+estimated EVs and uncertainty from the validated artifact. Relocation requires
+the same file digest. Grading, navigation and practice remain unavailable.

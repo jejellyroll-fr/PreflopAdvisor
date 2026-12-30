@@ -325,8 +325,10 @@ def _generation_cache_path(manifest: Path, ending: str, manifest_digest: str) ->
     identity = f"{manifest.parent.name}\n{manifest_digest}\n{SCHEMA_VERSION}\n{RANGE_READER_VERSION}\n{ending}"
     key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     generation = manifest.parent
-    if generation.parent.name == "generations" and len(generation.name) == 32 and all(
-        char in "0123456789abcdef" for char in generation.name
+    if (
+        generation.parent.name == "generations"
+        and len(generation.name) == 32
+        and all(char in "0123456789abcdef" for char in generation.name)
     ):
         return generation.parent.parent / "cache" / generation.name / key / DB_NAME
     # A saved publication may have been copied or renamed. Keep its cache
