@@ -248,6 +248,19 @@ class ReachReportDialog(QDialog):
     def load(self, path: str) -> None:
         if self.job is not None:
             return
+        # A failed or cancelled replacement must not leave the previous report
+        # available for export under the newly selected source.
+        old_model, old_proxy = self.model, self.proxy
+        self.table.setModel(None)
+        self.model = self.proxy = None
+        self.report = None
+        self.export.setEnabled(False)
+        self.coverage.setEnabled(False)
+        self.detail.clear()
+        if old_proxy:
+            old_proxy.deleteLater()
+        if old_model:
+            old_model.deleteLater()
         self.open_button.setEnabled(False)
         self.cancel.setEnabled(True)
         self.status.setText("Validating report…")

@@ -161,3 +161,21 @@ def test_view_shows_conditional_evs_and_utility_without_inventing_missing_values
     assert model.data(model.index(0, 10)) == "check 1 / bet:1pot 2"
     assert model.data(model.index(0, 11)) == "net_chips"
     assert model.data(model.index(1, 10)) == "Unavailable"
+
+
+def test_failed_replacement_cannot_export_the_previous_report(tmp_path, qtbot):
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.job is None and dialog.report is not None, timeout=5000)
+    assert dialog.proxy is not None
+    dialog.table.selectRow(0)
+    assert dialog.export.isEnabled()
+    invalid = tmp_path / "invalid.json"
+    invalid.write_text("{}", encoding="utf-8")
+    dialog.load(str(invalid))
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=5000)
+    assert dialog.report is None
+    assert dialog.proxy is None
+    assert not dialog.export.isEnabled()
+    assert not dialog.coverage.isEnabled()
+    assert "unavailable" in dialog.status.text()
