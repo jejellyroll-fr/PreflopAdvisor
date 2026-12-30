@@ -129,16 +129,20 @@ def _range(value: Any, seat: int, board: int) -> list[tuple[str, int, float]]:
 def _combo(combo: Any, previous: int, board: int) -> tuple[str, int, float]:
     if not isinstance(combo, dict):
         raise ValueError("invalid native combo")  # noqa: TRY004
-    text = combo.get("cards_mask")
-    if not isinstance(text, str) or len(text) != 18 or not text.startswith("0x"):
-        raise ValueError("invalid native mask")
-    if any(char not in "0123456789abcdef" for char in text[2:]):
-        raise ValueError("invalid native mask")
+    text = _mask_text(combo.get("cards_mask"))
     mask = int(text, 16)
     weight = _number(combo.get("weight"))
     if mask <= previous or mask >= 1 << 52 or mask.bit_count() != 4 or mask & board or weight < 0:
         raise ValueError("invalid or unordered native combo")
     return text, mask, weight
+
+
+def _mask_text(text: Any) -> str:
+    if not isinstance(text, str) or len(text) != 18 or not text.startswith("0x"):
+        raise ValueError("invalid native mask")
+    if any(char not in "0123456789abcdef" for char in text[2:]):
+        raise ValueError("invalid native mask")
+    return text
 
 
 @dataclass(frozen=True)
@@ -186,18 +190,25 @@ def _progress(native: dict[str, Any], manifest: dict[str, Any]) -> tuple[int, in
     progress = native.get("solver_progress")
     if type(budget) is not int or budget < 1 or not isinstance(progress, dict):
         raise ValueError("invalid or incomplete native solver progress")
+    _check_progress_state(progress, budget)
+    if (
+        manifest.get("iteration_budget") != budget
+        or manifest.get("solver_progress") != progress
+        or manifest.get("seed") != native.get("solver_seed")
+    ):
+        raise ValueError("invalid or incomplete native solver progress")
+    return budget, progress["iterations"], progress["target_reached"]
+
+
+def _check_progress_state(progress: dict[str, Any], budget: int) -> None:
     if (
         type(progress.get("iterations")) is not int
         or not 0 <= progress["iterations"] <= budget
         or type(progress.get("complete")) is not bool
         or not progress["complete"]
         or type(progress.get("target_reached")) is not bool
-        or manifest.get("iteration_budget") != budget
-        or manifest.get("solver_progress") != progress
-        or manifest.get("seed") != native.get("solver_seed")
     ):
         raise ValueError("invalid or incomplete native solver progress")
-    return budget, progress["iterations"], progress["target_reached"]
 
 
 def _settings(native: dict[str, Any], manifest: dict[str, Any]) -> _TurnSettings:
@@ -249,16 +260,31 @@ def _combo_decision(
         or type(policy.get("present")) is not bool
     ):
         raise ValueError("invalid native combo index or presence")
-    values = policy.get("action_probabilities")
+    probabilities = _probabilities(policy.get("action_probabilities"))
+    return NativeTurnDecision(actor, facing, hand[0], hand[2], actions, probabilities if policy["present"] else None)
+
+
+def _probabilities(values: Any) -> tuple[float, ...]:
     if not isinstance(values, list) or len(values) != 2:
         raise ValueError("invalid native action vector")
     probabilities = tuple(_number(value) for value in values)
     if any(not 0 <= p <= 1 for p in probabilities) or abs(math.fsum(probabilities) - 1) > 1e-8:
         raise ValueError("invalid native action probabilities")
-    return NativeTurnDecision(actor, facing, hand[0], hand[2], actions, probabilities if policy["present"] else None)
+    return probabilities
 
 
 def _node_decisions(row: Any, hands: list[list[tuple[str, int, float]]], seen: set[int]) -> list[NativeTurnDecision]:
+    actor, facing, actions = _node_identity(row, seen)
+    policies = row.get("combo_policy_rows")
+    if not isinstance(policies, list) or len(policies) != len(hands[actor]):
+        raise ValueError("native policy coverage mismatch")
+    return [
+        _combo_decision(policy, index, hand, actor, facing, actions)
+        for index, (policy, hand) in enumerate(zip(policies, hands[actor]))
+    ]
+
+
+def _node_identity(row: Any, seen: set[int]) -> tuple[int, bool, tuple[str, str]]:
     if not isinstance(row, dict):
         raise ValueError("invalid native policy node")  # noqa: TRY004
     actor = _seat(row.get("actor"))
@@ -269,13 +295,7 @@ def _node_decisions(row: Any, hands: list[list[tuple[str, int, float]]], seen: s
     actions = ("fold", "call") if facing else ("check", "bet")
     if row.get("ordered_actions") != list(actions):
         raise ValueError("native action order mismatch")
-    policies = row.get("combo_policy_rows")
-    if not isinstance(policies, list) or len(policies) != len(hands[actor]):
-        raise ValueError("native policy coverage mismatch")
-    return [
-        _combo_decision(policy, index, hand, actor, facing, actions)
-        for index, (policy, hand) in enumerate(zip(policies, hands[actor]))
-    ]
+    return actor, facing, actions
 
 
 def _decisions(
