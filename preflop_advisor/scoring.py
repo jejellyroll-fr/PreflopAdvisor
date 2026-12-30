@@ -44,6 +44,9 @@ def strategy_issue(
     distribution = distribution_issue(results, legal_actions)
     if distribution:
         return distribution
+    for result in results:
+        if result.economic_refusal:
+            return result.economic_refusal
     if any(result.ev is None or not math.isfinite(result.ev) for result in results):
         return "incomplete_or_nonfinite_ev"
     return ""
