@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 
 from preflop_advisor.hand_review import review
-from preflop_advisor.reference_export import reference_snapshot, write_reference
+from preflop_advisor.reference_export import ReferenceSnapshot, reference_snapshot, write_reference
 from preflop_advisor.simulation_catalog import Rake
 from preflop_advisor.strategy import StrategyResult
 from preflop_advisor.strategy_generation import GenerationError, pin_current_generation, publish_generation
@@ -122,4 +122,39 @@ def test_reference_does_not_replace_output_when_pinned_manifest_changes(tmp_path
 
     with pytest.raises(GenerationError, match="manifest changed"):
         write_reference(snapshot, output)
+    assert output.read_text(encoding="utf-8") == "previous"
+
+
+def test_reference_cancellation_during_serialization_keeps_previous_output(tmp_path):
+    row = {"compatibility": "exact", "frequency_eligible": True, "ev_eligible": False, "actions": [{"probability": 1}]}
+    snapshot = ReferenceSnapshot("synthetic", tuple(dict(row) for _ in range(1000)), ())
+    output = tmp_path / "reference.json"
+    output.write_text("previous", encoding="utf-8")
+    checks = 0
+
+    def cancelled():
+        nonlocal checks
+        checks += 1
+        return checks >= 4
+
+    with pytest.raises(InterruptedError, match="cancelled"):
+        write_reference(snapshot, output, cancelled)
+    assert checks == 4
+    assert output.read_text(encoding="utf-8") == "previous"
+    assert not list(tmp_path.glob(".frequency-reference-*"))
+
+
+def test_reference_checks_cancellation_after_final_generation_check(tmp_path, monkeypatch):
+    snapshot = ReferenceSnapshot("synthetic", (), ())
+    output = tmp_path / "reference.json"
+    output.write_text("previous", encoding="utf-8")
+    checks = 0
+
+    def check_available(_snapshot):
+        nonlocal checks
+        checks += 1
+
+    monkeypatch.setattr(ReferenceSnapshot, "check_available", check_available)
+    with pytest.raises(InterruptedError, match="cancelled"):
+        write_reference(snapshot, output, lambda: checks == 2)
     assert output.read_text(encoding="utf-8") == "previous"

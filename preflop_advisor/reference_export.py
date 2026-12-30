@@ -265,16 +265,27 @@ def _reference_actions(entry: ReviewedDecision) -> list[dict[str, Any]]:
 
 def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Callable[[], bool] | None = None) -> None:
     """Publish the complete response atomically after checking pinned publications."""
+
+    def check_cancelled() -> None:
+        if cancelled is not None and cancelled():
+            raise InterruptedError("frequency reference export cancelled")
+
+    check_cancelled()
     snapshot.check_available()
+    check_cancelled()
     destination = Path(path)
     fd, temporary = tempfile.mkstemp(prefix=".frequency-reference-", dir=destination.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
-            json.dump(snapshot.document(), output, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+            encoder = json.JSONEncoder(ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+            for index, chunk in enumerate(encoder.iterencode(snapshot.document())):
+                if index % 256 == 0:
+                    check_cancelled()
+                output.write(chunk)
             output.write("\n")
-        if cancelled is not None and cancelled():
-            raise InterruptedError("frequency reference export cancelled")
+        check_cancelled()
         snapshot.check_available()
+        check_cancelled()
         os.replace(temporary, destination)
     finally:
         Path(temporary).unlink(missing_ok=True)
