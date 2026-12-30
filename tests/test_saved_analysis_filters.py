@@ -4,16 +4,42 @@ from dataclasses import replace
 
 from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.poker_eval_analysis import inspect_analysis_jsonl
+from preflop_advisor.reach_report import load_reach_report
 from preflop_advisor.saved_analysis_catalog import (
     analysis_filter_fields,
     filter_analyses,
     save_analysis,
     saved_analyses,
     saved_from_inspection,
+    saved_from_reach,
 )
 from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
 
 from .test_poker_eval_analysis import row, write_rows
+from .test_reach_report import GOLDEN
+
+
+def test_reach_filters_match_one_context_and_survive_restart(tmp_path, qtbot):
+    entry = saved_from_reach(load_reach_report(GOLDEN))
+    first, second = entry.contexts
+    assert first["board"] != second["board"]
+    assert first["generation"] != second["generation"]
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    save_analysis(config, entry)
+    restored = saved_analyses(LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini"))
+    assert restored == [entry]
+    assert filter_analyses(restored, {"dimension:board": first["board"], "dimension:generation": first["generation"]}) == restored
+    assert filter_analyses(restored, {"dimension:board": first["board"], "dimension:generation": second["generation"]}) == []
+    assert filter_analyses(restored, {}, second["board"]) == restored
+    assert "Covered contexts: 2" in entry.details()
+    dialog = SavedAnalysisDialog(config, None)
+    qtbot.addWidget(dialog)
+    dialog.filter_field.setCurrentIndex(dialog.filter_field.findData("dimension:board"))
+    assert dialog.filter_value.findData(first["board"]) >= 0
+    assert dialog.filter_value.findData(second["board"]) >= 0
+    dialog.filter_value.setCurrentIndex(dialog.filter_value.findData(second["board"]))
+    dialog.apply_filter()
+    assert dialog.table.rowCount() == 1
 
 
 def test_context_hashes_and_combined_filters_survive_restart(tmp_path):

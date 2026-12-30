@@ -41,6 +41,15 @@ FILTER_LABELS = {
     "dimension:rake_hash": "Rake hash",
     "dimension:legal_actions_hash": "Legal actions hash",
     "dimension:range_provenance_hash": "Range provenance hash",
+    "dimension:game": "Game / variant",
+    "dimension:street": "Street",
+    "dimension:board": "Board",
+    "dimension:actor": "Actor",
+    "dimension:line": "Action prefix",
+    "dimension:generation": "Generation",
+    "dimension:stack_bb": "Stack (bb)",
+    "dimension:ante_bb": "Ante (bb)",
+    "dimension:seat_order": "Seat order",
 }
 
 
@@ -64,6 +73,7 @@ class SavedAnalysis:
     file_device: int | None = None
     file_inode: int | None = None
     file_ctime_ns: int | None = None
+    contexts: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def key(self) -> str:
@@ -100,6 +110,7 @@ class SavedAnalysis:
                 self.file_date,
                 *self.evidence.keys(),
                 *self.evidence.values(),
+                *(value for context in self.contexts for value in context.values()),
             )
         ).lower()
 
@@ -116,6 +127,26 @@ class SavedAnalysis:
         else:
             return None
         return str(value) if value is not None and value != "" else None
+
+    def filter_values(self, field_name: str) -> set[str | None]:
+        """Return all indexed values for a field, including missing context values."""
+        key = field_name.removeprefix("dimension:")
+        if field_name.startswith("dimension:") and self.contexts and any(key in c for c in self.contexts):
+            return {context.get(key) for context in self.contexts}
+        return {self.filter_value(field_name)}
+
+    def matches_filters(self, filters: dict[str, str | None]) -> bool:
+        """Require contextual filters to match one and the same covered decision."""
+        contextual = {}
+        for field_name, value in filters.items():
+            key = field_name.removeprefix("dimension:")
+            if field_name.startswith("dimension:") and any(key in context for context in self.contexts):
+                contextual[key] = value
+            elif self.filter_value(field_name) != value:
+                return False
+        return not contextual or any(
+            all(context.get(key) == value for key, value in contextual.items()) for context in self.contexts
+        )
 
     @property
     def file_date(self) -> str:
@@ -137,7 +168,23 @@ class SavedAnalysis:
             **{f"Context {key}": value for key, value in self.dimensions.items()},
             **self.evidence,
         }
+        facts.update(_covered_context_facts(self.contexts))
         return "\n".join(f"{key}: {value}" for key, value in facts.items())
+
+
+def _covered_context_facts(contexts: list[dict[str, str]]) -> dict[str, str]:
+    if not contexts:
+        return {}
+    values_by_key: dict[str, set[str]] = {}
+    for context in contexts:
+        for key, value in context.items():
+            values_by_key.setdefault(key, set()).add(value)
+    facts = {"Covered contexts": str(len(contexts))}
+    for key, distinct in sorted(values_by_key.items()):
+        values = sorted(distinct)
+        suffix = f" … ({len(values)} values)" if len(values) > 8 else ""
+        facts[f"Covered {key}"] = ", ".join(values[:8]) + suffix
+    return facts
 
 
 def analysis_filter_fields(entries: list[SavedAnalysis]) -> dict[str, str]:
@@ -146,6 +193,9 @@ def analysis_filter_fields(entries: list[SavedAnalysis]) -> dict[str, str]:
     for entry in entries:
         for key in entry.dimensions:
             fields.setdefault(f"dimension:{key}", f"Context {key}")
+        for context in entry.contexts:
+            for key in context:
+                fields.setdefault(f"dimension:{key}", f"Context {key}")
         for key in entry.evidence:
             fields.setdefault(f"evidence:{key}", f"Evidence {key}")
     return fields
@@ -159,8 +209,7 @@ def filter_analyses(
     return [
         entry
         for entry in entries
-        if all(entry.filter_value(key) == value for key, value in filters.items())
-        and all(term in entry.searchable() for term in terms)
+        if entry.matches_filters(filters) and all(term in entry.searchable() for term in terms)
     ]
 
 
@@ -306,7 +355,27 @@ def saved_from_reach(report: ReachReport, *, cancelled: Callable[[], bool] | Non
         file_ctime_ns=stat.st_ctime_ns,
         kind="reach report",
         evidence=evidence,
+        contexts=_reach_contexts(report, cancelled),
     )
+
+
+def _reach_contexts(report: ReachReport, cancelled: Callable[[], bool] | None) -> list[dict[str, str]]:
+    """Index only explicitly supplied identities, keeping each covered context intact."""
+    ranks, suits = "23456789TJQKA", "cdhs"
+    contexts = []
+    seen = set()
+    for row in report.rows:
+        if cancelled and cancelled():
+            raise InterruptedError("Analysis indexing cancelled")
+        identity = row["identity"]
+        context = {key: str(identity[key]) for key in ("game", "street", "actor", "generation", "tree", "tree_family")}
+        context["board"] = " ".join(ranks[card % 13] + suits[card // 13] for card in identity["board"])
+        context["line"] = json.dumps(identity["prefix"], separators=(",", ":"), ensure_ascii=False)
+        signature = tuple(sorted(context.items()))
+        if signature not in seen:
+            seen.add(signature)
+            contexts.append(context)
+    return contexts
 
 
 def _indexed_publication_manifest(
