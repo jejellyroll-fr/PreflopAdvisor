@@ -45,7 +45,7 @@ from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .practice_scoring import brier_loss
 from .practice_study import POLICIES, StudyAssignment, StudyCandidate, StudyComparison, StudyPolicy, StudyProgress
-from .scoring import SCORING_VERSION
+from .scoring import SCORING_VERSION, distribution_issue
 from .settings import ConfigSource, get
 from .sizings import Sizing
 from .strategy import StrategyProvider, StrategyResult, node_for, node_identity, provider_for, read_strategy
@@ -585,7 +585,10 @@ class TrainerPanel(QWidget):
         self.question_exercise_mode = self.exercise_mode
         self.question_source_decision_id = self.source_decision_id
         self.question_hand_feature_taxonomy = HAND_FEATURES_TAXONOMY if self.filter.native_feature is not None else None
-        self.spot_label.setText(question.spot.label)
+        frequency_only = not self.gradable(question.results, question.legal_actions)
+        self.spot_label.setText(
+            question.spot.label + (" · Frequency practice, EV grading unavailable" if frequency_only else "")
+        )
         self.selection_reason_label.setText(self.selection_reason)
         self.selection_reason_label.setVisible(bool(self.selection_reason))
         self.table.show_state(question.table, question.hand)
@@ -1136,7 +1139,7 @@ class TrainerPanel(QWidget):
         for spot in spots:
             for _ in range(attempts):
                 question = self.candidate(provider, spot, cards)
-                if question is not None:
+                if question is not None and self.gradable(question.results, question.legal_actions):
                     questions.append(question)
         return questions
 
@@ -1322,11 +1325,23 @@ class TrainerPanel(QWidget):
         return None
 
     def asks(self, results: tuple[StrategyResult, ...], hand: str, legal_actions: Sequence[str] = ()) -> bool:
-        """Whether this node's answer to this hand is gradable and within the filter."""
+        """Whether this hand can be practiced under the current mode and filters."""
         return (
-            self.gradable(results, legal_actions)
+            (self.gradable(results, legal_actions) or self.frequency_practice_allowed(results, legal_actions))
             and self.filter.allows_strategy(results)
             and self.filter.allows_hand(hand)
+        )
+
+    def frequency_practice_allowed(self, results: Sequence[StrategyResult], legal_actions: Sequence[str]) -> bool:
+        """Allow ungraded inspection of complete legacy mixes in ordinary practice only."""
+        return (
+            self.pinned_spot is None
+            and not self.session_spots
+            and not self.source
+            and self.study_progress is None
+            and bool(results)
+            and all(result.economic_refusal == "source_completion_unverified" for result in results)
+            and not distribution_issue(results, legal_actions)
         )
 
     def question_for(
@@ -1430,8 +1445,12 @@ class TrainerPanel(QWidget):
             self.answers.addWidget(button)
             self.buttons.append(button)
         target = self.target_frequencies(question)
-        self.frequency_button.setEnabled(len(question.results) > 1 and target is not None)
-        if target is None:
+        self.frequency_button.setEnabled(
+            self.gradable(question.results, question.legal_actions) and len(question.results) > 1 and target is not None
+        )
+        if not self.gradable(question.results, question.legal_actions):
+            self.frequency_button.setToolTip("Legacy frequency inspection is ungraded and is not recorded.")
+        elif target is None:
             self.frequency_button.setToolTip(
                 "Frequency scoring is unavailable because the strategy frequencies are incomplete or invalid."
             )
@@ -1541,6 +1560,17 @@ class TrainerPanel(QWidget):
                 self.spot_label.setText(str(error))
                 self.table.show_state(None)
                 return
+        if not self.gradable(question.results, question.legal_actions):
+            if not self.frequency_practice_allowed(question.results, question.legal_actions):
+                return
+            if action not in question.actions():
+                return
+            for button in self.buttons:
+                button.setEnabled(False)
+            self.reveal(question, chosen=action)
+            self.verdict_label.setText("Frequency inspection only · no EV grade or history recorded.")
+            self.next_button.setText("Next hand")
+            return
         blind_assessment = self.study_question_phase == "assessment" and self.question_study_item_id is not None
 
         verdict = grade(
@@ -1616,12 +1646,13 @@ class TrainerPanel(QWidget):
 
     def reveal(self, question: Question, chosen: str) -> None:
         """Show what the solver does with this hand, marking what was answered."""
+        show_ev = self.gradable(question.results, question.legal_actions)
         for result in question.results:
             tile = ActionTile(self)
             tile.set_action(
                 result.action,
                 f"{result.frequency * 100:.0f}",
-                f"{result.ev / self.chips_per_bb:.2f}" if result.ev is not None else None,
+                f"{result.ev / self.chips_per_bb:.2f}" if show_ev and result.ev is not None else None,
                 selected=result.action == chosen,
             )
             tile.setMaximumHeight(TILE_HEIGHT)
