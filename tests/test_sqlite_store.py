@@ -1466,6 +1466,28 @@ def test_navigation_reuses_directory_index_until_names_change(small_tree, tree_c
     assert len(scans) == 2
 
 
+def test_navigation_detects_action_changes_with_identical_directory_timestamps(small_tree, tree_configs, monkeypatch):
+    from preflop_advisor import tree_reader_helpers
+
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
+    original_version = tree_reader_helpers._file_version
+    frozen = original_version(processor.path)
+    monkeypatch.setattr(
+        tree_reader_helpers,
+        "_file_version",
+        lambda path: frozen if path == processor.path else original_version(path),
+    )
+
+    def names():
+        return {processor.get_filename(sequence) for sequence in processor.action_sequences_at([], "SB")}
+
+    assert names() == {"0.rng", "2.rng"}
+    (Path(small_tree) / "1.rng").write_text("new", encoding="utf-8")
+    assert names() == {"0.rng", "1.rng", "2.rng"}
+    (Path(small_tree) / "0.rng").unlink()
+    assert names() == {"1.rng", "2.rng"}
+
+
 def test_repeated_file_decisions_keep_the_same_actions(small_tree, tree_configs):
     processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
     first = processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)

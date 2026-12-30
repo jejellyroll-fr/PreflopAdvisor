@@ -244,14 +244,14 @@ class ActionProcessor:
             logger.warning("Range folder unreadable (%s): %s", self.path, error)
             return frozenset()
 
-    def _navigation_index(self) -> tuple[frozenset[str], set[str]]:
+    def _navigation_index(self, *, refresh: bool = False) -> tuple[frozenset[str], set[str]]:
         """Cache directory names for navigation; decisions still verify file contents."""
         if self._pinned_generation is not None:
             return self._file_names, self._nodes
         version = _file_version(self.path)
         with self._snapshot_lock:
             cached = self._navigation_cache
-            if version is not None and cached is not None and cached[0] == version:
+            if not refresh and version is not None and cached is not None and cached[0] == version:
                 return cached[1], cached[2]
         names = self._range_file_names()
         nodes = self._index_tree_nodes(names)
@@ -646,6 +646,7 @@ class ActionProcessor:
         :param position: Current position.
         :return: One complete action sequence per action available here.
         """
+        check_navigation = False
         if node_index is None:
             with self._snapshot_lock:
                 node_index = self._nodes
@@ -655,6 +656,7 @@ class ActionProcessor:
                 range_filenames = store.range_filenames
             else:
                 range_filenames, node_index = self._navigation_index()
+                check_navigation = self._pinned_generation is None
         prefix = self.find_valid_raise_sizes(self.get_action_sequence(action_before_list), node_index)
         candidates: ActionSequence = []
         for action in self.valid_actions:
@@ -666,7 +668,14 @@ class ActionProcessor:
         sequences = []
         for candidate in candidates:
             sequence = self.get_action_sequence([*prefix, candidate])
-            if self.test_action_sequence(sequence, range_filenames):
+            indexed = self.test_action_sequence(sequence, range_filenames)
+            # Directory timestamps can have coarse resolution. A new or removed
+            # action may leave the cached directory version unchanged. Check only
+            # the files relevant to this node before trusting the index.
+            if check_navigation and indexed != self.test_action_sequence(sequence):
+                filenames, nodes = self._navigation_index(refresh=True)
+                return self.action_sequences_at(action_before_list, position, nodes, filenames)
+            if indexed:
                 sequences.append(sequence)
         return sequences
 
