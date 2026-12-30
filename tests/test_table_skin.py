@@ -89,7 +89,7 @@ def test_skin_preview_and_reset(qtbot, tmp_path):
     assert load_skin("") is None
 
 
-def test_skin_independent_of_hand_and_deck(qtbot, tmp_path):
+def test_skin_independent_of_hand_and_deck(qtbot, tmp_path, assume_legacy_economics_for_ui):
     from preflop_advisor.gui import MainWindow
 
     folder = tmp_path / "local"

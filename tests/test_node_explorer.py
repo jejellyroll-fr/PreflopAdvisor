@@ -85,7 +85,7 @@ def test_a_node_offering_two_bet_sizes_lists_both(two_size_tree, tree_configs):
 
     assert [action.action for action in view.actions] == ["Fold", "Call", "RaisePot", "Raise100"]
     assert [action.ev_bb for action in view.actions] == [0.6, 0.7, 0.75, 1.0], "each read from its own file"
-    assert view.gradable is True
+    assert view.gradable is False  # The legacy fixture has no verified completion declaration.
 
 
 def test_a_seat_that_is_not_at_the_table_has_no_node(explorer):

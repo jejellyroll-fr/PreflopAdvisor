@@ -104,6 +104,27 @@ def _identity(value: Any) -> tuple[Any, ...]:
     )
 
 
+def _target_parent(key: Any, board: list[int], mode: str) -> list[int] | None:
+    """Validate target identity consistently for completed and coverage records."""
+    if mode == "next_card":
+        if type(key) is not int or len(board) not in (4, 5) or key != board[-1]:
+            raise ValueError("next card does not match ordered board")
+        return board[:-1]
+    if mode == "ordered_runout":
+        if (
+            not isinstance(key, list)
+            or len(key) != 2
+            or any(type(card) is not int for card in key)
+            or len(board) != 5
+            or key != board[-2:]
+        ):
+            raise ValueError("ordered runout does not match board")
+        return board[:-2]
+    if not isinstance(key, str) or not key or len(board) != 3:
+        raise ValueError("invalid independent flop job")
+    return None
+
+
 def _row(row: Any, mode: str) -> tuple[tuple[Any, ...], Any, Any]:
     if not isinstance(row, dict):
         raise ValueError("invalid report row")
@@ -113,18 +134,7 @@ def _row(row: Any, mode: str) -> tuple[tuple[Any, ...], Any, Any]:
     semantics = _identity(identity)
     board = identity["board"]
     key = row.get("id")
-    if mode == "next_card":
-        if type(key) is not int or key != board[-1] or len(board) not in (4, 5):
-            raise ValueError("next card does not match ordered board")
-        prefix_board = board[:-1]
-    elif mode == "ordered_runout":
-        if not isinstance(key, list) or len(key) != 2 or key != board[-2:] or len(board) != 5:
-            raise ValueError("ordered runout does not match board")
-        prefix_board = board[:-2]
-    else:
-        if not isinstance(key, str) or len(board) != 3:
-            raise ValueError("invalid independent flop job")
-        prefix_board = None
+    prefix_board = _target_parent(key, board, mode)
     target = _number(row.get("target_mass"), "target mass")
     reach = _number(row.get("reach"), "conditional reach", maximum=1)
     exposure = _number(row.get("exposure"), "exposure")
@@ -274,6 +284,7 @@ def load_reach_report(path: str | Path, cancelled: Callable[[], bool] = lambda: 
         if not isinstance(document.get(field), list):
             raise ValueError(f"missing {field}")
     rejected_mass: dict[str, float] = {}
+    coverage_parent = first_context[2] if first_context is not None else None
     missing_mass = 0.0
     for field in ("excluded", "censored"):
         for record in document[field]:
@@ -281,10 +292,16 @@ def load_reach_report(path: str | Path, cancelled: Callable[[], bool] = lambda: 
                 raise ValueError("invalid coverage record")
             board = _cards(record.get("board"))
             key = record.get("id")
+            parent = _target_parent(key, board, mode)
+            if mode != "flop_jobs":
+                if coverage_parent is None:
+                    coverage_parent = parent
+                elif parent != coverage_parent:
+                    raise ValueError("coverage parent context mismatch")
             if isinstance(key, list):
                 key = tuple(key)
-            if not isinstance(key, (int, str, tuple)) or key in seen:
-                raise ValueError("duplicate or invalid coverage target")
+            if key in seen:
+                raise ValueError("duplicate coverage target")
             board_key = tuple(sorted(board)) if mode == "flop_jobs" else tuple(board)
             if board_key in boards:
                 raise ValueError("duplicate coverage board")
