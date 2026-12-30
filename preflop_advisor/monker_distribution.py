@@ -80,11 +80,15 @@ def _validate_node(prefix: Any, names: Any, actual: dict[str, str], seen: set[st
     if not isinstance(names, list) or not names:
         raise DistributionError(f"node {prefix!r} has no actions")
     for name in names:
-        if not isinstance(name, str) or name not in actual or name in seen:
-            raise DistributionError(f"unknown or duplicate action file at node {prefix!r}")
-        if name[:-4].rpartition(".")[0] != prefix:
-            raise DistributionError(f"file {name} does not belong to node {prefix!r}")
-        seen.add(name)
+        _validate_action_file(name, prefix, actual, seen)
+
+
+def _validate_action_file(name: Any, prefix: str, actual: dict[str, str], seen: set[str]) -> None:
+    if not isinstance(name, str) or name not in actual or name in seen:
+        raise DistributionError(f"unknown or duplicate action file at node {prefix!r}")
+    if name[:-4].rpartition(".")[0] != prefix:
+        raise DistributionError(f"file {name} does not belong to node {prefix!r}")
+    seen.add(name)
 
 
 def _rows(path: Path) -> Iterator[tuple[str, float]]:
