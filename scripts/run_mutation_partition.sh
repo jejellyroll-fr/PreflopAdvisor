@@ -154,8 +154,8 @@ max_children = 2
 CONFIG
   patterns=(
     'preflop_advisor.pilot_validation_chronology.x_record_presentation*'
-    'preflop_advisor.practice_study.x_validate_progress*'
-    'preflop_advisor.practice_study.x_validate_assessments*'
+    'preflop_advisor.practice_study.x__validate_progress*'
+    'preflop_advisor.practice_study.x__validate_assessments*'
   )
 fi
 
