@@ -93,3 +93,9 @@ SHA-256 of each `results.txt` and `survivors.diff`, respectively:
 | Generation | `bf30cfb7765d74ad73b741ac6da65e83f58e827c74ec486b41872a71eebcbdae` | `e62ee5279be31632e9856157b0a52aee0c6fb1c473fa0bc78b788ab79013af1f` |
 | Distribution | `34170b39e75fac3fe465d9e3cc4623ac331b8510d25f8664f6c91a789ddddeaa` | No survivors |
 | Chronology | `305c6816e0025d4e33aa764f05582b1b0d749b8a6e428a5b5ed84bd6abc27bf3` | `8a0af2e4396cf1de838f4d0fef7a41567f95d42d3f2a6a7eb4aa49941af3120d` |
+
+Focused follow-up tests exercise failures of the fingerprint check after action
+reads and malformed actions whose remaining frequencies sum to one. A targeted
+macOS run killed generation mutants 37, 57 and 58 of
+`ActionProcessor._read_file_decision`. This targeted run does not replace a
+fresh full campaign or certify the remaining survivors.
