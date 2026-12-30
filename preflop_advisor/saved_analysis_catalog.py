@@ -17,6 +17,29 @@ from .reach_report import MAX_BYTES, ReachReport
 
 SECTION = "SavedAnalysis"
 
+# Hashes identify exact producer-declared components. They do not reveal their values.
+FILTER_LABELS = {
+    "kind": "Report kind",
+    "file_date": "File modification date (UTC)",
+    "source_sha256": "Source SHA-256",
+    "policy_hash": "Frozen policy hash",
+    "context_status": "Context evidence",
+    "dimension:variant_id": "Variant ID",
+    "dimension:game_id": "Game ID",
+    "dimension:seat_count": "Seat count",
+    "dimension:street_id": "Street ID",
+    "dimension:board_mask": "Board mask",
+    "dimension:stacks": "Stacks",
+    "dimension:pot": "Pot",
+    "dimension:rake": "Rake",
+    "dimension:sizing_profile": "Sizing profile",
+    "dimension:range_revision": "Range revision",
+    "dimension:pot_commitments_stacks_hash": "Pot, commitments and stacks hash",
+    "dimension:rake_hash": "Rake hash",
+    "dimension:legal_actions_hash": "Legal actions hash",
+    "dimension:range_provenance_hash": "Range provenance hash",
+}
+
 
 @dataclass(frozen=True)
 class SavedAnalysis:
@@ -77,6 +100,20 @@ class SavedAnalysis:
             )
         ).lower()
 
+    def filter_value(self, field_name: str) -> str | None:
+        """Return an exact indexed identity, keeping missing values distinct."""
+        if field_name == "file_date":
+            return self.file_date[:10]
+        if field_name in {"kind", "source_sha256", "policy_hash", "context_status"}:
+            value = getattr(self, field_name)
+        elif field_name.startswith("dimension:"):
+            value = self.dimensions.get(field_name.removeprefix("dimension:"))
+        elif field_name.startswith("evidence:"):
+            value = self.evidence.get(field_name.removeprefix("evidence:"))
+        else:
+            return None
+        return str(value) if value is not None and value != "" else None
+
     @property
     def file_date(self) -> str:
         """UTC modification date of the indexed file, not a solve creation date."""
@@ -91,9 +128,35 @@ class SavedAnalysis:
             "File modified (UTC)": self.file_date,
             "Rows with EV": f"{self.rows_with_ev}/{self.rows}",
             "Quality target": "Unknown",
+            "Context identity": self.context_hash or "Unknown",
+            **{f"Context {key}": value for key, value in self.dimensions.items()},
             **self.evidence,
         }
         return "\n".join(f"{key}: {value}" for key, value in facts.items())
+
+
+def analysis_filter_fields(entries: list[SavedAnalysis]) -> dict[str, str]:
+    """Expose known filters and any additional indexed dimensions or evidence."""
+    fields = dict(FILTER_LABELS)
+    for entry in entries:
+        for key in entry.dimensions:
+            fields.setdefault(f"dimension:{key}", f"Context {key}")
+        for key in entry.evidence:
+            fields.setdefault(f"evidence:{key}", f"Evidence {key}")
+    return fields
+
+
+def filter_analyses(
+    entries: list[SavedAnalysis], filters: dict[str, str | None], search: str = ""
+) -> list[SavedAnalysis]:
+    """Apply exact filters together, preserving catalog order."""
+    terms = search.lower().split()
+    return [
+        entry
+        for entry in entries
+        if all(entry.filter_value(key) == value for key, value in filters.items())
+        and all(term in entry.searchable() for term in terms)
+    ]
 
 
 def _file_version(stat: os.stat_result) -> tuple[int, int, int, int, int]:

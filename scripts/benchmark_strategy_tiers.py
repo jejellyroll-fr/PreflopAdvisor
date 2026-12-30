@@ -52,6 +52,10 @@ def main() -> int:
     parser.add_argument("--parallel-iterations", type=int, default=800)
     parser.add_argument("--threads", type=int, default=8)
     args = parser.parse_args()
+    try:
+        benchmark_strategy_reads.validate_run_settings(args)
+    except ValueError as error:
+        parser.error(str(error))
     args.output_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="preflop-benchmark-tiers-") as directory:
         for label, source in copy_tiers(args.tree, Path(directory)).items():

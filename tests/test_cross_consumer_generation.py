@@ -1,5 +1,7 @@
 """One publication remains pinned across review, export and study identity."""
 
+import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -21,7 +23,8 @@ from .test_monker_distribution import declaration, publish, setup_source
 
 
 @pytest.mark.parametrize("database", ["yes", "no"])
-def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_configs, database):
+@pytest.mark.parametrize("eviction", ["clear", "concurrent_forget"])
+def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_configs, database, eviction):
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
     publish(source, repository, declaration(source))
@@ -67,7 +70,18 @@ def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_conf
         (source / "0.rng").write_text("(3K)(4A)\n0.6;-100\n", encoding="utf-8")
         (source / "2.rng").write_text("(3K)(4A)\n0.4;1500\n", encoding="utf-8")
         publish(source, repository, declaration(source))
-        sqlite_store.clear_stores()
+        if eviction == "clear":
+            sqlite_store.clear_stores()
+        else:
+            folder = sqlite_store.canonical_resource_path(pinned_tree["folder"])
+            store = sqlite_store._STORES.get(folder)
+            if database == "yes":
+                assert store is not None and store.is_open
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                executor.submit(sqlite_store.forget, folder, store).result(timeout=5)
+            if store is not None:
+                assert not store.is_open
+        generation.check_available()
         yield second
 
     try:
@@ -93,8 +107,21 @@ def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_conf
             history.close()
         write_reference(snapshot, tmp_path / "reference.json")
 
-        (generation.directory / "generation.json").write_text("changed", encoding="utf-8")
-        with pytest.raises(GenerationError):
-            write_reference(snapshot, tmp_path / "reference.json")
+        output = tmp_path / "reference.json"
+        previous = output.read_bytes()
+        manifest_path = generation.directory / "generation.json"
+        original_manifest = manifest_path.read_bytes()
+        changed_manifest = json.loads(original_manifest)
+        changed_manifest["annotation"] = "same generation label, changed bytes"
+        manifest_path.write_text(json.dumps(changed_manifest), encoding="utf-8")
+        with pytest.raises(GenerationError, match="manifest changed"):
+            write_reference(snapshot, output)
+        assert output.read_bytes() == previous
+
+        manifest_path.write_bytes(original_manifest)
+        generation.directory.rename(generation.directory.with_name("moved-generation"))
+        with pytest.raises(GenerationError, match="unavailable"):
+            write_reference(snapshot, output)
+        assert output.read_bytes() == previous
     finally:
         sqlite_store.clear_stores()

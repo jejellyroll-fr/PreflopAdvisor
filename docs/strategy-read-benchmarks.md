@@ -51,6 +51,31 @@ uv run python scripts/benchmark_strategy_tiers.py --host-class local-arm64 --out
 
 The manual workflow can also enable the three-size run with `size_tiers`.
 
+Both commands enforce the same repetition, iteration and thread limits. The
+tier command validates these limits before creating output or copying files.
+
+### Three-size macOS baseline · 30 Dec 2026
+
+The [archived reports](performance/strategy-tiers-2026-12-30/) record clean
+revision `290c9baa90acb29034409b9ec3ca7264619731ed` on Apple M5, macOS 27.0.1,
+Python 3.12.14 and SQLite 3.53.1. The source was the repository's HU tree.
+Temporary corpus paths were replaced with `temporary-copy/<tier>` in the
+archived JSON. Content fingerprints and measurements are unchanged.
+
+```sh
+uv run python -m scripts.benchmark_strategy_tiers --host-class local-macos-arm64 --output-dir /tmp/preflop-strategy-tiers-20261230 --repetitions 5 --warm-iterations 100 --parallel-iterations 100 --threads 8
+```
+
+| Tier | Files | Bytes | Cold build median | Rebuild median | Decision median | Process RSS peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Small | 3 | 1,330,967 | 96.78 ms | 98.25 ms | 0.0191 ms | 41,369,600 B |
+| Medium | 12 | 5,856,577 | 390.13 ms | 392.33 ms | 0.0191 ms | 42,057,728 B |
+| Full | 31 | 15,386,669 | 1,044.96 ms | 1,044.39 ms | 0.0192 ms | 42,319,872 B |
+
+These are nested subsets of one public tree. The full tier is the largest
+available in this checkout. RSS is the process high-water mark for each tier,
+and the results do not establish production-scale or cross-host thresholds.
+
 The corpus fingerprint hashes sorted range filenames and file contents. Local
 runs record the Git HEAD and whether the working tree is dirty when Git is
 available. Serial and parallel lock waits are reported separately. Allocation

@@ -8,6 +8,12 @@ artifact digest.
 
 Search matches the recorded context IDs, board mask, source and policy hashes,
 report digest, location, UTC file modification time and recorded evidence.
+The structured filter controls apply multiple exact indexed values together.
+Choose **Unknown / unavailable** to find entries lacking a field. Remove a
+filter by selecting its field and choosing **Remove selected filter**.
+Context component hashes distinguish exact producer-declared identities.
+They do not reveal stack amounts, rake values, sizing profiles or range revisions.
+Rescan older entries to record the additional component hashes.
 Selecting an entry shows its full source and artifact digests, policy hash,
 available EV row count and capability limits. Reach reports also show their
 declared generations and coverage masses. The generation list displays the
