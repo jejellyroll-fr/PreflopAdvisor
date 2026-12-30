@@ -25,13 +25,26 @@ class ReachReport:
     document: dict[str, Any]
     rows: tuple[dict[str, Any], ...]
 
-    def unchanged(self) -> bool:
+    def unchanged(self, cancelled: Callable[[], bool] = lambda: False) -> bool:
         try:
             digest = hashlib.sha256()
             with self.path.open("rb") as source:
-                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                total = 0
+                while True:
+                    if cancelled():
+                        raise InterruptedError()
+                    chunk = source.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_BYTES:
+                        return False
                     digest.update(chunk)
+            if cancelled():
+                raise InterruptedError()
             return digest.hexdigest() == self.sha256
+        except InterruptedError:
+            raise
         except OSError:
             return False
 

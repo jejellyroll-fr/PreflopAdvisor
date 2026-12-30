@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +174,59 @@ class ReachLoadJob(QThread):
             self.failed.emit(str(error))
 
 
+def _check_export_destination(report: ReachReport, destination: Path) -> None:
+    if destination.resolve() == report.path or (destination.exists() and destination.samefile(report.path)):
+        raise ValueError("Choose a destination other than the source report.")
+
+
+def _write_reach_selection(report: ReachReport, path: str, indices: list[int], cancelled: Callable[[], bool]) -> None:
+    """Write atomically after checking the source, with cancellation before publication."""
+    destination = Path(path)
+    _check_export_destination(report, destination)
+    if not report.unchanged(cancelled):
+        raise ValueError("Source changed. Reopen the report before exporting.")
+    temporary: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as out:
+            temporary = out.name
+            _serialize_selection(out, report, indices, cancelled)
+        if not report.unchanged(cancelled):
+            raise ValueError("Source changed. Reopen the report before exporting.")
+        if cancelled():
+            raise InterruptedError()
+        _check_export_destination(report, destination)
+        os.replace(temporary, destination)
+    finally:
+        if temporary:
+            Path(temporary).unlink(missing_ok=True)
+
+
+def _serialize_selection(output: Any, report: ReachReport, indices: list[int], cancelled: Callable[[], bool]) -> None:
+    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=2)
+    for index, chunk in enumerate(encoder.iterencode(report.selection(indices))):
+        if index % 1024 == 0 and cancelled():
+            raise InterruptedError()
+        output.write(chunk)
+
+
+class ReachExportJob(QThread):
+    completed = Signal()
+    failed = Signal(str)
+
+    def __init__(self, report: ReachReport, path: str, indices: list[int], parent: QWidget) -> None:
+        super().__init__(parent)
+        self.report, self.path, self.indices = report, path, indices
+
+    def run(self) -> None:
+        try:
+            _write_reach_selection(self.report, self.path, self.indices, self.isInterruptionRequested)
+            self.completed.emit()
+        except InterruptedError:
+            pass
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            self.failed.emit(str(error))
+
+
 class ReachReportDialog(QDialog):
     """Inspect covered rows only. No continuation or training is inferred."""
 
@@ -182,6 +236,7 @@ class ReachReportDialog(QDialog):
         self.resize(1100, 680)
         self.report: ReachReport | None = None
         self.job: ReachLoadJob | None = None
+        self.export_job: ReachExportJob | None = None
         self.expected_sha256 = expected_sha256
         self.model: ReachModel | None = None
         self.proxy: ReachFilter | None = None
@@ -190,9 +245,9 @@ class ReachReportDialog(QDialog):
         self.open_button = QPushButton("Open report…")
         self.open_button.clicked.connect(self.choose)
         buttons.addWidget(self.open_button)
-        self.cancel = QPushButton("Cancel loading")
+        self.cancel = QPushButton("Cancel operation")
         self.cancel.setEnabled(False)
-        self.cancel.clicked.connect(self.cancel_load)
+        self.cancel.clicked.connect(self.cancel_operation)
         buttons.addWidget(self.cancel)
         self.export = QPushButton("Export selected…")
         self.export.setEnabled(False)
@@ -246,7 +301,7 @@ class ReachReportDialog(QDialog):
             self.load(path)
 
     def load(self, path: str) -> None:
-        if self.job is not None:
+        if self.job is not None or self.export_job is not None:
             return
         # A failed or cancelled replacement must not leave the previous report
         # available for export under the newly selected source.
@@ -313,7 +368,7 @@ class ReachReportDialog(QDialog):
 
     def selection_changed(self, *_: Any) -> None:
         indices = self.selected_indices()
-        self.export.setEnabled(bool(indices))
+        self.export.setEnabled(bool(indices) and self.export_job is None)
         if self.report and indices:
             row = self.report.rows[indices[0]]
             self.detail.setPlainText(json.dumps(row, indent=2, ensure_ascii=False))
@@ -322,39 +377,36 @@ class ReachReportDialog(QDialog):
 
     def export_selected(self) -> None:
         indices = self.selected_indices()
-        if self.report is None or not indices:
-            return
-        if not self.report.unchanged():
-            self.status.setText("Source changed. Reopen the report before exporting.")
+        if self.report is None or not indices or self.export_job is not None or self.job is not None:
             return
         path, _ = QFileDialog.getSaveFileName(self, "Export selected rows", "reach-selection.json", "JSON (*.json)")
         if not path:
             return
-        if not self.report.unchanged():
-            self.status.setText("Source changed. Reopen the report before exporting.")
-            return
-        self._write_selection(path, indices)
+        self.export_job = ReachExportJob(self.report, path, indices, self)
+        self.export_job.completed.connect(self.export_completed)
+        self.export_job.failed.connect(self.export_failed)
+        self.export_job.finished.connect(self.export_finished)
+        self.open_button.setEnabled(False)
+        self.export.setEnabled(False)
+        self.cancel.setEnabled(True)
+        self.status.setText("Verifying source and exporting selection…")
+        self.export_job.start()
 
-    def _write_selection(self, path: str, indices: list[int]) -> None:
-        if self.report is None:
-            return
-        temporary: str | None = None
-        try:
-            destination = Path(path)
-            if destination.resolve() == self.report.path or (
-                destination.exists() and destination.samefile(self.report.path)
-            ):
-                self.status.setText("Choose a destination other than the source report.")
-                return
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as out:
-                temporary = out.name
-                json.dump(self.report.selection(indices), out, ensure_ascii=False, allow_nan=False, indent=2)
-            os.replace(temporary, path)
-        except OSError as error:
-            self.status.setText(f"Export failed: {error}")
-        finally:
-            if temporary:
-                Path(temporary).unlink(missing_ok=True)
+    def export_completed(self) -> None:
+        self.status.setText("Selection exported.")
+
+    def export_failed(self, message: str) -> None:
+        self.status.setText(f"Export failed: {message}")
+
+    def export_finished(self) -> None:
+        if self.export_job:
+            if self.export_job.isInterruptionRequested() and self.status.text().startswith("Verifying source"):
+                self.status.setText("Export cancelled.")
+            self.export_job.deleteLater()
+            self.export_job = None
+        self.open_button.setEnabled(True)
+        self.export.setEnabled(bool(self.selected_indices()))
+        self.cancel.setEnabled(False)
 
     def show_coverage(self) -> None:
         if self.report:
@@ -373,13 +425,14 @@ class ReachReportDialog(QDialog):
         self.open_button.setEnabled(True)
         self.cancel.setEnabled(False)
 
-    def cancel_load(self) -> None:
-        if self.job:
-            self.job.requestInterruption()
+    def cancel_operation(self) -> None:
+        job = self.job or self.export_job
+        if job:
+            job.requestInterruption()
             self.cancel.setEnabled(False)
 
     def reject(self) -> None:
-        if self.job:
-            self.cancel_load()
+        if self.job or self.export_job:
+            self.cancel_operation()
             return
         super().reject()
