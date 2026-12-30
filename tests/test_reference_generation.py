@@ -1,6 +1,7 @@
 """A review and its FPDB response must retain the selected publication."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -59,6 +60,13 @@ def test_review_and_reference_keep_the_selected_generation_when_current_changes(
     assert all(row["frequency_eligible"] for row in snapshot.rows)
     assert not any(row["ev_eligible"] for row in snapshot.rows)
     assert [row["actions"][0]["probability"] for row in snapshot.rows] == [0.6, 0.6]
+    for action in (None, "NotALegalAction"):
+        invalid = replace(reviewed[0], match=replace(reviewed[0].match, taken_action=action))
+        refused = reference_snapshot({"sample": "synthetic"}, [invalid], matcher).rows[0]
+        assert not refused["frequency_eligible"]
+        assert not refused["ev_eligible"]
+        assert refused["exclusion_reason"] == "chosen_action_unavailable"
+        assert refused["actions"] == []
     output = tmp_path / "reference.json"
     write_reference(snapshot, output)
     assert json.loads(output.read_text(encoding="utf-8"))["counts"]["frequency_eligible"] == 2

@@ -90,7 +90,12 @@ def _exclusion_reason(comparison: str, generation: object, entry: ReviewedDecisi
         return "generation_unverified"
     if not legal:
         return "legal_actions_unavailable"
-    return distribution_issue(entry.mix, legal)
+    issue = distribution_issue(entry.mix, legal)
+    if issue:
+        return issue
+    if entry.match.taken_action not in legal:
+        return "chosen_action_unavailable"
+    return ""
 
 
 def _reference_row(entry: ReviewedDecision, matcher: NodeMatcher) -> dict[str, Any]:
