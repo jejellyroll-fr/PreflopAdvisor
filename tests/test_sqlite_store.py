@@ -1310,6 +1310,7 @@ def test_refreshed_file_decision_reuses_the_matching_action_index(small_tree, tr
     (Path(small_tree) / "1.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.5;400\n", encoding="utf-8")
     scans = 0
     original_scan = processor._range_file_names
+    original_sequences = processor.action_sequences_at
 
     def scan():
         nonlocal scans
@@ -1317,10 +1318,37 @@ def test_refreshed_file_decision_reuses_the_matching_action_index(small_tree, tr
         return original_scan()
 
     monkeypatch.setattr(processor, "_range_file_names", scan)
+
+    def sequences(*args, **kwargs):
+        # A missing snapshot would fall back to live filesystem probes.
+        assert kwargs["range_filenames"] is not None
+        return original_sequences(*args, **kwargs)
+
+    monkeypatch.setattr(processor, "action_sequences_at", sequences)
     expected = [["Fold", 0.25, -100.0], ["Call", 0.5, 400.0], ["RaisePot", 0.75, 1500.0]]
     assert processor.get_results(REFERENCE_HAND, [], "SB") == expected
     assert processor.get_results(REFERENCE_HAND, [], "SB") == expected
     assert scans == 1
+
+
+@pytest.mark.parametrize("malformed", [False, True])
+def test_stable_invalid_file_decision_is_not_retried(small_tree, tree_configs, monkeypatch, malformed):
+    folder = Path(small_tree)
+    (folder / "0.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.25;{'bad' if malformed else '-100'}\n")
+    (folder / "2.rng").write_text(f"{REFERENCE_HAND_MONKER}\n0.33;12\n")
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
+    read = processor.read_hand_from_files
+    calls = 0
+
+    def counted(*args):
+        nonlocal calls
+        calls += 1
+        return read(*args)
+
+    monkeypatch.setattr(processor, "read_hand_from_files", counted)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert processor.last_diagnostic
+    assert calls == (1 if malformed else 2)
 
 
 def test_invalid_sqlite_distribution_does_not_retry_from_files(small_tree, tree_configs, monkeypatch):
