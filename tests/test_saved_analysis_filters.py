@@ -28,8 +28,14 @@ def test_reach_filters_match_one_context_and_survive_restart(tmp_path, qtbot):
     save_analysis(config, entry)
     restored = saved_analyses(LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini"))
     assert restored == [entry]
-    assert filter_analyses(restored, {"dimension:board": first["board"], "dimension:generation": first["generation"]}) == restored
-    assert filter_analyses(restored, {"dimension:board": first["board"], "dimension:generation": second["generation"]}) == []
+    assert (
+        filter_analyses(restored, {"dimension:board": first["board"], "dimension:generation": first["generation"]})
+        == restored
+    )
+    assert (
+        filter_analyses(restored, {"dimension:board": first["board"], "dimension:generation": second["generation"]})
+        == []
+    )
     assert filter_analyses(restored, {}, second["board"]) == restored
     assert "Covered contexts: 2" in entry.details()
     dialog = SavedAnalysisDialog(config, None)
