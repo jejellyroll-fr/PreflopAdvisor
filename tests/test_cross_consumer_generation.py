@@ -1,5 +1,6 @@
 """One publication remains pinned across review, export and study identity."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -21,7 +22,8 @@ from .test_monker_distribution import declaration, publish, setup_source
 
 
 @pytest.mark.parametrize("database", ["yes", "no"])
-def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_configs, database):
+@pytest.mark.parametrize("eviction", ["clear", "concurrent_forget"])
+def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_configs, database, eviction):
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
     publish(source, repository, declaration(source))
@@ -67,7 +69,18 @@ def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_conf
         (source / "0.rng").write_text("(3K)(4A)\n0.6;-100\n", encoding="utf-8")
         (source / "2.rng").write_text("(3K)(4A)\n0.4;1500\n", encoding="utf-8")
         publish(source, repository, declaration(source))
-        sqlite_store.clear_stores()
+        if eviction == "clear":
+            sqlite_store.clear_stores()
+        else:
+            folder = sqlite_store.canonical_resource_path(pinned_tree["folder"])
+            store = sqlite_store._STORES.get(folder)
+            if database == "yes":
+                assert store is not None and store.is_open
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                executor.submit(sqlite_store.forget, folder, store).result(timeout=5)
+            if store is not None:
+                assert not store.is_open
+        generation.check_available()
         yield second
 
     try:
