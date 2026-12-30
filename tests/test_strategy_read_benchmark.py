@@ -1,3 +1,4 @@
+from argparse import Namespace
 from threading import RLock
 
 from scripts import benchmark_strategy_reads as benchmark
@@ -43,3 +44,25 @@ def test_missing_git_metadata_has_explicit_unknown_revision(monkeypatch):
     monkeypatch.delenv("GITHUB_SHA", raising=False)
     monkeypatch.setattr(benchmark.subprocess, "check_output", no_git)
     assert benchmark.code_revision() == (None, None)
+
+
+def test_repetitions_release_temporary_databases_before_next_run(tmp_path, tree_configs, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    for name, frequency in (("0.rng", 0.25), ("1.rng", 0.25), ("2.rng", 0.5)):
+        (source / name).write_text(f"(3K)(4A)\n{frequency};12\n", encoding="utf-8")
+    original = benchmark._measure_cold_start
+    seen = []
+
+    def check_disk_usage(folder, configs):
+        # Only the current copy may exist when the next repetition starts.
+        assert list(folder.parent.iterdir()) == [folder]
+        seen.append(folder.name)
+        return original(folder, configs)
+
+    monkeypatch.setattr(benchmark, "_measure_cold_start", check_disk_usage)
+    args = Namespace(repetitions=2, warm_iterations=1, parallel_iterations=2, threads=2)
+    samples = benchmark._collect_samples(args, source, dict(tree_configs) | {"usedatabase": "yes"})
+    assert seen == ["tree-0", "tree-1"]
+    assert len(samples["cold_build"]) == len(samples["python_peak"]) == 2
+    assert sorted(path.name for path in source.iterdir()) == ["0.rng", "1.rng", "2.rng"]
