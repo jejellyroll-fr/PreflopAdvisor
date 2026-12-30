@@ -15,6 +15,7 @@ from .hand_review import NodeMatcher, Review, load_document, ranked_by_loss, rev
 from .node_explorer import NodeExplorer
 from .observed_opportunities import load_opportunities
 from .poker_eval_analysis import inspect_analysis_jsonl
+from .preflop_ev_diagnostics import inspect_preflop_ev, is_preflop_ev
 from .sampler import TrackRecord
 from .settings import ConfigSource
 from .simulation_catalog import Rake, candidates_of, catalog_of
@@ -134,6 +135,7 @@ class StrategyAnalysisImportJob(QThread):
 
     stage = Signal(int, str)
     completed = Signal(int, object, object, object)
+    preflop_completed = Signal(int, object)
     failed = Signal(int, str)
     cancelled = Signal(int)
 
@@ -145,6 +147,13 @@ class StrategyAnalysisImportJob(QThread):
     def run(self) -> None:
         try:
             self.stage.emit(self.request_id, "Reading and validating strategy rows…")
+            if is_preflop_ev(self.path):
+                report = inspect_preflop_ev(self.path, cancelled=self.isInterruptionRequested)
+                if self.isInterruptionRequested():
+                    self.cancelled.emit(self.request_id)
+                else:
+                    self.preflop_completed.emit(self.request_id, report)
+                return
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
                 self.cancelled.emit(self.request_id)

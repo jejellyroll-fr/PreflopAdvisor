@@ -71,6 +71,8 @@ from .native_pilot import native_pilot_evidence
 from .node_explorer import NodeExplorer
 from .observed_opportunities import OpportunityReport, load_opportunities
 from .poker_eval_analysis import AnalysisInspection, AnalysisRow, WeightedAnalysisSummary
+from .preflop_ev_diagnostics import PreflopEVDiagnostics
+from .preflop_ev_dialog import PreflopEVDialog
 from .reach_report_dialog import ReachReportDialog
 from .reference_export import write_reference
 from .sampler import VIABLE_GAP_BB, TrackRecord
@@ -339,6 +341,7 @@ class AnalyticsPanel(QWidget):
         job = StrategyAnalysisImportJob(request_id, path)
         job.stage.connect(self.update_strategy_analysis_stage)
         job.completed.connect(self.finish_strategy_analysis_import)
+        job.preflop_completed.connect(self.finish_preflop_ev_import)
         job.failed.connect(self.fail_strategy_analysis_import)
         job.cancelled.connect(self.finish_cancelled_strategy_analysis_import)
         self._analysis_job = job
@@ -347,6 +350,17 @@ class AnalyticsPanel(QWidget):
         self.strategy_analysis_button.setEnabled(False)
         self._analysis_progress.show()
         job.start()
+
+    def finish_preflop_ev_import(self, request_id: int, report: PreflopEVDiagnostics) -> None:
+        """Display an incomplete-context EV export without enabling grading."""
+        if request_id != self._analysis_request_id:
+            return
+        self._close_strategy_analysis_progress()
+        self.strategy_analysis_button.setEnabled(True)
+        dialog = PreflopEVDialog(report, self)
+        self._analysis_dialog = dialog
+        dialog.finished.connect(self._clear_strategy_analysis_dialog)
+        dialog.open()
 
     def update_strategy_analysis_stage(self, request_id: int, stage: str) -> None:
         """Keep the active import's current bounded phase visible."""
