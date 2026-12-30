@@ -33,8 +33,10 @@ from .saved_analysis_catalog import (
     save_analysis,
     saved_analyses,
     saved_from_inspection,
+    saved_from_publication,
     saved_from_reach,
 )
+from .strategy_generation import MANIFEST_NAME
 
 PREVIEW_ROWS = 100
 
@@ -91,6 +93,12 @@ class AnalysisIndexJob(QThread):
 
     def run(self) -> None:
         try:
+            path = Path(self.path)
+            if path.is_dir() or path.name == MANIFEST_NAME:
+                entry = saved_from_publication(path, cancelled=self.isInterruptionRequested)
+                if not self.isInterruptionRequested():
+                    self.completed.emit(entry, None)
+                return
             if Path(self.path).suffix.lower() == ".json":
                 report = load_reach_report(self.path, cancelled=self.isInterruptionRequested)
                 if not self.isInterruptionRequested():
@@ -170,6 +178,7 @@ class SavedAnalysisDialog(QDialog):
         buttons = QHBoxLayout()
         for label, action in (
             ("Index file…", self.index_file),
+            ("Index publication…", self.index_publication),
             ("Inspect", self.inspect_selected),
             ("Rescan", self.rescan),
             ("Relocate…", self.relocate),
@@ -248,7 +257,9 @@ class SavedAnalysisDialog(QDialog):
                 (
                     dimensions,
                     entry.artifact_sha256[:16],
-                    f"{entry.rows} / {entry.rows_with_ev}",
+                    "Unknown"
+                    if entry.kind == "published strategy generation"
+                    else f"{entry.rows} / {entry.rows_with_ev}",
                     entry.location_status,
                     entry.path,
                 )
@@ -270,6 +281,11 @@ class SavedAnalysisDialog(QDialog):
         path, _ = QFileDialog.getOpenFileName(
             self, "Index analysis", "", "Analysis reports (*.jsonl *.json);;All files (*)"
         )
+        if path:
+            self.start_scan(path, "index", None)
+
+    def index_publication(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Index publication repository")
         if path:
             self.start_scan(path, "index", None)
 
@@ -319,9 +335,25 @@ class SavedAnalysisDialog(QDialog):
             self.status.setText("The file differs from the indexed report. Rescan to add a new revision.")
             return
         if self.operation == "inspect":
-            self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
-            if preview is not None:
-                AnalysisPreviewDialog(entry, preview, self).exec()
+            if entry.kind == "published strategy generation":
+                self.status.setText("Published generation verified. Read-only manifest inspection.")
+                dialog = QDialog(self)
+                dialog.setWindowTitle("Published strategy generation")
+                layout = QVBoxLayout(dialog)
+                details = QTextEdit()
+                details.setReadOnly(True)
+                details.setPlainText(
+                    f"Manifest: {entry.path}\nContext identity: {entry.context_hash}\n{entry.details()}"
+                )
+                layout.addWidget(details)
+                close = QPushButton("Close")
+                close.clicked.connect(dialog.accept)
+                layout.addWidget(close)
+                dialog.exec()
+            else:
+                self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
+                if preview is not None:
+                    AnalysisPreviewDialog(entry, preview, self).exec()
         else:
             old_key = self.target.key if self.operation == "relocate" and self.target else None
             save_analysis(self.config, entry, old_key)
