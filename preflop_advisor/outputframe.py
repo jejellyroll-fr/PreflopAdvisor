@@ -582,13 +582,10 @@ class OutputFrame(QWidget):
             return []
 
         adjust = str(self.output_configs.get("AdjustFoldEV", "no")).strip().lower() == "yes"
-        fold_ev = 0.0
+        fold_ev: float | None = 0.0
         if adjust:
             # An absent fold EV is an unknown baseline, not zero.
-            fold_ev = next(
-                (entry[2] for entry in results if entry[0] == "Fold" and entry[2] is not None),
-                0.0,
-            )
+            fold_ev = next((entry[2] for entry in results if entry[0] == "Fold"), None)
 
         chips_per_bb = self.chips_per_bb
         displayed = [entry for entry in results if entry[0] != "Fold"]
@@ -601,7 +598,7 @@ class OutputFrame(QWidget):
 
         def in_big_blinds(ev: float | None) -> str | None:
             """The EV in big blinds, or ``None`` where it is absent: the tile shows a dash."""
-            if ev is None:
+            if ev is None or fold_ev is None:
                 return None
             return f"{(ev - fold_ev) / chips_per_bb:.2f}"
 
