@@ -74,7 +74,7 @@ from .poker_eval_analysis import AnalysisInspection, AnalysisRow, WeightedAnalys
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
 from .preflop_ev_dialog import PreflopEVDialog
 from .reach_report_dialog import ReachReportDialog
-from .reference_export import write_reference
+from .reference_export_dialog import ReferenceExportDialog
 from .sampler import VIABLE_GAP_BB, TrackRecord
 from .trainer import Spot
 
@@ -587,10 +587,10 @@ class AnalyticsPanel(QWidget):
         )
         if not path:
             return
-        try:
-            write_reference(report.reference, path)
-        except (OSError, ValueError) as error:
-            QMessageBox.warning(self, "Export failed", str(error))
+        dialog = ReferenceExportDialog(report.reference, path, self)
+        dialog.execute()
+        if dialog.job.error:
+            QMessageBox.warning(self, "Export failed", dialog.job.error)
 
     @staticmethod
     def opportunity_summary_lines(report: OpportunityReport) -> list[str]:
