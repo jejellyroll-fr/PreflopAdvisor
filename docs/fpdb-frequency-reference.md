@@ -18,6 +18,10 @@ Eligible rows also include action descriptors with raise-to amounts in big
 blinds and the source game, seats, stack, ante, actor, prefix and rake.
 Only exact matches with a complete distribution, unambiguous action sizes,
 known matching rake and a pinned publication are frequency eligible.
+The serialized decimal probabilities must sum to exactly one for FPDB's
+normalized comparison. Vectors that only meet the local floating-point tolerance
+are excluded with `frequency_precision_incompatible`; the exporter does not
+rescale or invent probabilities.
 Legacy sources, unknown rake and approximate matches remain excluded.
 The prefix uses the source's action labels. FPDB must independently validate
 the public prefix and sizing before joining a response to an observed decision.

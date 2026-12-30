@@ -158,3 +158,27 @@ def test_reference_checks_cancellation_after_final_generation_check(tmp_path, mo
     with pytest.raises(InterruptedError, match="cancelled"):
         write_reference(snapshot, output, lambda: checks == 2)
     assert output.read_text(encoding="utf-8") == "previous"
+
+
+def test_reference_refuses_decimal_incompatible_frequencies_without_rescaling(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("synthetic", encoding="utf-8")
+    publish(source, tmp_path / "repository")
+    simulation = FakeSimulation(strategy={"Raise75": (1 / 3, None), "Call": (1 / 3, None), "Fold": (1 / 3, None)})
+    simulation.generation = pin_current_generation(tmp_path / "repository")
+    matcher = matcher_over(simulation)
+    entry = matcher.catalog.entries[0]
+    matcher.catalog.entries[0] = replace(entry, meta=replace(entry.meta, rake=Rake(5.0, 3.0, "bb", "test")))
+    hand = hand_of(
+        replace(act("SB", "Call"), to_call_bb=0.5),
+        rake_percent=5.0,
+        rake_cap=3.0,
+        rake_cap_unit="bb",
+        rake_profile="test",
+    )
+    reviewed = review(hand.decisions(), matcher)
+    row = reference_snapshot(MANIFEST, reviewed, matcher).rows[0]
+    assert row["exclusion_reason"] == "frequency_precision_incompatible"
+    assert not row["frequency_eligible"]
+    assert not row["actions"]
