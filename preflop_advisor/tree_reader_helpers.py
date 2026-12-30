@@ -16,6 +16,7 @@ from .paths import resolve_range_folder
 from .rng_format import parse_values
 from .settings import ConfigSource, normalize
 from .strategy import DISTRIBUTION_TOLERANCE
+from .strategy_generation import GenerationError, PinnedGeneration
 from .types import ActionSequence, Result
 
 logger = logging.getLogger(__name__)
@@ -116,6 +117,12 @@ class ActionProcessor:
         # every cell reads as unavailable. TreeReader is the layer that refuses to build.
         self.path: str = resolve_range_folder(tree_infos["folder"]) or tree_infos["folder"]
         self.tree_infos["folder"] = self.path
+        pinned = tree_infos.get("_pinned_generation")
+        self._pinned_generation = pinned if isinstance(pinned, PinnedGeneration) else None
+        if self._pinned_generation and canonical_resource_path(self.path) != canonical_resource_path(
+            str(self._pinned_generation.directory)
+        ):
+            raise GenerationError("Pinned generation does not match the selected range folder.")
         self._snapshot_lock = threading.RLock()
         self._navigation_cache: tuple[tuple[int, int, int, int], frozenset[str], set[str]] | None = None
         self._diagnostic_local = threading.local()
@@ -139,6 +146,14 @@ class ActionProcessor:
             self._file_names = self.store.range_filenames
             self._nodes = self._index_tree_nodes(self.store.range_filenames)
             self._nodes_fingerprint = self.store.fingerprint
+        elif self._pinned_generation is not None:
+            # The publication already has a verified inventory. Build the index once
+            # from that inventory instead of scanning the directory per decision.
+            self._file_names = frozenset(
+                name for name in self._pinned_generation.file_hashes if name.endswith(self.ending)
+            )
+            self._nodes = self._index_tree_nodes(self._file_names)
+            self._nodes_fingerprint = self._pinned_generation.identity
         else:
             self._file_names = frozenset()
             self._nodes = set()
@@ -231,6 +246,8 @@ class ActionProcessor:
 
     def _navigation_index(self) -> tuple[frozenset[str], set[str]]:
         """Cache directory names for navigation; decisions still verify file contents."""
+        if self._pinned_generation is not None:
+            return self._file_names, self._nodes
         version = _file_version(self.path)
         with self._snapshot_lock:
             cached = self._navigation_cache
@@ -444,6 +461,10 @@ class ActionProcessor:
         attempt: int,
         require_complete: bool,
     ) -> tuple[bool, list[Result]]:
+        if self._pinned_generation is not None:
+            return self._read_pinned_file_decision(
+                hand, action_before_list, position, require_complete, self._pinned_generation
+            )
         # File fallback is one decision-level snapshot. The fingerprint is checked
         # around every action read; if any range moved, discard all rows and retry.
         try:
@@ -487,6 +508,30 @@ class ActionProcessor:
             self._nodes_fingerprint = after
         logger.debug("Results retrieved from one stable file generation: %s", results)
         return True, results
+
+    def _read_pinned_file_decision(
+        self,
+        hand: str,
+        action_before_list: ActionSequence,
+        position: str,
+        require_complete: bool,
+        generation: PinnedGeneration,
+    ) -> tuple[bool, list[Result]]:
+        """Read only the pinned node's files, checking their versions around the read."""
+        sequences = self.action_sequences_at(
+            action_before_list, position, node_index=self._nodes, range_filenames=self._file_names
+        )
+        names = [self.get_filename(sequence) for sequence in sequences]
+        issue = generation.node_issue(names)
+        if issue:
+            self.last_diagnostic = f"Published generation {generation.identity}: {issue}"
+            return True, []
+        results = self._read_file_actions(hand, sequences, require_complete)
+        issue = generation.node_issue(names)
+        if issue:
+            self.last_diagnostic = f"Published generation {generation.identity}: {issue}"
+            return True, []
+        return True, results or []
 
     def _read_file_actions(
         self, hand: str, sequences: list[ActionSequence], require_complete: bool
