@@ -123,6 +123,7 @@ pytest_add_cli_args =
     --no-cov
 pytest_add_cli_args_test_selection =
     tests/test_monker_distribution.py
+    tests/test_scoring_contract.py
     tests/test_trainer.py::test_the_best_action_costs_nothing
     tests/test_trainer.py::test_the_other_half_of_a_mixed_strategy_is_not_a_mistake
     tests/test_trainer.py::test_a_node_without_evs_cannot_be_graded

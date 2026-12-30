@@ -1,0 +1,20 @@
+mutant	classification	reviewer_notes
+preflop_advisor.scoring.x_strategy_issue__mutmut_8	uncovered branch	Refusal reason is part of the review diagnostic contract; covered by scoring contract tests
+preflop_advisor.scoring.x_strategy_issue__mutmut_11	uncovered branch	Refusal reason is part of the review diagnostic contract; covered by scoring contract tests
+preflop_advisor.scoring.x_strategy_issue__mutmut_12	uncovered branch	Refusal reason is part of the review diagnostic contract; covered by scoring contract tests
+preflop_advisor.scoring.x_strategy_issue__mutmut_23	uncovered branch	Refusal reason is part of the review diagnostic contract; covered by scoring contract tests
+preflop_advisor.scoring.x_distribution_issue__mutmut_2	uncovered branch	Refusal reason is part of the review diagnostic contract; covered by scoring contract tests
+preflop_advisor.scoring.x_distribution_issue__mutmut_3	uncovered branch	Refusal reason is part of the review diagnostic contract; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_16	potential defect	Unavailable choices must retain a typed refusal reason and empty EV fields; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_17	potential defect	Unavailable choices must retain a typed refusal reason and empty EV fields; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_18	potential defect	Unavailable choices must retain a typed refusal reason and empty EV fields; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_19	potential defect	Unavailable choices must retain a typed refusal reason and empty EV fields; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_20	potential defect	Unavailable choices must retain a typed refusal reason and empty EV fields; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_21	potential defect	Unavailable choices must retain a typed refusal reason and empty EV fields; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_22	potential defect	Unavailable choices must retain a typed refusal reason and empty EV fields; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_23	potential defect	Unavailable choices must retain a typed refusal reason and empty EV fields; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_29	potential defect	Selecting by action name can price the wrong best action; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_31	potential defect	Selecting by action name can price the wrong best action; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_50	potential defect	Returned EV evidence can disappear from the score; covered by scoring contract tests
+preflop_advisor.scoring.x_score_choice__mutmut_51	potential defect	Returned EV evidence can disappear from the score; covered by scoring contract tests
+preflop_advisor.monker_distribution.x_validate_declaration__mutmut_17	equivalent	cast only affects static typing; runtime returns the same declaration
