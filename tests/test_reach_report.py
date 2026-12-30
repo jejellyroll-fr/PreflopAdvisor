@@ -308,3 +308,29 @@ def test_keyboard_inspection_uses_sorted_source_identity_and_returns_to_selectio
     assert opened[0]["source_sha256"] == dialog.report.sha256
     assert opened[0]["certified"] is False
     assert dialog.selected_indices() == before
+
+
+@pytest.mark.parametrize("with_ev", [False, True])
+def test_covered_decision_displays_actions_and_evidence(qtbot, with_ev):
+    from dataclasses import replace
+
+    from preflop_advisor.reach_report_dialog import ReachRowDialog
+
+    report = load_reach_report(GOLDEN)
+    if with_ev:
+        row = dict(report.rows[0], ev=[-1.25, 2.5])
+        report = replace(report, rows=(row, *report.rows[1:]))
+    dialog = ReachRowDialog(report, 0, None)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    row = report.rows[0]
+    assert dialog.action_table.rowCount() == len(row["identity"]["actions"])
+    assert dialog.action_table.item(1, 0).text() == "bet:1pot"
+    assert dialog.action_table.item(1, 1).text() == "20.00%"
+    assert dialog.action_table.item(1, 2).text() == ("2.5" if with_ev else "Unavailable")
+    assert dialog.details.isHidden()
+    dialog.raw_toggle.click()
+    assert not dialog.details.isHidden()
+    assert json.loads(dialog.details.toPlainText())["rows"] == [row]
+    dialog.raw_toggle.click()
+    assert dialog.details.isHidden()
