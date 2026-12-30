@@ -123,7 +123,13 @@ pytest_add_cli_args =
     --no-cov
 pytest_add_cli_args_test_selection =
     tests/test_monker_distribution.py
-    tests/test_trainer.py
+    tests/test_trainer.py::test_the_best_action_costs_nothing
+    tests/test_trainer.py::test_the_other_half_of_a_mixed_strategy_is_not_a_mistake
+    tests/test_trainer.py::test_a_node_without_evs_cannot_be_graded
+    tests/test_trainer.py::test_an_action_without_an_ev_cannot_be_scored
+    tests/test_trainer.py::test_invalid_ev_units_cannot_be_graded
+    tests/test_trainer.py::test_a_nonfinite_or_duplicate_ev_vector_cannot_be_graded
+    tests/test_trainer.py::test_missing_legal_action_makes_an_otherwise_priced_vector_unavailable
 also_copy =
     preflop_advisor/config.ini
 process_isolation = spawn
@@ -169,7 +175,7 @@ report_dir="${MUTATION_REPORT_DIR:-$state_dir/report}"
 mkdir -p "$report_dir"
 cp "$state_dir/input.sha256" "$report_dir/input.sha256"
 git rev-parse HEAD > "$report_dir/revision.txt"
-uv run --extra test --with 'mutmut==3.10.0' mutmut results --all > "$report_dir/results.txt"
+uv run --extra test --with 'mutmut==3.10.0' mutmut results --all true > "$report_dir/results.txt"
 if [[ -f "$state_dir/mutmut-cicd-stats.json" ]]; then
   cp "$state_dir/mutmut-cicd-stats.json" "$report_dir/"
 fi
