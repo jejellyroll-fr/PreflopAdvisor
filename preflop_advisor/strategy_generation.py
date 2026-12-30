@@ -14,16 +14,75 @@ import shutil
 import tempfile
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+
+from .errors import PreflopAdvisorError
 
 MANIFEST_NAME = "generation.json"
 CURRENT_NAME = "CURRENT"
 SCHEMA_VERSION = 1
 
 
-class GenerationError(ValueError):
+class GenerationError(ValueError, PreflopAdvisorError):
     """A staged strategy generation is malformed or fails integrity checks."""
+
+
+@dataclass(frozen=True)
+class PinnedGeneration:
+    """A verified publication selected once for a batch or study."""
+
+    directory: Path
+    generation_id: str
+    manifest_digest: str
+    context_id: str
+
+    @property
+    def identity(self) -> str:
+        return f"{self.generation_id}:{self.manifest_digest}"
+
+    def check_available(self) -> None:
+        """Check the pinned manifest without rescanning the strategy tree."""
+        try:
+            digest = _sha256(self.directory / MANIFEST_NAME)
+        except OSError as error:
+            raise GenerationError("Pinned strategy generation is unavailable; start a new study.") from error
+        if digest != self.manifest_digest:
+            raise GenerationError("Pinned strategy manifest changed; start a new study.")
+
+
+def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGeneration:
+    """Resolve CURRENT and verify its inventory once before a unit of work."""
+    directory = current_generation(repository)
+    manifest = _read_manifest(directory)
+    return PinnedGeneration(
+        directory, str(manifest["generation_id"]), _sha256(directory / MANIFEST_NAME), str(manifest["context_id"])
+    )
+
+
+def pin_monker_tree(tree: dict[str, Any]) -> tuple[dict[str, Any], PinnedGeneration | None]:
+    """Resolve a Monker publication repository, leaving legacy folders untouched."""
+    from .paths import resolve_range_folder
+
+    folder_name = str(tree.get("folder", ""))
+    resolved = resolve_range_folder(folder_name)
+    if str(tree.get("kind", "")).lower() not in {"", "monker"} or resolved is None:
+        return tree, None
+    folder = Path(resolved)
+    if not (folder / CURRENT_NAME).exists() and not (folder / "generations").is_dir():
+        return tree, None
+    try:
+        generation = pin_current_generation(folder)
+    except OSError as error:
+        raise GenerationError(f"Cannot pin strategy generation: {error}") from error
+    return {
+        **tree,
+        "folder": str(generation.directory),
+        "table_key": tree.get("table_key") or folder_name,
+        "strategy_revision": generation.identity,
+        "economic_context_id": generation.context_id,
+    }, generation
 
 
 def _sha256(path: Path) -> str:

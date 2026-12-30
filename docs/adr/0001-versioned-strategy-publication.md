@@ -62,3 +62,13 @@ SQLite lock in that directory serializes builds across processes and is released
 on process exit. Cache files and SQLite journals never belong in the generation.
 If the cache cannot be created or opened, the reader falls back to the range files.
 Legacy folders retain their existing `preflop.db` behavior.
+
+## Study and batch selection
+
+For a Monker tree whose folder is a publication repository, the provider resolves
+and verifies `CURRENT` when it is opened. A Trainer study retains the selected
+directory and keys its saved state by generation ID and manifest digest. Moving
+`CURRENT` does not change an active study. A missing or changed pinned manifest
+stops the study. A resumed study selects the current publication and can only load
+state with the same identity. Legacy folders have no publication identity; their
+study keys are scoped to the current Trainer session and cannot resume after restart.

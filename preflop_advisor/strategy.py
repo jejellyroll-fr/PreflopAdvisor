@@ -255,5 +255,7 @@ def provider_for(tree: dict[str, Any], configs: ConfigSource) -> StrategyProvide
             raise RangeFolderNotFound(f"Simulation file not found: {tree.get('folder', '')}")
         return MkrStrategyProvider(path, configs, declared_ante=tree.get("ante"))
     from .monker_provider import MonkerRangeProvider
+    from .strategy_generation import pin_monker_tree
 
-    return MonkerRangeProvider(tree, configs)
+    pinned_tree, _ = pin_monker_tree(tree)
+    return MonkerRangeProvider(dict(pinned_tree), configs)
