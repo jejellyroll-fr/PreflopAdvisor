@@ -6,6 +6,10 @@ the index; the report stays at its original location. Rescanning changed content
 adds a revision and retains the previous entry. Relocation requires the same
 artifact digest.
 
+Identical publications in different folders retain separate location entries.
+Relocating one entry preserves the others, including newer generations saved
+from the same repository.
+
 Search matches the recorded context IDs, board mask, source and policy hashes,
 report digest, location, UTC file modification time and recorded evidence.
 The structured filter controls apply multiple exact indexed values together.
