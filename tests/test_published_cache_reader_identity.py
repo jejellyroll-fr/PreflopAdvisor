@@ -23,9 +23,39 @@ def test_published_store_does_not_reuse_another_reader_identity(tmp_path, monkey
         # ingestion contracts and therefore have distinct cache identities.
         second = sqlite_store.get_store(str(generation), "rng")
         assert second is not None and second is not first
-        assert not first.is_open
+        assert first.is_open and second.is_open
         assert Path(first.db_path) != Path(second.db_path)
+        assert first.lookup_hand("0.rng", "(3K)(4A)") == (0.25, -100.0)
         assert second.lookup_hand("0.rng", "(3K)(4A)") == (0.25, -100.0)
+        sqlite_store.forget(str(generation), expected_store=first)
+        assert not first.is_open and second.is_open
+        assert sqlite_store.get_store(str(generation), "rng") is second
+        sqlite_store.forget(str(generation))
+        assert not second.is_open
         assert verify_generation(generation) == manifest
+    finally:
+        sqlite_store.clear_stores()
+
+
+def test_published_cache_format_does_not_replace_old_database(tmp_path, monkeypatch):
+    import hashlib
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    generation = current_generation(repository)
+    digest = sqlite_store._manifest_digest(generation / "generation.json")
+    old_identity = chr(10).join(
+        (generation.name, digest, sqlite_store.SCHEMA_VERSION, sqlite_store.RANGE_READER_VERSION, ".rng")
+    )
+    old_key = hashlib.sha256(old_identity.encode()).hexdigest()
+    old_path = repository / "cache" / generation.name / old_key / sqlite_store.DB_NAME
+    old_path.parent.mkdir(parents=True)
+    old_path.write_bytes(b"old format")
+    monkeypatch.setattr(sqlite_store, "_PROGRESS_FACTORY", None)
+    try:
+        store = sqlite_store.get_store(str(generation), ".rng")
+        assert store is not None and Path(store.db_path) != old_path
+        assert old_path.read_bytes() == b"old format"
     finally:
         sqlite_store.clear_stores()

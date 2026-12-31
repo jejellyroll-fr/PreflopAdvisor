@@ -87,14 +87,18 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 """
 
-#: Open stores, keyed by folder. One database per tree folder, one connection per process.
+#: Published cache format, independent of the legacy database format.
+PUBLISHED_CACHE_FORMAT_VERSION = "2"
+StoreKey = str | tuple[str, str]
+
+#: Published stores also distinguish the reader's filename filter.
 _MAX_OPEN_STORES = 64
 _MAX_FAILED_FOLDERS = 256
-_STORES: OrderedDict[str, "TreeStore"] = OrderedDict()
+_STORES: OrderedDict[StoreKey, "TreeStore"] = OrderedDict()
 
 #: Folders whose build failed, and the fingerprint it failed on. Keeps a failure from
 #: being re-lived on every grid refresh.
-_FAILED: OrderedDict[str, str] = OrderedDict()
+_FAILED: OrderedDict[StoreKey, str] = OrderedDict()
 
 # The registry lock protects only the dictionaries and generation counters below. A
 # per-folder lock serializes fingerprint checks and store construction without holding a
@@ -155,6 +159,15 @@ def clear_stores() -> None:
         store.close()
 
 
+def _store_key(folder: str, ending: str) -> StoreKey:
+    """Legacy databases share a folder; published databases use a reader contract."""
+    return (folder, ending) if _published_manifest(folder) is not None else folder
+
+
+def _key_folder(key: StoreKey) -> str:
+    return key[0] if isinstance(key, tuple) else key
+
+
 def get_store(folder: str, ending: str) -> "TreeStore | None":
     """Open the store of a tree folder, building the database if it is missing or stale.
 
@@ -180,15 +193,16 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
     with _folder_lock(folder):
         try:
             fingerprint = tree_fingerprint(folder, ending)
+            key = _store_key(folder, ending)
         except OSError as error:
             logger.warning("Range folder %s unreadable (%s); reading range files instead", folder, error)
             forget(folder)
             return None
 
         with _REGISTRY_LOCK:
-            store = _STORES.get(folder)
+            store = _STORES.get(key)
             if store is not None:
-                _STORES.move_to_end(folder)
+                _STORES.move_to_end(key)
         if store is not None:
             # Compared on every use: a re-export while the application is open must not
             # keep serving the previous generation.
@@ -198,15 +212,15 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
                 # concurrent invalidation after this point is ordered after this cache
                 # hit, and readers still handle a later close through file fallback.
                 with _REGISTRY_LOCK:
-                    if _STORES.get(folder) is store:
+                    if _STORES.get(key) is store:
                         return store
             logger.info("Range files of %s changed; rebuilding its database", folder)
             forget(folder, expected_store=store)
 
         # A failed build is retried only after the input fingerprint changes.
         with _REGISTRY_LOCK:
-            if _FAILED.get(folder) == fingerprint:
-                _FAILED.move_to_end(folder)
+            if _FAILED.get(key) == fingerprint:
+                _FAILED.move_to_end(key)
                 return None
             registry_epoch = _REGISTRY_EPOCH
             folder_epoch = _FOLDER_EPOCHS.get(folder, 0)
@@ -226,8 +240,8 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
                 _FOLDER_EPOCHS.pop(folder, None)
                 if not_invalidated:
                     logger.warning("No SQLite store for %s (%s); reading range files instead", folder, error)
-                    _FAILED[folder] = fingerprint
-                    _FAILED.move_to_end(folder)
+                    _FAILED[key] = fingerprint
+                    _FAILED.move_to_end(key)
                     while len(_FAILED) > _MAX_FAILED_FOLDERS:
                         _FAILED.popitem(last=False)
             return None
@@ -244,29 +258,29 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
         with _REGISTRY_LOCK:
             if _BUILDING.get(folder) == thread_id:
                 _BUILDING.pop(folder, None)
-            current = _STORES.get(folder)
+            current = _STORES.get(key)
             if registry_epoch != _REGISTRY_EPOCH or folder_epoch != _FOLDER_EPOCHS.get(folder, 0):
                 published = None
             elif current is None:
                 _FOLDER_EPOCHS.pop(folder, None)
-                _STORES[folder] = store
-                _STORES.move_to_end(folder)
-                _FAILED.pop(folder, None)
+                _STORES[key] = store
+                _STORES.move_to_end(key)
+                _FAILED.pop(key, None)
                 published = store
             elif current.fingerprint == fingerprint:
                 _FOLDER_EPOCHS.pop(folder, None)
                 published = current
-                _STORES.move_to_end(folder)
+                _STORES.move_to_end(key)
             else:
                 _FOLDER_EPOCHS.pop(folder, None)
                 retired.append(current)
-                _STORES[folder] = store
-                _STORES.move_to_end(folder)
-                _FAILED.pop(folder, None)
+                _STORES[key] = store
+                _STORES.move_to_end(key)
+                _FAILED.pop(key, None)
                 published = store
             while len(_STORES) > _MAX_OPEN_STORES:
-                evicted_folder, evicted_store = _STORES.popitem(last=False)
-                if evicted_folder == folder and published is evicted_store:
+                evicted_key, evicted_store = _STORES.popitem(last=False)
+                if evicted_key == key and published is evicted_store:
                     published = None
                 retired.append(evicted_store)
         for old_store in retired:
@@ -286,16 +300,26 @@ def forget(folder: str, expected_store: "TreeStore | None" = None) -> None:
         return
     folder = canonical_resource_path(folder)
     with _REGISTRY_LOCK:
-        current = _STORES.get(folder)
-        if expected_store is not None and current is not expected_store:
+        keys = [
+            key
+            for key, store in _STORES.items()
+            if _key_folder(key) == folder and (expected_store is None or store is expected_store)
+        ]
+        if expected_store is not None and not keys:
             return
-        store = _STORES.pop(folder, None)
-        _FAILED.pop(folder, None)
-        if folder in _BUILDING:
-            _FOLDER_EPOCHS[folder] = _FOLDER_EPOCHS.get(folder, 0) + 1
+        stores = [_STORES.pop(key) for key in keys]
+        if expected_store is None:
+            for key in tuple(_FAILED):
+                if _key_folder(key) == folder:
+                    _FAILED.pop(key, None)
+            if folder in _BUILDING:
+                _FOLDER_EPOCHS[folder] = _FOLDER_EPOCHS.get(folder, 0) + 1
+            else:
+                _FOLDER_EPOCHS.pop(folder, None)
         else:
-            _FOLDER_EPOCHS.pop(folder, None)
-    if store is not None:
+            for key in keys:
+                _FAILED.pop(key, None)
+    for store in stores:
         store.close()
 
 
@@ -322,7 +346,7 @@ def _manifest_digest(manifest: Path) -> str:
 
 def _generation_cache_path(manifest: Path, ending: str, manifest_digest: str) -> Path:
     """Include the manifest and ingestion contract in the derived cache identity."""
-    identity = f"{manifest.parent.name}\n{manifest_digest}\n{SCHEMA_VERSION}\n{RANGE_READER_VERSION}\n{ending}"
+    identity = f"published-cache-v{PUBLISHED_CACHE_FORMAT_VERSION}\n{manifest.parent.name}\n{manifest_digest}\n{SCHEMA_VERSION}\n{RANGE_READER_VERSION}\n{ending}"
     key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     generation = manifest.parent
     if (
@@ -432,7 +456,9 @@ def _versions_fingerprint(folder: str, versions: dict[str, RangeVersion], ending
         # A published cache path includes the ingestion contract. The
         # in-memory registry and stored fingerprint must distinguish it too,
         # even when two filename filters happen to match the same files.
-        digest.update(f"published-cache:{SCHEMA_VERSION}:{len(ending)}:{ending}\n".encode())
+        digest.update(
+            f"published-cache:{PUBLISHED_CACHE_FORMAT_VERSION}:{SCHEMA_VERSION}:{len(ending)}:{ending}\n".encode()
+        )
     for name, (device, inode, size, mtime, ctime) in sorted(versions.items()):
         digest.update(f"{name}:{device}:{inode}:{size}:{mtime}:{ctime}\n".encode())
     return f"{len(versions)}:{digest.hexdigest()}"
