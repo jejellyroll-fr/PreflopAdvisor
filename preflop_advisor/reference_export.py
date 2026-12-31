@@ -108,6 +108,10 @@ def _exclusion_reason(comparison: str, generation: object, entry: ReviewedDecisi
         return "not_exact"
     if not isinstance(generation, PinnedGeneration):
         return "generation_unverified"
+    if not generation.source_complete:
+        return "source_completion_unverified"
+    if not generation.economic_eligible:
+        return "source_context_unverified"
     if not legal:
         return "legal_actions_unavailable"
     issue = distribution_issue(entry.mix, legal)
