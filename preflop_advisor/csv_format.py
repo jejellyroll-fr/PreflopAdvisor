@@ -198,20 +198,23 @@ def detect_columns(header: Sequence[str]) -> ColumnMapping:
 def parse_frequency(text: Any) -> float:
     """A share of one, from what a table wrote.
 
-    ``0.5``, ``50``, ``50%`` and ``.5`` are one value. A number larger than one is read as a
-    percentage, which is what makes a column of ``50;30;20`` readable without a declaration
-    -- and what makes ``1.5`` an error rather than a share of one and a half.
+    ``0.5``, ``50``, ``50%`` and ``.5`` are one value. An explicit percent sign
+    always selects percentage units. Without it, numbers above one are read as
+    percentages, allowing columns such as ``50;30;20``.
 
     :raises ValueError: on a value that is not a number, or not between zero and one.
     """
-    raw = str(text).strip().rstrip("%")
+    raw = str(text).strip()
+    percent = raw.endswith("%")
+    if percent:
+        raw = raw[:-1].strip()
     if raw.lower() in BLANKS:
         raise ValueError("no frequency")
     try:
         share = float(raw)
     except (TypeError, ValueError) as error:
         raise ValueError(f"{text!r} is not a frequency") from error
-    if share > 1.0:
+    if percent or share > 1.0:
         share /= 100.0
     if not 0.0 <= share <= 1.0:
         raise ValueError(f"{share:g} is not a share of one")

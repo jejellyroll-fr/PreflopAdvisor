@@ -2,6 +2,7 @@
 
 import pytest
 
+from preflop_advisor.csv_format import parse_frequency
 from preflop_advisor.sampler import difficulty
 from preflop_advisor.scoring import score_choice
 from preflop_advisor.strategy import Node
@@ -75,3 +76,26 @@ def test_complete_source_combos_remain_scoreable(tmp_path):
         ],
     )
     assert score.eligible and score.chosen_ev_bb == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize(("value", "expected"), [("0%", 0), ("0.5%", 0.005), ("1%", 0.01), ("100%", 1)])
+def test_explicit_percentage_frequencies_use_percent_units(value, expected):
+    assert parse_frequency(value) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("value", ["101%", "1%%", "-1%"])
+def test_invalid_percentage_frequencies_are_refused(value):
+    with pytest.raises(ValueError):
+        parse_frequency(value)
+
+
+def test_one_percent_is_not_a_complete_single_action_distribution(tmp_path):
+    _, score = _score(tmp_path, [_row(HAND, "call", "1%", "1")])
+    assert not score.eligible
+    assert score.reason == "incomplete_frequency_distribution"
+
+
+def test_small_explicit_percentages_remain_scoreable_when_complete(tmp_path):
+    results, score = _score(tmp_path, [_row(HAND, "call", "0.5%", "1"), _row(HAND, "fold", "99.5%", "0")])
+    assert score.eligible
+    assert {result.action: result.frequency for result in results} == pytest.approx({"Call": 0.005, "Fold": 0.995})
