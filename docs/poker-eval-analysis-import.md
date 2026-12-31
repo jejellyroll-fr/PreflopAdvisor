@@ -32,7 +32,7 @@ for row in inspection.iter_rows():
     # Display these frequencies only with the row's hand mapping and status.
     print(row.hand_mapping, row.hand_id, [a.probability for a in row.actions])
 
-summary = inspection.weighted_summary()
+summary = inspection.weighted_summary()  # weighted fields require local replay evidence
 print(summary.row_mean_action_probabilities)  # equally averages rows in this artifact
 if summary.weighted_action_probabilities is not None:
     print(summary.weighted_action_probabilities, summary.weighted_ev_coverage)
@@ -50,7 +50,7 @@ Validation retains hand IDs in memory to detect duplicates within the row limit.
 
 ### Replaying exact-reach evidence
 
-For a stronger provenance check, explicitly select a trusted local
+For weighted aggregation, explicitly select a trusted local
 `pe-solution-report` executable and the original input artifacts. The replay
 must produce byte-identical JSONL after both files pass the normal importer.
 
@@ -68,7 +68,19 @@ of 60 seconds by default. Only select a binary you trust. A mismatch or failed
 replay exits unsuccessfully. This establishes reproducibility with that tool
 and the supplied game and context artifacts. It does not independently certify
 their poker semantics, the solver algorithm, EV quality or tree navigation.
-The Analytics view continues to label its aggregates as producer-declared.
+In Analytics, use **Verify exact reach with local producer…** and select a
+directory containing `solution.pe_sol`, `metadata.csv`, `contexts.csv`,
+`context-artifacts.tsv` and `reach-game.tsv`, followed by the trusted executable.
+The optional files `ev-evidence.tsv` and `ev-source.bin` are used when present.
+Artifact paths inside the context manifest must still resolve. Replaying runs
+in a cancellable background job. A changed input or mismatched replay cannot
+unlock weighted results.
+
+Programmatic callers can pass the result of `verify_analysis_replay(path, inputs)`
+to `inspection.weighted_summary(replay=proof)`. The proof must match the exact
+validated analysis, source and context. Without it, the summary returns only
+unweighted row means. The CLI result is descriptive and is not accepted as a
+proof file by the application.
 
 Abstraction keys stay labeled as abstraction keys and are never counted as
 physical combinations. Unit-fallback and caller-declared weights are not
@@ -92,7 +104,7 @@ computed or certify the source strategy.
 
 `weighted_summary()` reports the unweighted row mean separately from a weighted
 aggregate. It computes the latter only when every row has producer-declared exact realization
-reach, and returns the source, weight kind, zero/positive reach row counts, weighted
+reach and local replay evidence matches the inspected artifact. It returns the source, weight kind, zero/positive reach row counts, weighted
 action probabilities, and the share of supplied reach mass with a complete conditional
 EV vector. Conditional action EV means remain diagnostic-only. Its `coverage_scope` is
 always `supplied_rows_only`: the reader does not establish that an artifact contains the

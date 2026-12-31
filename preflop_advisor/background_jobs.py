@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from itertools import islice
+from pathlib import Path
 from time import perf_counter
 from typing import Any
 
@@ -23,7 +24,8 @@ from .hand_review import (
 )
 from .node_explorer import NodeExplorer
 from .observed_opportunities import load_opportunities
-from .poker_eval_analysis import inspect_analysis_jsonl
+from .poker_eval_analysis import AnalysisInspection, inspect_analysis_jsonl
+from .poker_eval_replay import ReplayInputs, verify_analysis_replay
 from .preflop_ev_diagnostics import inspect_preflop_ev, is_preflop_ev
 from .sampler import TrackRecord
 from .settings import ConfigSource
@@ -157,27 +159,42 @@ class StrategyAnalysisImportJob(QThread):
     failed = Signal(int, str)
     cancelled = Signal(int)
 
-    def __init__(self, request_id: int, path: str) -> None:
+    def __init__(
+        self,
+        request_id: int,
+        path: str,
+        *,
+        inspection: AnalysisInspection | None = None,
+        replay_inputs: ReplayInputs | None = None,
+    ) -> None:
         super().__init__()
         self.request_id = request_id
         self.path = path
+        self.inspection = inspection
+        self.replay_inputs = replay_inputs
 
     def run(self) -> None:
         try:
             self.stage.emit(self.request_id, "Reading and validating strategy rows…")
-            if is_preflop_ev(self.path):
+            if self.inspection is None and is_preflop_ev(self.path):
                 report = inspect_preflop_ev(self.path, cancelled=self.isInterruptionRequested)
                 if self.isInterruptionRequested():
                     self.cancelled.emit(self.request_id)
                 else:
                     self.preflop_completed.emit(self.request_id, report)
                 return
-            inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
+            inspection = self.inspection or inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
                 self.cancelled.emit(self.request_id)
                 return
+            replay = None
+            if self.replay_inputs is not None:
+                self.stage.emit(self.request_id, "Replaying local producer evidence…")
+                replay = verify_analysis_replay(
+                    Path(self.path), self.replay_inputs, cancelled=self.isInterruptionRequested
+                )
             self.stage.emit(self.request_id, "Summarizing supplied rows…")
-            summary = inspection.weighted_summary(cancelled=self.isInterruptionRequested)
+            summary = inspection.weighted_summary(replay=replay, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
                 self.cancelled.emit(self.request_id)
                 return
