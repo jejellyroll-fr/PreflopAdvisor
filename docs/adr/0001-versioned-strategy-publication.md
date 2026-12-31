@@ -127,6 +127,11 @@ actions are rejected. Validation never changes frequencies. Failed publication
 leaves the previous `CURRENT` selected. The validated declaration is retained
 in the manifest and bound to its context and file hashes.
 
+Complete Monker validation currently supports PLO/PLO4/PLO8 and PLO5.
+Every hand must have the card count declared by the game. The manifest records
+the validated count. Older manifests without this count remain inspectable,
+and must be republished to establish game-aware economic eligibility.
+
 The producer remains responsible for the truth of its completion assertion.
 The local manifest is unsigned and assumes a trusted publisher. Structural
 validation does not independently certify solver quality or source authenticity.

@@ -1,18 +1,23 @@
 """Publication contract tests using synthetic Monker exports."""
 
+import json
+
 import pytest
 
+from preflop_advisor.saved_analysis_catalog import saved_from_publication
 from preflop_advisor.scoring import strategy_issue
 from preflop_advisor.strategy import node_for, provider_for
 from preflop_advisor.strategy_generation import (
     GenerationError,
+    _context_id,
     current_generation,
     pin_current_generation,
     pin_monker_tree,
+    publish_generation,
 )
 
 from .conftest import REFERENCE_HAND
-from .publication_fixtures import declaration, publish, setup_source
+from .publication_fixtures import CONTEXT, PROVENANCE, declaration, publish, setup_source
 
 
 def test_declared_complete_publication_is_pinned_and_legacy_is_not(tmp_path):
@@ -120,7 +125,9 @@ def test_five_card_suited_group_is_valid(tmp_path):
     for name, frequency in (("0.rng", "0.25"), ("2.rng", "0.75")):
         (source / name).write_text(f"(23456)\n{frequency};1\n", encoding="utf-8")
     repository = tmp_path / "published"
-    publish(source, repository, declaration(source))
+    context = CONTEXT | {"game": "PLO5"}
+    completion = declaration(source) | {"context_id": _context_id(context)}
+    publish_generation(source, repository, context=context, provenance=PROVENANCE, completion=completion)
     assert pin_current_generation(repository).source_complete
 
 
@@ -135,8 +142,46 @@ def test_impossible_physical_hands_cannot_be_published(tmp_path, hand):
 def test_publication_cannot_mix_four_and_five_card_hands(tmp_path):
     source = setup_source(tmp_path)
     (source / "2.rng").write_text("(23456)\n0.75;1500\n", encoding="utf-8")
-    with pytest.raises(GenerationError, match="mixed 4- and 5-card hands"):
+    with pytest.raises(GenerationError, match="expected 4-card hands, got 5"):
         publish(source, tmp_path / "published", declaration(source))
+
+
+def test_complete_export_must_match_declared_game_even_when_all_rows_agree(tmp_path):
+    source = setup_source(tmp_path)
+    for path in source.glob("*.rng"):
+        path.write_text("(23456)\n0.5;1\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    previous = publish(source, repository, None)
+    with pytest.raises(GenerationError, match="expected 4-card hands, got 5"):
+        publish(source, repository, declaration(source))
+    assert current_generation(repository).name == previous
+
+
+def test_older_complete_manifest_without_game_validation_is_diagnostic_only(tmp_path, tree_configs):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    manifest_path = current_generation(repository) / "generation.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    del manifest["validated_hand_card_count"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert not pin_current_generation(repository).source_complete
+    entry = saved_from_publication(repository)
+    assert entry.evidence["Source completion"] == "game-card-count-unverified"
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, tree_configs)
+    assert strategy_issue(provider.strategy(node_for("SB", []), REFERENCE_HAND)) == "source_completion_unverified"
+
+
+def test_manifest_cannot_claim_a_different_validated_card_count(tmp_path):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    manifest_path = current_generation(repository) / "generation.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["validated_hand_card_count"] = 5
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(GenerationError, match="hand card count"):
+        pin_current_generation(repository)
 
 
 @pytest.mark.parametrize("use_database", ["yes", "no"])

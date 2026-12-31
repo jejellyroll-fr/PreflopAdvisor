@@ -19,7 +19,12 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from .errors import PreflopAdvisorError
-from .monker_distribution import DistributionError, validate_declaration, validate_distributions
+from .monker_distribution import (
+    DistributionError,
+    declared_hand_card_count,
+    validate_declaration,
+    validate_distributions,
+)
 
 MANIFEST_NAME = "generation.json"
 CURRENT_NAME = "CURRENT"
@@ -153,7 +158,7 @@ def _pin_verified_generation(
     contract = manifest.get("distribution_contract", {})
     nodes = {prefix: tuple(names) for prefix, names in contract.get("nodes", {}).items()}
     hashes = contract.get("files", {})
-    if manifest["source_completion"] != "source-declared-validated":
+    if not publication_source_complete(manifest):
         # An observed publication has an artifact inventory even when it has no
         # producer declaration of strategy completeness. Use it for integrity
         # checks without granting economic eligibility.
@@ -172,12 +177,27 @@ def _pin_verified_generation(
         str(manifest["generation_id"]),
         digest,
         str(manifest["context_id"]),
-        manifest["source_completion"] == "source-declared-validated",
+        publication_source_complete(manifest),
         nodes,
         hashes,
         manifest_version=version,
         source=str(manifest["provenance"]["source"]),
     )
+
+
+def publication_source_complete(manifest: dict[str, Any]) -> bool:
+    """Require the game-aware validation marker for economic eligibility.
+
+    Older manifests did not validate hand size against the declared game.
+    They remain inspectable and can be republished to establish that evidence.
+    """
+    if manifest.get("source_completion") != "source-declared-validated":
+        return False
+    try:
+        count = declared_hand_card_count(manifest["context"])
+    except (DistributionError, KeyError, TypeError):
+        return False
+    return type(manifest.get("validated_hand_card_count")) is int and manifest["validated_hand_card_count"] == count
 
 
 def pin_monker_tree(tree: dict[str, Any]) -> tuple[dict[str, Any], PinnedGeneration | None]:
@@ -313,11 +333,16 @@ def _validate_manifest_claims(manifest: dict[str, Any]) -> None:
     if manifest.get("confidence") != "artifact-integrity-verified":
         raise GenerationError("unsupported generation confidence label")
     claim = manifest.get("source_completion")
-    if claim == "not-established-by-this-manifest" and "distribution_contract" not in manifest:
+    if claim == "not-established-by-this-manifest" and not {
+        "distribution_contract",
+        "validated_hand_card_count",
+    }.intersection(manifest):
         return
     if claim != "source-declared-validated":
         raise GenerationError("unsupported source completion claim")
     try:
+        if "validated_hand_card_count" in manifest and not publication_source_complete(manifest):
+            raise DistributionError("validated hand card count does not match the declared game")
         validate_declaration(
             manifest.get("distribution_contract"),
             manifest["files"],
@@ -497,10 +522,12 @@ def publish_generation(
                 declaration = validate_declaration(
                     completion, staged_inventory, manifest["context_id"], str(provenance.get("source", ""))
                 )
-                validate_distributions(staging, declaration)
+                hand_size = declared_hand_card_count(context)
+                validate_distributions(staging, declaration, hand_size)
             except DistributionError as error:
                 raise GenerationError(f"invalid distribution contract: {error}") from error
             manifest["source_completion"] = "source-declared-validated"
+            manifest["validated_hand_card_count"] = hand_size
             manifest["distribution_contract"] = declaration
         _write_manifest(staging, manifest)
         verify_generation(staging)

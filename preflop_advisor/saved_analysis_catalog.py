@@ -17,7 +17,13 @@ from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
 from .preflop_ev_diagnostics import MAX_BYTES as MAX_PREFLOP_EV_BYTES
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
 from .reach_report import MAX_BYTES, ReachReport
-from .strategy_generation import MANIFEST_NAME, MAX_MANIFEST_BYTES, current_generation_manifest, verify_generation
+from .strategy_generation import (
+    MANIFEST_NAME,
+    MAX_MANIFEST_BYTES,
+    current_generation_manifest,
+    publication_source_complete,
+    verify_generation,
+)
 
 SECTION = "SavedAnalysis"
 NATIVE_TURN_KIND = "native turn policy diagnostic"
@@ -92,6 +98,8 @@ class SavedAnalysis:
                 return "source-declared complete publication"
             if completion == "not-established-by-this-manifest":
                 return "observed publication"
+            if completion == "game-card-count-unverified":
+                return "publication with unverified game"
             return "publication with unknown completion"
         return self.kind
 
@@ -475,7 +483,12 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
         evidence={
             "Generation": manifest["generation_id"],
             "Source": str(manifest["provenance"]["source"]),
-            "Source completion": manifest["source_completion"],
+            "Source completion": (
+                "game-card-count-unverified"
+                if manifest["source_completion"] == "source-declared-validated"
+                and not publication_source_complete(manifest)
+                else manifest["source_completion"]
+            ),
             "Strategy certification": "Not independently certified",
             "Economic grading": "Requires a complete source declaration",
             "Tree navigation": "Requires a compatible simulation provider",
