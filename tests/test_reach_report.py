@@ -209,6 +209,44 @@ def test_view_sort_filter_and_selection_keep_original_identity(qtbot):
     assert dialog.detail.isReadOnly()
 
 
+def test_filtered_summary_and_keyboard_inspection_keep_source_identity(qtbot, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+
+    from preflop_advisor.reach_report_dialog import ReachRowDialog
+
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert dialog.proxy is not None
+    dialog.search.setText("paired board")
+    assert "Visible rows" in dialog.impact_summary.text()
+    assert "80.0%" in dialog.impact_summary.text()
+    dialog.search.setText("no such board")
+    assert "Visible rows" in dialog.impact_summary.text()
+    assert "Unavailable" in dialog.impact_summary.text()
+    assert not dialog.inspect.isEnabled()
+    dialog.search.setText("paired board")
+    index = dialog.proxy.index(0, 0)
+    dialog.table.selectionModel().select(
+        index, QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+    )
+    assert dialog.inspect.isEnabled()
+    assert "Selected rows" in dialog.impact_summary.text()
+    opened = []
+
+    def execute(window):
+        assert isinstance(window, ReachRowDialog)
+        opened.append(window.windowTitle())
+        return 0
+
+    monkeypatch.setattr(QDialog, "exec", execute)
+    dialog.show()
+    dialog.inspect.setFocus()
+    qtbot.keyClick(dialog.inspect, Qt.Key.Key_Space)
+    assert opened == ["Covered decision · b"]
+    assert dialog.selected_indices() == [1]
+
+
 def test_exact_line_and_declared_texture_filters_follow_the_loaded_report(tmp_path, qtbot):
     data = document()
     data["rows"][0]["textures"] = ["dry", "rainbow"]
