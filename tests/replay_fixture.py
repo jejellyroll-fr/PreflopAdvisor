@@ -11,7 +11,7 @@ def sha(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def make_replay_fixture(root: Path, tool: Path) -> tuple[ReplayInputs, Path, list[str]]:
+def make_replay_fixture(root: Path, tool: Path, *, portable: bool = False) -> tuple[ReplayInputs, Path, list[str]]:
     solution = root / "solution.pe_sol"
     solution.write_bytes(
         struct.pack("<8sIIQQ", b"PESOL001", 1, 0, 2, 0)
@@ -41,7 +41,7 @@ def make_replay_fixture(root: Path, tool: Path) -> tuple[ReplayInputs, Path, lis
         artifact = root / (role + ".bin")
         artifact.write_bytes(solution.read_bytes() if role == "frozen_policy" else role.encode())
         hashes[role] = sha(artifact.read_bytes())
-        manifest.append(f"{context_hash}\t{role}\t{artifact}\n")
+        manifest.append(f"{context_hash}\t{role}\t{artifact.name if portable else artifact}\n")
     artifacts.write_text("".join(manifest), encoding="utf-8")
     columns = (
         "decision_context_hash,game_id,variant_id,deck_card_count,street_id,acting_seat,seat_count,"
