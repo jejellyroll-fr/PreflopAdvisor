@@ -23,6 +23,7 @@ SECTION = "SavedAnalysis"
 # Hashes identify exact producer-declared components. They do not reveal their values.
 FILTER_LABELS = {
     "kind": "Report kind",
+    "artifact_scope": "Artifact scope",
     "file_date": "File modification date (UTC)",
     "source_sha256": "Source SHA-256",
     "policy_hash": "Frozen policy hash",
@@ -81,6 +82,18 @@ class SavedAnalysis:
         return f"{self.artifact_sha256}-{location}"
 
     @property
+    def artifact_scope(self) -> str:
+        """Describe the indexed evidence without inferring solver certification."""
+        if self.kind == "published strategy generation":
+            completion = self.evidence.get("Source completion")
+            if completion == "source-declared-validated":
+                return "source-declared complete publication"
+            if completion == "not-established-by-this-manifest":
+                return "observed publication"
+            return "publication with unknown completion"
+        return self.kind
+
+    @property
     def location_status(self) -> str:
         """Show a cheap file-version hint. Opening a report still verifies its digest."""
         try:
@@ -100,6 +113,7 @@ class SavedAnalysis:
             for value in (
                 self.path,
                 self.kind,
+                self.artifact_scope,
                 self.artifact_sha256,
                 self.source_sha256,
                 self.policy_hash,
@@ -118,7 +132,7 @@ class SavedAnalysis:
         """Return an exact indexed identity, keeping missing values distinct."""
         if field_name == "file_date":
             return self.file_date[:10]
-        if field_name in {"kind", "source_sha256", "policy_hash", "context_status"}:
+        if field_name in {"kind", "artifact_scope", "source_sha256", "policy_hash", "context_status"}:
             value = getattr(self, field_name)
         elif field_name.startswith("dimension:"):
             value = self.dimensions.get(field_name.removeprefix("dimension:"))
@@ -155,6 +169,7 @@ class SavedAnalysis:
 
     def details(self) -> str:
         facts = {
+            "Artifact scope": self.artifact_scope,
             "Artifact SHA-256": self.artifact_sha256,
             "Source SHA-256": self.source_sha256 or "Unknown",
             "Frozen policy hash": self.policy_hash or "Unknown",
