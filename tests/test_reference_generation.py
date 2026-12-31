@@ -179,6 +179,12 @@ def test_review_and_reference_keep_the_selected_generation_when_current_changes(
     assert descriptors[0]["to_bb"] > 0
     assert descriptors[1]["to_bb"] is None
     assert snapshot.rows[0]["source_context"]["rake"]["percent"] == 5.0
+    # The seat count is optional when the publication declares the seat order.
+    without_count = dict(generation.declared_context)
+    without_count.pop("seats")
+    simulation.generation = replace(generation, declared_context=without_count)
+    assert reference_snapshot(MANIFEST, reviewed[:1], matcher).rows[0]["frequency_eligible"]
+    simulation.generation = generation
     for declared_rake in (
         None,
         {"percent": 4.0, "cap": 3.0, "cap_unit": "bb"},
