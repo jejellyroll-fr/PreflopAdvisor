@@ -545,7 +545,9 @@ def read_rows(
         try:
             parsed = _read_row(row, mapping, chips_per_bb, ev_unit)
         except ValueError as error:
-            problems.append(RowProblem(file=file, line=line, message=str(error), fatal=strict, node=_problem_node(row, mapping)))
+            problems.append(
+                RowProblem(file=file, line=line, message=str(error), fatal=strict, node=_problem_node(row, mapping))
+            )
             continue
         accepted.append(parsed)
         totals[(parsed.identity, parsed.hand)] = totals.get((parsed.identity, parsed.hand), 0.0) + parsed.frequency

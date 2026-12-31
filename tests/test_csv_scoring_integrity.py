@@ -107,7 +107,9 @@ def test_rejected_csv_row_cannot_make_remaining_action_scoreable(tmp_path, inval
     assert not score.eligible
     assert score.reason.startswith("csv_source_row_unreadable:")
     reopened = provider_for(tmp_path)
-    assert not score_choice(reopened.strategy(NODE, HAND), "Call", 100, legal_actions=reopened.legal_actions(NODE)).eligible
+    assert not score_choice(
+        reopened.strategy(NODE, HAND), "Call", 100, legal_actions=reopened.legal_actions(NODE)
+    ).eligible
 
 
 def test_rejected_csv_row_does_not_block_an_unrelated_node(tmp_path):
