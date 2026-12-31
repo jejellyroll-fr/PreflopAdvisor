@@ -81,7 +81,7 @@ pytest_add_cli_args_test_selection =
     tests/test_sqlite_store.py::test_unstable_source_configuration_requires_full_fingerprint
     tests/test_sqlite_store.py::test_full_fingerprint_guards_store_reads_without_explicit_source_names
     tests/test_sqlite_store.py::test_store_cannot_publish_a_truncated_batch
-    tests/test_sqlite_store.py::test_reading_through_the_store_agrees_with_reading_the_files
+    tests/test_sqlite_store.py::test_synthetic_store_and_files_agree_across_nodes
     tests/test_monker_distribution.py::test_pinned_store_refuses_changed_generation_without_file_fallback
     tests/test_monker_distribution.py::test_pinned_file_reader_rejects_partial_distribution_when_completeness_is_required
     tests/test_monker_distribution.py::test_pinned_processor_rejects_changes_without_provider_guard

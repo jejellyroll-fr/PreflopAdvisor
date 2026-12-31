@@ -1220,6 +1220,21 @@ def test_reading_through_the_store_agrees_with_reading_the_files(tmp_path, hu_tr
         )
 
 
+def test_synthetic_store_and_files_agree_across_nodes(synthetic_tree, tree_configs):
+    """The mutation sandbox builds its own tree instead of relying on repository ranges."""
+    from_files = ActionProcessor(HU_POSITIONS, dict(synthetic_tree), dict(tree_configs))
+    from_store = ActionProcessor(HU_POSITIONS, dict(synthetic_tree), dict(tree_configs) | {"usedatabase": "yes"})
+    assert from_store.store is not None
+    for position, actions in (
+        ("SB", []),
+        ("BB", [("SB", "Raise")]),
+        ("SB", [("SB", "Raise"), ("BB", "Raise100")]),
+    ):
+        expected = from_files.get_results(REFERENCE_HAND, actions, position)
+        assert expected, (position, actions)
+        assert from_store.get_results(REFERENCE_HAND, actions, position) == expected
+
+
 def test_a_database_failing_mid_session_falls_back_to_the_range_files(tmp_path, hu_tree, tree_configs):
     """The files it was built from are still there, so a broken database costs nothing.
 
