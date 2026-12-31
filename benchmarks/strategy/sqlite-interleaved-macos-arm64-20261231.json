@@ -13,64 +13,201 @@
   },
   "samples": [
     {
-      "cpu_ms_per_decision": 0.068553,
+      "cpu_ms_per_decision": 0.041092,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
       "label": "before",
-      "median_latency_ms": 0.046042,
-      "p95_latency_ms": 0.109042,
+      "median_latency_ms": 0.040208,
+      "p95_latency_ms": 0.042625,
       "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
     },
     {
-      "cpu_ms_per_decision": 0.06309300000000001,
+      "cpu_ms_per_decision": 0.03753,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
       "label": "after",
-      "median_latency_ms": 0.0405835,
-      "p95_latency_ms": 0.096875,
+      "median_latency_ms": 0.036875,
+      "p95_latency_ms": 0.038958,
       "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
     },
     {
-      "cpu_ms_per_decision": 0.0570715,
+      "cpu_ms_per_decision": 0.039667499999999994,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
       "label": "after",
-      "median_latency_ms": 0.039708,
-      "p95_latency_ms": 0.095208,
+      "median_latency_ms": 0.0382915,
+      "p95_latency_ms": 0.041042,
       "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
     },
     {
-      "cpu_ms_per_decision": 0.0579385,
+      "cpu_ms_per_decision": 0.045311,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
       "label": "before",
-      "median_latency_ms": 0.043375,
-      "p95_latency_ms": 0.10175,
+      "median_latency_ms": 0.042125,
+      "p95_latency_ms": 0.053625,
       "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
     },
     {
-      "cpu_ms_per_decision": 0.0745755,
+      "cpu_ms_per_decision": 0.0429135,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
       "label": "before",
-      "median_latency_ms": 0.08472950000000001,
-      "p95_latency_ms": 0.131625,
+      "median_latency_ms": 0.040833,
+      "p95_latency_ms": 0.047417,
       "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
     },
     {
-      "cpu_ms_per_decision": 0.066667,
+      "cpu_ms_per_decision": 0.038942500000000005,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
       "label": "after",
-      "median_latency_ms": 0.0423545,
-      "p95_latency_ms": 0.132667,
+      "median_latency_ms": 0.037208,
+      "p95_latency_ms": 0.041916,
       "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
     },
     {
-      "cpu_ms_per_decision": 0.0637055,
+      "cpu_ms_per_decision": 0.040165,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
       "label": "after",
-      "median_latency_ms": 0.041917,
-      "p95_latency_ms": 0.134667,
+      "median_latency_ms": 0.038875,
+      "p95_latency_ms": 0.041708,
       "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
     },
     {
-      "cpu_ms_per_decision": 0.07391299999999999,
+      "cpu_ms_per_decision": 0.0444875,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
       "label": "before",
-      "median_latency_ms": 0.0485835,
-      "p95_latency_ms": 0.157375,
+      "median_latency_ms": 0.042666,
+      "p95_latency_ms": 0.046292,
       "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
     }
   ],
   "schema": "preflopadvisor-interleaved-decisions/v1",
   "settings": {
+    "cache_state": "isolated-warm-sqlite",
     "hand": "AhKs4h3s",
     "iterations": 2000,
     "pairs": 4,
@@ -78,14 +215,14 @@
   },
   "summary": {
     "after": {
-      "cpu_ms_per_decision": 0.06339925,
-      "median_latency_ms": 0.04125025,
-      "p95_latency_ms": 0.11477100000000001
+      "cpu_ms_per_decision": 0.039305,
+      "median_latency_ms": 0.03774975,
+      "p95_latency_ms": 0.041375
     },
     "before": {
-      "cpu_ms_per_decision": 0.07123299999999999,
-      "median_latency_ms": 0.04731275,
-      "p95_latency_ms": 0.1203335
+      "cpu_ms_per_decision": 0.0437005,
+      "median_latency_ms": 0.041479,
+      "p95_latency_ms": 0.0468545
     }
   }
 }

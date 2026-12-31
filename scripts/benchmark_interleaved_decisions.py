@@ -16,8 +16,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 
 def run_order(pairs: int) -> list[str]:
@@ -54,6 +55,42 @@ def revision(root: Path) -> str:
     return command("rev-parse", "HEAD")
 
 
+def sqlite_reader(processor: Any) -> Callable[[], list[Any]]:
+    """Require a stable, complete SQLite decision on every measured read."""
+    store = processor.store
+    if store is None or not store.is_open:
+        raise RuntimeError("SQLite store unavailable")
+    original = processor._read_store_decision
+    used = False
+    expected: list[Any] | None = None
+
+    def checked(*args: Any, **kwargs: Any) -> Any:
+        nonlocal used
+        available, results = original(*args, **kwargs)
+        if not available:
+            raise RuntimeError("SQLite decision fell back to files")
+        used = True
+        return available, results
+
+    processor._read_store_decision = checked
+
+    def read() -> list[Any]:
+        nonlocal used, expected
+        used = False
+        result = processor.get_results("AhKs4h3s", [], "SB", require_complete=True)
+        if not used or processor.store is not store or not store.is_open:
+            raise RuntimeError("SQLite decision fell back to files")
+        if not result or processor.last_diagnostic or any(not row or not row[0] for row in result):
+            raise RuntimeError(f"decision unavailable: {processor.last_diagnostic}")
+        if expected is None:
+            expected = result
+        elif result != expected:
+            raise RuntimeError("decision changed during measurement")
+        return cast(list[Any], result)
+
+    return read
+
+
 def worker(root: Path, tree: Path, iterations: int, warmup: int) -> dict[str, Any]:
     """Measure one isolated process using the selected worktree's reader."""
     sys.path.insert(0, str(root))
@@ -67,11 +104,7 @@ def worker(root: Path, tree: Path, iterations: int, warmup: int) -> dict[str, An
         ["SB", "BB"], {"folder": str(tree), "sb": 50, "bb": 100, "game": "PLO", "infos": "no Rake"}, settings
     )
 
-    def read() -> None:
-        result = processor.get_results("AhKs4h3s", [], "SB", require_complete=True)
-        if not result or processor.last_diagnostic:
-            raise RuntimeError(f"decision unavailable: {processor.last_diagnostic}")
-
+    read = sqlite_reader(processor)
     for _ in range(warmup):
         read()
     latencies = []
@@ -86,12 +119,13 @@ def worker(root: Path, tree: Path, iterations: int, warmup: int) -> dict[str, An
         "median_latency_ms": statistics.median(latencies),
         "p95_latency_ms": latencies[round((len(latencies) - 1) * 0.95)],
         "cpu_ms_per_decision": cpu / iterations,
+        "decision": read(),
         "settings_digest": hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest(),
     }
 
 
 def compare(before: Path, after: Path, tree: Path, pairs: int, iterations: int, warmup: int) -> dict[str, Any]:
-    """Copy the corpus once and run each reader in a separate process."""
+    """Run each reader with its own copy and SQLite database."""
     from scripts.benchmark_strategy_reads import corpus_fingerprint, cpu_model
 
     if min(pairs, iterations, warmup) < 1:
@@ -107,20 +141,25 @@ def compare(before: Path, after: Path, tree: Path, pairs: int, iterations: int, 
             raise ValueError("corpus changed during copy")
         for label in run_order(pairs):
             root = roots[label]
-            command = [
-                sys.executable,
-                str(Path(__file__).resolve()),
-                "_worker",
-                str(root),
-                str(copied),
-                str(iterations),
-                str(warmup),
-            ]
-            env = dict(os.environ, PYTHONPATH=str(root))
-            output = subprocess.check_output(command, cwd=root, env=env, text=True)  # nosec B603
+            with tempfile.TemporaryDirectory(dir=directory) as worker_directory:
+                worker_tree = Path(worker_directory) / "tree"
+                shutil.copytree(copied, worker_tree)
+                command = [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "_worker",
+                    str(root),
+                    str(worker_tree),
+                    str(iterations),
+                    str(warmup),
+                ]
+                env = dict(os.environ, PYTHONPATH=str(root))
+                output = subprocess.check_output(command, cwd=root, env=env, text=True)  # nosec B603
             samples.append({"label": label, **json.loads(output)})
     if len({sample["settings_digest"] for sample in samples}) != 1:
         raise ValueError("reader settings differ between worktrees")
+    if any(sample["decision"] != samples[0]["decision"] for sample in samples):
+        raise ValueError("decisions differ between worktrees")
     if any(revision(root) != revisions[label] for label, root in roots.items()):
         raise ValueError("a worktree changed during measurement")
     return {
@@ -134,7 +173,13 @@ def compare(before: Path, after: Path, tree: Path, pairs: int, iterations: int, 
             "sqlite": sqlite3.sqlite_version,
         },
         "corpus_fingerprint": fingerprint,
-        "settings": {"pairs": pairs, "iterations": iterations, "warmup": warmup, "hand": "AhKs4h3s"},
+        "settings": {
+            "pairs": pairs,
+            "iterations": iterations,
+            "warmup": warmup,
+            "hand": "AhKs4h3s",
+            "cache_state": "isolated-warm-sqlite",
+        },
         "samples": samples,
         "summary": {label: summarize([sample for sample in samples if sample["label"] == label]) for label in roots},
     }
