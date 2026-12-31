@@ -14,7 +14,7 @@ import os
 import shutil
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -304,11 +304,35 @@ def _inventory_entry(
     return {"path": path.relative_to(root).as_posix(), "size": path.stat().st_size, "sha256": digest}
 
 
+def _directory_children(directory: Path, cancelled: Callable[[], bool] | None) -> list[Path]:
+    if cancelled and cancelled():
+        raise InterruptedError("Generation verification cancelled")
+    children = []
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if cancelled and cancelled():
+                raise InterruptedError("Generation verification cancelled")
+            children.append(Path(entry.path))
+    return sorted(children, reverse=True)
+
+
+def _walk_inventory(root: Path, cancelled: Callable[[], bool] | None) -> Iterator[Path]:
+    """Visit paths in manifest order while allowing cancellation during discovery."""
+    pending = _directory_children(root, cancelled)
+    while pending:
+        if cancelled and cancelled():
+            raise InterruptedError("Generation verification cancelled")
+        path = pending.pop()
+        yield path
+        if not path.is_symlink() and path.is_dir():
+            pending.extend(_directory_children(path, cancelled))
+
+
 def _inventory(
     root: Path, *, published: bool = False, cancelled: Callable[[], bool] | None = None
 ) -> list[dict[str, Any]]:
     files = []
-    for path in sorted(root.rglob("*")):
+    for path in _walk_inventory(root, cancelled):
         entry = _inventory_entry(root, path, published, cancelled)
         if entry is not None:
             files.append(entry)
