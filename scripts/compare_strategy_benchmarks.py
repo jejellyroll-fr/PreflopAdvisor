@@ -41,8 +41,8 @@ def _number(value: Any) -> float:
         finite = type(value) in (int, float) and math.isfinite(value)
     except OverflowError:
         finite = False
-    if not finite:
-        raise ValueError("metric must be finite")
+    if not finite or value < 0:
+        raise ValueError("metric must be finite and nonnegative")
     return float(value)
 
 
@@ -107,11 +107,15 @@ def _statistics(name: str, a: dict[str, Any], b: dict[str, Any]) -> dict[str, An
         if a.get(key) is None:
             continue
         old, new = _number(a[key]), _number(b[key])
+        delta = new - old
+        percent = None if old == 0 else delta / old * 100
+        if not math.isfinite(delta) or (percent is not None and not math.isfinite(percent)):
+            raise ValueError(f"{name} comparison exceeds the supported numeric range")
         metrics[key] = {
             "before": old,
             "after": new,
-            "delta": new - old,
-            "percent_change": None if old == 0 else (new - old) / old * 100,
+            "delta": delta,
+            "percent_change": percent,
         }
     if not metrics:
         raise ValueError(f"{name} has no comparable statistics")
@@ -121,6 +125,19 @@ def _statistics(name: str, a: dict[str, Any], b: dict[str, Any]) -> dict[str, An
 def _compare_metric(name: str, a: Any, b: Any) -> dict[str, Any]:
     if not isinstance(a, dict) or not isinstance(b, dict) or not _text(a.get("unit")) or a.get("unit") != b.get("unit"):
         raise ValueError(f"{name} units differ")
+    expected_unit = (
+        "decisions/second"
+        if name.endswith("decisions_per_second")
+        else "microseconds"
+        if name.endswith("_us")
+        else "bytes"
+        if name.endswith("_bytes")
+        else "ms"
+        if name.endswith("_ms") or "_ms_" in name
+        else None
+    )
+    if expected_unit is not None and a["unit"] != expected_unit:
+        raise ValueError(f"{name} has an unexpected unit")
     if ("n" in a or "n" in b) and (
         type(a.get("n")) is not int or type(b.get("n")) is not int or a["n"] < 1 or a["n"] != b["n"]
     ):

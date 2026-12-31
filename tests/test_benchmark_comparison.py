@@ -11,6 +11,13 @@ from scripts.compare_strategy_benchmarks import REQUIRED_METRICS, compare_report
 def report():
     sample = {"n": 100, "median": 2, "mad": 0.1, "p95": 3, "p99": 4, "unit": "ms"}
     samples = {name: deepcopy(sample) for name in REQUIRED_METRICS}
+    for name, value in samples.items():
+        if name.endswith("_us"):
+            value["unit"] = "microseconds"
+        elif name.endswith("_bytes"):
+            value["unit"] = "bytes"
+        elif name.endswith("decisions_per_second"):
+            value["unit"] = "decisions/second"
     samples["process_rss_peak_bytes"] = {"value": 100, "baseline_bytes": 50, "delta_bytes": 50, "unit": "bytes"}
     return {
         "schema": "preflopadvisor-strategy-benchmark/v1",
@@ -102,6 +109,14 @@ def test_missing_metric_is_refused_even_when_missing_from_both_reports():
     invalid = report()
     del invalid["samples"]["rebuild_ms"]
     with pytest.raises(ValueError, match="required benchmark metrics"):
+        compare_reports(invalid, deepcopy(invalid))
+
+
+@pytest.mark.parametrize("field,value", [("unit", "seconds"), ("median", -1), ("mad", float("inf"))])
+def test_identically_mislabeled_or_invalid_metrics_are_refused(field, value):
+    invalid = report()
+    invalid["samples"]["complete_decision_ms"][field] = value
+    with pytest.raises(ValueError):
         compare_reports(invalid, deepcopy(invalid))
 
 
