@@ -36,18 +36,20 @@ def summarize(samples: list[dict[str, Any]]) -> dict[str, float]:
 
 def revision(root: Path) -> str:
     """Require a clean Git worktree so results identify the measured code."""
-    if shutil.which("git") is None:
+    git = shutil.which("git")
+    if git is None:
         raise ValueError("git is required")
+    git = str(Path(git).resolve())
     try:
         # Fixed Git commands run without a shell in the selected worktree.
-        top = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"], cwd=root, check=True, capture_output=True, text=True
+        top = subprocess.run(  # nosec B603
+            [git, "rev-parse", "--show-toplevel"], cwd=root, check=True, capture_output=True, text=True
         ).stdout.strip()
-        status = subprocess.run(
-            ["git", "status", "--porcelain"], cwd=root, check=True, capture_output=True, text=True
+        status = subprocess.run(  # nosec B603
+            [git, "status", "--porcelain"], cwd=root, check=True, capture_output=True, text=True
         ).stdout.strip()
-        head = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        head = subprocess.run(  # nosec B603
+            [git, "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError) as error:
         raise ValueError(f"not a Git worktree: {root}") from error
