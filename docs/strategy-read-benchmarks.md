@@ -246,3 +246,34 @@ PYTHONPATH=. python -m scripts.benchmark_published_cache --compare \
   benchmarks/strategy/sqlite-integrity-macos-arm64-20261231/published-cache.json \
   benchmarks/strategy/sqlite-optimized-macos-arm64-20261231/published-cache.json
 ```
+
+### Interleaved decision measurements on macOS · 31 Dec 2026
+
+The [raw report](../benchmarks/strategy/interleaved-macos-arm64-20261231/decisions.json)
+compares `e5ca16e` with `c97026b` using the worker isolation fix in `d745121`.
+Each sample uses its own worktree and a private copy of the same 31-file
+corpus. The run alternated the order of six pairs on Apple M5, macOS 27.0.1,
+Python 3.12.14 and SQLite 3.53.1. Each process warmed up 100 decisions and
+measured 2,000. The decision and reader settings matched across samples.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Median decision latency | 0.040729 ms | 0.036896 ms |
+| Median of sample P95 latency | 0.051230 ms | 0.046896 ms |
+| CPU per decision | 0.042828 ms | 0.039214 ms |
+
+This interleaved run shows lower median latency for the later revision on
+this host and hand. It does not isolate a single change or establish a
+production-wide speedup. The earlier sequential results above remain
+historical observations.
+
+From the harness checkout, with clean worktrees at the two revisions:
+
+```sh
+git worktree add --detach /tmp/preflop-interleaved-before e5ca16e533cf45c7c2601d2cd3d3f223a8235752
+git worktree add --detach /tmp/preflop-interleaved-after c97026bb046b62ad04682eb87472d88e056134d7
+uv run python -m scripts.benchmark_interleaved_decisions \
+  --before /tmp/preflop-interleaved-before --after /tmp/preflop-interleaved-after \
+  --tree ranges/HU-100bb-with-limp --pairs 6 --iterations 2000 --warmup 100 \
+  --output /tmp/preflop-interleaved-228-234.json
+```
