@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -415,7 +415,7 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
     return SavedAnalysis(
         path=str(manifest_path),
         artifact_sha256=digest,
-        source_sha256=digest,
+        source_sha256="",
         policy_hash="",
         context_hash=manifest["context_id"],
         dimensions=dimensions,
@@ -444,7 +444,12 @@ def saved_analyses(config: LayeredConfig) -> list[SavedAnalysis]:
     for raw in config.section(SECTION).values():
         try:
             value: Any = json.loads(raw or "")
-            entries.append(SavedAnalysis(**value))
+            entry = SavedAnalysis(**value)
+            # Older publication entries copied the manifest digest into the
+            # source field. The manifest identifies the artifact, not its source.
+            if entry.kind == "published strategy generation" and entry.source_sha256 == entry.artifact_sha256:
+                entry = replace(entry, source_sha256="")
+            entries.append(entry)
         except (ValueError, TypeError):
             continue
     return sorted(entries, key=lambda entry: (entry.context_hash, entry.artifact_sha256, entry.path))
@@ -452,6 +457,23 @@ def saved_analyses(config: LayeredConfig) -> list[SavedAnalysis]:
 
 def save_analysis(config: LayeredConfig, entry: SavedAnalysis, relocated_key: str | None = None) -> None:
     """Update the existing user configuration after a successful inspection."""
+    # Repair legacy publication records when the user explicitly saves the
+    # catalog. Loading the catalog remains read-only.
+    for key, raw in config.section(SECTION).items():
+        if not config.is_overridden(SECTION, key):
+            continue
+        try:
+            old = SavedAnalysis(**json.loads(raw or ""))
+            if (
+                old.kind == "published strategy generation"
+                and old.artifact_sha256
+                and old.source_sha256 == old.artifact_sha256
+                and key == old.key.lower()
+            ):
+                corrected = replace(old, source_sha256="")
+                config.set(SECTION, key, json.dumps(asdict(corrected), sort_keys=True, separators=(",", ":")))
+        except (ValueError, TypeError, AttributeError, UnicodeEncodeError):
+            continue
     config.set(SECTION, entry.key, json.dumps(asdict(entry), sort_keys=True, separators=(",", ":")))
     if relocated_key and relocated_key != entry.key:
         config.reset(SECTION, relocated_key)
