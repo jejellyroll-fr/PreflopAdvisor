@@ -77,26 +77,28 @@ def three_spot_reference(tmp_path):
     response = report.reference.document()
     output = tmp_path / "reference.json"
     write_reference(report.reference, output)
-    return Path(path), output, response
+    return Path(path), output, response, provider.generation.identity
 
 
 def test_three_spots_export_exact_complete_references(three_spot_reference):
-    _, _, response = three_spot_reference
+    _, _, response, _ = three_spot_reference
     assert response["counts"]["frequency_eligible"] == 3, [
         (r["compatibility"], r["exclusion_reason"], r["actions"], r["action_descriptors"]) for r in response["rows"]
     ]
     assert response["counts"]["ev_eligible"] == 0
     assert [row["actions"][0]["probability"] for row in response["rows"]] == [0.2, 0.8, 0.6]
+    for row, expected in zip(response["rows"], ((0.2, 0, 0.8, 0), (0.8, 0.2, 0), (0.6, 0.4, 0)), strict=True):
+        assert tuple(action["probability"] for action in row["actions"]) == expected
 
 
 def test_fpdb_compares_three_spot_references(three_spot_reference):
     source = os.environ.get("FPDB_SOURCE")
     if not source:
         pytest.skip("Set FPDB_SOURCE to a prepared FPDB checkout for the cross-reader test")
-    path, output, _ = three_spot_reference
+    path, output, _, generation = three_spot_reference
     probe = Path(__file__).with_name("fpdb_three_spot_probe.py").read_text(encoding="utf-8")
     result = subprocess.run(
-        [fpdb_python(), "-c", probe, str(path), str(output)],
+        [fpdb_python(), "-c", probe, str(path), str(output), generation],
         cwd=source,
         env=fpdb_environment(),
         capture_output=True,
