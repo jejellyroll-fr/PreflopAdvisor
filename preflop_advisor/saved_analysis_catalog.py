@@ -453,13 +453,16 @@ def _valid_saved_analysis(entry: SavedAnalysis) -> bool:
     )
     if not all(isinstance(value, str) for value in strings) or not entry.path or not entry.artifact_sha256:
         return False
-    return (
-        _valid_catalog_location(entry)
-        and _valid_catalog_counts(entry)
-        and _valid_catalog_dimensions(entry)
-        and _valid_catalog_evidence(entry)
-        and _valid_catalog_contexts(entry)
+    checks = (
+        _valid_catalog_location,
+        _valid_catalog_counts,
+        _valid_catalog_publication,
+        _valid_catalog_file_identity,
+        _valid_catalog_dimensions,
+        _valid_catalog_evidence,
+        _valid_catalog_contexts,
     )
+    return all(check(entry) for check in checks)
 
 
 def _valid_catalog_location(entry: SavedAnalysis) -> bool:
@@ -472,12 +475,17 @@ def _valid_catalog_location(entry: SavedAnalysis) -> bool:
 
 def _valid_catalog_counts(entry: SavedAnalysis) -> bool:
     counts = (entry.rows, entry.rows_with_ev, entry.file_size)
-    if any(type(value) is not int or value < 0 for value in counts) or entry.rows_with_ev > entry.rows:
-        return False
-    if entry.kind == "published strategy generation" and (
-        Path(entry.path).name != MANIFEST_NAME or entry.rows != 0 or entry.rows_with_ev != 0
-    ):
-        return False
+    return all(type(value) is int and value >= 0 for value in counts) and entry.rows_with_ev <= entry.rows
+
+
+def _valid_catalog_publication(entry: SavedAnalysis) -> bool:
+    return not (
+        entry.kind == "published strategy generation"
+        and (Path(entry.path).name != MANIFEST_NAME or entry.rows != 0 or entry.rows_with_ev != 0)
+    )
+
+
+def _valid_catalog_file_identity(entry: SavedAnalysis) -> bool:
     if type(entry.file_mtime_ns) is not int or any(
         value is not None and type(value) is not int
         for value in (entry.file_device, entry.file_inode, entry.file_ctime_ns)
