@@ -214,6 +214,8 @@ baseline. The tier series uses `local-macos-arm64`. Both reports identify the
 same Apple M5, macOS and software versions. The published-cache schema does
 not record a cache-state field. Its reader clears the private cache before
 each cold build and clears the in-process store before each warm reopen.
+The [measurement conditions](../benchmarks/strategy/sqlite-optimized-macos-arm64-20261231/published-cache-conditions.json)
+record these details alongside the original report.
 
 The comparison tool accepts all three matching corpora and settings. For the
 31-file tier, median complete-decision time was 0.0384 ms before and 0.0882 ms
