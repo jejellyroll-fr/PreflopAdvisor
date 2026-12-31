@@ -182,5 +182,15 @@ that file with `pytest -q -x -o addopts=`. For 64, the new test also checks that
 an exhausted read without a specific diagnostic returns an unavailable result.
 The archived [survivor diffs](mutation-reviews/0e8d54f-generation/survivors.diff.gz)
 identify the original edits. Apply one corresponding edit at a time in a
-disposable checkout and restore it between runs. A full campaign is still
-needed to measure all current survivors.
+disposable checkout and restore it between runs.
+
+## Fresh generation campaign
+
+The [local campaign archive](mutation-reviews/0459d25-generation/) records a
+full `generation` partition run on macOS at `0459d25`. It used the updated test
+selection, including pinned and concurrent reads. The result was 221 killed,
+71 survived and 1,839 not checked. The latter includes mutants outside this
+partition. No other statuses were reported. The archive contains the input
+fingerprint, revision, raw results, compressed diffs and an unreviewed triage
+sheet. The 71 survivors still require individual classification. This run
+does not establish release certification.
