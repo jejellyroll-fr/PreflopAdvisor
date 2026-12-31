@@ -78,30 +78,37 @@ def _ev_text(values: tuple[tuple[str, float], ...] | None) -> str:
     return " / ".join(f"{action} {value:.6g}" for action, value in values or ()) or "Unavailable"
 
 
-def _values(row: dict[str, Any]) -> tuple[Any, ...]:
+def _cell_value(row: dict[str, Any], column: int) -> Any:
+    """Format only the requested cell as Qt paints or sorts the virtual table."""
     identity = row["identity"]
-    actions = " / ".join(f"{a} {f:.1%}" for a, f in zip(identity["actions"], row["frequencies"], strict=True))
-    ev = row.get("ev")
-    evs = (
-        " / ".join(f"{a} {v:.6g}" for a, v in zip(identity["actions"], ev, strict=True))
-        if ev is not None
-        else "Unavailable"
-    )
-    coverage = "Sampled" if row.get("sampled") is True else "Exact" if row.get("sampled") is False else "Unknown"
-    return (
-        str(row["id"]),
-        _board(identity["board"]),
-        identity["actor"],
-        identity["street"],
-        _line(identity),
-        actions,
-        row["reach"],
-        row["exposure"],
-        coverage,
-        identity["generation"],
-        evs,
-        identity["utility"],
-    )
+    if column == 0:
+        return str(row["id"])
+    if column == 1:
+        return _board(identity["board"])
+    if column == 2:
+        return identity["actor"]
+    if column == 3:
+        return identity["street"]
+    if column == 4:
+        return _line(identity)
+    if column == 5:
+        return " / ".join(f"{a} {f:.1%}" for a, f in zip(identity["actions"], row["frequencies"], strict=True))
+    if column in (6, 7):
+        return row["reach" if column == 6 else "exposure"]
+    if column == 8:
+        return "Sampled" if row.get("sampled") is True else "Exact" if row.get("sampled") is False else "Unknown"
+    if column == 9:
+        return identity["generation"]
+    if column == 10:
+        ev = row.get("ev")
+        return (
+            " / ".join(f"{a} {v:.6g}" for a, v in zip(identity["actions"], ev, strict=True))
+            if ev is not None
+            else "Unavailable"
+        )
+    if column == 11:
+        return identity["utility"]
+    return None
 
 
 class ReachModel(QAbstractTableModel):
@@ -128,7 +135,7 @@ class ReachModel(QAbstractTableModel):
             if role == SORT:
                 return -1.0 if deviation is None else deviation
             return "Unavailable" if deviation is None else f"{deviation:.2f}"
-        value = _values(self.report.rows[index.row()])[index.column()]
+        value = _cell_value(self.report.rows[index.row()], index.column())
         if role == DISPLAY and index.column() in (6, 7):
             return f"{value:.6g}"
         return value
@@ -159,9 +166,13 @@ class ReachFilter(QSortFilterProxyModel):
             return False
         if self.texture and self.texture not in record["textures"]:
             return False
+        if not self.change and not self.search:
+            return True
         changes = board_changes(identity["board"])
         if self.change and self.change not in changes:
             return False
+        if not self.search:
+            return True
         text = _search_text(record, changes)
         return all(term in text.lower() for term in self.search.lower().split())
 
