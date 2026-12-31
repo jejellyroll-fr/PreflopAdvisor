@@ -75,10 +75,20 @@ for reply in reversed(response["rows"]):
     }
     assert set(descriptors.values()) == set(context.legal_actions)
     probabilities = tuple((descriptors[a["action"]], Decimal(str(a["probability"]))) for a in reply["actions"])
-    raise_probability = Decimal("0.6") if context.actor == "BB" else Decimal("0.8") if len(prefix) and prefix[-1]["action"] == "Call" else Decimal("0.2")
+    raise_probability = (
+        Decimal("0.6")
+        if context.actor == "BB"
+        else Decimal("0.8")
+        if len(prefix) and prefix[-1]["action"] == "Call"
+        else Decimal("0.2")
+    )
     first_raise = next(action for action in context.legal_actions if action.kind == "Raise")
     expected = {
-        action: raise_probability if action == first_raise else 1 - raise_probability if action.kind == "Call" else Decimal(0)
+        action: raise_probability
+        if action == first_raise
+        else 1 - raise_probability
+        if action.kind == "Call"
+        else Decimal(0)
         for action in context.legal_actions
     }
     assert len(probabilities) == len(expected) and dict(probabilities) == expected
