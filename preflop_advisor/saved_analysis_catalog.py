@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .config_store import LayeredConfig
+from .paired_reach import PairedReachReport
 from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
 from .preflop_ev_diagnostics import MAX_BYTES as MAX_PREFLOP_EV_BYTES
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
@@ -417,6 +418,67 @@ def saved_from_reach(report: ReachReport, *, cancelled: Callable[[], bool] | Non
         kind="reach report",
         evidence=evidence,
         contexts=_reach_contexts(report, cancelled),
+    )
+
+
+def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
+    """Index the paired evidence without implying certification or grading."""
+    stat = _verified_location(report.path, report.sha256, MAX_BYTES, cancelled)
+    digest = hashlib.sha256()
+    contexts: list[dict[str, str]] = []
+    seen: set[tuple[tuple[str, str], ...]] = set()
+    rows_with_ev = 0
+    ranks, suits = "23456789TJQKA", "cdhs"
+    for row in report.rows:
+        if cancelled and cancelled():
+            raise InterruptedError("Analysis indexing cancelled")
+        key = row["key"]
+        digest.update(json.dumps(key, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+        digest.update(b"\n")
+        context = {
+            "street": "river",
+            "actor": str(key["actor"]),
+            "board": " ".join(ranks[card % 13] + suits[card // 13] for card in key["board"]),
+            "line": json.dumps(key["prefix"], separators=(",", ":"), ensure_ascii=False),
+            "actions": json.dumps(key["actions"], separators=(",", ":"), ensure_ascii=False),
+        }
+        signature = tuple(sorted(context.items()))
+        if signature not in seen:
+            seen.add(signature)
+            contexts.append(context)
+        rows_with_ev += any(
+            isinstance(row.get(study), dict) and row[study].get("ev") is not None for study in ("baseline", "scenario")
+        )
+    document = report.document
+    evidence: dict[str, str | int | float] = {
+        "Utility": document["utility"],
+        "Averaging": document["averaging"],
+        "Warnings": ", ".join(document["warnings"]) or "None declared",
+        "Missing pairs": len(document["missing_pairs"]),
+        "Economic grading": "Unavailable",
+        "Tree navigation": "Unavailable",
+    }
+    for study in ("baseline", "scenario"):
+        for name in ("generation", "tree", "exposure", "policy_exposure", "enforced_lock_exposure"):
+            evidence[f"{study.title()} {name.replace('_', ' ')}"] = document[study][name]
+    return SavedAnalysis(
+        path=str(report.path),
+        artifact_sha256=report.sha256,
+        source_sha256=report.sha256,
+        policy_hash="",
+        context_hash=digest.hexdigest(),
+        dimensions={"schema": document["schema"], "street": "river"},
+        rows=len(report.rows),
+        rows_with_ev=rows_with_ev,
+        context_status="producer-declared",
+        file_mtime_ns=stat.st_mtime_ns,
+        file_size=stat.st_size,
+        file_device=stat.st_dev,
+        file_inode=stat.st_ino,
+        file_ctime_ns=stat.st_ctime_ns,
+        kind="paired reach report",
+        evidence=evidence,
+        contexts=contexts,
     )
 
 
