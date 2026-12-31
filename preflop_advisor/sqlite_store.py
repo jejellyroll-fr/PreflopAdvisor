@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS meta (
 #: Open stores, keyed by folder. One database per tree folder, one connection per process.
 _MAX_OPEN_STORES = 64
 _MAX_FAILED_FOLDERS = 256
+_PUBLISHED_CACHE_LOCK_TIMEOUT = 30.0
 _STORES: OrderedDict[str, "TreeStore"] = OrderedDict()
 
 #: Folders whose build failed, and the fingerprint it failed on. Keeps a failure from
@@ -113,6 +114,10 @@ _REGISTRY_EPOCH = 0
 #: ``update(done, total)`` and ``close()``. Left unset everywhere else, so this module
 #: never imports a toolkit and stays usable from tests and scripts.
 _PROGRESS_FACTORY: ProgressFactory | None = None
+
+
+class _PublishedCacheBusy(sqlite3.OperationalError):
+    """Another process holds the published-cache build lock."""
 
 
 @contextmanager
@@ -226,10 +231,13 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
                 _FOLDER_EPOCHS.pop(folder, None)
                 if not_invalidated:
                     logger.warning("No SQLite store for %s (%s); reading range files instead", folder, error)
-                    _FAILED[folder] = fingerprint
-                    _FAILED.move_to_end(folder)
-                    while len(_FAILED) > _MAX_FAILED_FOLDERS:
-                        _FAILED.popitem(last=False)
+                    # Lock contention is transient. A later lookup must be
+                    # allowed to use the cache built by the other process.
+                    if not isinstance(error, _PublishedCacheBusy):
+                        _FAILED[folder] = fingerprint
+                        _FAILED.move_to_end(folder)
+                        while len(_FAILED) > _MAX_FAILED_FOLDERS:
+                            _FAILED.popitem(last=False)
             return None
         except BaseException:
             if store is not None:
@@ -584,8 +592,15 @@ class TreeStore:
         _check_generation_cache_path(Path(self.db_path))
         os.makedirs(cache_dir, exist_ok=True)
         _check_generation_cache_path(Path(self.db_path))
-        with contextlib.closing(sqlite3.connect(os.path.join(cache_dir, "build-lock.db"), timeout=30)) as lock:
-            lock.execute("BEGIN IMMEDIATE")
+        with contextlib.closing(
+            sqlite3.connect(os.path.join(cache_dir, "build-lock.db"), timeout=_PUBLISHED_CACHE_LOCK_TIMEOUT)
+        ) as lock:
+            try:
+                lock.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as error:
+                if str(error).lower() in ("database is locked", "database table is locked"):
+                    raise _PublishedCacheBusy(str(error)) from error
+                raise
             try:
                 self.fingerprint = self._build_if_needed()
             finally:
