@@ -76,6 +76,46 @@ def test_cancelled_summary_is_not_cached():
     assert report.summary().frequencies[1][1] == pytest.approx(0.65)
 
 
+def test_export_can_cancel_during_selected_summary(tmp_path, monkeypatch):
+    from preflop_advisor import reach_report
+    from preflop_advisor.reach_report_dialog import _write_reach_selection
+
+    report = load_reach_report(GOLDEN)
+    destination = tmp_path / "selection.json"
+    destination.write_text("previous", encoding="utf-8")
+    original = reach_report._summarize_rows
+    in_summary = False
+    checks = 0
+
+    def summarize(*args, **kwargs):
+        nonlocal in_summary
+        in_summary = True
+        return original(*args, **kwargs)
+
+    def cancelled():
+        nonlocal checks
+        if in_summary:
+            checks += 1
+        return checks >= 3
+
+    monkeypatch.setattr(reach_report, "_summarize_rows", summarize)
+    with pytest.raises(InterruptedError):
+        _write_reach_selection(report, str(destination), [0, 1], cancelled)
+    assert checks == 3
+    assert destination.read_text(encoding="utf-8") == "previous"
+    assert list(tmp_path.iterdir()) == [destination]
+
+
+def test_selection_and_summary_check_cancellation_before_processing():
+    report = load_reach_report(GOLDEN)
+    with pytest.raises(InterruptedError):
+        report.selection([0, 1], lambda: True)
+    with pytest.raises(InterruptedError):
+        report.summary([0, 1], lambda: True)
+    with pytest.raises(InterruptedError):
+        report.summary(None, lambda: True)
+
+
 @pytest.mark.parametrize("change", ["weight", "aggregate", "action", "duplicate", "blocker", "generation"])
 def test_invalid_reports_are_refused(tmp_path, change):
     data = document()

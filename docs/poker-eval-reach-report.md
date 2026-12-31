@@ -46,6 +46,8 @@ selections have no frequency or EV estimate. The report is
 descriptive. It cannot establish a full continuation or enable economic grading
 or training without an independently eligible provider. Missing EVs remain
 unavailable.
+Cancellation is checked while selecting and summarizing rows as well as while
+writing the export. A cancelled export leaves the destination unchanged.
 
 The synthetic golden fixture in `tests/fixtures/poker-eval/reach` was produced
 from `research/runout_strategy_reports/example.json` at poker-eval commit
