@@ -7,12 +7,15 @@ import hashlib
 import json
 import math
 import struct
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 _RANKS = "23456789TJQKA"
 _SUITS = "cdhs"
+MAX_POLICY_BYTES = 16 * 1024 * 1024
+MAX_MANIFEST_BYTES = 64 * 1024
 _ORDER = (
     "combo_policy_rows[combo_index] aligns with ranges[actor].combos[combo_index] in ascending numeric "
     "cards_mask order; the exporter applies an explicit permutation from solver-declared range order."
@@ -309,19 +312,34 @@ def _decisions(
 
 
 def inspect_native_turn_policy(
-    policy_path: Path, manifest_path: Path, *, trusted_manifest_sha256: str
+    policy_path: Path,
+    manifest_path: Path,
+    *,
+    trusted_manifest_sha256: str,
+    cancelled: Callable[[], bool] | None = None,
 ) -> NativeTurnInspection:
     """Inspect one manifest-bound v2 export. This does not certify EV, reach or convergence."""
-    manifest, manifest_hash = _read_json(manifest_path, 64 * 1024)
+
+    def check_cancelled() -> None:
+        if cancelled is not None and cancelled():
+            raise InterruptedError("native policy inspection cancelled")
+
+    check_cancelled()
+    manifest, manifest_hash = _read_json(manifest_path, MAX_MANIFEST_BYTES)
     if manifest_hash != trusted_manifest_sha256:
         raise ValueError("native manifest digest mismatch")
-    native, policy_hash = _read_json(policy_path, 16 * 1024 * 1024)
+    native, policy_hash = _read_json(policy_path, MAX_POLICY_BYTES)
     _check_contract(native, manifest, policy_hash)
     settings = _settings(native, manifest)
     hands = _hands(native, _board_mask(settings.board))
-    pairs = sum(not (a & b) and wa > 0 and wb > 0 for _, a, wa in hands[0] for _, b, wb in hands[1])
+    pairs = 0
+    for _, a, wa in hands[0]:
+        check_cancelled()
+        pairs += sum(not (a & b) and wa > 0 and wb > 0 for _, b, wb in hands[1])
     if not pairs:
         raise ValueError("native ranges have no compatible positive-weight pair")
+    decisions = _decisions(native, manifest, hands)
+    check_cancelled()
     return NativeTurnInspection(
         policy_hash,
         manifest_hash,
@@ -338,7 +356,7 @@ def inspect_native_turn_policy(
         settings.iterations,
         settings.target_reached,
         pairs,
-        _decisions(native, manifest, hands),
+        decisions,
     )
 
 

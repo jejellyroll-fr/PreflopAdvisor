@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from .config_store import LayeredConfig
 from .history import TrainingHistory
+from .native_turn_policy import NativeTurnInspection, inspect_native_turn_policy
 from .node_explorer_panel import NodeExplorerPanel
 from .poker_eval_analysis import AnalysisInspection, AnalysisRow, inspect_analysis_jsonl
 from .preflop_ev_diagnostics import PreflopEVDiagnostics, inspect_preflop_ev, is_preflop_ev
@@ -32,6 +34,7 @@ from .published_explorer import PublishedExplorer, published_explorer
 from .reach_report import load_reach_report
 from .reach_report_dialog import ReachReportDialog
 from .saved_analysis_catalog import (
+    NATIVE_TURN_KIND,
     SavedAnalysis,
     analysis_filter_fields,
     filter_analyses,
@@ -42,6 +45,7 @@ from .saved_analysis_catalog import (
     saved_from_publication,
     saved_from_reach,
 )
+from .saved_native_turn import saved_from_native_turn
 from .settings import ConfigSource
 from .strategy_generation import MANIFEST_NAME, PinnedGeneration, pin_saved_generation
 from .trainer import Spot
@@ -91,6 +95,40 @@ class AnalysisPreviewDialog(QDialog):
         layout.addWidget(self.table)
 
 
+class NativeTurnPreviewDialog(QDialog):
+    """Display only the frequencies present in a verified native turn export."""
+
+    def __init__(self, inspection: NativeTurnInspection, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Native turn policy diagnostics")
+        self.resize(850, 500)
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            QLabel(
+                f"Read only · {inspection.board} · {inspection.iterations}/{inspection.iteration_budget} iterations\n"
+                f"Producer target reached: {inspection.target_reached} · No verified reach, EV or navigation."
+            )
+        )
+        rows = inspection.decisions[:PREVIEW_ROWS]
+        self.table = QTableWidget(len(rows), 4, self)
+        self.table.setHorizontalHeaderLabels(("Actor", "Facing bet", "Private mask", "Frequencies"))
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        for index, row in enumerate(rows):
+            frequencies = (
+                " / ".join(
+                    f"{action} {probability:.2%}"
+                    for action, probability in zip(row.actions, row.probabilities, strict=True)
+                )
+                if row.probabilities is not None
+                else "Unavailable"
+            )
+            for column, value in enumerate((str(row.actor), str(row.facing_bet), row.cards_mask, frequencies)):
+                self.table.setItem(index, column, QTableWidgetItem(value))
+        self.table.resizeColumnsToContents()
+        layout.addWidget(QLabel(f"Showing {len(rows)} of {len(inspection.decisions)} policy rows"))
+        layout.addWidget(self.table)
+
+
 class AnalysisIndexJob(QThread):
     completed = Signal(object, object)
     failed = Signal(str)
@@ -103,15 +141,22 @@ class AnalysisIndexJob(QThread):
         preview: bool = False,
         explore_target: SavedAnalysis | None = None,
         tree_reader_configs: ConfigSource | None = None,
+        native_manifest: str | None = None,
+        native_digest: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.path = path
         self.preview = preview
         self.explore_target = explore_target
         self.tree_reader_configs = tree_reader_configs
+        self.native_manifest = native_manifest
+        self.native_digest = native_digest
 
     def run(self) -> None:
         try:
+            if self.native_manifest is not None:
+                self._run_native()
+                return
             if self._run_publication():
                 return
             if Path(self.path).suffix.lower() == ".json":
@@ -134,6 +179,17 @@ class AnalysisIndexJob(QThread):
             return
         except (OSError, ValueError) as error:
             self.failed.emit(str(error))
+
+    def _run_native(self) -> None:
+        if self.native_manifest is None or self.native_digest is None:
+            raise ValueError("A trusted native manifest digest is required")
+        policy, manifest = Path(self.path), Path(self.native_manifest)
+        inspection = inspect_native_turn_policy(
+            policy, manifest, trusted_manifest_sha256=self.native_digest, cancelled=self.isInterruptionRequested
+        )
+        entry = saved_from_native_turn(policy, manifest, inspection, cancelled=self.isInterruptionRequested)
+        if not self.isInterruptionRequested():
+            self.completed.emit(entry, inspection if self.preview else None)
 
     def _run_publication(self) -> bool:
         if self.explore_target is not None and self.tree_reader_configs is not None:
@@ -231,6 +287,7 @@ class SavedAnalysisDialog(QDialog):
         for label, action in (
             ("Index file…", self.index_file),
             ("Index publication…", self.index_publication),
+            ("Index native turn…", self.index_native_turn),
             ("Inspect", self.inspect_selected),
             ("Rescan", self.rescan),
             ("Relocate…", self.relocate),
@@ -355,6 +412,26 @@ class SavedAnalysisDialog(QDialog):
         if path:
             self.start_scan(path, "index", None)
 
+    def _choose_native_turn(self) -> tuple[str, str, str] | None:
+        policy, _ = QFileDialog.getOpenFileName(self, "Select native turn policy", "", "JSON files (*.json)")
+        if not policy:
+            return None
+        manifest, _ = QFileDialog.getOpenFileName(self, "Select native turn manifest", "", "JSON files (*.json)")
+        if not manifest:
+            return None
+        digest, accepted = QInputDialog.getText(
+            self, "Trusted manifest digest", "Enter the independently trusted manifest SHA-256."
+        )
+        if not accepted:
+            return None
+        return policy, manifest, digest.strip()
+
+    def index_native_turn(self) -> None:
+        selection = self._choose_native_turn()
+        if selection:
+            policy, manifest, digest = selection
+            self.start_scan(policy, "index", None, native_manifest=manifest, native_digest=digest)
+
     def inspect_selected(self) -> None:
         entry = self.selected()
         if entry:
@@ -366,11 +443,17 @@ class SavedAnalysisDialog(QDialog):
     def rescan(self) -> None:
         entry = self.selected()
         if entry:
-            self.start_scan(entry.path, "index", None)
+            self.start_scan(entry.path, "index", entry if entry.kind == NATIVE_TURN_KIND else None)
 
     def relocate(self) -> None:
         entry = self.selected()
         if entry is None:
+            return
+        if entry.kind == NATIVE_TURN_KIND:
+            selection = self._choose_native_turn()
+            if selection:
+                policy, manifest, digest = selection
+                self.start_scan(policy, "relocate", entry, native_manifest=manifest, native_digest=digest)
             return
         path, _ = QFileDialog.getOpenFileName(
             self, "Locate the same analysis", "", "Analysis reports (*.jsonl *.json);;All files (*)"
@@ -378,16 +461,29 @@ class SavedAnalysisDialog(QDialog):
         if path:
             self.start_scan(path, "relocate", entry)
 
-    def start_scan(self, path: str, operation: str, target: SavedAnalysis | None) -> None:
+    def start_scan(
+        self,
+        path: str,
+        operation: str,
+        target: SavedAnalysis | None,
+        *,
+        native_manifest: str | None = None,
+        native_digest: str | None = None,
+    ) -> None:
         if self.job is not None:
             return
         self.operation, self.target = operation, target
+        if target is not None and target.kind == NATIVE_TURN_KIND and native_manifest is None:
+            native_manifest = str(target.evidence["Native manifest path"])
+            native_digest = str(target.evidence["Trusted manifest SHA-256"])
         self.job = AnalysisIndexJob(
             path,
             self,
             preview=operation == "inspect",
             explore_target=target if operation == "explore" else None,
             tree_reader_configs=self.tree_reader_configs,
+            native_manifest=native_manifest,
+            native_digest=native_digest,
         )
         self.job.completed.connect(self.scan_completed)
         self.job.failed.connect(self.scan_failed)
@@ -452,7 +548,9 @@ class SavedAnalysisDialog(QDialog):
         dialog.exec()
 
     def show_inspection(
-        self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | PreflopEVDiagnostics | None
+        self,
+        entry: SavedAnalysis,
+        preview: AnalysisPreview | PublishedExplorer | PreflopEVDiagnostics | NativeTurnInspection | None,
     ) -> None:
         if entry.kind == "published strategy generation":
             self.show_manifest(entry)
@@ -462,14 +560,20 @@ class SavedAnalysisDialog(QDialog):
             AnalysisPreviewDialog(entry, preview, self).exec()
         elif isinstance(preview, PreflopEVDiagnostics):
             PreflopEVDialog(preview, self).exec()
+        elif isinstance(preview, NativeTurnInspection):
+            NativeTurnPreviewDialog(preview, self).exec()
 
     def _matches_selected_artifact(self, entry: SavedAnalysis) -> bool:
         if self.operation not in {"inspect", "relocate", "explore"} or self.target is None:
             return True
-        return entry.artifact_sha256 == self.target.artifact_sha256
+        return entry.artifact_sha256 == self.target.artifact_sha256 and (
+            self.target.kind != NATIVE_TURN_KIND or entry.context_hash == self.target.context_hash
+        )
 
     def scan_completed(
-        self, entry: SavedAnalysis, preview: AnalysisPreview | PublishedExplorer | PreflopEVDiagnostics | None
+        self,
+        entry: SavedAnalysis,
+        preview: AnalysisPreview | PublishedExplorer | PreflopEVDiagnostics | NativeTurnInspection | None,
     ) -> None:
         if self.job is None or self.job.isInterruptionRequested():
             return

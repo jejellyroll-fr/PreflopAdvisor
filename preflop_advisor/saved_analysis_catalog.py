@@ -19,6 +19,7 @@ from .reach_report import MAX_BYTES, ReachReport
 from .strategy_generation import MANIFEST_NAME, MAX_MANIFEST_BYTES, current_generation_manifest, verify_generation
 
 SECTION = "SavedAnalysis"
+NATIVE_TURN_KIND = "native turn policy diagnostic"
 
 # Hashes identify exact producer-declared components. They do not reveal their values.
 FILTER_LABELS = {
@@ -105,7 +106,34 @@ class SavedAnalysis:
         identity = (self.file_device, self.file_inode, self.file_ctime_ns)
         if any(value is None for value in identity):
             return "unverified"
-        return "available" if (stat.st_dev, stat.st_ino, stat.st_ctime_ns) == identity else "changed"
+        if (stat.st_dev, stat.st_ino, stat.st_ctime_ns) != identity:
+            return "changed"
+        if self.kind == NATIVE_TURN_KIND:
+            return self._native_manifest_status()
+        return "available"
+
+    def _native_manifest_status(self) -> str:
+        path = self.evidence.get("Native manifest path")
+        if not isinstance(path, str):
+            return "manifest unverified"
+        try:
+            stat = Path(path).stat()
+        except OSError:
+            return "manifest missing"
+        expected = tuple(
+            self.evidence.get(key)
+            for key in (
+                "Manifest file size",
+                "Manifest file mtime ns",
+                "Manifest file device",
+                "Manifest file inode",
+                "Manifest file ctime ns",
+            )
+        )
+        if None in expected:
+            return "manifest unverified"
+        actual = (stat.st_size, stat.st_mtime_ns, stat.st_dev, stat.st_ino, stat.st_ctime_ns)
+        return "available" if actual == expected else "manifest changed"
 
     def searchable(self) -> str:
         return " ".join(

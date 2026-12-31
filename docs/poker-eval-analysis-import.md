@@ -115,6 +115,15 @@ independent convergence certificate or multi-street policy. It cannot enable
 economic grading, weighted reach aggregation or tree navigation. Its format
 remains separate from the `pe-strategy-analysis-row/v1` importer.
 
+The Simulations saved-analysis catalog can index this pair with **Index native
+turn…**. Select the policy and manifest and enter the manifest SHA-256 obtained
+from an independently trusted source. The catalog retains both file locations
+and rechecks the digest when opening the diagnostic preview. Relocation
+requires the same policy and manifest identity. A missing or changed manifest
+is shown in the location status. The preview is read-only and shows at most
+100 rows. The reported target status is producer evidence and does not unlock
+practice, economic grading or tree navigation.
+
 ## Preflop action EV diagnostics
 
 Analytics → Inspect poker-eval analysis also accepts the
