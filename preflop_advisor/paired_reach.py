@@ -232,7 +232,7 @@ def _check_paired_chance(row: dict[str, Any]) -> None:
         raise ValueError("invalid paired evidence")
     a = _number(baseline.get("chance"), "chance", maximum=1)
     b = _number(scenario.get("chance"), "chance", maximum=1)
-    if abs(a - b) > 1e-12:
+    if not math.isclose(a, b, rel_tol=1e-9, abs_tol=0.0):
         raise ValueError("paired chance weights differ")
 
 
@@ -275,6 +275,71 @@ def _collect_rows(
     return seen, missing, missing_policy, evidence
 
 
+def _common_weights(
+    rows: list[dict[str, Any]], reference: str, cancelled: Callable[[], bool]
+) -> tuple[float, list[tuple[float, dict[str, Any]]], bool]:
+    weights = []
+    matched = []
+    complete = True
+    for row in rows:
+        if cancelled():
+            raise InterruptedError()
+        ref = row.get(reference)
+        if ref is None:
+            complete = False
+            continue
+        weight = ref["chance"] * ref["reach"] * ref["bet_probability"]
+        weights.append(weight)
+        known = all(
+            row.get(study) is not None and row[study].get("frequencies") is not None
+            for study in ("baseline", "scenario")
+        )
+        if known:
+            matched.append((weight, row))
+        elif weight > 0:
+            complete = False
+    return math.fsum(weights), matched, complete
+
+
+def _check_common_study(study: Any, name: str, matched: list[tuple[float, dict[str, Any]]], mass: float) -> None:
+    if not isinstance(study, dict):
+        raise ValueError("invalid common reference study")
+    if not mass:
+        if study.get("frequencies") is not None or study.get("conditional_action_ev") is not None:
+            raise ValueError("zero common exposure cannot have an aggregate")
+        return
+    positive = [(weight, row[name]) for weight, row in matched if weight > 0]
+    size = len(positive[0][1]["key"]["actions"])
+    frequencies = [math.fsum(w * row["frequencies"][i] for w, row in positive) / mass for i in range(size)]
+    _check_vector(study.get("frequencies"), frequencies, "common frequencies")
+    if any(row.get("ev") is None for _, row in positive):
+        if study.get("conditional_action_ev") is not None:
+            raise ValueError("common EV aggregate lacks evidence")
+    else:
+        ev = [math.fsum(w * row["ev"][i] for w, row in positive) / mass for i in range(size)]
+        _check_vector(study.get("conditional_action_ev"), ev, "common conditional EV")
+
+
+def _check_common_reference(
+    document: dict[str, Any], rows: list[dict[str, Any]], cancelled: Callable[[], bool]
+) -> None:
+    common = document.get("common_reference")
+    if common is None:
+        return
+    if not isinstance(common, dict) or common.get("reference") not in ("baseline", "scenario"):
+        raise ValueError("invalid common reference")
+    if common.get("scope") != "matched policies under reference exposure":
+        raise ValueError("invalid common reference scope")
+    total, matched, complete = _common_weights(rows, common["reference"], cancelled)
+    covered = math.fsum(weight for weight, _ in matched)
+    _check_number(common.get("reference_exposure"), total, "reference exposure")
+    _check_number(common.get("matched_exposure"), covered, "matched exposure")
+    if type(common.get("complete")) is not bool or common["complete"] != complete:
+        raise ValueError("common reference completeness does not match rows")
+    for name in ("baseline", "scenario"):
+        _check_common_study(common.get(name), name, matched, covered)
+
+
 def _check_header(document: Any) -> None:
     if not isinstance(document, dict):
         raise ValueError("unsupported paired reach report")
@@ -314,4 +379,5 @@ def load_paired_reach(path: str | Path, cancelled: Callable[[], bool] = lambda: 
         _check_study(document.get(study), entries, seen)
     if document["baseline"]["tree"] != document["scenario"]["tree"]:
         raise ValueError("paired tree identities differ")
+    _check_common_reference(document, rows, cancelled)
     return PairedReachReport(resolved, digest, document, tuple(rows))
