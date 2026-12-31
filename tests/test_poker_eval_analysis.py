@@ -314,6 +314,25 @@ def test_weighted_conditional_ev_mean_stays_finite_for_large_finite_rows(tmp_pat
     )
 
 
+def test_tiny_positive_priced_reach_retains_conditional_evs(tmp_path):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 1e-300, [1.0, 0.0, 0.0], with_ev=True),
+        exact_reach_row(1, "0x000000000000001e", 1e300, [0.0, 1.0, 0.0]),
+    ]
+    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+    assert summary.weighted_ev_coverage == 0.0  # Below the representable float range.
+    assert summary.weighted_conditional_action_evs == (("fold", 1.0), ("call", 2.0), ("raise_to:2bb", 3.0))
+
+
+def test_ev_coverage_preserves_representable_subnormal_totals():
+    from preflop_advisor.poker_eval_analysis import _ev_coverage
+
+    assert 1e-300 / 1e24 == 0
+    assert _ev_coverage(1, 20, 1e24, 1e-300) == 2e-323
+    assert _ev_coverage(0, 0, 0, 0) is None
+    assert _ev_coverage(1, 0, 1, 0) == 0
+
+
 def test_bound_conditional_ev_is_preserved_but_never_becomes_a_grade(tmp_path):
     item = row(
         0,
