@@ -192,8 +192,7 @@ def _pin_verified_generation(
     )
 
 
-def publication_economic_context_complete(context: Mapping[str, Any]) -> bool:
-    """Require the producer to declare the seats and units used to price EVs."""
+def _publication_seats_valid(context: Mapping[str, Any]) -> bool:
     seats = context.get("seat_order")
     known_seats = {"UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BU", "BTN", "SB", "BB"}
     if (
@@ -202,18 +201,30 @@ def publication_economic_context_complete(context: Mapping[str, Any]) -> bool:
         or not all(isinstance(seat, str) and seat in known_seats for seat in seats)
         or len(set(seats)) != len(seats)
         or tuple(seats[-2:]) != ("SB", "BB")
-        or ("seats" in context and (type(context["seats"]) is not int or context["seats"] != len(seats)))
     ):
         return False
+    count = context.get("seats", len(seats))
+    return type(count) is int and count == len(seats)
+
+
+def _finite_context_number(value: Any, *, allow_zero: bool = False) -> bool:
+    if type(value) not in (int, float):
+        return False
     try:
-        dimensions_valid = all(
-            type(context.get(key)) in (int, float) and math.isfinite(context[key]) and context[key] > 0
-            for key in ("stack_bb", "chips_per_bb")
-        )
-        ante = context.get("ante_bb")
-        return dimensions_valid and (ante is None or (type(ante) in (int, float) and math.isfinite(ante) and ante >= 0))
+        return math.isfinite(value) and (value >= 0 if allow_zero else value > 0)
     except OverflowError:
         return False
+
+
+def publication_economic_context_complete(context: Mapping[str, Any]) -> bool:
+    """Require the producer to declare the seats and units used to price EVs."""
+    ante = context.get("ante_bb")
+    return (
+        _publication_seats_valid(context)
+        and _finite_context_number(context.get("stack_bb"))
+        and _finite_context_number(context.get("chips_per_bb"))
+        and (ante is None or _finite_context_number(ante, allow_zero=True))
+    )
 
 
 def publication_source_complete(manifest: dict[str, Any]) -> bool:
