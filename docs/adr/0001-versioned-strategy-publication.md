@@ -131,6 +131,9 @@ Complete Monker validation currently supports PLO/PLO4/PLO8 and PLO5.
 Every hand must have the card count declared by the game. The manifest records
 the validated count. Older manifests without this count remain inspectable,
 and must be republished to establish game-aware economic eligibility.
+Readers also compare the selected tree's game, seats, stack, EV units and ante
+with the publication's declared values when present. A mismatch prevents reads
+and reports the conflicting field.
 
 The producer remains responsible for the truth of its completion assertion.
 The local manifest is unsigned and assumes a trusted publisher. Structural

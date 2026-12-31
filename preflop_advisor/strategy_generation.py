@@ -68,6 +68,7 @@ class PinnedGeneration:
     file_versions: dict[str, tuple[int, int, int, int, int]] = field(default_factory=dict, repr=False, compare=False)
     manifest_version: tuple[int, int, int, int, int] | None = field(default=None, repr=False, compare=False)
     source: str = field(default="", compare=False)
+    declared_context: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @property
     def identity(self) -> str:
@@ -182,6 +183,7 @@ def _pin_verified_generation(
         hashes,
         manifest_version=version,
         source=str(manifest["provenance"]["source"]),
+        declared_context=dict(manifest["context"]),
     )
 
 

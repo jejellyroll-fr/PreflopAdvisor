@@ -184,6 +184,45 @@ def test_manifest_cannot_claim_a_different_validated_card_count(tmp_path):
         pin_current_generation(repository)
 
 
+@pytest.mark.parametrize("field", ["game", "seats", "stack_bb", "chips_per_bb", "ante_bb", "seat_order"])
+def test_published_strategy_cannot_be_read_in_a_different_context(tmp_path, tree_configs, field):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    context = {
+        "game": "PLO4",
+        "seats": 2,
+        "seat_order": ["SB", "BB"],
+        "stack_bb": 100,
+        "chips_per_bb": 2000,
+        "ante_bb": 0,
+    }
+    completion = declaration(source) | {"context_id": _context_id(context)}
+    publish_generation(source, repository, context=context, provenance=PROVENANCE, completion=completion)
+    tree = {"plrs": 2, "folder": str(repository), "game": "PLO", "bb": 100, "ante": 0}
+    configs = dict(tree_configs) | {"chipsperbb": 2000}
+    node = node_for("SB", [])
+    assert not strategy_issue(provider_for(tree, configs).strategy(node, REFERENCE_HAND))
+    if field == "game":
+        tree["game"] = "PLO5"
+    elif field == "seats":
+        tree["plrs"] = 3
+    elif field == "stack_bb":
+        tree["bb"] = 50
+    elif field == "chips_per_bb":
+        configs["chipsperbb"] = 1000
+    elif field == "ante_bb":
+        tree["ante"] = 1
+    else:
+        tree["plrs"] = 3
+        context["seat_order"] = ["BB", "SB"]
+        completion = declaration(source) | {"context_id": _context_id(context)}
+        publish_generation(source, repository, context=context, provenance=PROVENANCE, completion=completion)
+        tree["plrs"] = 2
+    provider = provider_for(tree, configs)
+    assert not provider.strategy(node, REFERENCE_HAND)
+    assert field in (provider.last_diagnostic or "")
+
+
 @pytest.mark.parametrize("use_database", ["yes", "no"])
 def test_bom_prefixed_ranges_are_read_after_validation(tmp_path, tree_configs, use_database):
     source = setup_source(tmp_path)
