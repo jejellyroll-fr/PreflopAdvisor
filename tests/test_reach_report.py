@@ -161,6 +161,17 @@ def test_export_rejects_invalid_source_indices(indices):
         load_reach_report(GOLDEN).selection(indices)
 
 
+@pytest.mark.parametrize("index", [-1, 2, True, 1.0, "1", None])
+def test_all_evidence_queries_reject_invalid_source_indices(index):
+    report = load_reach_report(GOLDEN)
+    with pytest.raises(ValueError, match="source row index"):
+        report.summary([index])
+    with pytest.raises(ValueError, match="source row index"):
+        report.deviation_pp(index)
+    with pytest.raises(ValueError, match="source row index"):
+        report.selection([index])
+
+
 def test_zero_exposure_has_no_comparison_or_ev_coverage(tmp_path):
     data = document()
     data["rows"][0].update(target_mass=0, exposure=0)
