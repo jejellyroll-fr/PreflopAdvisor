@@ -201,8 +201,8 @@ def test_frequency_only_concrete_rows_do_not_invent_action_values(tmp_path):
 
 def test_weighted_summary_uses_only_verified_exact_reach_and_reports_ev_coverage(tmp_path):
     rows = [
-        exact_reach_row(0, "0x000000000000000f", 1.0, [1.0, 0.0, 0.0]),
-        exact_reach_row(1, "0x000000000000001e", 3.0, [0.0, 1.0, 0.0], with_ev=True),
+        exact_reach_row(0, "0x000000000000000f", 0.25, [1.0, 0.0, 0.0]),
+        exact_reach_row(1, "0x000000000000001e", 0.75, [0.0, 1.0, 0.0], with_ev=True),
     ]
 
     summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
@@ -217,6 +217,32 @@ def test_weighted_summary_uses_only_verified_exact_reach_and_reports_ev_coverage
     assert summary.weighted_ev_coverage == 0.75
     assert summary.weighted_conditional_action_evs == (("fold", 1.0), ("call", 2.0), ("raise_to:2bb", 3.0))
     assert summary.conditional_ev_status == "diagnostic-only"
+
+
+@pytest.mark.parametrize("weights", [(1.1,), (1e300,), (0.6, 0.5)])
+def test_exact_joint_reach_cannot_exceed_context_probability(tmp_path, weights):
+    rows = [
+        exact_reach_row(i, f"0x{15 << i:016x}", weight, [1.0, 0.0, 0.0])
+        for i, weight in enumerate(weights)
+    ]
+    with pytest.raises(AnalysisImportError, match="exact joint reach mass exceeds one"):
+        inspect_analysis_jsonl(write_rows(tmp_path, rows))
+
+
+def test_exact_joint_reach_allows_rounding_without_renormalizing(tmp_path):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 0.4, [1.0, 0.0, 0.0]),
+        exact_reach_row(1, "0x000000000000001e", 0.6000000005, [0.0, 1.0, 0.0]),
+    ]
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, rows))
+    assert [row.reach_weight for row in inspection.iter_rows()] == [0.4, 0.6000000005]
+
+
+def test_unverified_weights_are_not_treated_as_probabilities(tmp_path):
+    item = row(0, weight_kind="range_prior", weight_semantics_status="caller_declared_unverified", reach_weight=3.0)
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+    assert next(inspection.iter_rows()).reach_weight == 3.0
+    assert inspection.weighted_summary().weighted_action_probabilities is None
 
 
 def test_producer_scoring_capabilities_are_preserved_without_enabling_grading(tmp_path):
@@ -298,8 +324,8 @@ def test_weighted_summary_reports_zero_reach_mass_without_dividing_by_zero(tmp_p
 
 def test_weighted_conditional_ev_mean_stays_finite_for_large_finite_rows(tmp_path):
     rows = [
-        exact_reach_row(0, "0x000000000000000f", 1.0, [1.0, 0.0, 0.0], with_ev=True),
-        exact_reach_row(1, "0x000000000000001e", 1.0, [0.0, 1.0, 0.0], with_ev=True),
+        exact_reach_row(0, "0x000000000000000f", 0.5, [1.0, 0.0, 0.0], with_ev=True),
+        exact_reach_row(1, "0x000000000000001e", 0.5, [0.0, 1.0, 0.0], with_ev=True),
     ]
     for item in rows:
         for action in item["action_probabilities"]:
@@ -316,11 +342,11 @@ def test_weighted_conditional_ev_mean_stays_finite_for_large_finite_rows(tmp_pat
 
 def test_tiny_positive_priced_reach_retains_conditional_evs(tmp_path):
     rows = [
-        exact_reach_row(0, "0x000000000000000f", 1e-300, [1.0, 0.0, 0.0], with_ev=True),
-        exact_reach_row(1, "0x000000000000001e", 1e300, [0.0, 1.0, 0.0]),
+        exact_reach_row(0, "0x000000000000000f", 1e-320, [1.0, 0.0, 0.0], with_ev=True),
+        exact_reach_row(1, "0x000000000000001e", 1.0, [0.0, 1.0, 0.0]),
     ]
     summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
-    assert summary.weighted_ev_coverage == 0.0  # Below the representable float range.
+    assert summary.weighted_ev_coverage == 1e-320
     assert summary.weighted_conditional_action_evs == (("fold", 1.0), ("call", 2.0), ("raise_to:2bb", 3.0))
 
 
