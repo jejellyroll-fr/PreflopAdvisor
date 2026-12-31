@@ -211,8 +211,10 @@ cd /tmp/preflop-bench-c970
 
 The published-cache series retains the host class `local-arm64` used by its
 baseline. The tier series uses `local-macos-arm64`. Both reports identify the
-same Apple M5, macOS and software versions. The published-cache schema does
-not record a cache-state field. Its reader clears the private cache before
+same Apple M5, macOS and software versions. The original published-cache schema does
+not record a cache-state field. The archive adds the verified cache state and
+equivalent tier host label under `archive_metadata`, preserving the original settings.
+Its reader clears the private cache before
 each cold build and clears the in-process store before each warm reopen.
 The [measurement conditions](../benchmarks/strategy/sqlite-optimized-macos-arm64-20261231/published-cache-conditions.json)
 record these details alongside the original report.

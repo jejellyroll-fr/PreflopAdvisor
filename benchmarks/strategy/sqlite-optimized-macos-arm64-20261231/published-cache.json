@@ -2,6 +2,11 @@
   "schema": "preflopadvisor-published-cache-benchmark/v1",
   "revision": "c97026bb046b62ad04682eb87472d88e056134d7",
   "working_tree_dirty": false,
+  "archive_metadata": {
+    "cache_state": "isolated-cold-and-warm",
+    "tier_host_class": "local-macos-arm64",
+    "note": "The original host class was local-arm64. Both series ran on the same Apple M5 host."
+  },
   "environment": {
     "os": "macOS-27.0.1-arm64-arm-64bit",
     "machine": "arm64",
