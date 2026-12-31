@@ -20,6 +20,7 @@ from .strategy import DISTRIBUTION_TOLERANCE
 SCHEMA = "monker-complete-rng/v1"
 _FILE = re.compile(r"[0-9]+(?:\.[0-9]+)*\.rng")
 _HAND = re.compile(r"(?:[AKQJT98765432]|\([AKQJT98765432]{2,5}\))+")
+_SUITED = re.compile(r"\(([AKQJT98765432]+)\)")
 
 
 class DistributionError(ValueError):
@@ -91,6 +92,19 @@ def _validate_action_file(name: Any, prefix: str, actual: dict[str, str], seen: 
     seen.add(name)
 
 
+def _valid_hand(hand: str) -> bool:
+    """Check that each suit group can represent distinct physical cards."""
+    if not _HAND.fullmatch(hand):
+        return False
+    groups = _SUITED.findall(hand)
+    singles = _SUITED.sub("", hand)
+    return (
+        len(singles) + sum(map(len, groups)) in (4, 5)
+        and len(singles) + len(groups) <= 4
+        and all(len(set(group)) == len(group) for group in groups)
+    )
+
+
 def _rows(path: Path) -> Iterator[tuple[str, float]]:
     with path.open(encoding="utf-8-sig") as source:
         line_number = 0
@@ -102,7 +116,7 @@ def _rows(path: Path) -> Iterator[tuple[str, float]]:
             hand = hand_line.strip()
             value_line = source.readline()
             line_number += 1
-            if not _HAND.fullmatch(hand) or sum(c in "AKQJT98765432" for c in hand) not in (4, 5):
+            if not _valid_hand(hand):
                 raise DistributionError(f"{path.name}:{line_number - 1}: invalid hand")
             try:
                 key = normalize_monker_hand(hand)
@@ -122,12 +136,18 @@ def validate_distributions(root: Path, declaration: dict[str, Any]) -> None:
             connection.execute(
                 "CREATE TABLE rows (hand TEXT, action INTEGER, frequency REAL, PRIMARY KEY(hand, action)) WITHOUT ROWID"
             )
+            hand_size: int | None = None
             for prefix, names in declaration["nodes"].items():
                 connection.execute("DELETE FROM rows")
                 for action, name in enumerate(names):
                     count = 0
                     try:
                         for hand, frequency in _rows(root / name):
+                            size = sum(char in "AKQJT98765432" for char in hand)
+                            if hand_size is None:
+                                hand_size = size
+                            elif size != hand_size:
+                                raise DistributionError(f"{name}: mixed {hand_size}- and {size}-card hands")
                             connection.execute("INSERT INTO rows VALUES (?, ?, ?)", (hand, action, frequency))
                             count += 1
                     except sqlite3.IntegrityError as error:
