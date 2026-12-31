@@ -1,7 +1,9 @@
 """Catalogue practice and FPDB references retain the same publication after a swap."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
+import pytest
 from PySide6.QtWidgets import QDialog
 
 from preflop_advisor import sqlite_store
@@ -23,8 +25,10 @@ from .publication_fixtures import PROVENANCE, declaration, setup_source
 from .test_hand_review import act, hand_of, matcher_over
 
 
+@pytest.mark.parametrize("database", ["yes", "no"])
+@pytest.mark.parametrize("eviction", ["clear", "concurrent_forget"])
 def test_catalogue_training_and_reference_share_generation_after_republication(
-    tmp_path, tree_configs, output_configs, qtbot, monkeypatch
+    tmp_path, tree_configs, output_configs, qtbot, monkeypatch, database, eviction
 ):
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
@@ -45,7 +49,7 @@ def test_catalogue_training_and_reference_share_generation_after_republication(
     saved = saved_from_publication(repository)
     generation, manifest = pin_saved_generation(saved.path, saved.artifact_sha256)
     preview = published_explorer(generation, manifest, tree_configs)
-    configs = preview.configs | {"usedatabase": "yes"}
+    configs = preview.configs | {"usedatabase": database}
     provider = provider_for(preview.tree, configs)
     matcher = matcher_over(provider)
     entry = matcher.catalog.entries[0]
@@ -58,7 +62,18 @@ def test_catalogue_training_and_reference_share_generation_after_republication(
         (source / "0.rng").write_text("(3K)(4A)\n0.6;-100\n", encoding="utf-8")
         (source / "2.rng").write_text("(3K)(4A)\n0.4;1500\n", encoding="utf-8")
         publish()
-        sqlite_store.clear_stores()
+        if eviction == "clear":
+            sqlite_store.clear_stores()
+        else:
+            folder = sqlite_store.canonical_resource_path(preview.tree["folder"])
+            store = sqlite_store._STORES.get(sqlite_store._store_key(folder, ".rng"))
+            if database == "yes":
+                assert store is not None and store.is_open
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                executor.submit(sqlite_store.forget, folder, store).result(timeout=5)
+            if store is not None:
+                assert not store.is_open
+        generation.check_available()
         yield hand_of(act("SB", "Fold"), hand_id="h2", **rake).decisions()[0]
 
     history = TrainingHistory(str(tmp_path / "history.db"))
@@ -96,7 +111,20 @@ def test_catalogue_training_and_reference_share_generation_after_republication(
         snapshot = reference_snapshot({"content_hash": "sha256:" + "a" * 64}, reviewed, matcher)
         assert len(snapshot.rows) == 2
         assert all(row["generation"] == generation.identity and row["frequency_eligible"] for row in snapshot.rows)
-        write_reference(snapshot, tmp_path / "response.json")
+        output = tmp_path / "response.json"
+        output.write_bytes(b"previous response")
+        checks = 0
+
+        def cancel_export():
+            nonlocal checks
+            checks += 1
+            return checks >= 4
+
+        with pytest.raises(InterruptedError, match="export cancelled"):
+            write_reference(snapshot, output, cancelled=cancel_export)
+        assert output.read_bytes() == b"previous response"
+        assert not list(tmp_path.glob(".frequency-reference-*"))
+        write_reference(snapshot, output)
         dialog.show_published_explorer(preview)
         assert len(trained) == 1
         newer = saved_from_publication(repository)
