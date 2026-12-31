@@ -76,6 +76,12 @@ pytest_add_cli_args_test_selection =
     tests/test_sqlite_store.py::test_provider_exposes_partial_distribution_diagnostic_without_inventing_fold
     tests/test_sqlite_store.py::test_batch_lookup_preserves_missing_rows
     tests/test_sqlite_store.py::test_sqlite_node_index_refreshes_after_actions_change
+    tests/test_sqlite_store.py::test_explicit_sqlite_decision_checks_only_its_candidate_files
+    tests/test_sqlite_store.py::test_inflight_source_names_cannot_overwrite_a_new_configuration
+    tests/test_sqlite_store.py::test_unstable_source_configuration_requires_full_fingerprint
+    tests/test_monker_distribution.py::test_pinned_processor_rejects_changes_without_provider_guard
+    tests/test_monker_distribution.py::test_pinned_processor_discards_sqlite_rows_if_publication_moves_during_read
+    tests/test_monker_distribution.py::test_pinned_reads_hash_only_requested_files_once
     tests/test_sqlite_store.py::test_repeated_file_decisions_keep_the_same_actions
     tests/test_sqlite_store.py::test_concurrent_file_decisions_use_local_node_snapshots
     tests/test_sqlite_store.py::test_closed_store_fallback_discards_old_memory_cache_and_retries_whole_decision
