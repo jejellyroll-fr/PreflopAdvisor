@@ -191,6 +191,10 @@ def _is_finite_number(value: Any) -> bool:
         return False
 
 
+def _is_probability(value: Any) -> bool:
+    return _is_finite_number(value) and 0 <= value <= 1
+
+
 def _finite_sum(values: Iterable[float]) -> float:
     try:
         total = math.fsum(values)
@@ -524,7 +528,7 @@ def _aggregate_values(
         raise ValueError(f"invalid aggregate {field}")
     exposure = _finite_sum(row["exposure"] for row in _checked_rows(positive, cancelled))
     for i, value in enumerate(reported):
-        if field == "frequencies" and (not _is_finite_number(value) or not 0 <= value <= 1):
+        if field == "frequencies" and not _is_probability(value):
             raise ValueError(f"invalid aggregate {field}")
         expected_value = (
             _producer_weighted_ev(positive, i, exposure, cancelled)
