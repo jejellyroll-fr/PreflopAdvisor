@@ -1,0 +1,91 @@
+{
+  "corpus_fingerprint": "1073ccc25b76adb1c11f83981ac2897da2102b2848b4c1f8190cdb3299c4f557",
+  "environment": {
+    "cpu_model": "Apple M5",
+    "machine": "arm64",
+    "os": "macOS-27.0.1-arm64-arm-64bit",
+    "python": "3.12.14",
+    "sqlite": "3.53.1"
+  },
+  "revisions": {
+    "after": "c97026bb046b62ad04682eb87472d88e056134d7",
+    "before": "e5ca16e533cf45c7c2601d2cd3d3f223a8235752"
+  },
+  "samples": [
+    {
+      "cpu_ms_per_decision": 0.068553,
+      "label": "before",
+      "median_latency_ms": 0.046042,
+      "p95_latency_ms": 0.109042,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.06309300000000001,
+      "label": "after",
+      "median_latency_ms": 0.0405835,
+      "p95_latency_ms": 0.096875,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.0570715,
+      "label": "after",
+      "median_latency_ms": 0.039708,
+      "p95_latency_ms": 0.095208,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.0579385,
+      "label": "before",
+      "median_latency_ms": 0.043375,
+      "p95_latency_ms": 0.10175,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.0745755,
+      "label": "before",
+      "median_latency_ms": 0.08472950000000001,
+      "p95_latency_ms": 0.131625,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.066667,
+      "label": "after",
+      "median_latency_ms": 0.0423545,
+      "p95_latency_ms": 0.132667,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.0637055,
+      "label": "after",
+      "median_latency_ms": 0.041917,
+      "p95_latency_ms": 0.134667,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.07391299999999999,
+      "label": "before",
+      "median_latency_ms": 0.0485835,
+      "p95_latency_ms": 0.157375,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    }
+  ],
+  "schema": "preflopadvisor-interleaved-decisions/v1",
+  "settings": {
+    "hand": "AhKs4h3s",
+    "iterations": 2000,
+    "pairs": 4,
+    "warmup": 50
+  },
+  "summary": {
+    "after": {
+      "cpu_ms_per_decision": 0.06339925,
+      "median_latency_ms": 0.04125025,
+      "p95_latency_ms": 0.11477100000000001
+    },
+    "before": {
+      "cpu_ms_per_decision": 0.07123299999999999,
+      "median_latency_ms": 0.04731275,
+      "p95_latency_ms": 0.1203335
+    }
+  }
+}
