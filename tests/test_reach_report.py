@@ -166,6 +166,36 @@ def test_weighted_ev_avoids_overflow_in_intermediate_products(tmp_path):
     assert dict(report.summary().conditional_evs) == {"check": 1e308, "bet:1pot": 1e308}
 
 
+@pytest.mark.parametrize(("weight", "positive", "negative"), [(10, 1e10, -1e9), (5, 5242880, -1048576)])
+def test_opposing_evs_preserve_a_zero_weighted_mean(tmp_path, weight, positive, negative):
+    data = document()
+    data["rows"][1].update(target_mass=weight, exposure=weight)
+    data["rows"][0]["ev"] = [positive, positive]
+    data["rows"][1]["ev"] = [negative, negative]
+    data.update(
+        expected_mass=weight + 1,
+        completed_mass=weight + 1,
+        exposure=weight + 1,
+        frequencies=[(0.8 + weight * 0.2) / (weight + 1), (0.2 + weight * 0.8) / (weight + 1)],
+        ev=[0, 0],
+    )
+    report = load_reach_report(write_report(tmp_path, data))
+    assert dict(report.summary().conditional_evs) == {"check": 0, "bet:1pot": 0}
+
+
+def test_selected_maximum_evs_remain_representable():
+    from sys import float_info
+
+    from preflop_advisor.reach_report import _summarize_rows
+
+    rows = tuple(
+        {"exposure": weight, "ev": [value], "frequencies": [1], "identity": {"actions": ["check"]}}
+        for weight, value in ((3, float_info.max), (2**-52, float_info.max), (3, 0))
+    )
+    summary = _summarize_rows(rows[:2])
+    assert dict(summary.conditional_evs) == {"check": float_info.max}
+
+
 def test_export_distinguishes_selected_evidence_from_full_report(tmp_path):
     data = document()
     data["rows"][1]["ev"] = [2.0, 4.0]

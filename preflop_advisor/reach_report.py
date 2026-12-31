@@ -9,8 +9,10 @@ import json
 import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import cached_property
 from pathlib import Path
+from sys import float_info
 from typing import Any
 
 SCHEMA = "pe-reach-report/v1"
@@ -131,11 +133,28 @@ def _weighted_evs(rows: list[dict[str, Any]], actions: list[str]) -> tuple[float
     ev_mass = _finite_sum(row["exposure"] for row in priced)
     if not ev_mass:
         return 0.0, None
-    evs = tuple(
-        (action, _finite_sum(row["exposure"] / ev_mass * row["ev"][i] for row in priced))
-        for i, action in enumerate(actions)
-    )
+    evs = tuple((action, _weighted_ev(priced, i, ev_mass)) for i, action in enumerate(actions))
     return ev_mass, evs
+
+
+def _weighted_ev(rows: list[dict[str, Any]], index: int, exposure: float) -> float:
+    """Use exact arithmetic when cancellation or float limits threaten the mean."""
+    scale = max(abs(row["ev"][index]) for row in rows)
+    if not scale:
+        return 0.0
+    try:
+        mean = _finite_sum(row["exposure"] / exposure * row["ev"][index] for row in rows)
+    except ValueError:
+        return _exact_weighted_ev(rows, index)
+    if abs(mean) <= scale * 1e-5 or scale >= float_info.max / 2:
+        return _exact_weighted_ev(rows, index)
+    return mean
+
+
+def _exact_weighted_ev(rows: list[dict[str, Any]], index: int) -> float:
+    numerator = sum((Fraction(row["exposure"]) * Fraction(row["ev"][index]) for row in rows), Fraction())
+    denominator = sum((Fraction(row["exposure"]) for row in rows), Fraction())
+    return float(numerator / denominator)
 
 
 def _number(value: Any, label: str, *, maximum: float | None = None) -> float:
@@ -434,7 +453,7 @@ def _validate_totals(document: dict[str, Any], rows: list[Any]) -> tuple[float, 
     if not math.isclose(completed, _finite_sum(row["target_mass"] for row in rows), rel_tol=1e-9, abs_tol=1e-12):
         raise ValueError("completed mass does not match rows")
     exposure = _number(document.get("exposure"), "total exposure")
-    if not math.isclose(exposure, _finite_sum(row["exposure"] for row in rows), rel_tol=1e-9, abs_tol=1e-12):
+    if not math.isclose(exposure, _finite_sum(row["exposure"] for row in rows), rel_tol=1e-9, abs_tol=0.0):
         raise ValueError("total exposure does not match rows")
     _validate_aggregates(document, rows, exposure)
     return censored, excluded
@@ -460,8 +479,13 @@ def _aggregate_values(reported: Any, positive: list[Any], exposure: float, field
     size = len(positive[0]["identity"]["actions"])
     if not isinstance(reported, list) or len(reported) != size:
         raise ValueError(f"invalid aggregate {field}")
+    exposure = _finite_sum(row["exposure"] for row in positive)
     for i, value in enumerate(reported):
-        expected_value = _finite_sum(row["exposure"] / exposure * row[field][i] for row in positive)
+        expected_value = (
+            _weighted_ev(positive, i, exposure)
+            if field == "ev"
+            else _finite_sum(row["exposure"] / exposure * row[field][i] for row in positive)
+        )
         if not _matches_number(value, expected_value):
             raise ValueError(f"aggregate {field} does not match weighted rows")
 
