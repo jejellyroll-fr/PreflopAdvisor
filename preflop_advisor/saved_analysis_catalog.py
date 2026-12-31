@@ -28,6 +28,7 @@ from .strategy_generation import (
 
 SECTION = "SavedAnalysis"
 NATIVE_TURN_KIND = "native turn policy diagnostic"
+NATIVE_CHECKPOINT_KIND = "native checkpoint (resume unverified)"
 
 # Hashes identify exact producer-declared components. They do not reveal their values.
 FILTER_LABELS = {
@@ -221,7 +222,7 @@ class SavedAnalysis:
             "Context": self.context_status,
             "File modified (UTC)": self.file_date,
             "Rows with EV": "Unknown"
-            if self.kind == "published strategy generation"
+            if self.kind in {"published strategy generation", NATIVE_CHECKPOINT_KIND}
             else f"{self.rows_with_ev}/{self.rows}",
             "Quality target": "Unknown",
             "Context identity": self.context_hash or "Unknown",

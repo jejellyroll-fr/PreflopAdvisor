@@ -46,3 +46,15 @@ catalog. Their game fingerprint is displayed as evidence, and is not treated as
 a complete decision identity or a frozen policy hash. The preview shows the
 estimated EVs and uncertainty from the validated artifact. Relocation requires
 the same file digest. Grading, navigation and practice remain unavailable.
+
+Poker-eval v6 `.ckpt` files can be indexed through **Index file…**. The catalog
+checks the payload checksum, records the file SHA-256 and displays the declared
+iteration, infoset count and configuration, game and tree hashes. The native
+checksum excludes the fixed header. A checksum match does not validate the
+header or solver state. Resume compatibility remains unknown until the original
+solver checks the matching game and configuration. The catalog never executes
+or resumes a checkpoint.
+
+Inspection streams at most 8 GiB and can be cancelled. Other checkpoint
+versions are refused. A checkpoint does not expose a navigable policy or
+economic grades through the catalog.
