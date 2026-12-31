@@ -200,3 +200,17 @@ test. One additional filename computation has no effect on valid unpinned
 decisions. The replay used the archived edits individually in a disposable
 checkout and ran the named tests with the new regression tests. This run
 does not establish release certification.
+
+## Generation campaign after the regression tests
+
+The [rerun at 160ebb7](mutation-reviews/160ebb7-generation/) recorded 236
+killed, 56 survived and 1,839 not checked. Compared with 0459d25, the 15
+potential integrity risks are now killed. All 56 remaining survivor diffs
+match the earlier archive byte for byte. Their classifications are carried
+forward in the new review sheet. There were no new survivors or changed
+statuses outside those 15.
+
+The selection uses a synthetic tree for file/store agreement so it also runs
+inside the isolated mutation workspace. The 54 no-material-impact assessments
+and two SQL case equivalences remain subject to the limits of the selected
+partition and tests. The campaign does not establish release certification.
