@@ -1,0 +1,53 @@
+{
+  "schema": "preflopadvisor-published-cache-benchmark/v1",
+  "revision": "e5ca16e533cf45c7c2601d2cd3d3f223a8235752",
+  "working_tree_dirty": false,
+  "environment": {
+    "os": "macOS-27.0.1-arm64-arm-64bit",
+    "machine": "arm64",
+    "python": "3.12.14",
+    "sqlite": "3.53.1",
+    "cpu_model": "Apple M5",
+    "host_class": "local-arm64"
+  },
+  "corpus": {
+    "fingerprint": "1073ccc25b76adb1c11f83981ac2897da2102b2848b4c1f8190cdb3299c4f557",
+    "range_files": 31,
+    "range_bytes": 15386669
+  },
+  "settings": {
+    "repetitions": 5,
+    "lookups_per_repetition": 1000,
+    "hand": "(3K)(4A)"
+  },
+  "samples": {
+    "cold_build": {
+      "n": 5,
+      "median": 1031.3969,
+      "mad": 5.2275,
+      "p95": null,
+      "p99": null,
+      "unit": "ms"
+    },
+    "warm_reopen": {
+      "n": 5,
+      "median": 29.2637,
+      "mad": 0.1557,
+      "p95": null,
+      "p99": null,
+      "unit": "ms"
+    },
+    "lookup": {
+      "n": 5000,
+      "median": 0.0072,
+      "mad": 0.0001,
+      "p95": 0.0077,
+      "p99": 0.0089,
+      "unit": "ms"
+    }
+  },
+  "limitations": [
+    "Publication and source copying are excluded from timings.",
+    "Only the selected corpus and one representative lookup are measured."
+  ]
+}
