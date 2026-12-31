@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import subprocess
+import subprocess  # nosec B404 - explicit local producer execution
 import tempfile
 import time
 from collections.abc import Callable
@@ -65,7 +65,8 @@ def _file_sha256(path: Path) -> str:
 def _run_producer(command: list[str], timeout: float, cancelled: Callable[[], bool] | None) -> None:
     deadline = time.monotonic() + timeout
     with tempfile.TemporaryFile() as errors:
-        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
+        # The user selects the trusted executable. No shell is used.
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors, shell=False)  # nosec B603  # nosemgrep
         try:
             while True:
                 if cancelled is not None and cancelled():
@@ -88,18 +89,46 @@ def _run_producer(command: list[str], timeout: float, cancelled: Callable[[], bo
                 process.wait()
 
 
-def verify_analysis_replay(
-    path: Path, inputs: ReplayInputs, *, timeout: float = 60, cancelled: Callable[[], bool] | None = None
-) -> ReplayEvidence:
-    """Recompute an exact-reach export with an explicitly selected local binary.
-
-    This verifies reproducibility under the supplied game and context artifacts.
-    It does not certify their poker semantics or the producer's algorithm.
-    """
+def _validate_replay_inputs(inputs: ReplayInputs, timeout: float) -> None:
     if not 0 < timeout <= 600:
         raise ValueError("replay timeout must be between 0 and 600 seconds")
     if inputs.ev_source is not None and inputs.ev_evidence is None:
         raise ValueError("EV source requires EV evidence")
+
+
+def _replay_command(inputs: ReplayInputs, context: str, output: Path) -> list[str]:
+    command = [
+        str(inputs.tool.resolve()),
+        "--solution",
+        str(inputs.solution.resolve()),
+        "--metadata",
+        str(inputs.metadata.resolve()),
+        "--contexts",
+        str(inputs.contexts.resolve()),
+        "--context-artifacts",
+        str(inputs.context_artifacts.resolve()),
+        "--reach-game",
+        str(inputs.reach_game.resolve()),
+        "--analysis-context",
+        context,
+        "--analysis-jsonl",
+        str(output),
+    ]
+    if inputs.ev_evidence is not None:
+        command.extend(("--ev-evidence", str(inputs.ev_evidence.resolve())))
+    if inputs.ev_source is not None:
+        command.extend(("--ev-source", str(inputs.ev_source.resolve())))
+    return command
+
+
+def verify_analysis_replay(
+    path: Path, inputs: ReplayInputs, *, timeout: float = 60, cancelled: Callable[[], bool] | None = None
+) -> ReplayEvidence:
+    """Recompute exact reach with a user-selected trusted local binary.
+
+    Replay does not certify poker semantics or the producer's algorithm.
+    """
+    _validate_replay_inputs(inputs, timeout)
     original = inspect_analysis_jsonl(path, cancelled=cancelled)
     if (
         original.weight_kind != "realization_reach"
@@ -110,27 +139,7 @@ def verify_analysis_replay(
     tool_digest = _file_sha256(inputs.tool)
     with tempfile.TemporaryDirectory(prefix="preflop-analysis-replay-") as temporary:
         output = Path(temporary) / "analysis.jsonl"
-        command = [
-            str(inputs.tool.resolve()),
-            "--solution",
-            str(inputs.solution.resolve()),
-            "--metadata",
-            str(inputs.metadata.resolve()),
-            "--contexts",
-            str(inputs.contexts.resolve()),
-            "--context-artifacts",
-            str(inputs.context_artifacts.resolve()),
-            "--reach-game",
-            str(inputs.reach_game.resolve()),
-            "--analysis-context",
-            original.decision_context_hash,
-            "--analysis-jsonl",
-            str(output),
-        ]
-        if inputs.ev_evidence is not None:
-            command.extend(("--ev-evidence", str(inputs.ev_evidence.resolve())))
-        if inputs.ev_source is not None:
-            command.extend(("--ev-source", str(inputs.ev_source.resolve())))
+        command = _replay_command(inputs, original.decision_context_hash, output)
         try:
             _run_producer(command, timeout, cancelled)
         except InterruptedError:
