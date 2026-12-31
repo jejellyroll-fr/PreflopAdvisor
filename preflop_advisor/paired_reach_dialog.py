@@ -1,0 +1,330 @@
+"""Read-only paired river diagnostics for Analytics."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QModelIndex,
+    QPersistentModelIndex,
+    QSortFilterProxyModel,
+    Qt,
+    QThread,
+    Signal,
+)
+from PySide6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTableView,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .paired_reach import PairedReachReport, load_paired_reach
+from .reach_report import _read_report_bytes
+from .reach_report_dialog import _board, _line
+from .strategy_generation import require_output_outside_publications
+
+HEADERS = ("Board", "Actor", "Line", "Baseline exposure", "Scenario exposure", "Baseline lock", "Scenario lock")
+
+
+def _exposure(evidence: dict[str, Any] | None) -> float | None:
+    if evidence is None:
+        return None
+    return float(evidence["chance"] * evidence["reach"] * evidence["bet_probability"])
+
+
+def _cells(row: dict[str, Any]) -> tuple[Any, ...]:
+    key = row["key"]
+    return (
+        _board(key["board"]),
+        key["actor"],
+        _line(key),
+        _exposure(row.get("baseline")),
+        _exposure(row.get("scenario")),
+        (row.get("baseline") or {}).get("lock", "Missing"),
+        (row.get("scenario") or {}).get("lock", "Missing"),
+    )
+
+
+class PairedModel(QAbstractTableModel):
+    def __init__(self, report: PairedReachReport, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.report = report
+
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex | None = None) -> int:
+        return 0 if parent is not None and parent.isValid() else len(self.report.rows)
+
+    def columnCount(self, parent: QModelIndex | QPersistentModelIndex | None = None) -> int:
+        return 0 if parent is not None and parent.isValid() else len(HEADERS)
+
+    def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
+            return HEADERS[section]
+        return None
+
+    def data(self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+        if not index.isValid() or role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.UserRole):
+            return None
+        value = _cells(self.report.rows[index.row()])[index.column()]
+        if role == Qt.ItemDataRole.UserRole:
+            return -1 if value is None else value
+        return "Unavailable" if value is None else f"{value:.6g}" if isinstance(value, float) else value
+
+
+def _check_destination(report: PairedReachReport, destination: Path) -> None:
+    require_output_outside_publications(destination)
+    if destination.resolve() == report.path or (destination.exists() and destination.samefile(report.path)):
+        raise ValueError("Choose a destination other than the source report.")
+
+
+def write_paired_selection(
+    report: PairedReachReport, path: str, indices: list[int], cancelled: Callable[[], bool]
+) -> None:
+    """Export supplied evidence only, checking the source before atomic publication."""
+    destination = Path(path)
+    _check_destination(report, destination)
+
+    def verify() -> None:
+        _, digest = _read_report_bytes(report.path, cancelled)
+        if digest != report.sha256:
+            raise ValueError("Source changed. Reopen the report before exporting.")
+
+    verify()
+    selected = []
+    for index in dict.fromkeys(indices):
+        if cancelled():
+            raise InterruptedError()
+        if type(index) is not int or not 0 <= index < len(report.rows):
+            raise ValueError("Invalid selected row.")
+        selected.append(report.rows[index])
+    result = {
+        "schema": "preflop-paired-reach-selection/v1",
+        "source_sha256": report.sha256,
+        "source_schema": report.document["schema"],
+        "certified": False,
+        "assumptions": {k: v for k, v in report.document.items() if k != "rows"},
+        "rows": selected,
+    }
+    temporary: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as out:
+            temporary = out.name
+            for i, chunk in enumerate(
+                json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=2).iterencode(result)
+            ):
+                if i % 1024 == 0 and cancelled():
+                    raise InterruptedError()
+                out.write(chunk)
+        verify()
+        if cancelled():
+            raise InterruptedError()
+        _check_destination(report, destination)
+        os.replace(temporary, destination)
+    finally:
+        if temporary:
+            Path(temporary).unlink(missing_ok=True)
+
+
+class PairedJob(QThread):
+    loaded = Signal(object)
+    failed = Signal(str)
+    saved = Signal()
+
+    def __init__(
+        self, parent: QWidget, path: str, report: PairedReachReport | None = None, indices: list[int] | None = None
+    ) -> None:
+        super().__init__(parent)
+        self.path, self.report, self.indices = path, report, indices or []
+
+    def run(self) -> None:
+        try:
+            if self.report is None:
+                result = load_paired_reach(self.path, self.isInterruptionRequested)
+                if not self.isInterruptionRequested():
+                    self.loaded.emit(result)
+            else:
+                write_paired_selection(self.report, self.path, self.indices, self.isInterruptionRequested)
+                self.saved.emit()
+        except InterruptedError:
+            pass
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+            self.failed.emit(str(error))
+
+
+def _summary(name: str, study: dict[str, Any]) -> str:
+    frequencies = study["frequencies"]
+    values = "Unavailable" if frequencies is None else " / ".join(f"{p:.1%}" for p in frequencies)
+    ev = study.get("conditional_action_ev")
+    ev_text = "Unavailable" if ev is None else " / ".join(f"{value:.6g}" for value in ev)
+    root = study.get("root_ev")
+    root_text = "Unavailable" if root is None else f"{root:.6g} ({study['root_ev_source']})"
+    return (
+        f"{name} · {study['generation']} · exposure {study['exposure']:.6g} · "
+        f"policy exposure {study['policy_exposure']:.6g} · frequencies {values}\n"
+        f"Conditional action EVs {ev_text} · reported root EV {root_text}\n"
+        f"Reported locks: attempted {study['attempted_lock_exposure']:.6g}, "
+        f"enforced {study['enforced_lock_exposure']:.6g}, excluded {study['excluded_lock_exposure']:.6g}"
+    )
+
+
+class PairedReachDialog(QDialog):
+    """Inspect reported baseline and scenario evidence without enabling grading."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Paired river reach report")
+        self.resize(1050, 650)
+        self.report: PairedReachReport | None = None
+        self.job: PairedJob | None = None
+        self.model: PairedModel | None = None
+        self.proxy: QSortFilterProxyModel | None = None
+        layout = QVBoxLayout(self)
+        buttons = QHBoxLayout()
+        self.open_button = QPushButton("Open paired report…")
+        self.open_button.clicked.connect(self.choose)
+        self.cancel = QPushButton("Cancel operation")
+        self.cancel.setEnabled(False)
+        self.cancel.clicked.connect(self.cancel_job)
+        self.export = QPushButton("Export selected…")
+        self.export.setEnabled(False)
+        self.export.clicked.connect(self.export_selected)
+        for button in (self.open_button, self.cancel, self.export):
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
+        self.summary = QLabel("No report loaded.")
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Filter board, actor, line or lock status")
+        self.search.textChanged.connect(self.filter_changed)
+        layout.addWidget(self.search)
+        self.table = QTableView()
+        self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
+        self.table.setSortingEnabled(True)
+        layout.addWidget(self.table, stretch=3)
+        self.detail = QTextEdit()
+        self.detail.setReadOnly(True)
+        layout.addWidget(self.detail, stretch=1)
+        self.status = QLabel("Descriptive only. Reported locks and EVs are not independently certified.")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+
+    def choose(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open paired reach report", "", "JSON reports (*.json);;All files (*)"
+        )
+        if path:
+            self.load(path)
+
+    def load(self, path: str) -> None:
+        if self.job is not None:
+            return
+        self.table.setModel(None)
+        if self.proxy:
+            self.proxy.deleteLater()
+        if self.model:
+            self.model.deleteLater()
+        self.report = self.model = self.proxy = None
+        self.export.setEnabled(False)
+        self.summary.setText("Validating report…")
+        self.detail.clear()
+        self.start_job(PairedJob(self, path))
+
+    def start_job(self, job: PairedJob) -> None:
+        self.job = job
+        self.open_button.setEnabled(False)
+        self.export.setEnabled(False)
+        self.cancel.setEnabled(True)
+        job.loaded.connect(self.loaded)
+        job.failed.connect(self.failed)
+        job.saved.connect(lambda: self.status.setText("Selected evidence exported."))
+        job.finished.connect(self.job_finished)
+        job.start()
+
+    def loaded(self, report: PairedReachReport) -> None:
+        if self.job is None or self.job.isInterruptionRequested():
+            return
+        self.report = report
+        self.status.setText("Descriptive only. Reported locks and EVs are not independently certified.")
+        self.model = PairedModel(report, self)
+        self.proxy = QSortFilterProxyModel(self)
+        self.proxy.setSourceModel(self.model)
+        self.proxy.setSortRole(Qt.ItemDataRole.UserRole)
+        self.proxy.setFilterKeyColumn(-1)
+        self.proxy.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.proxy.setFilterFixedString(self.search.text())
+        self.table.setModel(self.proxy)
+        self.table.selectionModel().selectionChanged.connect(self.selection_changed)
+        doc = report.document
+        actions = report.rows[0]["key"]["actions"] if report.rows else []
+        self.summary.setText(
+            f"All supplied rows · {doc['utility']} · {doc['averaging']} · actions {', '.join(actions) or 'unknown'}\n"
+            f"{_summary('Baseline', doc['baseline'])}\n{_summary('Scenario', doc['scenario'])}\n"
+            f"Warnings: {', '.join(doc['warnings']) or 'none'}"
+        )
+
+    def selection_changed(self, *_: Any) -> None:
+        indices = self.selected_indices()
+        self.export.setEnabled(bool(indices) and self.job is None)
+        if self.report and indices:
+            self.detail.setPlainText(json.dumps(self.report.rows[indices[0]], ensure_ascii=False, indent=2))
+        else:
+            self.detail.clear()
+
+    def selected_indices(self) -> list[int]:
+        if self.proxy is None or self.table.selectionModel() is None:
+            return []
+        return [self.proxy.mapToSource(i).row() for i in self.table.selectionModel().selectedRows()]
+
+    def filter_changed(self, text: str) -> None:
+        if self.proxy:
+            self.proxy.setFilterFixedString(text)
+
+    def export_selected(self) -> None:
+        indices = self.selected_indices()
+        if self.report is None or not indices or self.job is not None:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export selected paired evidence", "", "JSON (*.json)")
+        if path:
+            self.start_job(PairedJob(self, path, self.report, indices))
+
+    def failed(self, reason: str) -> None:
+        self.status.setText(reason)
+        if self.report is None:
+            self.summary.setText("No report loaded.")
+
+    def cancel_job(self) -> None:
+        if self.job:
+            self.job.requestInterruption()
+            self.status.setText("Cancelling…")
+
+    def job_finished(self) -> None:
+        if self.job:
+            if self.job.isInterruptionRequested():
+                self.status.setText("Operation cancelled.")
+                if self.report is None:
+                    self.summary.setText("No report loaded.")
+            self.job.deleteLater()
+            self.job = None
+        self.open_button.setEnabled(True)
+        self.cancel.setEnabled(False)
+        self.export.setEnabled(bool(self.selected_indices()))
+
+    def reject(self) -> None:
+        if self.job:
+            self.cancel_job()
+            return
+        super().reject()

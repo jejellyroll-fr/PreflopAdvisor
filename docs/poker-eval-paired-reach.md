@@ -1,0 +1,14 @@
+# Paired river reach reports
+
+Open **Analytics → Inspect paired runouts…** and choose a `pe-paired-reach/v1` JSON report. The table can be filtered, sorted and used to inspect individual decisions. Select rows to export their evidence as `preflop-paired-reach-selection/v1`. The export includes the source SHA-256 and the full report assumptions and summaries. Those summaries describe all supplied rows, even when only a subset is exported.
+
+Each study uses its own board chance × conditional decision reach × exact bet probability. The inspector checks row identities, weighted aggregates, missing pairs, policy coverage and reported lock exposure. Conditional action EVs and independently sourced root EVs are displayed separately when available. Missing evidence remains unavailable. Reported lock status and EVs are descriptive and carry no solver certification or grading eligibility.
+
+## Fixture provenance
+
+The synthetic fixtures under `tests/fixtures/poker-eval/paired-reach-upstream/` were rendered by the upstream `research.runout_strategy_reports.paired` CLI in [poker-eval commit 100c0ce](https://github.com/jejellyroll-fr/poker-eval/commit/100c0ce138e24864c906ba71f0157c324b54b705). They exercise separate study weights and missing policy and excluded lock evidence. To regenerate from that checkout, run the following for each input file, replacing the output name as appropriate.
+
+```sh
+python3 -m research.runout_strategy_reports.paired input.json > output.json
+python3 -m research.runout_strategy_reports.paired input-missing-policy.json > output-missing-policy.json
+```
