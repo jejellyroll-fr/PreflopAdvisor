@@ -74,7 +74,12 @@ def _run_producer(command: list[str], timeout: float) -> None:
     try:
         with tempfile.TemporaryFile() as errors:
             result = subprocess.run(  # nosec B603  # nosemgrep
-                command, stdout=subprocess.DEVNULL, stderr=errors, timeout=timeout, check=False, shell=False
+                command,  # nosemgrep
+                stdout=subprocess.DEVNULL,
+                stderr=errors,
+                timeout=timeout,
+                check=False,
+                shell=False,
             )
             if result.returncode:
                 errors.seek(0)
