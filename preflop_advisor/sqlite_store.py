@@ -175,7 +175,7 @@ def _key_folder(key: StoreKey) -> str:
     return key[0] if isinstance(key, tuple) else key
 
 
-def get_store(folder: str, ending: str) -> "TreeStore | None":
+def get_store(folder: str, ending: str, *, published_manifest_digest: str | None = None) -> "TreeStore | None":
     """Open the store of a tree folder, building the database if it is missing or stale.
 
     :param folder: Tree folder holding the range files.
@@ -200,8 +200,20 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
     with _folder_lock(folder):
         try:
             fingerprint = tree_fingerprint(folder, ending)
-            key = _store_key(folder, ending)
-        except OSError as error:
+            effective_digest = published_manifest_digest
+            if published_manifest_digest is not None:
+                manifest = Path(folder) / "generation.json"
+                if _manifest_digest(manifest) != published_manifest_digest:
+                    raise RangeFilesChanging(f"Published manifest changed: {manifest}")
+                key: StoreKey = (folder, ending)
+            else:
+                detected_manifest = _published_manifest(folder)
+                if detected_manifest is not None:
+                    effective_digest = _manifest_digest(detected_manifest)
+                    key = (folder, ending)
+                else:
+                    key = folder
+        except (OSError, RangeFilesChanging) as error:
             logger.warning("Range folder %s unreadable (%s); reading range files instead", folder, error)
             forget(folder)
             return None
@@ -235,7 +247,7 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
 
         store = None
         try:
-            store = TreeStore(folder, ending, display_folder=display_folder)
+            store = TreeStore(folder, ending, display_folder=display_folder, published_manifest_digest=effective_digest)
             store.ensure_ready()
         except (OSError, sqlite3.Error, RangeFilesChanging) as error:
             if store is not None:
@@ -248,7 +260,10 @@ def get_store(folder: str, ending: str) -> "TreeStore | None":
                 if not_invalidated:
                     logger.warning("No SQLite store for %s (%s); reading range files instead", folder, error)
                     # Lock contention is transient and must be retried on the next lookup.
-                    if not isinstance(error, _PublishedCacheBusy):
+                    retry_pinned = effective_digest is not None and isinstance(
+                        error, (FileNotFoundError, RangeFilesChanging)
+                    )
+                    if not isinstance(error, _PublishedCacheBusy) and not retry_pinned:
                         _FAILED[key] = fingerprint
                         _FAILED.move_to_end(key)
                         while len(_FAILED) > _MAX_FAILED_FOLDERS:
@@ -550,16 +565,31 @@ class TreeStore:
     #: re-exported settles; one being written to continuously is not worth waiting for.
     BUILD_ATTEMPTS = 3
 
-    def __init__(self, folder: str, ending: str, *, display_folder: str | None = None) -> None:
+    def __init__(
+        self,
+        folder: str,
+        ending: str,
+        *,
+        display_folder: str | None = None,
+        published_manifest_digest: str | None = None,
+    ) -> None:
         self.folder = canonical_resource_path(folder)
         # Internal paths use physical identity; progress/UI callbacks keep the spelling
         # selected by the caller so normalization never rewrites user-facing settings.
         self.display_folder = folder if display_folder is None else display_folder
         self.ending = ending
-        manifest = _published_manifest(self.folder)
+        # A pinned relocated publication must never be reclassified as a legacy
+        # folder if its manifest disappears between detection and construction.
+        manifest = (
+            Path(self.folder) / "generation.json"
+            if published_manifest_digest is not None
+            else _published_manifest(self.folder)
+        )
         if manifest is not None:
             # Derived databases must never modify an immutable generation.
             manifest_digest = _manifest_digest(manifest)
+            if published_manifest_digest is not None and manifest_digest != published_manifest_digest:
+                raise RangeFilesChanging(f"Published manifest changed: {manifest}")
             self._cache_manifest_digest: str | None = manifest_digest
             self.db_path = str(_generation_cache_path(manifest, ending, manifest_digest))
             self._published_cache = True
@@ -604,8 +634,6 @@ class TreeStore:
 
     def source_files_unchanged(self, names: list[str]) -> bool:
         """Check explicit decision files, including actions absent from the cached inventory."""
-        if self._published_cache:
-            return tree_fingerprint(self.folder, self.ending) == self.fingerprint
         for name in set(names):
             try:
                 version = _range_version(os.stat(os.path.join(self.folder, name)))

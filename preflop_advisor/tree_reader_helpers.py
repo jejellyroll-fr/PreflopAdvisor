@@ -144,7 +144,14 @@ class ActionProcessor:
         # Which line of play exists is still answered from the folder index: the range
         # files stay, and that lookup is already O(1). Only reading a hand out of one of
         # them is worth handing to a database.
-        self.store = sqlite_store.get_store(self.path, self.ending) if self._use_database() else None
+        self.store = None
+        if self._use_database():
+            if self._pinned_generation is not None:
+                self.store = sqlite_store.get_store(
+                    self.path, self.ending, published_manifest_digest=self._pinned_generation.manifest_digest
+                )
+            else:
+                self.store = sqlite_store.get_store(self.path, self.ending)
         if self.store is not None:
             self._file_names = self.store.range_filenames
             self._nodes = self._index_tree_nodes(self.store.range_filenames)
@@ -466,6 +473,10 @@ class ActionProcessor:
         # still the one pinned by the caller. Discard the whole decision if it moves.
         if source_changed():
             return (True, []) if generation is not None else (False, [])
+        # A valid source can have been restored after the cache was built from
+        # different bytes. Retry from verified files when its index is stale.
+        if generation is not None and not store.source_files_unchanged(names):
+            return False, []
         try:
             rows = store.lookup_hands((self.get_filename(sequence), hand) for sequence in sequences)
         except sqlite3.Error as error:
@@ -479,6 +490,8 @@ class ActionProcessor:
             return False, []
         if source_changed():
             return (True, []) if generation is not None else (False, [])
+        if generation is not None and not store.source_files_unchanged(names):
+            return False, []
         results = [
             [sequence[-1][1], row[0], row[1]] if row is not None else ["", 0.0, 0.0]
             for sequence, row in zip(sequences, rows, strict=True)
