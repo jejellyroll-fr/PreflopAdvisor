@@ -52,20 +52,32 @@ def _valid_prefix(prefix: Any) -> bool:
     return isinstance(prefix, list) and all(valid_pair(pair) for pair in prefix)
 
 
-def _key(value: Any) -> str:
-    if not isinstance(value, dict):
-        raise ValueError("invalid paired decision key")
+def _check_board_actor(value: dict[str, Any]) -> list[int]:
     board = _cards(value.get("board"))
-    actor, prefix, actions = value.get("actor"), value.get("prefix"), value.get("actions")
+    actor = value.get("actor")
     if len(board) != 5 or type(actor) is not int or actor not in (0, 1):
         raise ValueError("invalid paired board or actor")
-    if not _valid_prefix(prefix):
-        raise ValueError("invalid paired action prefix")
-    if not isinstance(actions, list) or not actions or any(not isinstance(a, str) or not a for a in actions):
+    return board
+
+
+def _check_actions(actions: Any) -> None:
+    if not isinstance(actions, list) or not actions:
+        raise ValueError("invalid paired actions")
+    if any(not isinstance(action, str) or not action for action in actions):
         raise ValueError("invalid paired actions")
     if len(set(actions)) != len(actions):
         raise ValueError("duplicate paired actions")
-    return json.dumps([board, actor, prefix, actions], separators=(",", ":"), ensure_ascii=False)
+
+
+def _key(value: Any) -> str:
+    if not isinstance(value, dict):
+        raise ValueError("invalid paired decision key")
+    board = _check_board_actor(value)
+    prefix, actions = value.get("prefix"), value.get("actions")
+    if not _valid_prefix(prefix):
+        raise ValueError("invalid paired action prefix")
+    _check_actions(actions)
+    return json.dumps([board, value["actor"], prefix, actions], separators=(",", ":"), ensure_ascii=False)
 
 
 def _check_frequencies(frequencies: Any, actions: list[str]) -> None:
@@ -114,6 +126,17 @@ def _check_study_identity(study: Any) -> None:
         raise ValueError("root EV requires independent source")
 
 
+def _check_ev_aggregate(study: dict[str, Any], known: list[tuple[dict[str, Any], float]], observed: float) -> None:
+    positive = [(row, w) for row, w in known if w > 0]
+    if any(row.get("ev") is None for row, _ in positive):
+        if study.get("conditional_action_ev") is not None:
+            raise ValueError("paired EV aggregate lacks evidence")
+        return
+    size = len(known[0][0]["key"]["actions"])
+    ev = [math.fsum(w * row["ev"][i] for row, w in positive) / observed for i in range(size)]
+    _check_vector(study.get("conditional_action_ev"), ev, "conditional EV")
+
+
 def _check_policy_aggregate(study: dict[str, Any], evidence: list[tuple[dict[str, Any], float]]) -> None:
     known = [(row, w) for row, w in evidence if row.get("frequencies") is not None]
     observed = math.fsum(w for _, w in known)
@@ -125,13 +148,21 @@ def _check_policy_aggregate(study: dict[str, Any], evidence: list[tuple[dict[str
     size = len(known[0][0]["key"]["actions"])
     frequencies = [math.fsum(w * row["frequencies"][i] for row, w in known) / observed for i in range(size)]
     _check_vector(study.get("frequencies"), frequencies, "frequencies")
-    positive = [(row, w) for row, w in known if w > 0]
-    if any(row.get("ev") is None for row, _ in positive):
-        if study.get("conditional_action_ev") is not None:
-            raise ValueError("paired EV aggregate lacks evidence")
-        return
-    ev = [math.fsum(w * row["ev"][i] for row, w in positive) / observed for i in range(size)]
-    _check_vector(study.get("conditional_action_ev"), ev, "conditional EV")
+    _check_ev_aggregate(study, known, observed)
+
+
+def _exclusion_reason(item: Any, keys: set[str]) -> tuple[str, str | None]:
+    if not isinstance(item, dict):
+        raise ValueError("invalid paired lock exclusion")
+    key = _key(item.get("key"))
+    if key not in keys:
+        if item.get("reason") != "outside_selection" or item.get("lock") not in ("enforced", "excluded"):
+            raise ValueError("invalid outside-selection lock")
+        return key, None
+    reason = item.get("reason")
+    if not isinstance(reason, str):
+        raise ValueError("invalid paired lock exclusion reason")
+    return key, reason
 
 
 def _check_exclusions(study: dict[str, Any], evidence: list[tuple[dict[str, Any], float]], keys: set[str]) -> None:
@@ -142,19 +173,12 @@ def _check_exclusions(study: dict[str, Any], evidence: list[tuple[dict[str, Any]
     found: dict[str, str] = {}
     seen: set[str] = set()
     for item in excluded:
-        if not isinstance(item, dict):
-            raise ValueError("invalid paired lock exclusion")
-        key = _key(item.get("key"))
+        key, reason = _exclusion_reason(item, keys)
         if key in seen:
             raise ValueError("duplicate paired lock exclusion")
         seen.add(key)
-        if key in keys:
-            reason = item.get("reason")
-            if not isinstance(reason, str):
-                raise ValueError("invalid paired lock exclusion reason")
+        if reason is not None:
             found[key] = reason
-        elif item.get("reason") != "outside_selection" or item.get("lock") not in ("enforced", "excluded"):
-            raise ValueError("invalid outside-selection lock")
     if found != selected:
         raise ValueError("paired lock exclusions do not match rows")
 
@@ -195,6 +219,18 @@ def _check_paired_chance(row: dict[str, Any]) -> None:
         raise ValueError("paired chance weights differ")
 
 
+def _collect_evidence(row: dict[str, Any], evidence: dict[str, list[tuple[dict[str, Any], float]]]) -> bool:
+    missing_policy = False
+    _check_paired_chance(row)
+    for study, entries in evidence.items():
+        value = row.get(study)
+        mass = _evidence(value, row["key"])
+        if mass is not None and isinstance(value, dict):
+            entries.append((value, mass))
+            missing_policy |= value.get("frequencies") is None
+    return missing_policy
+
+
 def _collect_rows(
     rows: list[Any], cancelled: Callable[[], bool]
 ) -> tuple[set[str], set[str], bool, dict[str, list[tuple[dict[str, Any], float]]]]:
@@ -218,14 +254,30 @@ def _collect_rows(
             raise ValueError("conflicting paired action vocabularies")
         if row.get("baseline") is None or row.get("scenario") is None:
             missing.add(key)
-        _check_paired_chance(row)
-        for study, entries in evidence.items():
-            value = row.get(study)
-            mass = _evidence(value, row["key"])
-            if mass is not None and isinstance(value, dict):
-                entries.append((value, mass))
-                missing_policy |= value.get("frequencies") is None
+        missing_policy |= _collect_evidence(row, evidence)
     return seen, missing, missing_policy, evidence
+
+
+def _check_header(document: Any) -> None:
+    if not isinstance(document, dict):
+        raise ValueError("unsupported paired reach report")
+    if document.get("schema") != SCHEMA or document.get("certified") is not False:
+        raise ValueError("unsupported paired reach report")
+    if document.get("weight_definition") != WEIGHT:
+        raise ValueError("unsupported paired reach report")
+    if any(not isinstance(document.get(k), str) or not document[k] for k in ("utility", "averaging")):
+        raise ValueError("missing paired utility or averaging")
+
+
+def _check_warnings(document: dict[str, Any], missing: set[str], missing_policy: bool) -> None:
+    declared_missing = document.get("missing_pairs")
+    if not isinstance(declared_missing, list):
+        raise ValueError("paired missing-pair list does not match rows")
+    if len(declared_missing) != len(missing) or {_key(k) for k in declared_missing} != missing:
+        raise ValueError("paired missing-pair list does not match rows")
+    warnings = (["missing_pairs"] if missing else []) + (["missing_policy"] if missing_policy else [])
+    if document.get("warnings") != warnings:
+        raise ValueError("paired warnings do not match rows")
 
 
 def load_paired_reach(path: str | Path, cancelled: Callable[[], bool] = lambda: False) -> PairedReachReport:
@@ -233,29 +285,12 @@ def load_paired_reach(path: str | Path, cancelled: Callable[[], bool] = lambda: 
     resolved = Path(path).resolve()
     raw, digest = _read_report_bytes(resolved, cancelled)
     document = json.loads(raw, object_pairs_hook=_unique, parse_constant=_invalid_constant)
-    if (
-        not isinstance(document, dict)
-        or document.get("schema") != SCHEMA
-        or document.get("certified") is not False
-        or document.get("weight_definition") != WEIGHT
-    ):
-        raise ValueError("unsupported paired reach report")
-    if any(not isinstance(document.get(k), str) or not document[k] for k in ("utility", "averaging")):
-        raise ValueError("missing paired utility or averaging")
+    _check_header(document)
     rows = document.get("rows")
     if not isinstance(rows, list):
         raise ValueError("missing paired rows")
     seen, missing, missing_policy, evidence = _collect_rows(rows, cancelled)
-    declared_missing = document.get("missing_pairs")
-    if (
-        not isinstance(declared_missing, list)
-        or len(declared_missing) != len(missing)
-        or {_key(k) for k in declared_missing} != missing
-    ):
-        raise ValueError("paired missing-pair list does not match rows")
-    warnings = (["missing_pairs"] if missing else []) + (["missing_policy"] if missing_policy else [])
-    if document.get("warnings") != warnings:
-        raise ValueError("paired warnings do not match rows")
+    _check_warnings(document, missing, missing_policy)
     for study, entries in evidence.items():
         if cancelled():
             raise InterruptedError()
