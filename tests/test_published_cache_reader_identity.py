@@ -59,3 +59,25 @@ def test_published_cache_format_does_not_replace_old_database(tmp_path, monkeypa
         assert old_path.read_bytes() == b"old format"
     finally:
         sqlite_store.clear_stores()
+
+
+def test_different_cache_formats_can_remain_open_together(tmp_path, monkeypatch):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    generation = current_generation(repository)
+    first = sqlite_store.TreeStore(str(generation), ".rng")
+    second = None
+    try:
+        first.ensure_ready()
+        monkeypatch.setattr(sqlite_store, "PUBLISHED_CACHE_FORMAT_VERSION", "next")
+        second = sqlite_store.TreeStore(str(generation), ".rng")
+        second.ensure_ready()
+        assert first.db_path != second.db_path
+        assert first.fingerprint != second.fingerprint
+        assert first.lookup_hand("0.rng", "(3K)(4A)") == (0.25, -100.0)
+        assert second.lookup_hand("0.rng", "(3K)(4A)") == (0.25, -100.0)
+    finally:
+        first.close()
+        if second is not None:
+            second.close()
