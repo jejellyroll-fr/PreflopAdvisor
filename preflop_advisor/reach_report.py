@@ -291,7 +291,10 @@ def _row_values(row: dict[str, Any], identity: dict[str, Any]) -> None:
     target = _number(row.get("target_mass"), "target mass")
     reach = _number(row.get("reach"), "conditional reach", maximum=1)
     exposure = _number(row.get("exposure"), "exposure")
-    if not math.isclose(target * reach, exposure, rel_tol=1e-9, abs_tol=1e-12):
+    expected_exposure = target * reach
+    if target > 0 and reach > 0 and expected_exposure == 0:
+        raise ValueError("exposure underflows the supported numeric range")
+    if not _same_mass(expected_exposure, exposure):
         raise ValueError("exposure does not match target mass times reach")
     frequencies = row.get("frequencies")
     actions = identity["actions"]
@@ -448,15 +451,20 @@ def _validate_totals(document: dict[str, Any], rows: list[Any]) -> tuple[float, 
     if not isinstance(excluded, dict):
         raise ValueError("invalid excluded mass")
     excluded_mass = _finite_sum(_number(v, "excluded mass") for v in excluded.values())
-    if not math.isclose(expected, _finite_sum((completed, censored, excluded_mass)), rel_tol=1e-9, abs_tol=1e-12):
+    if not _same_mass(expected, _finite_sum((completed, censored, excluded_mass))):
         raise ValueError("coverage mass does not reconcile")
-    if not math.isclose(completed, _finite_sum(row["target_mass"] for row in rows), rel_tol=1e-9, abs_tol=1e-12):
+    if not _same_mass(completed, _finite_sum(row["target_mass"] for row in rows)):
         raise ValueError("completed mass does not match rows")
     exposure = _number(document.get("exposure"), "total exposure")
-    if not math.isclose(exposure, _finite_sum(row["exposure"] for row in rows), rel_tol=1e-9, abs_tol=0.0):
+    if not _same_mass(exposure, _finite_sum(row["exposure"] for row in rows)):
         raise ValueError("total exposure does not match rows")
     _validate_aggregates(document, rows, exposure)
     return censored, excluded
+
+
+def _same_mass(left: float, right: float) -> bool:
+    """Never treat a positive mass as zero, regardless of its magnitude."""
+    return math.isclose(left, right, rel_tol=1e-9, abs_tol=0.0)
 
 
 def _validate_aggregates(document: dict[str, Any], rows: list[Any], exposure: float) -> None:
@@ -534,10 +542,10 @@ def _coverage_parent(mode: str, previous: Any, parent: Any) -> Any:
 def _coverage_mass(
     missing_mass: float, censored: float, rejected_mass: dict[str, float], excluded: dict[str, Any]
 ) -> None:
-    if not math.isclose(missing_mass, censored, rel_tol=1e-9, abs_tol=1e-12):
+    if not _same_mass(missing_mass, censored):
         raise ValueError("censored mass does not match records")
     if set(rejected_mass) != set(excluded) or any(
-        not math.isclose(mass, excluded[reason], rel_tol=1e-9, abs_tol=1e-12) for reason, mass in rejected_mass.items()
+        not _same_mass(mass, excluded[reason]) for reason, mass in rejected_mass.items()
     ):
         raise ValueError("excluded mass does not match records")
 
