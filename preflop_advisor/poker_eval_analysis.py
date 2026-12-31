@@ -459,6 +459,7 @@ class _InspectionState:
     eligibility: AnalysisEligibility | None = None
     row_count: int = 0
     rows_with_ev: int = 0
+    exact_reach_mass: float = 0.0
     seen_hand_ids: set[str] = field(default_factory=set)
 
     def accept(self, row: AnalysisRow, metadata: dict[str, Any], line: int) -> None:
@@ -470,6 +471,12 @@ class _InspectionState:
         if row.hand_id in self.seen_hand_ids:
             raise AnalysisImportError("duplicate hand ID makes the mapping ambiguous", line)
         self.seen_hand_ids.add(row.hand_id)
+        if row.reach_usable:
+            if row.reach_weight > 1 + 1e-9:
+                raise AnalysisImportError("exact joint reach mass exceeds one for this context", line)
+            self.exact_reach_mass = math.fsum((self.exact_reach_mass, row.reach_weight))
+            if self.exact_reach_mass > 1 + 1e-9:
+                raise AnalysisImportError("exact joint reach mass exceeds one for this context", line)
         self.row_count += 1
         if self.row_count > MAX_ANALYSIS_ROWS:
             raise AnalysisImportError("document exceeds the 100,000 row limit", line)

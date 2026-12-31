@@ -61,6 +61,11 @@ blocks a weighted summary even if row-level reach fields otherwise look usable.
 Rows without the eligibility object remain importable as legacy diagnostic
 rows.
 
+Exact joint reach is a probability under the supplied game. The reader rejects
+rows whose combined reach in one context exceeds one, allowing a tolerance of
+1e-9 for numerical rounding. This bound alone does not verify how reach was
+computed or certify the source strategy.
+
 `weighted_summary()` reports the unweighted row mean separately from a weighted
 aggregate. It computes the latter only when every row has verified exact realization
 reach, and returns the source, weight kind, zero/positive reach row counts, weighted
