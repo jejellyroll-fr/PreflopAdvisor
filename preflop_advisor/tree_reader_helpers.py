@@ -23,12 +23,13 @@ logger = logging.getLogger(__name__)
 
 #: Shared across processors that read the same tree, so switching position or hand does
 #: not re-read files. Keyed by canonical file identity and checked against the file's
-#: device, inode, size, and nanosecond modification time before use.
-CACHE: OrderedDict[str, tuple[tuple[int, int, int, int], dict[str, str]]] = OrderedDict()
+#: device, inode, size, and nanosecond modification/change times before use.
+FileVersion = tuple[int, int, int, int, int]
+CACHE: OrderedDict[str, tuple[FileVersion, dict[str, str]]] = OrderedDict()
 
 #: Monker 2 view of the cached files, keyed the same way and tagged with the same file
 #: version. Built once a direct lookup has missed; dropped on reload or eviction.
-NORMALIZED_CACHE: dict[str, tuple[tuple[int, int, int, int], dict[str, str]]] = {}
+NORMALIZED_CACHE: dict[str, tuple[FileVersion, dict[str, str]]] = {}
 _CACHE_LOCK = threading.RLock()
 _DECISION_READ_ATTEMPTS = 3
 _FREQUENCY_SUM_TOLERANCE = DISTRIBUTION_TOLERANCE
@@ -41,13 +42,13 @@ def clear_cache() -> None:
         NORMALIZED_CACHE.clear()
 
 
-def _file_version(filename: str) -> tuple[int, int, int, int] | None:
+def _file_version(filename: str) -> FileVersion | None:
     """Identity of one range file version for cache validation."""
     try:
         stat = os.stat(filename)
     except OSError:
         return None
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 # Default Monker codes, used when the configuration does not supply them.
@@ -124,7 +125,7 @@ class ActionProcessor:
         ):
             raise GenerationError("Pinned generation does not match the selected range folder.")
         self._snapshot_lock = threading.RLock()
-        self._navigation_cache: tuple[tuple[int, int, int, int], frozenset[str], set[str]] | None = None
+        self._navigation_cache: tuple[FileVersion, frozenset[str], set[str]] | None = None
         self._diagnostic_local = threading.local()
 
         self._settings = normalize(configs)
@@ -417,7 +418,8 @@ class ActionProcessor:
                     node_index=node_index,
                     range_filenames=store.range_filenames,
                 )
-                available, results = self._read_store_decision(store, sequences, hand, require_complete)
+                source_names = self._explicit_source_names(action_before_list, position)
+                available, results = self._read_store_decision(store, sequences, hand, require_complete, source_names)
                 if available:
                     return results
 
@@ -431,14 +433,27 @@ class ActionProcessor:
         return []
 
     def _read_store_decision(
-        self, store: sqlite_store.TreeStore, sequences: list[ActionSequence], hand: str, require_complete: bool
+        self,
+        store: sqlite_store.TreeStore,
+        sequences: list[ActionSequence],
+        hand: str,
+        require_complete: bool,
+        source_names: list[str] | None,
     ) -> tuple[bool, list[Result]]:
         generation = self._pinned_generation
         names = [self.get_filename(sequence) for sequence in sequences] if generation else []
 
-        def publication_changed() -> bool:
+        def source_changed() -> bool:
             if generation is None:
-                return False
+                # A session can retain a store after its legacy source is
+                # re-exported. Validate around the complete lookup, then fall
+                # back to a coherent file read if the cache is stale.
+                try:
+                    if source_names is not None:
+                        return not store.source_files_unchanged(source_names)
+                    return sqlite_store.tree_fingerprint(self.path, self.ending) != store.fingerprint
+                except OSError:
+                    return True
             issue = generation.node_issue(names)
             if issue:
                 self.last_diagnostic = f"Published generation {generation.identity}: {issue}"
@@ -447,8 +462,8 @@ class ActionProcessor:
 
         # A valid cache alone does not establish that its source publication is
         # still the one pinned by the caller. Discard the whole decision if it moves.
-        if publication_changed():
-            return True, []
+        if source_changed():
+            return (True, []) if generation is not None else (False, [])
         try:
             rows = store.lookup_hands((self.get_filename(sequence), hand) for sequence in sequences)
         except sqlite3.Error as error:
@@ -460,8 +475,8 @@ class ActionProcessor:
             self.store = None
             sqlite_store.forget(self.path, expected_store=store)
             return False, []
-        if publication_changed():
-            return True, []
+        if source_changed():
+            return (True, []) if generation is not None else (False, [])
         results = [
             [sequence[-1][1], row[0], row[1]] if row is not None else ["", 0.0, 0.0]
             for sequence, row in zip(sequences, rows, strict=True)
@@ -665,26 +680,40 @@ class ActionProcessor:
                 range_filenames, node_index = self._navigation_index(refresh=resolve_raises)
                 check_navigation = self._pinned_generation is None
         prefix = self.find_valid_raise_sizes(self.get_action_sequence(action_before_list), node_index)
-        candidates: ActionSequence = []
-        for action in self.valid_actions:
-            if action == "Raise":
-                candidates.extend((position, size_key) for size_key in self.raise_size_keys)
-            else:
-                candidates.append((position, action))
-
         sequences = []
-        for candidate in candidates:
+        for candidate in self._action_candidates(position):
             sequence = self.get_action_sequence([*prefix, candidate])
             indexed = self.test_action_sequence(sequence, range_filenames)
-            # Directory timestamps can have coarse resolution. A new or removed
-            # action may leave the cached directory version unchanged. Check only
-            # the files relevant to this node before trusting the index.
+            # Directory timestamps may not advance for a new or removed action.
             if check_navigation and indexed != self.test_action_sequence(sequence):
                 filenames, nodes = self._navigation_index(refresh=True)
                 return self.action_sequences_at(action_before_list, position, nodes, filenames)
             if indexed:
                 sequences.append(sequence)
         return sequences
+
+    def _action_candidates(self, position: str) -> ActionSequence:
+        candidates: ActionSequence = []
+        for action in self.valid_actions:
+            if action == "Raise":
+                candidates.extend((position, size_key) for size_key in self.raise_size_keys)
+            else:
+                candidates.append((position, action))
+        return candidates
+
+    def _explicit_source_names(self, actions: ActionSequence, position: str) -> list[str] | None:
+        """List all possible files for an explicit prefix, including absent actions.
+
+        Generic raises depend on descendant inventory, so they require a full
+        fingerprint when validating a legacy store.
+        """
+        if self._pinned_generation is not None or any(action == "Raise" for _, action in actions):
+            return None
+        prefix = self.get_action_sequence(actions)
+        return [
+            self.get_filename(self.get_action_sequence([*prefix, candidate]))
+            for candidate in self._action_candidates(position)
+        ]
 
     def find_valid_raise_sizes(
         self, full_action_sequence: ActionSequence, node_index: set[str] | None = None
@@ -795,7 +824,7 @@ class ActionProcessor:
         return index
 
     def _cached_normalized_entries(
-        self, filename: str, version: tuple[int, int, int, int], entries: dict[str, str]
+        self, filename: str, version: FileVersion, entries: dict[str, str]
     ) -> dict[str, str]:
         """The Monker 2 index of a cached file, built on its first miss and kept.
 

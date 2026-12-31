@@ -392,8 +392,24 @@ def _read_only_cache_uri(path: str) -> str:
     return Path(path).as_uri() + "?mode=ro&immutable=1"
 
 
+RangeVersion = tuple[int, int, int, int, int]
+
+
+def _range_version(stat: os.stat_result) -> RangeVersion:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _range_versions(folder: str, ending: str) -> dict[str, RangeVersion]:
+    with os.scandir(folder) as entries:
+        return {
+            entry.name: _range_version(entry.stat())
+            for entry in entries
+            if entry.name.endswith(ending) and entry.is_file()
+        }
+
+
 def tree_fingerprint(folder: str, ending: str) -> str:
-    """Identify the state of a folder's range files: each one's name, size and mtime.
+    """Identify each range file's name, identity, size and modification/change times.
 
     Every file, not merely how many there are and which is the newest. Putting one file
     back from an older export leaves both of those untouched, and the stale database
@@ -405,20 +421,17 @@ def tree_fingerprint(folder: str, ending: str) -> str:
     if not folder:
         raise FileNotFoundError("No range folder configured")
     folder = canonical_resource_path(folder)
-    with os.scandir(folder) as entries:
-        files = []
-        for entry in entries:
-            if entry.name.endswith(ending) and entry.is_file():
-                stat = os.stat(entry.path)
-                files.append((entry.name, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns))
-    files.sort()
+    return _versions_fingerprint(folder, _range_versions(folder, ending))
+
+
+def _versions_fingerprint(folder: str, versions: dict[str, RangeVersion]) -> str:
     digest = hashlib.sha256((RANGE_READER_VERSION + "\n").encode())
     manifest = _published_manifest(folder)
     if manifest is not None:
         digest.update((_manifest_digest(manifest) + "\n").encode())
-    for name, device, inode, size, mtime in files:
-        digest.update(f"{name}:{device}:{inode}:{size}:{mtime}\n".encode())
-    return f"{len(files)}:{digest.hexdigest()}"
+    for name, (device, inode, size, mtime, ctime) in sorted(versions.items()):
+        digest.update(f"{name}:{device}:{inode}:{size}:{mtime}:{ctime}\n".encode())
+    return f"{len(versions)}:{digest.hexdigest()}"
 
 
 def _strict_range_rows(path: str) -> Iterator[tuple[str, float, float | None]]:
@@ -523,6 +536,7 @@ class TreeStore:
         self._conn_lock = threading.RLock()
         self._filenames: frozenset[str] = frozenset()
         self._range_filenames: frozenset[str] = frozenset()
+        self._source_versions: dict[str, RangeVersion] = {}
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -539,17 +553,30 @@ class TreeStore:
         cursor = conn.execute("SELECT DISTINCT filename FROM hands")
         self._filenames = frozenset(row[0] for row in cursor)
         try:
-            with os.scandir(self.folder) as entries:
-                self._range_filenames = frozenset(
-                    entry.name for entry in entries if entry.name.endswith(self.ending) and entry.is_file()
-                )
+            self._source_versions = _range_versions(self.folder, self.ending)
+            self._range_filenames = frozenset(self._source_versions)
         except OSError:
             self.close()
             raise
-        if tree_fingerprint(self.folder, self.ending) != self.fingerprint:
+        if _versions_fingerprint(self.folder, self._source_versions) != self.fingerprint:
             self.close()
             raise RangeFilesChanging(f"Range files of {self.folder} changed while opening the database")
         logger.debug("SQLite store ready: %s, %d files indexed", self.db_path, len(self._filenames))
+
+    def source_files_unchanged(self, names: list[str]) -> bool:
+        """Check explicit decision files, including actions absent from the cached inventory."""
+        if self._published_cache:
+            return tree_fingerprint(self.folder, self.ending) == self.fingerprint
+        for name in set(names):
+            try:
+                version = _range_version(os.stat(os.path.join(self.folder, name)))
+            except FileNotFoundError:
+                version = None
+            except OSError:
+                return False
+            if version != self._source_versions.get(name):
+                return False
+        return True
 
     def _prepare_published_cache(self) -> None:
         # A separate SQLite lock coordinates builders across processes.
