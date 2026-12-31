@@ -168,3 +168,28 @@ published-cache content verification. The measured medians were 1,270 and
 1,291 ms for cold builds, 13.1 and 31.6 ms for warm reopens, and 0.0042 and
 0.0077 ms for point lookups. These sequential local measurements are descriptive.
 They do not establish a cross-platform threshold or full decision latency.
+
+### SQLite source validation on macOS · 31 Dec 2026
+
+The [three-tier reports](../benchmarks/strategy/sqlite-integrity-macos-arm64-20261231/)
+and published-cache report were measured on clean revision
+`e5ca16e533cf45c7c2601d2cd3d3f223a8235752` from PR #228, which includes #224.
+The host was Apple M5, macOS 27.0.1, Python 3.12.14 and SQLite 3.53.1.
+Only temporary corpus paths were replaced in the archived tier JSON.
+The commands were run from the clean revision.
+
+```sh
+PYTHONPATH=. python -m scripts.benchmark_strategy_tiers --host-class local-macos-arm64 --output-dir /tmp/strategy-tiers --repetitions 3 --warm-iterations 100 --parallel-iterations 80 --threads 8
+PYTHONPATH=. python -m scripts.benchmark_published_cache --host-class local-arm64 --repetitions 5 --lookups 1000 --output /tmp/published-cache.json
+```
+
+The full-tier median complete decision rose from 0.0222 to 0.0384 ms against
+the archived three-tier baseline at `6b4881f`. Under eight threads, median
+individual decision latency rose from 0.5699 to 1.1004 ms. The amortized time
+per decision (inverse throughput) rose from 0.0908 to 0.1481 ms. These measurements include the accumulated
+changes since that baseline and cannot isolate the cost of one PR. Cold build
+and rebuild medians were 1,213 and 1,172 ms. The full tier contains 31 files.
+The published-cache medians were 1,031 ms for cold build, 29.26 ms for warm
+reopen and 0.0072 ms for lookup. The comparison with the earlier published-cache
+report accepted the host, corpus and settings. These local measurements do
+not establish cross-host thresholds or production-scale performance.
