@@ -13,9 +13,10 @@ from preflop_advisor.reference_export import write_reference
 from preflop_advisor.simulation_catalog import Rake
 from preflop_advisor.sizings import Sizing
 from preflop_advisor.strategy import StrategyResult
-from preflop_advisor.strategy_generation import pin_current_generation, publish_generation
+from preflop_advisor.strategy_generation import pin_current_generation
 
 from .fpdb_subprocess import fpdb_environment, fpdb_python
+from .reference_publication_fixture import publish_reference_fixture
 from .test_fpdb_positive_reference import FIXTURE
 from .test_hand_review import FakeSimulation, matcher_over
 from .test_observed_opportunities import write_export
@@ -29,13 +30,7 @@ def three_spot_reference(tmp_path):
     path = write_export(tmp_path, document)
     source = tmp_path / "source"
     source.mkdir()
-    (source / "0.rng").write_text("synthetic policy", encoding="utf-8")
-    publish_generation(
-        source,
-        tmp_path / "published",
-        context={"game": "PLO", "seats": 6, "stack_bb": 100},
-        provenance={"format": "synthetic", "source": "test"},
-    )
+    publish_reference_fixture(source, tmp_path / "published", ("UTG", "MP", "CO", "BU", "SB", "BB"))
 
     class SyntheticProvider(FakeSimulation):
         def legal_actions(self, node):

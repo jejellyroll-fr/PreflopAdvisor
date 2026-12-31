@@ -17,7 +17,10 @@ action probabilities when eligible, the chosen action and any exclusion reason.
 Eligible rows also include action descriptors with raise-to amounts in big
 blinds and the source game, seats, stack, ante, actor, prefix and rake.
 Only exact matches with a complete distribution, unambiguous action sizes,
-known matching rake and a pinned publication are frequency eligible.
+known matching rake and a pinned, source-declared complete publication are
+frequency eligible. The publication must declare its seat order, stack and
+chips per big blind. An observed publication or incomplete context remains
+excluded even when its visible frequencies sum to one.
 The serialized decimal probabilities must sum to exactly one for FPDB's
 normalized comparison. Vectors that only meet the local floating-point tolerance
 are excluded with `frequency_precision_incompatible`; the exporter does not

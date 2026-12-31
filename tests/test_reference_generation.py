@@ -6,15 +6,36 @@ from dataclasses import replace
 
 import pytest
 
-from preflop_advisor.hand_review import review
+from preflop_advisor.hand_review import NodeMatcher, review
 from preflop_advisor.reference_export import ReferenceSnapshot, reference_snapshot, write_reference
 from preflop_advisor.simulation_catalog import Rake
 from preflop_advisor.strategy import StrategyResult
 from preflop_advisor.strategy_generation import GenerationError, pin_current_generation, publish_generation
 
+from .reference_publication_fixture import publish_reference_fixture
 from .test_hand_review import FakeSimulation, act, hand_of, matcher_over
 
 MANIFEST = {"content_hash": "sha256:" + "a" * 64}
+
+
+@pytest.mark.parametrize("digest", [None, "", "sha256:abc", "sha256:" + "g" * 64])
+def test_reference_requires_a_valid_source_manifest_digest(digest):
+    with pytest.raises(ValueError, match="content_hash"):
+        reference_snapshot({"content_hash": digest}, [], NodeMatcher([]))
+
+
+def test_reference_rejects_duplicate_and_aliased_source_decisions():
+    matcher = NodeMatcher([])
+    decisions = [hand_of(act("SB", "Fold"), hand_id=hand_id).decisions()[0] for hand_id in ("h1", "h2")]
+    reviewed = review(decisions, matcher)
+    with pytest.raises(ValueError, match="Duplicate observed decision"):
+        reference_snapshot(MANIFEST, [reviewed[0], reviewed[0]], matcher)
+    with pytest.raises(ValueError, match="Duplicate observed decision"):
+        reference_snapshot(MANIFEST, reviewed, matcher, source_hand_ids={("h1", 0): 123, ("h2", 0): 123})
+    with pytest.raises(ValueError, match="missing its source hand identity"):
+        reference_snapshot(MANIFEST, reviewed, matcher, source_hand_ids={})
+    snapshot = reference_snapshot(MANIFEST, reviewed, matcher, source_hand_ids={("h1", 0): 123, ("h2", 0): 124})
+    assert len({row["row_reference"] for row in snapshot.rows}) == 2
 
 
 def test_reference_cannot_overwrite_a_publication_or_current_pointer(tmp_path):
@@ -74,14 +95,14 @@ def publish(source, repository):
 def test_review_and_reference_keep_the_selected_generation_when_current_changes(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
-    (source / "0.rng").write_text("0.6", encoding="utf-8")
+    (source / "policy.txt").write_text("0.6", encoding="utf-8")
     repository = tmp_path / "repository"
-    first = publish(source, repository)
+    first = publish_reference_fixture(source, repository)
     generation = pin_current_generation(repository)
 
     class PublishedSimulation(FakeSimulation):
         def strategy(self, node, hand):
-            frequency = float((self.generation.directory / "0.rng").read_text(encoding="utf-8"))
+            frequency = float((self.generation.directory / "policy.txt").read_text(encoding="utf-8"))
             return (
                 StrategyResult("Raise75", frequency),
                 StrategyResult("Call", 1 - frequency),
@@ -103,16 +124,25 @@ def test_review_and_reference_keep_the_selected_generation_when_current_changes(
 
     def during_publication():
         yield decisions[0]
-        (source / "0.rng").write_text("0.2", encoding="utf-8")
-        publish(source, repository)
+        (source / "policy.txt").write_text("0.2", encoding="utf-8")
+        publish_reference_fixture(source, repository)
         yield hand_of(call, hand_id="h2", **rake).decisions()[0]
 
     reviewed = review(during_publication(), matcher)
     assert pin_current_generation(repository).generation_id != first
-    assert generation.directory.joinpath("0.rng").read_text(encoding="utf-8") == "0.6"
+    assert generation.directory.joinpath("policy.txt").read_text(encoding="utf-8") == "0.6"
     snapshot = reference_snapshot(MANIFEST, reviewed, matcher)
     assert all(row["generation"] == generation.identity for row in snapshot.rows)
     assert all(row["frequency_eligible"] for row in snapshot.rows)
+    simulation.generation = replace(generation, source_complete=False)
+    refused = reference_snapshot(MANIFEST, reviewed[:1], matcher).rows[0]
+    assert refused["exclusion_reason"] == "source_completion_unverified"
+    assert not refused["frequency_eligible"]
+    simulation.generation = replace(generation, declared_context={"game": "PLO4"})
+    refused = reference_snapshot(MANIFEST, reviewed[:1], matcher).rows[0]
+    assert refused["exclusion_reason"] == "source_context_unverified"
+    assert not refused["frequency_eligible"]
+    simulation.generation = generation
     assert not any(row["ev_eligible"] for row in snapshot.rows)
     assert [row["actions"][0]["probability"] for row in snapshot.rows] == [0.6, 0.6]
     descriptors = snapshot.rows[0]["action_descriptors"]
@@ -209,8 +239,7 @@ def test_reference_checks_cancellation_after_final_generation_check(tmp_path, mo
 def test_reference_refuses_decimal_incompatible_frequencies_without_rescaling(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
-    (source / "0.rng").write_text("synthetic", encoding="utf-8")
-    publish(source, tmp_path / "repository")
+    publish_reference_fixture(source, tmp_path / "repository")
     simulation = FakeSimulation(strategy={"Raise75": (1 / 3, None), "Call": (1 / 3, None), "Fold": (1 / 3, None)})
     simulation.generation = pin_current_generation(tmp_path / "repository")
     matcher = matcher_over(simulation)
