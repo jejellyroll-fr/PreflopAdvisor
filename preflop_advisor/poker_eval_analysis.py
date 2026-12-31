@@ -9,14 +9,16 @@ reach or conditional EV evidence remains explicitly diagnostic-only.
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import math
 import re
+import tempfile
+import threading
+import weakref
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 ANALYSIS_SCHEMA = "pe-strategy-analysis-row/v1"
 CONTEXT_SCHEMA = "pe-strategy-context/v1"
@@ -123,6 +125,30 @@ class AnalysisEligibility:
     refusal_reasons: tuple[str, ...]
 
 
+class _AnalysisSnapshot:
+    """Private disk snapshot with independent, bounded line iterators."""
+
+    def __init__(self, source: BinaryIO, digest: str):
+        self._source = source
+        self.digest = digest
+        self._lock = threading.Lock()
+        self._close = weakref.finalize(self, source.close)
+
+    def close(self) -> None:
+        self._close()
+
+    def lines(self) -> Iterator[bytes]:
+        position = 0
+        while True:
+            with self._lock:
+                self._source.seek(position)
+                raw = self._source.readline(MAX_ROW_BYTES + 1)
+                position = self._source.tell()
+            if not raw:
+                return
+            yield raw
+
+
 @dataclass(frozen=True)
 class AnalysisInspection:
     """Validated metadata for a bounded-memory, two-pass inspection."""
@@ -146,13 +172,13 @@ class AnalysisInspection:
     producer_eligibility: AnalysisEligibility | None = None
     trainer_compatible: bool = False
     scoring_state: str = "diagnostic-only"
-    _snapshot: bytes = field(repr=False, compare=False, default=b"")
+    _snapshot: _AnalysisSnapshot | None = field(repr=False, compare=False, default=None)
 
     def iter_rows(self, *, cancelled: Callable[[], bool] | None = None) -> Iterator[AnalysisRow]:
         """Stream the immutable byte snapshot that was fully validated."""
-        source = io.BytesIO(self._snapshot)
-        read_line = iter(lambda: source.readline(MAX_ROW_BYTES + 1), b"")
-        for line_number, raw in enumerate(read_line, start=1):
+        if self._snapshot is None:
+            raise AnalysisImportError("validated snapshot is unavailable")
+        for line_number, raw in enumerate(self._snapshot.lines(), start=1):
             if cancelled is not None and line_number % 100 == 1 and cancelled():
                 raise InterruptedError("strategy analysis import cancelled")
             if len(raw) > MAX_ROW_BYTES:
@@ -311,10 +337,14 @@ def inspect_analysis_jsonl(path: str | Path, *, cancelled: Callable[[], bool] | 
     source_path = Path(path).expanduser().resolve()
     snapshot = _read_analysis_snapshot(source_path, cancelled)
     _raise_if_cancelled(cancelled)
-    artifact_digest = hashlib.sha256(snapshot).hexdigest()
-    state = _validate_analysis_snapshot(snapshot, cancelled)
-    if state.context is None or state.descriptors is None:
-        raise AnalysisImportError("document contains no analysis rows")
+    artifact_digest = snapshot.digest
+    try:
+        state = _validate_analysis_snapshot(snapshot, cancelled)
+        if state.context is None or state.descriptors is None:
+            raise AnalysisImportError("document contains no analysis rows")
+    except BaseException:
+        snapshot.close()
+        raise
     hashes = state.context["hashes"]
     return AnalysisInspection(
         path=source_path,
@@ -357,21 +387,38 @@ def _raise_if_cancelled(cancelled: Callable[[], bool] | None) -> None:
         raise InterruptedError("strategy analysis import cancelled")
 
 
-def _read_analysis_snapshot(path: Path, cancelled: Callable[[], bool] | None = None) -> bytes:
+def _read_analysis_snapshot(path: Path, cancelled: Callable[[], bool] | None = None) -> _AnalysisSnapshot:
+    snapshot = None
     try:
+        # Ownership transfers to _AnalysisSnapshot on success.
+        snapshot = tempfile.TemporaryFile(mode="w+b")  # noqa: SIM115
+        digest = hashlib.sha256()
+        size = 0
         with path.open("rb") as source:
-            buffer = bytearray()
-            while len(buffer) <= MAX_ANALYSIS_BYTES:
+            while True:
                 _raise_if_cancelled(cancelled)
-                block = source.read(min(1024 * 1024, MAX_ANALYSIS_BYTES + 1 - len(buffer)))
+                block = source.read(min(1024 * 1024, MAX_ANALYSIS_BYTES + 1 - size))
                 if not block:
                     break
-                buffer.extend(block)
+                size += len(block)
+                if size > MAX_ANALYSIS_BYTES:
+                    raise AnalysisImportError("document exceeds the 64 MiB limit")
+                digest.update(block)
+                snapshot.write(block)
+        snapshot.flush()
+        return _AnalysisSnapshot(snapshot, digest.hexdigest())
+    except InterruptedError:
+        if snapshot is not None:
+            snapshot.close()
+        raise
     except OSError as error:
-        raise AnalysisImportError(f"cannot open source: {error}") from error
-    if len(buffer) > MAX_ANALYSIS_BYTES:
-        raise AnalysisImportError("document exceeds the 64 MiB limit")
-    return bytes(buffer)
+        if snapshot is not None:
+            snapshot.close()
+        raise AnalysisImportError(f"cannot read or snapshot source: {error}") from error
+    except BaseException:
+        if snapshot is not None:
+            snapshot.close()
+        raise
 
 
 @dataclass
@@ -445,10 +492,11 @@ class _InspectionState:
             self.ev_units = row.conditional_ev_units
 
 
-def _validate_analysis_snapshot(snapshot: bytes, cancelled: Callable[[], bool] | None = None) -> _InspectionState:
+def _validate_analysis_snapshot(
+    snapshot: _AnalysisSnapshot, cancelled: Callable[[], bool] | None = None
+) -> _InspectionState:
     state = _InspectionState()
-    stream = io.BytesIO(snapshot)
-    for line, raw in enumerate(iter(lambda: stream.readline(MAX_ROW_BYTES + 1), b""), start=1):
+    for line, raw in enumerate(snapshot.lines(), start=1):
         if cancelled is not None and line % 100 == 1 and cancelled():
             raise InterruptedError("strategy analysis import cancelled")
         row = _parse_analysis_line(raw, line, state.row_count)

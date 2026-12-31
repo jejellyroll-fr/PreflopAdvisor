@@ -588,6 +588,65 @@ def test_stream_uses_the_validated_snapshot_after_the_source_changes(tmp_path):
     assert [item.ordinal for item in inspection.iter_rows()] == [0]
 
 
+def test_disk_snapshot_supports_independent_iterators_and_closes_when_released(tmp_path, monkeypatch):
+    import gc
+
+    from preflop_advisor import poker_eval_analysis
+
+    files = []
+    temporary_file = poker_eval_analysis.tempfile.TemporaryFile
+
+    def track_file(*args, **kwargs):
+        source = temporary_file(*args, **kwargs)
+        files.append(source)
+        return source
+
+    monkeypatch.setattr(poker_eval_analysis.tempfile, "TemporaryFile", track_file)
+    path = write_rows(tmp_path, [row(i) for i in range(3)])
+    inspection = inspect_analysis_jsonl(path)
+    first, second = inspection.iter_rows(), inspection.iter_rows()
+    assert next(first).ordinal == 0
+    assert next(first).ordinal == 1
+    assert next(second).ordinal == 0
+    assert [item.ordinal for item in first] == [2]
+    assert [item.ordinal for item in second] == [1, 2]
+    assert len(files) == 1 and not files[0].closed
+    del first, second, inspection
+    gc.collect()
+    assert files[0].closed
+
+
+@pytest.mark.parametrize("cancel_at", [3, 4])
+def test_disk_snapshot_closes_on_invalid_or_cancelled_input(tmp_path, monkeypatch, cancel_at):
+    from preflop_advisor import poker_eval_analysis
+
+    files = []
+    temporary_file = poker_eval_analysis.tempfile.TemporaryFile
+
+    def track_file(*args, **kwargs):
+        source = temporary_file(*args, **kwargs)
+        files.append(source)
+        return source
+
+    monkeypatch.setattr(poker_eval_analysis.tempfile, "TemporaryFile", track_file)
+    path = tmp_path / "invalid.jsonl"
+    path.write_text("invalid\n", encoding="utf-8")
+    with pytest.raises(AnalysisImportError):
+        inspect_analysis_jsonl(path)
+    assert files[-1].closed
+
+    checks = 0
+
+    def cancelled():
+        nonlocal checks
+        checks += 1
+        return checks >= cancel_at
+
+    with pytest.raises(InterruptedError):
+        inspect_analysis_jsonl(path, cancelled=cancelled)
+    assert len(files) == 2 and files[-1].closed
+
+
 def test_rejects_an_oversized_line_with_a_bounded_read(tmp_path):
     path = tmp_path / "oversized.jsonl"
     path.write_bytes(b" " * (1024 * 1024 + 8))
