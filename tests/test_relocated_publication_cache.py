@@ -6,7 +6,7 @@ from preflop_advisor.strategy import node_for, provider_for
 from preflop_advisor.strategy_generation import pin_current_generation, pin_saved_generation, verify_generation
 
 from .conftest import REFERENCE_HAND
-from .test_monker_distribution import declaration, publish, setup_source
+from .publication_fixtures import declaration, publish, setup_source
 
 
 def test_relocated_pinned_publication_keeps_cache_outside_inventory(tmp_path, tree_configs):

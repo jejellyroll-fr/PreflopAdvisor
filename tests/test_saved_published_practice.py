@@ -13,7 +13,7 @@ from preflop_advisor.strategy_generation import _context_id, pin_saved_generatio
 from preflop_advisor.trainer import Spot
 from preflop_advisor.trainer_panel import TrainerPanel
 
-from .test_monker_distribution import PROVENANCE, declaration, setup_source
+from .publication_fixtures import PROVENANCE, declaration, setup_source
 
 
 @pytest.mark.parametrize("complete", [False, True])

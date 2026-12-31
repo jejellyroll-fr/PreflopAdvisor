@@ -6,7 +6,7 @@ from preflop_advisor.strategy_generation import current_generation
 from preflop_advisor.trainer import Spot
 from preflop_advisor.trainer_panel import TrainerPanel
 
-from .test_monker_distribution import declaration, publish, setup_source
+from .publication_fixtures import declaration, publish, setup_source
 
 
 @pytest.mark.parametrize("database", ["yes", "no"])

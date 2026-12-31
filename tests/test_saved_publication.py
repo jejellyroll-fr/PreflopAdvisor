@@ -15,7 +15,7 @@ from preflop_advisor.saved_analysis_catalog import (
 from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
 from preflop_advisor.strategy_generation import GenerationError
 
-from .test_monker_distribution import declaration, publish, setup_source
+from .publication_fixtures import declaration, publish, setup_source
 
 
 def test_catalog_retains_verified_generations_when_current_changes(tmp_path):

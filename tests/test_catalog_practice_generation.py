@@ -19,8 +19,8 @@ from preflop_advisor.strategy_generation import _context_id, pin_saved_generatio
 from preflop_advisor.trainer_panel import TrainerPanel
 
 from .conftest import REFERENCE_HAND
+from .publication_fixtures import PROVENANCE, declaration, setup_source
 from .test_hand_review import act, hand_of, matcher_over
-from .test_monker_distribution import PROVENANCE, declaration, setup_source
 
 
 def test_catalogue_training_and_reference_share_generation_after_republication(
