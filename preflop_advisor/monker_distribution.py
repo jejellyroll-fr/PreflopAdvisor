@@ -21,10 +21,20 @@ SCHEMA = "monker-complete-rng/v1"
 _FILE = re.compile(r"[0-9]+(?:\.[0-9]+)*\.rng")
 _HAND = re.compile(r"(?:[AKQJT98765432]|\([AKQJT98765432]{2,5}\))+")
 _SUITED = re.compile(r"\(([AKQJT98765432]+)\)")
+_HAND_COUNTS = {"PLO": 4, "PLO4": 4, "PLO8": 4, "PLO5": 5}
 
 
 class DistributionError(ValueError):
     """The producer declaration or a distribution is invalid."""
+
+
+def declared_hand_card_count(context: dict[str, Any]) -> int:
+    """Return the supported Monker hand size for the declared game."""
+    game = context.get("game")
+    count = _HAND_COUNTS.get(game.strip().upper()) if isinstance(game, str) else None
+    if count is None:
+        raise DistributionError(f"complete Monker validation does not support game {game!r}")
+    return count
 
 
 def validate_declaration(
@@ -128,7 +138,7 @@ def _rows(path: Path) -> Iterator[tuple[str, float]]:
             yield key, values[0]
 
 
-def validate_distributions(root: Path, declaration: dict[str, Any]) -> None:
+def validate_distributions(root: Path, declaration: dict[str, Any], hand_size: int) -> None:
     """Check complete hand sets and frequency sums using a bounded-memory disk index."""
     with tempfile.TemporaryDirectory(prefix="monker-validation-") as directory:
         connection = sqlite3.connect(str(Path(directory) / "validation.sqlite"))
@@ -136,26 +146,10 @@ def validate_distributions(root: Path, declaration: dict[str, Any]) -> None:
             connection.execute(
                 "CREATE TABLE rows (hand TEXT, action INTEGER, frequency REAL, PRIMARY KEY(hand, action)) WITHOUT ROWID"
             )
-            hand_size: int | None = None
             for prefix, names in declaration["nodes"].items():
                 connection.execute("DELETE FROM rows")
                 for action, name in enumerate(names):
-                    count = 0
-                    try:
-                        for hand, frequency in _rows(root / name):
-                            size = sum(char in "AKQJT98765432" for char in hand)
-                            if hand_size is None:
-                                hand_size = size
-                            elif size != hand_size:
-                                raise DistributionError(f"{name}: mixed {hand_size}- and {size}-card hands")
-                            connection.execute("INSERT INTO rows VALUES (?, ?, ?)", (hand, action, frequency))
-                            count += 1
-                    except sqlite3.IntegrityError as error:
-                        raise DistributionError(f"{name}: duplicate canonical hand {hand}") from error
-                    except (OSError, UnicodeError) as error:
-                        raise DistributionError(f"{name}: cannot read distribution: {error}") from error
-                    if not count:
-                        raise DistributionError(f"{name}: empty action file")
+                    _index_action(connection, root / name, action, hand_size)
                 bad = connection.execute(
                     "SELECT hand, COUNT(*), SUM(frequency) FROM rows GROUP BY hand "
                     "HAVING COUNT(*) != ? OR SUM(frequency) < ? OR SUM(frequency) > ? LIMIT 1",
@@ -167,3 +161,21 @@ def validate_distributions(root: Path, declaration: dict[str, Any]) -> None:
                     )
         finally:
             connection.close()
+
+
+def _index_action(connection: sqlite3.Connection, path: Path, action: int, hand_size: int) -> None:
+    count = 0
+    name = path.name
+    try:
+        for hand, frequency in _rows(path):
+            size = sum(char in "AKQJT98765432" for char in hand)
+            if size != hand_size:
+                raise DistributionError(f"{name}: expected {hand_size}-card hands, got {size}")
+            connection.execute("INSERT INTO rows VALUES (?, ?, ?)", (hand, action, frequency))
+            count += 1
+    except sqlite3.IntegrityError as error:
+        raise DistributionError(f"{name}: duplicate canonical hand {hand}") from error
+    except (OSError, UnicodeError) as error:
+        raise DistributionError(f"{name}: cannot read distribution: {error}") from error
+    if not count:
+        raise DistributionError(f"{name}: empty action file")

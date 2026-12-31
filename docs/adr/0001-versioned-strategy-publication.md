@@ -98,6 +98,9 @@ from this view.
 
 Legacy folders and publications without a completion declaration expose EVs for
 inspection and refuse economic scoring with `source_completion_unverified`.
+Source-declared complete publications also require a declared seat order, stack
+and chips per big blind for economic scoring. Incomplete economic contexts remain
+inspectable and refuse scoring with `source_context_unverified`.
 A stable fingerprint and a frequency sum cannot detect an EV-only transition.
 
 An exporter may pass its own completion declaration to `publish_generation`.
@@ -126,6 +129,14 @@ documented Monker precision tolerance of 0.005. Duplicate hands and missing
 actions are rejected. Validation never changes frequencies. Failed publication
 leaves the previous `CURRENT` selected. The validated declaration is retained
 in the manifest and bound to its context and file hashes.
+
+Complete Monker validation currently supports PLO/PLO4/PLO8 and PLO5.
+Every hand must have the card count declared by the game. The manifest records
+the validated count. Older manifests without this count remain inspectable,
+and must be republished to establish game-aware economic eligibility.
+Readers also compare the selected tree's game, seats, stack, EV units and ante
+with the publication's declared values when present. A mismatch prevents reads
+and reports the conflicting field.
 
 The producer remains responsible for the truth of its completion assertion.
 The local manifest is unsigned and assumes a trusted publisher. Structural

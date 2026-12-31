@@ -4,7 +4,7 @@ import hashlib
 
 from preflop_advisor.strategy_generation import _context_id, publish_generation
 
-CONTEXT = {"game": "PLO4", "seats": 6, "stack_bb": 100}
+CONTEXT = {"game": "PLO4", "seats": 2, "seat_order": ["SB", "BB"], "stack_bb": 100, "chips_per_bb": 2000}
 PROVENANCE = {"format": "Monker .rng", "source": "synthetic-producer"}
 
 
