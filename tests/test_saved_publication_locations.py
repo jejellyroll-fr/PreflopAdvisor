@@ -1,13 +1,55 @@
 """Published copies remain distinct locations in the saved analysis catalogue."""
 
+import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 from preflop_advisor.config_store import LayeredConfig
-from preflop_advisor.saved_analysis_catalog import saved_analyses
+from preflop_advisor.saved_analysis_catalog import SECTION, save_analysis, saved_analyses, saved_from_publication
 from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
 
 from .publication_fixtures import declaration, publish, setup_source
+
+
+def test_publication_manifest_digest_is_not_reported_as_source_digest(tmp_path):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "publication"
+    publish(source, repository, declaration(source))
+    entry = saved_from_publication(repository)
+
+    assert entry.artifact_sha256
+    assert entry.source_sha256 == ""
+    assert "Source SHA-256: Unknown" in entry.details()
+    assert entry.evidence["Source"]
+
+    preset, user = tmp_path / "preset.ini", tmp_path / "user.ini"
+    config = LayeredConfig(preset, user)
+    save_analysis(config, replace(entry, source_sha256=entry.artifact_sha256))
+    (restored,) = saved_analyses(LayeredConfig(preset, user))
+    assert restored.artifact_sha256 == entry.artifact_sha256
+    assert restored.source_sha256 == ""
+    assert not restored.matches_filters({"source_sha256": entry.artifact_sha256})
+    # Opening the catalog does not write to the user's configuration.
+    assert json.loads(LayeredConfig(preset, user).get(SECTION, entry.key))["source_sha256"] == entry.artifact_sha256
+    # An explicit catalog save repairs the legacy value on disk.
+    config = LayeredConfig(preset, user)
+    save_analysis(config, restored)
+    assert json.loads(LayeredConfig(preset, user).get(SECTION, entry.key))["source_sha256"] == ""
+
+
+def test_saving_catalog_repairs_other_legacy_entries_without_touching_invalid_options(tmp_path):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "publication"
+    publish(source, repository, declaration(source))
+    entry = saved_from_publication(repository)
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    legacy = replace(entry, source_sha256=entry.artifact_sha256)
+    save_analysis(config, legacy)
+    config.set(SECTION, "invalid", "not json")
+    save_analysis(config, replace(entry, path=entry.path + ".other"))
+    assert json.loads(config.get(SECTION, entry.key) or "")["source_sha256"] == ""
+    assert config.get(SECTION, "invalid") == "not json"
 
 
 def test_copied_publications_and_relocation_keep_distinct_locations(tmp_path, qtbot):

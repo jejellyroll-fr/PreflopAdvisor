@@ -396,7 +396,7 @@ def load_opportunities(
         generation.check_available()
     reviewed, spots = _review_rows(rows, matcher, total, cancelled, progress)
     source_hand_ids = {(str(row["hand_id"]), row["action_index"]): row["hand_id"] for row in document["decisions"]}
-    reference = reference_snapshot(manifest, reviewed, matcher, source_hand_ids=source_hand_ids)
+    reference = reference_snapshot(manifest, reviewed, matcher, source_hand_ids=source_hand_ids, cancelled=cancelled)
     if cancelled is not None and cancelled():
         raise InterruptedError("opportunity import cancelled")
     return replace(_opportunity_report(document, reviewed, spots), reference=reference)

@@ -7,7 +7,7 @@ import json
 import math
 import os
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ SECTION = "SavedAnalysis"
 # Hashes identify exact producer-declared components. They do not reveal their values.
 FILTER_LABELS = {
     "kind": "Report kind",
+    "artifact_scope": "Artifact scope",
     "file_date": "File modification date (UTC)",
     "source_sha256": "Source SHA-256",
     "policy_hash": "Frozen policy hash",
@@ -82,6 +83,18 @@ class SavedAnalysis:
         return f"{self.artifact_sha256}-{location}"
 
     @property
+    def artifact_scope(self) -> str:
+        """Describe the indexed evidence without inferring solver certification."""
+        if self.kind == "published strategy generation":
+            completion = self.evidence.get("Source completion")
+            if completion == "source-declared-validated":
+                return "source-declared complete publication"
+            if completion == "not-established-by-this-manifest":
+                return "observed publication"
+            return "publication with unknown completion"
+        return self.kind
+
+    @property
     def location_status(self) -> str:
         """Show a cheap file-version hint. Opening a report still verifies its digest."""
         try:
@@ -101,6 +114,7 @@ class SavedAnalysis:
             for value in (
                 self.path,
                 self.kind,
+                self.artifact_scope,
                 self.artifact_sha256,
                 self.source_sha256,
                 self.policy_hash,
@@ -119,7 +133,7 @@ class SavedAnalysis:
         """Return an exact indexed identity, keeping missing values distinct."""
         if field_name == "file_date":
             return self.file_date[:10]
-        if field_name in {"kind", "source_sha256", "policy_hash", "context_status"}:
+        if field_name in {"kind", "artifact_scope", "source_sha256", "policy_hash", "context_status"}:
             value = getattr(self, field_name)
         elif field_name.startswith("dimension:"):
             value = self.dimensions.get(field_name.removeprefix("dimension:"))
@@ -156,6 +170,7 @@ class SavedAnalysis:
 
     def details(self) -> str:
         facts: dict[str, str | int | float] = {
+            "Artifact scope": self.artifact_scope,
             "Artifact SHA-256": self.artifact_sha256,
             "Source SHA-256": self.source_sha256 or "Unknown",
             "Frozen policy hash": self.policy_hash or "Unknown",
@@ -416,7 +431,7 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
     return SavedAnalysis(
         path=str(manifest_path),
         artifact_sha256=digest,
-        source_sha256=digest,
+        source_sha256="",
         policy_hash="",
         context_hash=manifest["context_id"],
         dimensions=dimensions,
@@ -527,6 +542,9 @@ def saved_analyses(config: LayeredConfig) -> list[SavedAnalysis]:
         try:
             value: Any = json.loads(raw or "")
             entry = SavedAnalysis(**value)
+            # Migrate old publication records before validating the persisted entry.
+            if entry.kind == "published strategy generation" and entry.source_sha256 == entry.artifact_sha256:
+                entry = replace(entry, source_sha256="")
             if _valid_saved_analysis(entry) and key == entry.key.lower():
                 entries.append(entry)
         except (ValueError, TypeError):
@@ -536,6 +554,23 @@ def saved_analyses(config: LayeredConfig) -> list[SavedAnalysis]:
 
 def save_analysis(config: LayeredConfig, entry: SavedAnalysis, relocated_key: str | None = None) -> None:
     """Update the existing user configuration after a successful inspection."""
+    # Repair legacy publication records when the user explicitly saves the
+    # catalog. Loading the catalog remains read-only.
+    for key, raw in config.section(SECTION).items():
+        if not config.is_overridden(SECTION, key):
+            continue
+        try:
+            old = SavedAnalysis(**json.loads(raw or ""))
+            if (
+                old.kind == "published strategy generation"
+                and old.artifact_sha256
+                and old.source_sha256 == old.artifact_sha256
+                and key == old.key.lower()
+            ):
+                corrected = replace(old, source_sha256="")
+                config.set(SECTION, key, json.dumps(asdict(corrected), sort_keys=True, separators=(",", ":")))
+        except (ValueError, TypeError, AttributeError, UnicodeEncodeError):
+            continue
     config.set(SECTION, entry.key, json.dumps(asdict(entry), sort_keys=True, separators=(",", ":")))
     if relocated_key and relocated_key != entry.key:
         config.reset(SECTION, relocated_key)
