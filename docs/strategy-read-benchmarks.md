@@ -193,3 +193,34 @@ The published-cache medians were 1,031 ms for cold build, 29.26 ms for warm
 reopen and 0.0072 ms for lookup. The comparison with the earlier published-cache
 report accepted the host, corpus and settings. These local measurements do
 not establish cross-host thresholds or production-scale performance.
+
+
+### Integrated SQLite name cache on macOS · 31 Dec 2026
+
+The [three-tier reports](../benchmarks/strategy/sqlite-optimized-macos-arm64-20261231/)
+measure clean revision `c97026b` after #234, using the same Apple M5,
+Python 3.12.14, SQLite 3.53.1 and settings as the #233 reports above.
+Only temporary corpus paths were replaced. The commands in the preceding
+section reproduce the measurements from the recorded revision.
+
+The comparison tool accepts all three matching corpora and settings. For the
+31-file tier, median complete-decision time was 0.0384 ms before and 0.0882 ms
+after, while individual eight-thread latency was 1.1004 and 1.002 ms.
+Amortized time per decision was 0.1481 and 0.130 ms. Cold builds were
+1,213 and 1,954 ms. The integrated published-cache report records 1,811 ms
+for cold build, 41.8 ms for warm reopen and 0.0083 ms for lookup.
+
+These are sequential runs. The conflicting serial and parallel observations
+do not establish an end-to-end speedup or identify the cause of the slower
+serial and build timings. Repeat interleaved runs on a quiet host before
+setting a performance threshold. The reports also include lock waits,
+rebuild times and process-wide peak RSS.
+
+```sh
+PYTHONPATH=. python -m scripts.compare_strategy_benchmarks \
+  benchmarks/strategy/sqlite-integrity-macos-arm64-20261231/full.json \
+  benchmarks/strategy/sqlite-optimized-macos-arm64-20261231/full.json
+PYTHONPATH=. python -m scripts.benchmark_published_cache --compare \
+  benchmarks/strategy/sqlite-integrity-macos-arm64-20261231/published-cache.json \
+  benchmarks/strategy/sqlite-optimized-macos-arm64-20261231/published-cache.json
+```
