@@ -1,9 +1,22 @@
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from preflop_advisor.practice_study import StudyAssignment, StudyCandidate, StudyComparison, StudyProgress
+from preflop_advisor.practice_study import (
+    StudyAssignment,
+    StudyCandidate,
+    StudyComparison,
+    StudyGenerationContext,
+    StudyProgress,
+)
+
+
+def generation_context() -> StudyGenerationContext:
+    return StudyGenerationContext(
+        "generation-a", "a" * 64, "context", "producer", "/published/a", "verified", True, True
+    )
 
 
 def candidates() -> tuple[StudyCandidate, ...]:
@@ -152,6 +165,8 @@ def test_restored_fixed_schedule_cannot_draw_a_holdout_item():
 def test_comparison_requires_complete_arms_with_the_same_equal_budget():
     plan = assignment()
     arms = {policy: StudyProgress.start(plan, policy) for policy in ("fixed", "random", "adaptive")}
+    for progress in arms.values():
+        progress.generation_context = generation_context()
 
     with pytest.raises(ValueError, match="complete its equal training budget"):
         StudyComparison.from_arms(arms)
@@ -171,6 +186,8 @@ def test_comparison_requires_complete_arms_with_the_same_equal_budget():
 def test_delayed_comparison_requires_the_shared_holdout_for_each_completed_arm():
     plan = StudyAssignment.create(candidates(), seed=99, budget=1, assessment_delay=timedelta(0))
     arms = {policy: StudyProgress.start(plan, policy) for policy in ("fixed", "random", "adaptive")}
+    for progress in arms.values():
+        progress.generation_context = generation_context()
     moment = datetime(2026, 12, 20, tzinfo=timezone.utc)
     for progress in arms.values():
         progress.next_item_id()
@@ -188,6 +205,51 @@ def test_delayed_comparison_requires_the_shared_holdout_for_each_completed_arm()
     assert comparison.holdout_ids == plan.holdout_ids
     assert comparison.metrics_by_policy["fixed"]["economic_loss_bb"] == (len(plan.holdout_ids), 0.5)
     assert comparison.metrics_by_policy["random"]["frequency_brier"] == (len(plan.holdout_ids), 0.25)
+
+
+@pytest.mark.parametrize("context", [None, "different", "incomplete", "unknown-context"])
+def test_comparison_refuses_mixed_or_unverified_generations(context):
+    plan = assignment()
+    arms = {policy: StudyProgress.start(plan, policy) for policy in ("fixed", "random", "adaptive")}
+    for progress in arms.values():
+        progress.generation_context = generation_context()
+    variants = {
+        None: None,
+        "different": replace(generation_context(), manifest_digest="b" * 64),
+        "incomplete": replace(generation_context(), source_complete=False),
+        "unknown-context": replace(generation_context(), economic_context_verified=False),
+    }
+    arms["random"].generation_context = variants[context]
+    for compare in (StudyComparison.from_arms, StudyComparison.from_delayed_assessments):
+        with pytest.raises(ValueError, match="generation context"):
+            compare(arms)
+
+
+def test_comparison_refuses_legacy_or_incomplete_publications():
+    arms = {policy: StudyProgress.start(assignment(), policy) for policy in ("fixed", "random", "adaptive")}
+    for compare in (StudyComparison.from_arms, StudyComparison.from_delayed_assessments):
+        with pytest.raises(ValueError, match="generation context"):
+            compare(arms)
+    for progress in arms.values():
+        progress.generation_context = replace(generation_context(), source_complete=False)
+    for compare in (StudyComparison.from_arms, StudyComparison.from_delayed_assessments):
+        with pytest.raises(ValueError, match="complete published generation"):
+            compare(arms)
+
+
+def test_older_study_context_does_not_claim_verified_economic_dimensions():
+    progress = StudyProgress.start(assignment(), "fixed")
+    progress.generation_context = generation_context()
+    payload = json.loads(progress.to_json())
+    del payload["generation_context"]["economic_context_verified"]
+    restored = StudyProgress.from_json(json.dumps(payload))
+    assert restored.generation_context is not None
+    assert not restored.generation_context.economic_context_verified
+    for progress in arms.values():
+        progress.generation_context = replace(generation_context(), economic_context_verified=False)
+    for compare in (StudyComparison.from_arms, StudyComparison.from_delayed_assessments):
+        with pytest.raises(ValueError, match="complete published generation"):
+            compare(arms)
 
 
 def test_assessment_items_cannot_be_used_before_delay_or_scored_twice():

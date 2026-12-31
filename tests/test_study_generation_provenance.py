@@ -43,6 +43,8 @@ def test_study_checks_persisted_generation_before_resume(tmp_path, tree_configs,
     assert context.generation_id == panel.study_generation.generation_id
     assert context.manifest_digest == panel.study_generation.manifest_digest
     assert context.context_id == panel.study_generation.context_id
+    assert context.economic_context_verified == panel.study_generation.economic_eligible
+    assert context.economic_context_verified
     assert context.provider_directory == str(panel.study_generation.directory)
     assert StudyProgress.from_json(progress.to_json()).generation_context == context
     progress.next_item_id()

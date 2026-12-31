@@ -87,6 +87,7 @@ def study_generation_context(generation: PinnedGeneration | None, status: str) -
         str(generation.directory),
         status,
         generation.source_complete,
+        generation.economic_eligible,
     )
 
 
@@ -1264,7 +1265,10 @@ class TrainerPanel(QWidget):
         """Show a measured comparison only after all arms finish the shared holdout."""
         if self.history is None:
             return ""
-        arms = {policy: self.history.load_study(f"{study_key}:{policy}") for policy in POLICIES}
+        try:
+            arms = {policy: self.history.load_study(f"{study_key}:{policy}") for policy in POLICIES}
+        except ValueError:
+            return ""
         if any(progress is None for progress in arms.values()):
             return ""
         complete_arms = {policy: progress for policy, progress in arms.items() if progress is not None}

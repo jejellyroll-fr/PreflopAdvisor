@@ -45,6 +45,7 @@ class StudyGenerationContext:
     provider_directory: str
     validator_status: str
     source_complete: bool
+    economic_context_verified: bool = False
 
     def __post_init__(self) -> None:
         values = (
@@ -56,7 +57,11 @@ class StudyGenerationContext:
         )
         if any(not isinstance(value, str) or not value.strip() for value in values):
             raise ValueError("Study generation context is incomplete")
-        if not isinstance(self.source, str) or type(self.source_complete) is not bool:
+        if (
+            not isinstance(self.source, str)
+            or type(self.source_complete) is not bool
+            or type(self.economic_context_verified) is not bool
+        ):
             raise ValueError("Study generation context is invalid")
         if len(self.manifest_digest) != 64 or any(c not in "0123456789abcdef" for c in self.manifest_digest):
             raise ValueError("Study generation manifest digest is invalid")
@@ -336,6 +341,12 @@ def _comparison_assignment(arms: dict[StudyPolicy, StudyProgress]) -> StudyAssig
     assignments = {progress.assignment for progress in arms.values()}
     if len(assignments) != 1:
         raise ValueError("Study arms must share one assignment and budget")
+    contexts = {progress.generation_context for progress in arms.values()}
+    if len(contexts) != 1 or None in contexts:
+        raise ValueError("Study arms must share one verified generation context")
+    context = next(iter(contexts))
+    if context is None or not context.source_complete or not context.economic_context_verified:
+        raise ValueError("Study comparison requires a complete published generation")
     return next(iter(assignments))
 
 
