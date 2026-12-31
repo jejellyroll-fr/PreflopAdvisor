@@ -57,6 +57,7 @@ def test_restart_refuses_new_generation_for_same_request(tmp_path, tree_configs,
     finally:
         history.close()
 
+
 def test_recovery_ignores_unrelated_damaged_study_but_validates_selected_study(
     tmp_path, tree_configs, qtbot, monkeypatch
 ):
