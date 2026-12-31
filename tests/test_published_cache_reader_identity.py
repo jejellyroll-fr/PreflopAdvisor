@@ -6,8 +6,10 @@ from pathlib import Path
 import pytest
 
 from preflop_advisor import sqlite_store
+from preflop_advisor.strategy import provider_for
 from preflop_advisor.strategy_generation import current_generation, verify_generation
 
+from .conftest import REFERENCE_HAND
 from .publication_fixtures import declaration, publish, setup_source
 
 
@@ -67,6 +69,29 @@ def test_published_cache_checks_one_final_digest_before_trusting_timestamps(tmp_
         assert len(digests) == 3
     finally:
         store.close()
+
+
+def test_processor_falls_back_to_published_ranges_after_live_cache_change(tmp_path, monkeypatch, tree_configs):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    monkeypatch.setattr(sqlite_store, "_PROGRESS_FACTORY", None)
+    monkeypatch.setattr(sqlite_store, "_version_is_stable", lambda _: False)
+    configs = {**dict(tree_configs), "UseDatabase": "yes"}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    try:
+        processor = provider.processor
+        store = processor.store
+        assert store is not None
+        expected = processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+        assert expected
+        version = sqlite_store._cache_file_version(Path(store.db_path))
+        monkeypatch.setattr(sqlite_store, "_cache_file_version", lambda _: version)
+        with sqlite3.connect(store.db_path) as writer:
+            writer.execute("UPDATE hands SET freq = 0.5 WHERE filename = '0.rng'")
+        assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == expected
+    finally:
+        sqlite_store.clear_stores()
 
 
 def test_published_store_does_not_reuse_another_reader_identity(tmp_path, monkeypatch):
