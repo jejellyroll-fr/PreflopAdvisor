@@ -235,6 +235,11 @@ def test_comparison_refuses_legacy_or_incomplete_publications():
     for compare in (StudyComparison.from_arms, StudyComparison.from_delayed_assessments):
         with pytest.raises(ValueError, match="complete published generation"):
             compare(arms)
+    for progress in arms.values():
+        progress.generation_context = replace(generation_context(), economic_context_verified=False)
+    for compare in (StudyComparison.from_arms, StudyComparison.from_delayed_assessments):
+        with pytest.raises(ValueError, match="complete published generation"):
+            compare(arms)
 
 
 def test_older_study_context_does_not_claim_verified_economic_dimensions():
@@ -245,11 +250,6 @@ def test_older_study_context_does_not_claim_verified_economic_dimensions():
     restored = StudyProgress.from_json(json.dumps(payload))
     assert restored.generation_context is not None
     assert not restored.generation_context.economic_context_verified
-    for progress in arms.values():
-        progress.generation_context = replace(generation_context(), economic_context_verified=False)
-    for compare in (StudyComparison.from_arms, StudyComparison.from_delayed_assessments):
-        with pytest.raises(ValueError, match="complete published generation"):
-            compare(arms)
 
 
 def test_assessment_items_cannot_be_used_before_delay_or_scored_twice():
