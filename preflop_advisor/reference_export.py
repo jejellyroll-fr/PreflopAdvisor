@@ -67,14 +67,25 @@ def reference_snapshot(
     matcher: NodeMatcher,
     *,
     source_hand_ids: Mapping[tuple[str, int], int | str] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> ReferenceSnapshot:
+    def check_cancelled() -> None:
+        if cancelled is not None and cancelled():
+            raise InterruptedError("frequency reference construction cancelled")
+
+    check_cancelled()
     generations = generations_of(matcher)
     digest = manifest.get("content_hash")
     if not isinstance(digest, str) or not digest:
         raise ValueError("FPDB source manifest content_hash is required")
-    rows = tuple(_reference_row(entry, matcher, digest, source_hand_ids) for entry in reviewed)
-    snapshot = ReferenceSnapshot(digest, rows, generations)
+    rows = []
+    for entry in reviewed:
+        check_cancelled()
+        rows.append(_reference_row(entry, matcher, digest, source_hand_ids))
+    check_cancelled()
+    snapshot = ReferenceSnapshot(digest, tuple(rows), generations)
     snapshot.check_available()
+    check_cancelled()
     return snapshot
 
 
