@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from .config_store import LayeredConfig
 from .history import TrainingHistory
+from .native_checkpoint import inspect_native_checkpoint, is_native_checkpoint
 from .native_turn_policy import NativeTurnInspection, inspect_native_turn_policy
 from .node_explorer_panel import NodeExplorerPanel
 from .poker_eval_analysis import AnalysisInspection, AnalysisRow, inspect_analysis_jsonl, is_analysis_jsonl
@@ -34,6 +35,7 @@ from .published_explorer import PublishedExplorer, published_explorer
 from .reach_report import load_reach_report
 from .reach_report_dialog import ReachReportDialog
 from .saved_analysis_catalog import (
+    NATIVE_CHECKPOINT_KIND,
     NATIVE_TURN_KIND,
     SavedAnalysis,
     analysis_filter_fields,
@@ -46,6 +48,7 @@ from .saved_analysis_catalog import (
     saved_from_reach,
 )
 from .saved_configuration_dialog import SavedConfigurationDialog
+from .saved_native_checkpoint import saved_from_checkpoint
 from .saved_native_turn import saved_from_native_turn
 from .settings import ConfigSource
 from .strategy_generation import MANIFEST_NAME, PinnedGeneration, pin_saved_generation
@@ -159,6 +162,10 @@ class AnalysisIndexJob(QThread):
                 self._run_native()
                 return
             if self._run_publication():
+                return
+            if is_native_checkpoint(self.path):
+                checkpoint = inspect_native_checkpoint(self.path, cancelled=self.isInterruptionRequested)
+                self._complete(saved_from_checkpoint(checkpoint), None)
                 return
             if is_preflop_ev(self.path):
                 ev_report = inspect_preflop_ev(self.path, cancelled=self.isInterruptionRequested)
@@ -384,7 +391,7 @@ class SavedAnalysisDialog(QDialog):
                     entry.artifact_scope,
                     entry.artifact_sha256[:16],
                     "Unknown"
-                    if entry.kind == "published strategy generation"
+                    if entry.kind in {"published strategy generation", NATIVE_CHECKPOINT_KIND}
                     else f"{entry.rows} / {entry.rows_with_ev}",
                     entry.location_status,
                     entry.path,
@@ -413,7 +420,7 @@ class SavedAnalysisDialog(QDialog):
 
     def index_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "Index analysis", "", "Analysis reports (*.jsonl *.json);;All files (*)"
+            self, "Index analysis", "", "Analysis reports (*.jsonl *.json *.ckpt);;All files (*)"
         )
         if path:
             self.start_scan(path, "index", None)
@@ -549,13 +556,18 @@ class SavedAnalysisDialog(QDialog):
         dialog.exec()
 
     def show_manifest(self, entry: SavedAnalysis) -> None:
-        self.status.setText("Published generation verified. Read-only manifest inspection.")
+        checkpoint = entry.kind == NATIVE_CHECKPOINT_KIND
+        self.status.setText(
+            "Checkpoint inspected. Resume compatibility is unverified."
+            if checkpoint
+            else "Published generation verified. Read-only manifest inspection."
+        )
         dialog = QDialog(self)
-        dialog.setWindowTitle("Published strategy generation")
+        dialog.setWindowTitle("Native solver checkpoint" if checkpoint else "Published strategy generation")
         layout = QVBoxLayout(dialog)
         details = QTextEdit()
         details.setReadOnly(True)
-        details.setPlainText(f"Manifest: {entry.path}\nContext identity: {entry.context_hash}\n{entry.details()}")
+        details.setPlainText(f"File: {entry.path}\nContext identity: {entry.context_hash}\n{entry.details()}")
         layout.addWidget(details)
         close = QPushButton("Close")
         close.clicked.connect(dialog.accept)
@@ -567,7 +579,7 @@ class SavedAnalysisDialog(QDialog):
         entry: SavedAnalysis,
         preview: AnalysisPreview | PublishedExplorer | PreflopEVDiagnostics | NativeTurnInspection | None,
     ) -> None:
-        if entry.kind == "published strategy generation":
+        if entry.kind in {"published strategy generation", NATIVE_CHECKPOINT_KIND}:
             self.show_manifest(entry)
             return
         self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
