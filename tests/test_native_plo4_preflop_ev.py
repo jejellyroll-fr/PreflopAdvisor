@@ -1,16 +1,19 @@
 """Verify the scope and independently known values of a native PLO4 report."""
 
 import hashlib
+import math
 import os
+import random
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from preflop_advisor.native_pilot import RANKS, SUITS, _omaha
 from preflop_advisor.preflop_ev_diagnostics import inspect_preflop_ev
 
 FIXTURE = Path(__file__).parent / "fixtures/poker-eval/preflop-plo4-ev-v1/plo4-seed42.jsonl"
-DIGEST = "4f356cdd58973e75004cd9dc6f353786b35fdec167ff7f7b23c2a70ce93b6907"
+DIGEST = "509c742aac96a6837738db77fe9ddd34c31baf07d6579c8000fff12187735ef9"
 OPTIONS = [
     "--game",
     "plo4",
@@ -21,9 +24,9 @@ OPTIONS = [
     "--iterations",
     "2",
     "--samples",
-    "2",
+    "4096",
     "--ev-samples",
-    "2",
+    "128",
     "--report-rows",
     "0",
     "--sb",
@@ -63,7 +66,37 @@ def test_native_plo4_preflop_remains_diagnostic():
         # Net fold value is the negative of the player's already posted blind.
         assert row["pot_bb"] - row["to_call_bb"] == posted_blind
         assert row["actions"][0]["ev_bb"] == -posted_blind
-        assert all(a["samples"] == 2 and a["standard_error_bb"] >= 0 for a in row["actions"])
+        assert all(a["samples"] == 128 and a["standard_error_bb"] >= 0 for a in row["actions"])
+
+
+@pytest.mark.slow
+def test_native_plo4_action_estimates_against_independent_showdowns():
+    hero = tuple(sorted(_cards("AsAhKdQd")))
+    villain = tuple(sorted(_cards("QcQhJsJh")))
+    deck = [rank + suit for rank in RANKS for suit in SUITS if rank + suit not in (*hero, *villain)]
+    rng = random.Random(1729)
+    wins = ties = 0
+    oracle_samples = 8192
+    for _ in range(oracle_samples):
+        board = tuple(rng.sample(deck, 5))
+        first, second = _omaha(hero, board), _omaha(villain, board)
+        wins += first > second
+        ties += first == second
+    equity = (wins + ties / 2) / oracle_samples
+    report = inspect_preflop_ev(FIXTURE)
+    root, facing = report.preview
+    assert [a["probability"] for a in facing["actions"]] == [0.5, 0.5]
+    # The all-in is 50 bb per player. Facing a shove, calling returns
+    # 100 * equity - 50; at the root the opponent folds half the time for +1 bb.
+    expected = (
+        (root["actions"][1], (1 + 100 * equity - 50) / 2, 50),
+        (facing["actions"][1], 100 * (1 - equity) - 50, 100),
+    )
+    for action, value, scale in expected:
+        # Include the producer's shared 4096-board equity estimate, independent
+        # oracle sampling and its reported continuation standard error.
+        error = math.sqrt(scale**2 * 0.25 * (1 / 4096 + 1 / oracle_samples) + action["standard_error_bb"] ** 2)
+        assert abs(action["ev_bb"] - value) < 4 * error
 
 
 def test_regenerate_native_plo4_preflop(tmp_path):
