@@ -4,7 +4,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
-from threading import Barrier, Lock
+from threading import Barrier, Lock, get_ident
 
 from preflop_advisor import sqlite_store
 from preflop_advisor.strategy_generation import current_generation, verify_generation
@@ -40,7 +40,11 @@ def test_busy_builder_is_retried_without_changing_the_generation(tmp_path, monke
 
 
 def test_concurrent_readers_retry_a_readonly_generation_after_contention(tmp_path, monkeypatch):
-    monkeypatch.setattr(sqlite_store, "_PROGRESS_FACTORY", None)
+    def gui_progress(*_):
+        raise AssertionError("GUI progress must not be created by a worker")
+
+    monkeypatch.setattr(sqlite_store, "_PROGRESS_FACTORY", gui_progress)
+    monkeypatch.setattr(sqlite_store, "_PROGRESS_THREAD_ID", get_ident())
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
     publish(source, repository, declaration(source))
