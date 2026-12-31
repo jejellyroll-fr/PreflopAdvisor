@@ -41,6 +41,8 @@ def test_regenerate_with_upstream_cli(input_name, output_name):
     output = subprocess.check_output(
         [sys.executable, "-m", "research.runout_strategy_reports", str((FIXTURES / input_name).resolve())],
         cwd=source,
+        # The producer is a separate repository and is outside Advisor coverage.
+        env={key: value for key, value in os.environ.items() if not key.startswith(("COV_CORE_", "COVERAGE_"))},
     )
     assert json.loads(output) == json.loads((FIXTURES / output_name).read_bytes())
     assert output == (FIXTURES / output_name).read_bytes()

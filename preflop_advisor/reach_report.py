@@ -489,8 +489,10 @@ def _aggregate_values(reported: Any, positive: list[Any], exposure: float, field
         raise ValueError(f"invalid aggregate {field}")
     exposure = _finite_sum(row["exposure"] for row in positive)
     for i, value in enumerate(reported):
+        if field == "frequencies" and (not _is_finite_number(value) or not 0 <= value <= 1):
+            raise ValueError(f"invalid aggregate {field}")
         expected_value = (
-            _weighted_ev(positive, i, exposure)
+            _producer_weighted_ev(positive, i, exposure)
             if field == "ev"
             else _finite_sum(row["exposure"] / exposure * row[field][i] for row in positive)
         )
@@ -498,10 +500,29 @@ def _aggregate_values(reported: Any, positive: list[Any], exposure: float, field
             raise ValueError(f"aggregate {field} does not match weighted rows")
 
 
+def _producer_weighted_ev(rows: list[dict[str, Any]], index: int, exposure: float) -> float:
+    """Match the producer's sum of products when the products are representable."""
+    products = [float(row["exposure"]) * float(row["ev"][index]) for row in rows]
+    if any(
+        not math.isfinite(product) or product == 0 and row["ev"][index] != 0
+        for row, product in zip(rows, products, strict=True)
+    ):
+        return _exact_weighted_ev(rows, index)
+    try:
+        mean = _finite_sum(products) / exposure
+    except ValueError:
+        return _exact_weighted_ev(rows, index)
+    if not math.isfinite(mean):
+        return _exact_weighted_ev(rows, index)
+    return mean
+
+
 def _matches_number(value: Any, expected: float) -> bool:
     if not _is_finite_number(value):
         return False
-    return math.isclose(value, expected, rel_tol=1e-9, abs_tol=1e-12)
+    # An absolute tolerance would allow a reported zero to erase a rare
+    # action or a small EV, and could also invent evidence where none exists.
+    return math.isclose(value, expected, rel_tol=1e-9, abs_tol=0.0)
 
 
 def _validate_coverage(
