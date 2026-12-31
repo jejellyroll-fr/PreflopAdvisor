@@ -1530,7 +1530,9 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
     than with a zero that would rank it as perfectly played.
     """
     reviewed: list[ReviewedDecision] = []
-    selected_generations = {candidate.name: _generation_identity(candidate.provider) for candidate in matcher.candidates}
+    selected_generations = {
+        candidate.name: _generation_identity(candidate.provider) for candidate in matcher.candidates
+    }
     for decision in decisions:
         match = matcher.match(decision)
         mix: tuple[StrategyResult, ...] = ()
