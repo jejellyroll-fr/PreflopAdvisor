@@ -429,8 +429,12 @@ def load_opportunities(
     reviewed, spots = _review_rows(rows, matcher, total, cancelled, progress)
     source_hand_ids = {(str(row["hand_id"]), row["action_index"]): row["hand_id"] for row in document["decisions"]}
     reference = reference_snapshot(
-        manifest, reviewed, matcher, source_hand_ids=source_hand_ids,
-        source_paths=(document_path, manifest_path), cancelled=cancelled,
+        manifest,
+        reviewed,
+        matcher,
+        source_hand_ids=source_hand_ids,
+        source_paths=(document_path, manifest_path),
+        cancelled=cancelled,
     )
     if cancelled is not None and cancelled():
         raise InterruptedError("opportunity import cancelled")
