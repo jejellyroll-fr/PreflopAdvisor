@@ -3514,6 +3514,7 @@ def test_an_automatic_choice_names_the_simulation_it_used(review, tmp_path):
     assert [entry.simulation_id for entry in review.matcher.catalog.entries] == ["TableA", "TableB"]
     assert review.override_choice.itemText(0) == "Automatic (recommended)"
 
+
 def test_review_training_signal_rejects_a_different_publication(review, monkeypatch):
     window = review.window()
     window.trainer.tree_source = lambda: review.trees_source()[0]
