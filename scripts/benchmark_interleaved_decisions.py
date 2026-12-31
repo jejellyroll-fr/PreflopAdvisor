@@ -36,24 +36,26 @@ def summarize(samples: list[dict[str, Any]]) -> dict[str, float]:
 
 def revision(root: Path) -> str:
     """Require a clean Git worktree so results identify the measured code."""
-    git = shutil.which("git")
-    if git is None:
+    if shutil.which("git") is None:
         raise ValueError("git is required")
-
-    def command(*args: str) -> str:
-        try:
-            # The executable is resolved from the fixed name "git"; arguments never use a shell.
-            return subprocess.check_output(  # nosec B603  # nosemgrep
-                [git, "-C", str(root), *args], text=True, stderr=subprocess.DEVNULL
-            ).strip()
-        except subprocess.CalledProcessError as error:
-            raise ValueError(f"not a Git worktree: {root}") from error
-
-    if Path(command("rev-parse", "--show-toplevel")).resolve() != root.resolve():
+    try:
+        # Fixed Git commands run without a shell in the selected worktree.
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        status = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ValueError(f"not a Git worktree: {root}") from error
+    if Path(top).resolve() != root.resolve():
         raise ValueError(f"not a worktree root: {root}")
-    if command("status", "--porcelain"):
+    if status:
         raise ValueError(f"worktree is dirty: {root}")
-    return command("rev-parse", "HEAD")
+    return head
 
 
 def sqlite_reader(processor: Any) -> Callable[[], list[Any]]:
