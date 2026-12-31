@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import platform
+import re
 import shutil
 import sqlite3
 import sys
@@ -104,13 +106,66 @@ def measure(source: Path, repetitions: int, lookups: int, host_class: str | None
 
 def _validate_report(report: dict[str, Any]) -> None:
     if (
-        report.get("schema") != "preflopadvisor-published-cache-benchmark/v1"
-        or not report.get("revision")
+        not isinstance(report, dict)
+        or report.get("schema") != "preflopadvisor-published-cache-benchmark/v1"
+        or not _text(report.get("revision"))
         or report.get("working_tree_dirty") is not False
-        or not report.get("environment", {}).get("host_class")
-        or not report.get("environment", {}).get("cpu_model")
     ):
         raise ValueError("comparison requires clean revisions and identified hosts")
+    environment = report.get("environment")
+    if not isinstance(environment, dict) or not all(
+        _text(environment.get(key)) for key in ("os", "machine", "python", "sqlite", "host_class", "cpu_model")
+    ):
+        raise ValueError("comparison requires complete host and software identity")
+    corpus = report.get("corpus")
+    if (
+        not isinstance(corpus, dict)
+        or not isinstance(corpus.get("fingerprint"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", corpus["fingerprint"])
+        or not all(_positive_int(corpus.get(key)) for key in ("range_files", "range_bytes"))
+    ):
+        raise ValueError("comparison requires a complete corpus identity")
+    settings = report.get("settings")
+    if (
+        not isinstance(settings, dict)
+        or not all(_positive_int(settings.get(key)) for key in ("repetitions", "lookups_per_repetition"))
+        or not _text(settings.get("hand"))
+    ):
+        raise ValueError("comparison requires complete measurement settings")
+    samples = report.get("samples")
+    if not isinstance(samples, dict) or set(samples) != {"cold_build", "warm_reopen", "lookup"}:
+        raise ValueError("comparison requires all published-cache metrics")
+    for metric, sample in samples.items():
+        expected = settings["repetitions"] * (settings["lookups_per_repetition"] if metric == "lookup" else 1)
+        if (
+            not isinstance(sample, dict)
+            or type(sample.get("n")) is not int
+            or sample["n"] != expected
+            or sample.get("unit") != "ms"
+            or not _finite_nonnegative(sample.get("median"))
+            or sample["median"] <= 0
+            or not _finite_nonnegative(sample.get("mad"))
+            or any(
+                key not in sample or (sample[key] is not None and not _finite_nonnegative(sample[key]))
+                for key in ("p95", "p99")
+            )
+        ):
+            raise ValueError(f"invalid metric {metric}")
+
+
+def _text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _positive_int(value: Any) -> bool:
+    return type(value) is int and value > 0
+
+
+def _finite_nonnegative(value: Any) -> bool:
+    try:
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
 
 
 def compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, float]:
@@ -120,13 +175,13 @@ def compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, float]:
     for key in ("environment", "corpus", "settings"):
         if before[key] != after[key]:
             raise ValueError(f"incomparable {key}")
-    for metric in ("cold_build", "warm_reopen", "lookup"):
-        if before["samples"][metric]["median"] <= 0 or after["samples"][metric]["median"] <= 0:
-            raise ValueError(f"invalid median for {metric}")
-    return {
+    changes = {
         metric: (after["samples"][metric]["median"] / before["samples"][metric]["median"] - 1) * 100
         for metric in ("cold_build", "warm_reopen", "lookup")
     }
+    if not all(math.isfinite(value) for value in changes.values()):
+        raise ValueError("comparison exceeds the supported numeric range")
+    return changes
 
 
 def main() -> None:

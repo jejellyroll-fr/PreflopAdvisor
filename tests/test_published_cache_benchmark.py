@@ -2,7 +2,7 @@
 
 import pytest
 
-from scripts.benchmark_published_cache import measure
+from scripts.benchmark_published_cache import compare, measure
 
 
 def test_published_cache_benchmark_reports_verified_reads_without_changing_source(tmp_path):
@@ -52,3 +52,41 @@ def test_comparison_rejects_different_corpora_and_dirty_revisions(tmp_path):
     after["working_tree_dirty"] = True
     with pytest.raises(ValueError, match="clean revisions"):
         compare(before, after)
+
+
+@pytest.mark.parametrize(
+    "path,value",
+    [
+        (("environment", "python"), None),
+        (("environment", "sqlite"), ""),
+        (("corpus", "fingerprint"), "not-a-digest"),
+        (("corpus", "range_files"), True),
+        (("settings", "repetitions"), 0),
+        (("settings", "lookups_per_repetition"), None),
+        (("samples", "lookup", "median"), float("nan")),
+        (("samples", "lookup", "median"), float("inf")),
+        (("samples", "lookup", "n"), 1),
+        (("samples", "lookup", "unit"), "seconds"),
+        (("samples", "cold_build", "mad"), -1),
+        (("samples", "warm_reopen"), None),
+    ],
+)
+def test_comparison_rejects_identically_invalid_reports(path, value):
+    from copy import deepcopy
+
+    sample = {"n": 2, "median": 1.0, "mad": 0.1, "p95": None, "p99": None, "unit": "ms"}
+    report = {
+        "schema": "preflopadvisor-published-cache-benchmark/v1",
+        "revision": "a",
+        "working_tree_dirty": False,
+        "environment": dict.fromkeys(("os", "machine", "python", "sqlite", "host_class", "cpu_model"), "test"),
+        "corpus": {"fingerprint": "a" * 64, "range_files": 2, "range_bytes": 100},
+        "settings": {"repetitions": 2, "lookups_per_repetition": 1, "hand": "AhKs4h3s"},
+        "samples": {key: deepcopy(sample) for key in ("cold_build", "warm_reopen", "lookup")},
+    }
+    target = report
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    with pytest.raises(ValueError):
+        compare(report, deepcopy(report))
