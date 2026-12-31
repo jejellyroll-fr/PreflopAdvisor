@@ -255,6 +255,11 @@ class MonkerRangeProvider:
                 f"Published generation has missing or changed actions or manifest. {context()} invariant={issue}"
             )
             return EMPTY_NODE
+        economic_refusal = None
+        if not generation or not generation.source_complete:
+            economic_refusal = "source_completion_unverified"
+        elif not generation.economic_eligible:
+            economic_refusal = "source_context_unverified"
         results = []
         for action, frequency, ev in self.processor.get_results(hand, line, resolved.hero, require_complete=True):
             if not action:
@@ -266,9 +271,7 @@ class MonkerRangeProvider:
                     ev=None if ev is None else float(ev),
                     # Only a publication validated against a producer declaration
                     # can supply economic scores. Legacy snapshots remain readable.
-                    economic_refusal=(
-                        None if self.generation and self.generation.source_complete else "source_completion_unverified"
-                    ),
+                    economic_refusal=economic_refusal,
                 )
             )
         issue = node_issue()

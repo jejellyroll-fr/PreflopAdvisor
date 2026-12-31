@@ -21,6 +21,7 @@ from .strategy_generation import (
     MANIFEST_NAME,
     MAX_MANIFEST_BYTES,
     current_generation_manifest,
+    publication_economic_context_complete,
     publication_source_complete,
     verify_generation,
 )
@@ -502,7 +503,11 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
                 else {}
             ),
             "Strategy certification": "Not independently certified",
-            "Economic grading": "Requires a complete source declaration",
+            "Economic grading": (
+                "Requires a complete source declaration and compatible tree"
+                if publication_economic_context_complete(manifest["context"])
+                else "Unavailable: incomplete economic context"
+            ),
             "Tree navigation": "Requires a compatible simulation provider",
         },
     )

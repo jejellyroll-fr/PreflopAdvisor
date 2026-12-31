@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -73,6 +74,10 @@ class PinnedGeneration:
     @property
     def identity(self) -> str:
         return f"{self.generation_id}:{self.manifest_digest}"
+
+    @property
+    def economic_eligible(self) -> bool:
+        return self.source_complete and publication_economic_context_complete(self.declared_context)
 
     def check_available(self) -> None:
         """Check the pinned manifest without rescanning the strategy tree."""
@@ -185,6 +190,30 @@ def _pin_verified_generation(
         source=str(manifest["provenance"]["source"]),
         declared_context=dict(manifest["context"]),
     )
+
+
+def publication_economic_context_complete(context: Mapping[str, Any]) -> bool:
+    """Require the producer to declare the seats and units used to price EVs."""
+    seats = context.get("seat_order")
+    known_seats = {"UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BU", "BTN", "SB", "BB"}
+    if (
+        not isinstance(seats, (list, tuple))
+        or not 2 <= len(seats) <= 9
+        or not all(isinstance(seat, str) and seat in known_seats for seat in seats)
+        or len(set(seats)) != len(seats)
+        or tuple(seats[-2:]) != ("SB", "BB")
+        or ("seats" in context and (type(context["seats"]) is not int or context["seats"] != len(seats)))
+    ):
+        return False
+    try:
+        dimensions_valid = all(
+            type(context.get(key)) in (int, float) and math.isfinite(context[key]) and context[key] > 0
+            for key in ("stack_bb", "chips_per_bb")
+        )
+        ante = context.get("ante_bb")
+        return dimensions_valid and (ante is None or (type(ante) in (int, float) and math.isfinite(ante) and ante >= 0))
+    except OverflowError:
+        return False
 
 
 def publication_source_complete(manifest: dict[str, Any]) -> bool:

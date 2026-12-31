@@ -13,6 +13,7 @@ from preflop_advisor.strategy_generation import (
     current_generation,
     pin_current_generation,
     pin_monker_tree,
+    publication_economic_context_complete,
     publish_generation,
 )
 
@@ -182,6 +183,39 @@ def test_manifest_cannot_claim_a_different_validated_card_count(tmp_path):
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(GenerationError, match="hand card count"):
         pin_current_generation(repository)
+
+
+@pytest.mark.parametrize("missing", ["seat_order", "stack_bb", "chips_per_bb"])
+def test_complete_distribution_without_economic_context_is_readable_but_unscored(tmp_path, tree_configs, missing):
+    source = setup_source(tmp_path)
+    context = {key: value for key, value in CONTEXT.items() if key != missing}
+    repository = tmp_path / "published"
+    completion = declaration(source) | {"context_id": _context_id(context)}
+    publish_generation(source, repository, context=context, provenance=PROVENANCE, completion=completion)
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, tree_configs)
+
+    results = provider.strategy(node_for("SB", []), REFERENCE_HAND)
+    assert results
+    assert strategy_issue(results) == "source_context_unverified"
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"seat_order": ["SB", "SB"]},
+        {"seat_order": ["BB", "SB"]},
+        {"seat_order": [None, "BB"]},
+        {"seat_order": ["UNKNOWN", "SB", "BB"]},
+        {"seats": 3},
+        {"ante_bb": -1},
+        {"chips_per_bb": 0},
+        {"chips_per_bb": True},
+        {"stack_bb": float("inf")},
+        {"stack_bb": 10**1000},
+    ],
+)
+def test_invalid_economic_context_cannot_enable_scoring(override):
+    assert not publication_economic_context_complete(CONTEXT | override)
 
 
 @pytest.mark.parametrize("field", ["game", "seats", "stack_bb", "chips_per_bb", "ante_bb", "seat_order"])

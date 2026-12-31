@@ -98,6 +98,9 @@ from this view.
 
 Legacy folders and publications without a completion declaration expose EVs for
 inspection and refuse economic scoring with `source_completion_unverified`.
+Source-declared complete publications also require a declared seat order, stack
+and chips per big blind for economic scoring. Incomplete economic contexts remain
+inspectable and refuse scoring with `source_context_unverified`.
 A stable fingerprint and a frequency sum cannot detect an EV-only transition.
 
 An exporter may pass its own completion declaration to `publish_generation`.
