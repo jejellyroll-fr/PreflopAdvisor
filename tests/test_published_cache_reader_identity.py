@@ -1,11 +1,72 @@
 """Published cache reuse must respect the reader's filename filter."""
 
+import sqlite3
 from pathlib import Path
+
+import pytest
 
 from preflop_advisor import sqlite_store
 from preflop_advisor.strategy_generation import current_generation, verify_generation
 
 from .publication_fixtures import declaration, publish, setup_source
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_open_published_cache_rejects_same_timestamp_content_change(tmp_path, monkeypatch, batch):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    generation = current_generation(repository)
+    monkeypatch.setattr(sqlite_store, "_PROGRESS_FACTORY", None)
+    monkeypatch.setattr(sqlite_store, "_version_is_stable", lambda _: False)
+    store = sqlite_store.TreeStore(str(generation), ".rng")
+    try:
+        store.ensure_ready()
+        assert store.lookup_hand("0.rng", "(3K)(4A)") == (0.25, -100.0)
+        version = sqlite_store._cache_file_version(Path(store.db_path))
+        # Coarse filesystems can report identical size and timestamps for
+        # successive writes. Keep the actual initial version for both reads.
+        monkeypatch.setattr(sqlite_store, "_cache_file_version", lambda _: version)
+        with sqlite3.connect(store.db_path) as writer:
+            writer.execute("UPDATE hands SET freq = 0.5 WHERE filename = '0.rng'")
+        assert Path(store.db_path).stat().st_size == version[2]
+        with pytest.raises(sqlite3.DatabaseError, match="cache changed"):
+            if batch:
+                store.lookup_hands([("0.rng", "(3K)(4A)")])
+            else:
+                store.lookup_hand("0.rng", "(3K)(4A)")
+    finally:
+        store.close()
+
+
+def test_published_cache_checks_one_final_digest_before_trusting_timestamps(tmp_path, monkeypatch):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    store = sqlite_store.TreeStore(str(current_generation(repository)), ".rng")
+    try:
+        store.ensure_ready()
+        store._published_cache_stable = False
+        stable = False
+        digests = []
+        original = sqlite_store._cache_content_digest
+
+        def digest(path):
+            digests.append(path)
+            return original(path)
+
+        monkeypatch.setattr(sqlite_store, "_cache_content_digest", digest)
+        monkeypatch.setattr(sqlite_store, "_version_is_stable", lambda _: stable)
+        store._check_cache_version()
+        store._check_cache_version()
+        assert len(digests) == 2
+        stable = True
+        store._check_cache_version()
+        assert len(digests) == 3
+        store._check_cache_version()
+        assert len(digests) == 3
+    finally:
+        store.close()
 
 
 def test_published_store_does_not_reuse_another_reader_identity(tmp_path, monkeypatch):
