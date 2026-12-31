@@ -1548,14 +1548,13 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
                     diagnostic = reading.diagnostic
                     if _generation_identity(provider) != generation_identity:
                         diagnostic = "strategy generation changed during review"
-                if diagnostic:
+                if diagnostic or reading is None:
                     match = replace(
                         match, status="no node", taken_action=None, note=f"strategy unavailable: {diagnostic}"
                     )
                     score = Score(None, None, None, None, "strategy_unavailable")
                     reviewed.append(ReviewedDecision(decision=decision, match=match, score=score))
                     continue
-                assert reading is not None
                 mix = reading.results
                 chips = provider.metadata().chips_per_bb
                 if match.taken_action is not None:
