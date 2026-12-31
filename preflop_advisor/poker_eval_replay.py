@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import subprocess
+import subprocess  # nosec B404 - explicit local producer execution
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -44,6 +44,48 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _replay_command(inputs: ReplayInputs, context: str, output: Path) -> list[str]:
+    command = [
+        str(inputs.tool.resolve()),
+        "--solution",
+        str(inputs.solution.resolve()),
+        "--metadata",
+        str(inputs.metadata.resolve()),
+        "--contexts",
+        str(inputs.contexts.resolve()),
+        "--context-artifacts",
+        str(inputs.context_artifacts.resolve()),
+        "--reach-game",
+        str(inputs.reach_game.resolve()),
+        "--analysis-context",
+        context,
+        "--analysis-jsonl",
+        str(output),
+    ]
+    if inputs.ev_evidence is not None:
+        command.extend(("--ev-evidence", str(inputs.ev_evidence.resolve())))
+    if inputs.ev_source is not None:
+        command.extend(("--ev-source", str(inputs.ev_source.resolve())))
+    return command
+
+
+def _run_producer(command: list[str], timeout: float) -> None:
+    # The user explicitly selects the trusted executable. Arguments never go through a shell.
+    try:
+        with tempfile.TemporaryFile() as errors:
+            result = subprocess.run(
+                command, stdout=subprocess.DEVNULL, stderr=errors, timeout=timeout, check=False, shell=False
+            )  # nosec B603  # nosemgrep
+            if result.returncode:
+                errors.seek(0)
+                detail = errors.read(4096).decode("utf-8", errors="replace").strip()
+                raise AnalysisImportError(f"producer replay failed ({result.returncode}): {detail}")
+    except subprocess.TimeoutExpired as error:
+        raise AnalysisImportError("producer replay timed out") from error
+    except OSError as error:
+        raise AnalysisImportError(f"cannot run producer replay: {error}") from error
+
+
 def verify_analysis_replay(path: Path, inputs: ReplayInputs, *, timeout: float = 60) -> ReplayEvidence:
     """Recompute an exact-reach export with an explicitly selected local binary.
 
@@ -64,38 +106,7 @@ def verify_analysis_replay(path: Path, inputs: ReplayInputs, *, timeout: float =
     tool_digest = _file_sha256(inputs.tool)
     with tempfile.TemporaryDirectory(prefix="preflop-analysis-replay-") as temporary:
         output = Path(temporary) / "analysis.jsonl"
-        command = [
-            str(inputs.tool.resolve()),
-            "--solution",
-            str(inputs.solution.resolve()),
-            "--metadata",
-            str(inputs.metadata.resolve()),
-            "--contexts",
-            str(inputs.contexts.resolve()),
-            "--context-artifacts",
-            str(inputs.context_artifacts.resolve()),
-            "--reach-game",
-            str(inputs.reach_game.resolve()),
-            "--analysis-context",
-            original.decision_context_hash,
-            "--analysis-jsonl",
-            str(output),
-        ]
-        if inputs.ev_evidence is not None:
-            command.extend(("--ev-evidence", str(inputs.ev_evidence.resolve())))
-        if inputs.ev_source is not None:
-            command.extend(("--ev-source", str(inputs.ev_source.resolve())))
-        try:
-            with tempfile.TemporaryFile() as errors:
-                result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=errors, timeout=timeout, check=False)
-                if result.returncode:
-                    errors.seek(0)
-                    detail = errors.read(4096).decode("utf-8", errors="replace").strip()
-                    raise AnalysisImportError(f"producer replay failed ({result.returncode}): {detail}")
-        except subprocess.TimeoutExpired as error:
-            raise AnalysisImportError("producer replay timed out") from error
-        except OSError as error:
-            raise AnalysisImportError(f"cannot run producer replay: {error}") from error
+        _run_producer(_replay_command(inputs, original.decision_context_hash, output), timeout)
         replayed = inspect_analysis_jsonl(output)
         if replayed.artifact_sha256 != original.artifact_sha256:
             raise AnalysisImportError("producer replay differs from the imported analysis")

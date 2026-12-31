@@ -26,7 +26,7 @@ def test_replay_checks_bytes_and_never_promotes_capabilities(tmp_path, monkeypat
 
     def replay(command, **kwargs):
         commands.append(command)
-        assert kwargs["timeout"] == 60 and "shell" not in kwargs
+        assert kwargs["timeout"] == 60 and kwargs["shell"] is False
         shutil.copyfile(path, command[command.index("--analysis-jsonl") + 1])
         return subprocess.CompletedProcess(command, 0)
 
