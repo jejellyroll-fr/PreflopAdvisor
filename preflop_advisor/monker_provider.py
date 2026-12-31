@@ -53,7 +53,7 @@ from .errors import RangeFolderNotFound
 from .paths import resolve_range_folder
 from .settings import ConfigSource, normalize, seats_for
 from .sizings import Sizing, sizings_for
-from .strategy import EMPTY_NODE, Node, NodePath, SimulationMetadata, StrategyResult
+from .strategy import EMPTY_NODE, Node, NodePath, SimulationMetadata, StrategyResult, publication_context_mismatch
 from .strategy_generation import PinnedGeneration
 from .tree_reader_helpers import ActionProcessor
 
@@ -112,7 +112,7 @@ class MonkerRangeProvider:
             raise RangeFolderNotFound(f"Tree folder not found: {tree_infos.get('folder', '')}")
         self.processor = ActionProcessor(list(reversed(seats)), tree_infos, configs)
         self._context_mismatch = (
-            _publication_context_mismatch(self.generation.declared_context, self.metadata())
+            publication_context_mismatch(self.generation.declared_context, self.metadata())
             if self.generation and self.generation.source_complete
             else ""
         )
@@ -336,26 +336,6 @@ class MonkerRangeProvider:
                 continue
             return seat
         return None
-
-
-def _publication_context_mismatch(context: dict[str, Any], metadata: SimulationMetadata) -> str:
-    """Prevent a published strategy from being interpreted in a different game or unit."""
-    game = str(context.get("game", "")).upper()
-    if {"PLO4": "PLO"}.get(game, game) != {"PLO4": "PLO"}.get(metadata.game.upper(), metadata.game.upper()):
-        return "game"
-    for key, actual in (
-        ("seats", metadata.num_players),
-        ("stack_bb", metadata.stack_bb),
-        ("chips_per_bb", metadata.chips_per_bb),
-        ("ante_bb", metadata.ante_bb),
-    ):
-        expected = context.get(key)
-        if expected is not None and (isinstance(expected, bool) or expected != actual):
-            return key
-    seats = context.get("seat_order")
-    if seats is not None and (not isinstance(seats, (list, tuple)) or tuple(seats) != metadata.seats):
-        return "seat_order"
-    return ""
 
 
 def _chips_per_bb(settings: dict[str, Any]) -> float:

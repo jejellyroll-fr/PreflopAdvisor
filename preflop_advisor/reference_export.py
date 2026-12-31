@@ -17,7 +17,7 @@ from typing import Any
 from .hand_review import NodeMatcher, ReviewedDecision, generations_of
 from .scoring import distribution_issue
 from .simulation_catalog import EXACT, Rake, _provider_action_kind, raise_to_bb
-from .strategy import StrategyProvider
+from .strategy import StrategyProvider, publication_context_mismatch
 from .strategy_generation import PinnedGeneration, require_output_outside_publications
 
 
@@ -188,28 +188,10 @@ def _reference_evidence(
 
 
 def _publication_context_matches(pinned: PinnedGeneration | None, provider: StrategyProvider | None) -> bool:
-    if pinned is None or provider is None:
-        return False
-    context = pinned.declared_context
-    meta = provider.metadata()
-    game = str(context.get("game", "")).upper()
-    game = {"PLO4": "PLO"}.get(game, game)
-    provider_game = {"PLO4": "PLO"}.get(meta.game.upper(), meta.game.upper())
-    if game != provider_game or tuple(context.get("seat_order", ())) != meta.seats:
-        return False
-    if context.get("seats") != meta.num_players:
-        return False
-    dimensions = (
-        (context.get("stack_bb"), meta.stack_bb),
-        (context.get("ante_bb"), meta.ante_bb),
-        (context.get("chips_per_bb"), meta.chips_per_bb),
-    )
-    return all(
-        isinstance(declared, (int, float))
-        and not isinstance(declared, bool)
-        and actual is not None
-        and math.isclose(declared, actual, rel_tol=1e-9, abs_tol=1e-9)
-        for declared, actual in dimensions
+    return (
+        pinned is not None
+        and provider is not None
+        and not publication_context_mismatch(pinned.declared_context, provider.metadata())
     )
 
 
