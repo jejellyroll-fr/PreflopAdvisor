@@ -83,7 +83,8 @@ def test_atomic_output_does_not_modify_hardlinked_source_and_preserves_failed_wr
 )
 def test_benchmarks_can_run_as_scripts_from_another_directory(tmp_path, script):
     path = Path(__file__).resolve().parents[1] / "scripts" / script
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("COV_CORE_", "COVERAGE_"))}
     result = subprocess.run(
-        [sys.executable, str(path), "--help"], cwd=tmp_path, capture_output=True, text=True, check=True
+        [sys.executable, str(path), "--help"], cwd=tmp_path, env=env, capture_output=True, text=True, check=True
     )
     assert "usage:" in result.stdout

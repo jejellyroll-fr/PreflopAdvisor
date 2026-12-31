@@ -23,8 +23,6 @@ from typing import Any, cast
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.benchmark_outputs import validate_output_location, write_benchmark_text
-
 
 def run_order(pairs: int) -> list[str]:
     """Alternate the order of each pair to reduce ordering effects."""
@@ -214,6 +212,10 @@ def main() -> None:
         _, _, root, tree, iterations, warmup = sys.argv
         print(json.dumps(worker(Path(root), Path(tree), int(iterations), int(warmup))))
         return
+    # Importing output helpers also imports the harness package. Workers must
+    # first load preflop_advisor from the selected worktree.
+    from scripts.benchmark_outputs import validate_output_location, write_benchmark_text
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--before", type=Path, required=True)
     parser.add_argument("--after", type=Path, required=True)

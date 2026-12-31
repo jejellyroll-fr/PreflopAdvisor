@@ -7,7 +7,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TextIO
+from typing import TextIO, cast
 
 from preflop_advisor.strategy_generation import require_output_outside_publications
 
@@ -33,7 +33,7 @@ def benchmark_output(path: Path, *, source: Path | None = None, newline: str | N
             mode="w", encoding="utf-8", newline=newline, dir=path.parent, delete=False
         ) as out:
             temporary = Path(out.name)
-            yield out
+            yield cast(TextIO, out)
         validate_output_location(source, [path])
         os.replace(temporary, path)
         temporary = None
