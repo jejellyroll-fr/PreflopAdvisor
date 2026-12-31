@@ -78,6 +78,14 @@ def _ev_text(values: tuple[tuple[str, float], ...] | None) -> str:
     return " / ".join(f"{action} {value:.6g}" for action, value in values or ()) or "Unavailable"
 
 
+def _coverage_label(row: dict[str, Any]) -> str:
+    if row.get("sampled") is True:
+        return "Sampled"
+    if row.get("sampled") is False:
+        return "Exact"
+    return "Unknown"
+
+
 def _cell_value(row: dict[str, Any], column: int) -> Any:
     """Format only the requested cell as Qt paints or sorts the virtual table."""
     identity = row["identity"]
@@ -85,10 +93,6 @@ def _cell_value(row: dict[str, Any], column: int) -> Any:
         return str(row["id"])
     if column == 1:
         return _board(identity["board"])
-    if column == 2:
-        return identity["actor"]
-    if column == 3:
-        return identity["street"]
     if column == 4:
         return _line(identity)
     if column == 5:
@@ -96,9 +100,7 @@ def _cell_value(row: dict[str, Any], column: int) -> Any:
     if column in (6, 7):
         return row["reach" if column == 6 else "exposure"]
     if column == 8:
-        return "Sampled" if row.get("sampled") is True else "Exact" if row.get("sampled") is False else "Unknown"
-    if column == 9:
-        return identity["generation"]
+        return _coverage_label(row)
     if column == 10:
         ev = row.get("ev")
         return (
@@ -106,9 +108,8 @@ def _cell_value(row: dict[str, Any], column: int) -> Any:
             if ev is not None
             else "Unavailable"
         )
-    if column == 11:
-        return identity["utility"]
-    return None
+    identity_field = {2: "actor", 3: "street", 9: "generation", 11: "utility"}.get(column)
+    return identity.get(identity_field) if identity_field else None
 
 
 class ReachModel(QAbstractTableModel):
