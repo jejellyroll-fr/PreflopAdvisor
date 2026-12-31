@@ -52,14 +52,30 @@ class ReplayEvidence:
     decision_context_hash: str
     tool_sha256: str
     scope: str = "byte_identical_producer_replay_for_supplied_artifacts"
+    input_sha256: tuple[tuple[str, str], ...] = ()
 
 
-def _file_sha256(path: Path) -> str:
+def _file_sha256(path: Path, cancelled: Callable[[], bool] | None = None) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
         for block in iter(lambda: source.read(1024 * 1024), b""):
+            if cancelled is not None and cancelled():
+                raise InterruptedError("producer replay cancelled")
             digest.update(block)
     return digest.hexdigest()
+
+
+def _input_digests(inputs: ReplayInputs, cancelled: Callable[[], bool] | None) -> tuple[tuple[str, str], ...]:
+    files = (
+        ("solution", inputs.solution),
+        ("metadata", inputs.metadata),
+        ("contexts", inputs.contexts),
+        ("context_artifacts", inputs.context_artifacts),
+        ("reach_game", inputs.reach_game),
+        ("ev_evidence", inputs.ev_evidence),
+        ("ev_source", inputs.ev_source),
+    )
+    return tuple((name, _file_sha256(path, cancelled)) for name, path in files if path is not None)
 
 
 def _run_producer(command: list[str], timeout: float, cancelled: Callable[[], bool] | None) -> None:
@@ -137,7 +153,8 @@ def verify_analysis_replay(
         or not original.context_artifacts_verified
     ):
         raise AnalysisImportError("replay requires exact reach and verified context artifact claims")
-    tool_digest = _file_sha256(inputs.tool)
+    tool_digest = _file_sha256(inputs.tool, cancelled)
+    input_digests = _input_digests(inputs, cancelled)
     with tempfile.TemporaryDirectory(prefix="preflop-analysis-replay-") as temporary:
         output = Path(temporary) / "analysis.jsonl"
         command = _replay_command(inputs, original.decision_context_hash, output)
@@ -150,9 +167,17 @@ def verify_analysis_replay(
         replayed = inspect_analysis_jsonl(output, cancelled=cancelled)
         if replayed.artifact_sha256 != original.artifact_sha256:
             raise AnalysisImportError("producer replay differs from the imported analysis")
-        if _file_sha256(inputs.tool) != tool_digest:
+        if _file_sha256(inputs.tool, cancelled) != tool_digest:
             raise AnalysisImportError("producer tool changed during replay")
-    return ReplayEvidence(original.artifact_sha256, original.source_sha256, original.decision_context_hash, tool_digest)
+        if _input_digests(inputs, cancelled) != input_digests:
+            raise AnalysisImportError("producer inputs changed during replay")
+    return ReplayEvidence(
+        original.artifact_sha256,
+        original.source_sha256,
+        original.decision_context_hash,
+        tool_digest,
+        input_sha256=input_digests,
+    )
 
 
 def main() -> int:

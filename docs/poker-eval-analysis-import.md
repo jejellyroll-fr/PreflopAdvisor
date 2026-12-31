@@ -63,7 +63,12 @@ uv run python -m preflop_advisor.poker_eval_replay analysis-rows.jsonl \
 
 Supply `--ev-evidence` and `--ev-source` when those inputs were used in the
 original export. The result records the analysis, source, context and executable
-identities. The command runs the selected executable directly with a timeout
+identities. It also records SHA-256 digests of the supplied solution, metadata,
+contexts, context-artifact manifest, reach game and any supplied EV inputs.
+These files and the executable are hashed before and after replay. A changed
+digest rejects the result. Referenced files inside a manifest remain subject
+to the producer's validation. Hashing supports cancellation.
+The command runs the selected executable directly with a timeout
 of 60 seconds by default. Only select a binary you trust. A mismatch or failed
 replay exits unsuccessfully. This establishes reproducibility with that tool
 and the supplied game and context artifacts. It does not independently certify

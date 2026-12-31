@@ -18,7 +18,8 @@ from .test_poker_eval_analysis import exact_reach_row, write_rows
 
 
 def inputs_at(root):
-    (root / "tool").write_bytes(b"mock producer")
+    for name in ("tool", "solution", "metadata", "contexts", "artifacts", "game"):
+        (root / name).write_bytes(name.encode())
     return ReplayInputs(*(root / name for name in ("tool", "solution", "metadata", "contexts", "artifacts", "game")))
 
 
@@ -35,6 +36,8 @@ def test_replay_checks_bytes_and_never_promotes_capabilities(tmp_path, monkeypat
     monkeypatch.setattr(poker_eval_replay, "_run_producer", replay)
     proof = verify_analysis_replay(path, inputs)
     assert proof.scope == "byte_identical_producer_replay_for_supplied_artifacts"
+    assert set(dict(proof.input_sha256)) == {"solution", "metadata", "contexts", "context_artifacts", "reach_game"}
+    assert all(len(digest) == 64 for _, digest in proof.input_sha256)
     assert "--reach-game" in commands[0] and "--context-artifacts" in commands[0]
     assert "--ev-source" not in commands[0]
     inspection = inspect_analysis_jsonl(path)
@@ -60,6 +63,21 @@ def test_replay_checks_bytes_and_never_promotes_capabilities(tmp_path, monkeypat
     monkeypatch.setattr(poker_eval_replay, "_run_producer", replaced_tool)
     with pytest.raises(AnalysisImportError, match="tool changed"):
         verify_analysis_replay(path, inputs)
+
+    def replaced_input(command, *_args):
+        shutil.copyfile(path, command[command.index("--analysis-jsonl") + 1])
+        inputs.reach_game.write_bytes(b"changed game")
+
+    inputs.tool.write_bytes(b"mock producer")
+    monkeypatch.setattr(poker_eval_replay, "_run_producer", replaced_input)
+    with pytest.raises(AnalysisImportError, match="inputs changed"):
+        verify_analysis_replay(path, inputs)
+
+
+def test_hashing_replay_inputs_can_be_cancelled(tmp_path):
+    inputs = inputs_at(tmp_path)
+    with pytest.raises(InterruptedError, match="cancelled"):
+        poker_eval_replay._input_digests(inputs, lambda: True)
 
 
 def test_replay_refuses_unverified_input_and_handles_timeout(tmp_path, monkeypatch):
