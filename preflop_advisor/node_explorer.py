@@ -25,13 +25,15 @@ the hand-history matching will use.
 from __future__ import annotations
 
 import logging
+import math
 import random
 from dataclasses import dataclass
 from typing import Any
 
+from .scoring import strategy_issue
 from .strategy import Node, StrategyProvider, StrategyResult, node_for, node_identity, read_strategy
 from .table_state import TableState, table_state
-from .trainer import Spot, gradable, hand_for_key
+from .trainer import Spot, hand_for_key
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +86,29 @@ class NodeView:
     #: offered the chance to answer, and the display says so rather than offering a button
     #: whose only outcome is "nothing answered".
     gradable: bool = False
+
+
+def _display_ev_bb(value: float | None, chips_per_bb: float) -> float | None:
+    """Only display EVs that can be represented in big blinds."""
+    if value is None or not math.isfinite(chips_per_bb) or chips_per_bb <= 0:
+        return None
+    normalized = value / chips_per_bb
+    return normalized if math.isfinite(normalized) else None
+
+
+def _grading_note(reason: str, strategy: tuple[StrategyResult, ...]) -> str:
+    if reason == "nonfinite_normalized_ev":
+        return "Normalized EV exceeds the finite numeric range: frequencies can be shown, not drilled."
+    if reason == "nonfinite_ev_loss":
+        return "EV loss exceeds the finite numeric range: this hand can be shown, not drilled."
+    unpriced = [result.action for result in strategy if result.ev is None]
+    if unpriced:
+        return (
+            "The source reports no EV for "
+            + (", ".join(unpriced) if len(unpriced) != len(strategy) else "any action of this hand")
+            + ": it can be shown, not drilled."
+        )
+    return f"Strategy cannot be graded ({reason}): it can be shown, not drilled."
 
 
 def action_label(action: str, sizings: dict[str, Any]) -> str:
@@ -193,9 +218,7 @@ class NodeExplorer:
                     action=action,
                     label=action_label(action, self.sizings),
                     frequency=result.frequency if result is not None else None,
-                    ev_bb=result.ev / self.metadata.chips_per_bb
-                    if result is not None and result.ev is not None
-                    else None,
+                    ev_bb=_display_ev_bb(result.ev, self.metadata.chips_per_bb) if result is not None else None,
                 )
             )
         if hand is None:
@@ -205,13 +228,9 @@ class NodeExplorer:
         elif hand and not strategy:
             notes.append(f"This node does not hold {hand}.")
         legal_actions = self.provider.legal_actions(resolved)
-        if strategy and not gradable(strategy, self.metadata.chips_per_bb, legal_actions):
-            unpriced = [result.action for result in strategy if result.ev is None]
-            notes.append(
-                "The source reports no EV for "
-                + (", ".join(unpriced) if len(unpriced) != len(strategy) else "any action of this hand")
-                + ": it can be shown, not drilled."
-            )
+        issue = strategy_issue(strategy, legal_actions, self.metadata.chips_per_bb)
+        if strategy and issue:
+            notes.append(_grading_note(issue, strategy))
 
         table = self._table(resolved)
         stacks: tuple[tuple[str, float | None], ...] = ()
@@ -233,7 +252,7 @@ class NodeExplorer:
             seat_stacks=stacks,
             notes=tuple(notes),
             table=table,
-            gradable=gradable(strategy, self.metadata.chips_per_bb, legal_actions),
+            gradable=not issue,
         )
 
     def spot_for(self, node: Node) -> Spot:
