@@ -73,9 +73,9 @@ def _run_producer(command: list[str], timeout: float) -> None:
     # The user explicitly selects the trusted executable. Arguments never go through a shell.
     try:
         with tempfile.TemporaryFile() as errors:
-            result = subprocess.run(
+            result = subprocess.run(  # nosec B603  # nosemgrep
                 command, stdout=subprocess.DEVNULL, stderr=errors, timeout=timeout, check=False, shell=False
-            )  # nosec B603  # nosemgrep
+            )
             if result.returncode:
                 errors.seek(0)
                 detail = errors.read(4096).decode("utf-8", errors="replace").strip()
