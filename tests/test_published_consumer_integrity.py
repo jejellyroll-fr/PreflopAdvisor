@@ -9,8 +9,8 @@ from preflop_advisor.scoring import score_choice
 from preflop_advisor.strategy import node_for, provider_for
 
 from .conftest import REFERENCE_HAND
+from .publication_fixtures import declaration, publish, setup_source
 from .test_hand_review import act, hand_of, matcher_over
-from .test_monker_distribution import declaration, publish, setup_source
 
 
 @pytest.mark.parametrize("use_database", ["yes", "no"])

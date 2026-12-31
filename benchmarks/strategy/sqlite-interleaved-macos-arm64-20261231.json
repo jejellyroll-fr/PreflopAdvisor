@@ -1,0 +1,228 @@
+{
+  "corpus_fingerprint": "1073ccc25b76adb1c11f83981ac2897da2102b2848b4c1f8190cdb3299c4f557",
+  "environment": {
+    "cpu_model": "Apple M5",
+    "machine": "arm64",
+    "os": "macOS-27.0.1-arm64-arm-64bit",
+    "python": "3.12.14",
+    "sqlite": "3.53.1"
+  },
+  "revisions": {
+    "after": "c97026bb046b62ad04682eb87472d88e056134d7",
+    "before": "e5ca16e533cf45c7c2601d2cd3d3f223a8235752"
+  },
+  "samples": [
+    {
+      "cpu_ms_per_decision": 0.041092,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
+      "label": "before",
+      "median_latency_ms": 0.040208,
+      "p95_latency_ms": 0.042625,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.03753,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
+      "label": "after",
+      "median_latency_ms": 0.036875,
+      "p95_latency_ms": 0.038958,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.039667499999999994,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
+      "label": "after",
+      "median_latency_ms": 0.0382915,
+      "p95_latency_ms": 0.041042,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.045311,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
+      "label": "before",
+      "median_latency_ms": 0.042125,
+      "p95_latency_ms": 0.053625,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.0429135,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
+      "label": "before",
+      "median_latency_ms": 0.040833,
+      "p95_latency_ms": 0.047417,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.038942500000000005,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
+      "label": "after",
+      "median_latency_ms": 0.037208,
+      "p95_latency_ms": 0.041916,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.040165,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
+      "label": "after",
+      "median_latency_ms": 0.038875,
+      "p95_latency_ms": 0.041708,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    },
+    {
+      "cpu_ms_per_decision": 0.0444875,
+      "decision": [
+        [
+          "Fold",
+          0.0,
+          -1000.0
+        ],
+        [
+          "Call",
+          0.174,
+          2382.6916154027836
+        ],
+        [
+          "Raise100",
+          0.826,
+          2289.7922896422883
+        ]
+      ],
+      "label": "before",
+      "median_latency_ms": 0.042666,
+      "p95_latency_ms": 0.046292,
+      "settings_digest": "5fcec3fe5f55c3bb9ced6f05f6545a1542e0ad24ff7e00f7d983ede65bf0aef9"
+    }
+  ],
+  "schema": "preflopadvisor-interleaved-decisions/v1",
+  "settings": {
+    "cache_state": "isolated-warm-sqlite",
+    "hand": "AhKs4h3s",
+    "iterations": 2000,
+    "pairs": 4,
+    "warmup": 50
+  },
+  "summary": {
+    "after": {
+      "cpu_ms_per_decision": 0.039305,
+      "median_latency_ms": 0.03774975,
+      "p95_latency_ms": 0.041375
+    },
+    "before": {
+      "cpu_ms_per_decision": 0.0437005,
+      "median_latency_ms": 0.041479,
+      "p95_latency_ms": 0.0468545
+    }
+  }
+}
