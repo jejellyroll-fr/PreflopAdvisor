@@ -158,3 +158,59 @@ uv run python -m scripts.compare_mutation_diffs \
 
 Matching diffs establish the recorded source changes only. They do not prove
 equivalent execution or resolve the potential defects in the chronology review.
+
+
+## Targeted generation survivor follow-up
+
+The 13 entries marked as potential defects in the archived
+[Linux generation review](mutation-reviews/0e8d54f-generation.tsv) were
+replayed individually against clean revision `c97026b`. The historical
+expressions were applied to the corresponding current functions in a
+disposable checkout. This was a targeted replay of selected changes, not a
+new full mutmut campaign.
+
+| Historical mutant IDs | Result with the current SQLite reader tests |
+| --- | --- |
+| 22, 23, 24, 84, 85, 86 | Detected by index refresh or reuse tests |
+| 37, 42, 82 | Detected by malformed or incomplete decision tests |
+| 57, 58 | Detected by post-read fingerprint failure and retry tests |
+| 64 | Survived the original test run. The new fallback diagnostic test detects it. |
+| 60 | Survived. The public reader restores the same generic diagnostic after retries. The internal per-attempt diagnostic differs. |
+
+The baseline passed 97 tests in `tests/test_sqlite_store.py`. Each replay ran
+that file with `pytest -q -x -o addopts=`. For 64, the new test also checks that
+an exhausted read without a specific diagnostic returns an unavailable result.
+The archived [survivor diffs](mutation-reviews/0e8d54f-generation/survivors.diff.gz)
+identify the original edits. Apply one corresponding edit at a time in a
+disposable checkout and restore it between runs.
+
+## Fresh generation campaign
+
+The [local campaign archive](mutation-reviews/0459d25-generation/) records a
+full `generation` partition run on macOS at `0459d25`. It used the updated test
+selection, including pinned and concurrent reads. The result was 221 killed,
+71 survived and 1,839 not checked. The latter includes mutants outside this
+partition. No other statuses were reported. The archive contains the input
+fingerprint, revision, raw results, compressed diffs and the reviewed triage
+sheet. Of the 71 survivors, 54 were assessed as having no material business
+impact, two change only SQL capitalization, and 15 were treated as potential integrity
+risks. The [targeted replay](mutation-reviews/0459d25-generation/targeted-replay.tsv)
+detects those 15 with the added tests and the existing file/store agreement
+test. One additional filename computation has no effect on valid unpinned
+decisions. The replay used the archived edits individually in a disposable
+checkout and ran the named tests with the new regression tests. This run
+does not establish release certification.
+
+## Generation campaign after the regression tests
+
+The [rerun at 160ebb7](mutation-reviews/160ebb7-generation/) recorded 236
+killed, 56 survived and 1,839 not checked. Compared with 0459d25, the 15
+potential integrity risks are now killed. All 56 remaining survivor diffs
+match the earlier archive byte for byte. Their classifications are carried
+forward in the new review sheet. There were no new survivors or changed
+statuses outside those 15.
+
+The selection uses a synthetic tree for file/store agreement so it also runs
+inside the isolated mutation workspace. The 54 no-material-impact assessments
+and two SQL case equivalences remain subject to the limits of the selected
+partition and tests. The campaign does not establish release certification.
