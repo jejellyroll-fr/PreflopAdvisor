@@ -75,6 +75,22 @@ def test_censored_and_zero_reach_remain_visible(tmp_path):
     assert report.document["ev"] is None
 
 
+@pytest.mark.parametrize("reach, target, exposure", [(0, 1, 1e-14), (1e-100, 1e-300, 0), (1, 0, 1e-14)])
+def test_tiny_mass_cannot_invent_or_erase_reach(tmp_path, reach, target, exposure):
+    data = document()
+    data["rows"][0].update(reach=reach, target_mass=target, exposure=exposure)
+    with pytest.raises(ValueError, match="exposure"):
+        load_reach_report(write_report(tmp_path, data))
+
+
+@pytest.mark.parametrize("kind", ["censored", "excluded"])
+def test_tiny_missing_mass_must_be_accounted_for(tmp_path, kind):
+    data = document()
+    data[kind] = [{"id": "missing", "board": [2, 3, 4], "target_mass": 1e-14, "reason": "missing_record"}]
+    with pytest.raises(ValueError, match="mass"):
+        load_reach_report(write_report(tmp_path, data))
+
+
 def test_source_replacement_and_cancellation(tmp_path):
     path = write_report(tmp_path, document())
     report = load_reach_report(path)
