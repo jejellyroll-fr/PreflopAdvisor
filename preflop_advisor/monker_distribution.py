@@ -149,20 +149,7 @@ def validate_distributions(root: Path, declaration: dict[str, Any], hand_size: i
             for prefix, names in declaration["nodes"].items():
                 connection.execute("DELETE FROM rows")
                 for action, name in enumerate(names):
-                    count = 0
-                    try:
-                        for hand, frequency in _rows(root / name):
-                            size = sum(char in "AKQJT98765432" for char in hand)
-                            if size != hand_size:
-                                raise DistributionError(f"{name}: expected {hand_size}-card hands, got {size}")
-                            connection.execute("INSERT INTO rows VALUES (?, ?, ?)", (hand, action, frequency))
-                            count += 1
-                    except sqlite3.IntegrityError as error:
-                        raise DistributionError(f"{name}: duplicate canonical hand {hand}") from error
-                    except (OSError, UnicodeError) as error:
-                        raise DistributionError(f"{name}: cannot read distribution: {error}") from error
-                    if not count:
-                        raise DistributionError(f"{name}: empty action file")
+                    _index_action(connection, root / name, action, hand_size)
                 bad = connection.execute(
                     "SELECT hand, COUNT(*), SUM(frequency) FROM rows GROUP BY hand "
                     "HAVING COUNT(*) != ? OR SUM(frequency) < ? OR SUM(frequency) > ? LIMIT 1",
@@ -174,3 +161,21 @@ def validate_distributions(root: Path, declaration: dict[str, Any], hand_size: i
                     )
         finally:
             connection.close()
+
+
+def _index_action(connection: sqlite3.Connection, path: Path, action: int, hand_size: int) -> None:
+    count = 0
+    name = path.name
+    try:
+        for hand, frequency in _rows(path):
+            size = sum(char in "AKQJT98765432" for char in hand)
+            if size != hand_size:
+                raise DistributionError(f"{name}: expected {hand_size}-card hands, got {size}")
+            connection.execute("INSERT INTO rows VALUES (?, ?, ?)", (hand, action, frequency))
+            count += 1
+    except sqlite3.IntegrityError as error:
+        raise DistributionError(f"{name}: duplicate canonical hand {hand}") from error
+    except (OSError, UnicodeError) as error:
+        raise DistributionError(f"{name}: cannot read distribution: {error}") from error
+    if not count:
+        raise DistributionError(f"{name}: empty action file")
