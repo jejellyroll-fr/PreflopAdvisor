@@ -248,3 +248,32 @@ def test_the_spot_a_node_names_resolves_back_to_that_node(hu_tree, tree_configs)
 
     assert resolved is not None
     assert explorer.describe(resolved).identity == explorer.describe(node).identity
+
+
+@pytest.mark.parametrize(
+    "values,scale,expected_note,expected_evs",
+    [
+        ((1e308, 0.0, 0.0), 1e-308, "Normalized EV", (None, 0.0, 0.0)),
+        ((1e308, -1e308, 0.0), 1.0, "EV loss", (1e308, -1e308, 0.0)),
+    ],
+)
+def test_numeric_refusal_explains_the_reason_and_hides_nonfinite_evs(
+    explorer, monkeypatch, values, scale, expected_note, expected_evs
+):
+    from dataclasses import replace
+
+    from preflop_advisor.strategy import StrategyResult
+
+    node = node_for("SB", [])
+    actions = explorer.provider.legal_actions(node)
+    assert len(actions) == 3
+    results = tuple(StrategyResult(action, 1 / 3, value) for action, value in zip(actions, values, strict=True))
+    monkeypatch.setattr(explorer.provider, "strategy", lambda *_: results)
+    explorer.metadata = replace(explorer.metadata, chips_per_bb=scale)
+
+    view = explorer.describe(node, REFERENCE_HAND)
+
+    assert not view.gradable
+    assert any(expected_note in note for note in view.notes)
+    assert tuple(action.ev_bb for action in view.actions) == expected_evs
+    assert all(action.frequency == pytest.approx(1 / 3) for action in view.actions)
