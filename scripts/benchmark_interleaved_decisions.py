@@ -42,7 +42,8 @@ def revision(root: Path) -> str:
 
     def command(*args: str) -> str:
         try:
-            return subprocess.check_output(  # nosec B603
+            # The executable is resolved from the fixed name "git"; arguments never use a shell.
+            return subprocess.check_output(  # nosec B603  # nosemgrep
                 [git, "-C", str(root), *args], text=True, stderr=subprocess.DEVNULL
             ).strip()
         except subprocess.CalledProcessError as error:
@@ -80,8 +81,7 @@ def sqlite_reader(processor: Any) -> Callable[[], list[Any]]:
         result = processor.get_results("AhKs4h3s", [], "SB", require_complete=True)
         if not used or processor.store is not store or not store.is_open:
             raise RuntimeError("SQLite decision fell back to files")
-        if not result or processor.last_diagnostic or any(not row or not row[0] for row in result):
-            raise RuntimeError(f"decision unavailable: {processor.last_diagnostic}")
+        _require_decision(result, processor.last_diagnostic)
         if expected is None:
             expected = result
         elif result != expected:
@@ -89,6 +89,34 @@ def sqlite_reader(processor: Any) -> Callable[[], list[Any]]:
         return cast(list[Any], result)
 
     return read
+
+
+def _require_decision(result: list[Any], diagnostic: str | None) -> None:
+    if not result or diagnostic or any(not row or not row[0] for row in result):
+        raise RuntimeError(f"decision unavailable: {diagnostic}")
+
+
+def _sample(root: Path, tree: Path, iterations: int, warmup: int) -> dict[str, Any]:
+    # The interpreter and script are fixed by this process; all paths are separate arguments.
+    command = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "_worker",
+        str(root),
+        str(tree),
+        str(iterations),
+        str(warmup),
+    ]
+    env = dict(os.environ, PYTHONPATH=str(root))
+    output = subprocess.check_output(command, cwd=root, env=env, text=True)  # nosec B603  # nosemgrep
+    return json.loads(output)
+
+
+def _validate_samples(samples: list[dict[str, Any]]) -> None:
+    if len({sample["settings_digest"] for sample in samples}) != 1:
+        raise ValueError("reader settings differ between worktrees")
+    if any(sample["decision"] != samples[0]["decision"] for sample in samples):
+        raise ValueError("decisions differ between worktrees")
 
 
 def worker(root: Path, tree: Path, iterations: int, warmup: int) -> dict[str, Any]:
@@ -144,22 +172,9 @@ def compare(before: Path, after: Path, tree: Path, pairs: int, iterations: int, 
             with tempfile.TemporaryDirectory(dir=directory) as worker_directory:
                 worker_tree = Path(worker_directory) / "tree"
                 shutil.copytree(copied, worker_tree)
-                command = [
-                    sys.executable,
-                    str(Path(__file__).resolve()),
-                    "_worker",
-                    str(root),
-                    str(worker_tree),
-                    str(iterations),
-                    str(warmup),
-                ]
-                env = dict(os.environ, PYTHONPATH=str(root))
-                output = subprocess.check_output(command, cwd=root, env=env, text=True)  # nosec B603
-            samples.append({"label": label, **json.loads(output)})
-    if len({sample["settings_digest"] for sample in samples}) != 1:
-        raise ValueError("reader settings differ between worktrees")
-    if any(sample["decision"] != samples[0]["decision"] for sample in samples):
-        raise ValueError("decisions differ between worktrees")
+                sample = _sample(root, worker_tree, iterations, warmup)
+            samples.append({"label": label, **sample})
+    _validate_samples(samples)
     if any(revision(root) != revisions[label] for label, root in roots.items()):
         raise ValueError("a worktree changed during measurement")
     return {
