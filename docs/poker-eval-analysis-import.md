@@ -77,8 +77,9 @@ In Analytics, use **Verify exact reach with local producer…** and select a
 directory containing `solution.pe_sol`, `metadata.csv`, `contexts.csv`,
 `context-artifacts.tsv` and `reach-game.tsv`, followed by the trusted executable.
 The optional files `ev-evidence.tsv` and `ev-source.bin` are used when present.
-Artifact paths inside the context manifest must still resolve. Replaying runs
-in a cancellable background job. A changed input or mismatched replay cannot
+Relative artifact paths inside the context manifest resolve from the
+manifest's directory during replay. Absolute paths remain supported.
+Replaying runs in a cancellable background job. A changed input or mismatched replay cannot
 unlock weighted results.
 
 Programmatic callers can pass the result of `verify_analysis_replay(path, inputs)`

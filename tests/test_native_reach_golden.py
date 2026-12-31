@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from preflop_advisor.poker_eval_analysis import inspect_analysis_jsonl
-from preflop_advisor.poker_eval_replay import ReplayEvidence
+from preflop_advisor.poker_eval_replay import ReplayEvidence, verify_analysis_replay
 
 from .replay_fixture import make_replay_fixture
 
@@ -36,10 +36,15 @@ def test_native_reach_golden_matches_toy_game_arithmetic():
     assert dict(weighted)["fold"] == pytest.approx(float(1 - call / 4))
 
 
-def test_native_reach_golden_regenerates_when_producer_available(tmp_path):
+def test_native_reach_golden_regenerates_when_producer_available(tmp_path, monkeypatch):
     tool = os.environ.get("POKER_EVAL_SOLUTION_REPORT")
     if not tool:
         pytest.skip("Set POKER_EVAL_SOLUTION_REPORT to the built poker-eval tool")
-    _, output, command = make_replay_fixture(tmp_path, Path(tool).resolve(), portable=True)
+    inputs, output, command = make_replay_fixture(tmp_path, Path(tool).resolve(), portable=True)
     subprocess.run(command, cwd=tmp_path, check=True, capture_output=True)
     assert output.read_bytes() == GOLDEN.read_bytes()
+    monkeypatch.chdir(tmp_path.parent)
+    proof = verify_analysis_replay(output, inputs)
+    weighted = inspect_analysis_jsonl(output).weighted_summary(replay=proof).weighted_action_probabilities
+    assert weighted is not None
+    assert dict(weighted)["call"] == pytest.approx(32767 / (65535 * 4))
