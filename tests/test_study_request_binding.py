@@ -56,3 +56,30 @@ def test_restart_refuses_new_generation_for_same_request(tmp_path, tree_configs,
         assert second.study_key != old_key
     finally:
         history.close()
+
+def test_recovery_ignores_unrelated_damaged_study_but_validates_selected_study(
+    tmp_path, tree_configs, qtbot, monkeypatch
+):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
+    history = TrainingHistory(str(tmp_path / "history.db"))
+    history.open()
+    panel = TrainerPanel(lambda: tree, tree_configs, tree_configs, history)
+    qtbot.addWidget(panel)
+    candidates = {str(i): StudyCandidate(str(i), str(i)) for i in range(6)}
+    monkeypatch.setattr(panel, "study_candidates", lambda *_: candidates)
+    monkeypatch.setattr(panel, "next_hand", lambda: None)
+    try:
+        with history.connection:
+            history.connection.execute(
+                "INSERT INTO study_progress(study_key, payload, updated_at) VALUES (?, ?, ?)",
+                ("trainer-study-v2:unrelated:fixed", "{", "2026-01-01"),
+            )
+        panel.start_study()
+        assert panel.study_progress is not None, panel.study_status_label.text()
+        with pytest.raises(ValueError):
+            history.load_study("trainer-study-v2:unrelated:fixed")
+    finally:
+        history.close()

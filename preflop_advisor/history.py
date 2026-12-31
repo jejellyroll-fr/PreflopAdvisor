@@ -718,7 +718,12 @@ class TrainingHistory:
             key = str(row["study_key"]).rsplit(":", 1)[0]
             if key in seen:
                 continue
-            progress = StudyProgress.from_json(str(row["payload"]))
+            try:
+                progress = StudyProgress.from_json(str(row["payload"]))
+            except ValueError:
+                # An unrelated damaged row cannot establish a request identity.
+                # Direct loads of the selected study still validate and reject it.
+                continue
             if progress.assignment.seed == seed and progress.assignment.budget == budget and progress.generation_context:
                 seen.add(key)
                 yield key, progress.generation_context
