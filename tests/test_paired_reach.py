@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import QItemSelectionModel
 
 from preflop_advisor.paired_reach import load_paired_reach
-from preflop_advisor.paired_reach_dialog import PairedReachDialog, write_paired_selection
+from preflop_advisor.paired_reach_dialog import PairedReachDialog, _family_key, write_paired_selection
 
 GOLDEN = Path(__file__).parent / "fixtures/poker-eval/paired-reach-upstream/output.json"
 
@@ -113,3 +113,36 @@ def test_cancelled_load_and_invalid_replacement_clear_previous_report(qtbot, tmp
     assert dialog.report is None
     assert not dialog.export.isEnabled()
     assert "unsupported" in dialog.status.text()
+
+
+def test_family_focus_preserves_context_and_restores_filters(qtbot):
+    dialog = PairedReachDialog(None)
+    qtbot.addWidget(dialog)
+    dialog.load(str(GOLDEN))
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    assert dialog.report is not None
+    assert dialog.proxy is not None
+    first, second = (row["key"] for row in dialog.report.rows)
+    assert _family_key(first) == _family_key(second)
+    assert _family_key(first) != _family_key({**first, "actor": 1})
+    assert _family_key(first) != _family_key({**first, "board": [0, 1, 2, 6, 4]})
+    assert _family_key(first) != _family_key({**first, "prefix": []})
+    dialog.actor.setCurrentIndex(2)
+    assert dialog.proxy.rowCount() == 0
+    dialog.actor.setCurrentIndex(1)
+    dialog.change.setCurrentIndex(dialog.change.findData("overcard"))
+    assert dialog.proxy.rowCount() == 2
+    dialog.search.setText("enforced")
+    dialog.table.selectRow(0)
+    assert dialog.focus.isEnabled()
+    original = dialog.selected_indices()
+    dialog.focus_family()
+    assert dialog.proxy.rowCount() == 2
+    assert dialog.back.isEnabled()
+    assert dialog.selected_indices() == original
+    dialog.leave_family()
+    assert dialog.search.text() == "enforced"
+    assert dialog.actor.currentData() == 0
+    assert dialog.change.currentData() == "overcard"
+    assert dialog.selected_indices() == original
+    assert not dialog.back.isEnabled()

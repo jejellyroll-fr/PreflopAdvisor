@@ -19,6 +19,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -32,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from .paired_reach import PairedReachReport, load_paired_reach
-from .reach_report import _read_report_bytes
+from .reach_report import _read_report_bytes, board_changes
 from .reach_report_dialog import _board, _line
 from .strategy_generation import require_output_outside_publications
 
@@ -81,6 +82,46 @@ class PairedModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.UserRole:
             return -1 if value is None else value
         return "Unavailable" if value is None else f"{value:.6g}" if isinstance(value, float) else value
+
+
+def _family_key(key: dict[str, Any]) -> tuple[Any, ...]:
+    """Identify river siblings within the same turn and decision context."""
+    return (
+        tuple(key["board"][:4]),
+        tuple(tuple(action) for action in key["prefix"]),
+        key["actor"],
+        tuple(key["actions"]),
+    )
+
+
+class PairedFilter(QSortFilterProxyModel):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.actor: int | None = None
+        self.change = ""
+        self.family: tuple[Any, ...] | None = None
+        self.search_text = ""
+
+    def update_filters(self, actor: int | None, change: str, search: str, family: tuple[Any, ...] | None) -> None:
+        self.actor, self.change, self.search_text, self.family = actor, change, search.casefold(), family
+        self.invalidateFilter()
+
+    def filterAcceptsRow(self, row: int, parent: QModelIndex | QPersistentModelIndex) -> bool:
+        model = self.sourceModel()
+        if not isinstance(model, PairedModel):
+            return False
+        record = model.report.rows[row]
+        key = record["key"]
+        if self.actor is not None and key["actor"] != self.actor:
+            return False
+        if self.family is not None and _family_key(key) != self.family:
+            return False
+        if self.change and self.change not in board_changes(key["board"]):
+            return False
+        if self.search_text:
+            text = " ".join(str(value) for value in _cells(record)).casefold()
+            return all(term in text for term in self.search_text.split())
+        return True
 
 
 def _check_destination(report: PairedReachReport, destination: Path) -> None:
@@ -189,7 +230,10 @@ class PairedReachDialog(QDialog):
         self.report: PairedReachReport | None = None
         self.job: PairedJob | None = None
         self.model: PairedModel | None = None
-        self.proxy: QSortFilterProxyModel | None = None
+        self.proxy: PairedFilter | None = None
+        self.family: tuple[Any, ...] | None = None
+        self.previous_filters: tuple[int, str, int] | None = None
+        self.focused_index: int | None = None
         layout = QVBoxLayout(self)
         buttons = QHBoxLayout()
         self.open_button = QPushButton("Open paired report…")
@@ -210,6 +254,28 @@ class PairedReachDialog(QDialog):
         self.search.setPlaceholderText("Filter board, actor, line or lock status")
         self.search.textChanged.connect(self.filter_changed)
         layout.addWidget(self.search)
+        filters = QHBoxLayout()
+        self.actor = QComboBox()
+        self.actor.addItem("All actors", None)
+        self.actor.addItem("Actor 0", 0)
+        self.actor.addItem("Actor 1", 1)
+        self.change = QComboBox()
+        self.change.addItem("All board changes", "")
+        for change in ("paired board", "paired", "overcard", "flush change", "straight change"):
+            self.change.addItem(change, change)
+        self.actor.currentIndexChanged.connect(self.filter_changed)
+        self.change.currentIndexChanged.connect(self.filter_changed)
+        self.focus = QPushButton("Focus board family")
+        self.focus.setEnabled(False)
+        self.focus.clicked.connect(self.focus_family)
+        self.back = QPushButton("Back to previous view")
+        self.back.setEnabled(False)
+        self.back.clicked.connect(self.leave_family)
+        for widget in (self.actor, self.change, self.focus, self.back):
+            filters.addWidget(widget)
+        layout.addLayout(filters)
+        self.family_label = QLabel("")
+        layout.addWidget(self.family_label)
         self.table = QTableView()
         self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
@@ -238,6 +304,11 @@ class PairedReachDialog(QDialog):
         if self.model:
             self.model.deleteLater()
         self.report = self.model = self.proxy = None
+        self.family = self.previous_filters = None
+        self.focused_index = None
+        self.family_label.clear()
+        self.focus.setEnabled(False)
+        self.back.setEnabled(False)
         self.export.setEnabled(False)
         self.summary.setText("Validating report…")
         self.detail.clear()
@@ -260,12 +331,10 @@ class PairedReachDialog(QDialog):
         self.report = report
         self.status.setText("Descriptive only. Reported locks and EVs are not independently certified.")
         self.model = PairedModel(report, self)
-        self.proxy = QSortFilterProxyModel(self)
+        self.proxy = PairedFilter(self)
         self.proxy.setSourceModel(self.model)
         self.proxy.setSortRole(Qt.ItemDataRole.UserRole)
-        self.proxy.setFilterKeyColumn(-1)
-        self.proxy.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        self.proxy.setFilterFixedString(self.search.text())
+        self.filter_changed()
         self.table.setModel(self.proxy)
         self.table.selectionModel().selectionChanged.connect(self.selection_changed)
         doc = report.document
@@ -279,6 +348,7 @@ class PairedReachDialog(QDialog):
     def selection_changed(self, *_: Any) -> None:
         indices = self.selected_indices()
         self.export.setEnabled(bool(indices) and self.job is None)
+        self.focus.setEnabled(len(indices) == 1 and self.family is None and self.job is None)
         if self.report and indices:
             self.detail.setPlainText(json.dumps(self.report.rows[indices[0]], ensure_ascii=False, indent=2))
         else:
@@ -289,9 +359,50 @@ class PairedReachDialog(QDialog):
             return []
         return [self.proxy.mapToSource(i).row() for i in self.table.selectionModel().selectedRows()]
 
-    def filter_changed(self, text: str) -> None:
+    def filter_changed(self, *_: Any) -> None:
         if self.proxy:
-            self.proxy.setFilterFixedString(text)
+            self.proxy.update_filters(
+                self.actor.currentData(), self.change.currentData(), self.search.text(), self.family
+            )
+
+    def focus_family(self) -> None:
+        indices = self.selected_indices()
+        if self.report is None or len(indices) != 1 or self.family is not None:
+            return
+        key = self.report.rows[indices[0]]["key"]
+        self.previous_filters = (self.actor.currentIndex(), self.search.text(), self.change.currentIndex())
+        self.family = _family_key(key)
+        self.focused_index = indices[0]
+        self.actor.setCurrentIndex(0)
+        self.change.setCurrentIndex(0)
+        self.search.clear()
+        self.filter_changed()
+        self.family_label.setText(f"River family · turn board {_board(key['board'][:4])} · actor {key['actor']}")
+        self.focus.setEnabled(False)
+        self.back.setEnabled(True)
+        self.restore_focused_row()
+
+    def restore_focused_row(self) -> None:
+        if self.proxy is None or self.model is None or self.focused_index is None:
+            return
+        index = self.proxy.mapFromSource(self.model.index(self.focused_index, 0))
+        if index.isValid():
+            self.table.selectRow(index.row())
+            self.table.scrollTo(index)
+
+    def leave_family(self) -> None:
+        previous = self.previous_filters
+        self.family = self.previous_filters = None
+        if previous is not None:
+            actor, search, change = previous
+            self.actor.setCurrentIndex(actor)
+            self.change.setCurrentIndex(change)
+            self.search.setText(search)
+        self.filter_changed()
+        self.family_label.clear()
+        self.back.setEnabled(False)
+        self.restore_focused_row()
+        self.focused_index = None
 
     def export_selected(self) -> None:
         indices = self.selected_indices()
