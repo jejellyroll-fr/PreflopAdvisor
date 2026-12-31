@@ -12,7 +12,7 @@ import platform
 import shutil
 import sqlite3
 import statistics
-import subprocess  # nosec B404 - fixed shell-free commands
+import subprocess  # nosec B404
 import sys
 import tempfile
 import time
