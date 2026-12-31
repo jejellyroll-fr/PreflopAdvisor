@@ -1,3 +1,4 @@
+import hashlib
 import shutil
 from pathlib import Path
 
@@ -55,6 +56,13 @@ def test_native_turn_catalog_indexes_and_relocates_verified_pair(tmp_path, qtbot
     assert relocated.evidence["Native manifest path"] == str(moved / manifest.name)
     assert relocated.location_status == "available"
 
+    alternate_manifest = moved / "alternate.json"
+    alternate_manifest.write_bytes(manifest.read_bytes() + b"\n")
+    alternate_digest = hashlib.sha256(alternate_manifest.read_bytes()).hexdigest()
+    scan(moved / policy.name, "relocate", relocated, alternate_manifest, alternate_digest)
+    assert "differs" in dialog.status.text()
+    assert saved_analyses(LayeredConfig(preset, user)) == [relocated]
+
     (moved / manifest.name).write_text("{}", encoding="utf-8")
     assert relocated.location_status == "manifest changed"
     (moved / manifest.name).unlink()
@@ -73,3 +81,21 @@ def test_native_turn_inspection_can_be_cancelled():
             trusted_manifest_sha256=MANIFEST_SHA,
             cancelled=lambda: True,
         )
+
+
+def test_native_turn_cancellation_interrupts_pair_enumeration():
+    checks = 0
+
+    def cancelled():
+        nonlocal checks
+        checks += 1
+        return checks == 4
+
+    with pytest.raises(InterruptedError, match="cancelled"):
+        inspect_native_turn_policy(
+            FIXTURE / "policy.json",
+            FIXTURE / "manifest.json",
+            trusted_manifest_sha256=MANIFEST_SHA,
+            cancelled=cancelled,
+        )
+    assert checks == 4
