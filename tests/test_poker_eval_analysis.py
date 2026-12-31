@@ -616,7 +616,7 @@ def test_disk_snapshot_supports_independent_iterators_and_closes_when_released(t
     assert files[0].closed
 
 
-@pytest.mark.parametrize("cancel_at", [3, 4])
+@pytest.mark.parametrize("cancel_at", [3, 4, 5])
 def test_disk_snapshot_closes_on_invalid_or_cancelled_input(tmp_path, monkeypatch, cancel_at):
     from preflop_advisor import poker_eval_analysis
 
@@ -642,8 +642,9 @@ def test_disk_snapshot_closes_on_invalid_or_cancelled_input(tmp_path, monkeypatc
         checks += 1
         return checks >= cancel_at
 
-    with pytest.raises(InterruptedError):
+    with pytest.raises(InterruptedError) as failure:
         inspect_analysis_jsonl(path, cancelled=cancelled)
+    assert failure.value.__traceback__ is not None
     assert len(files) == 2 and files[-1].closed
 
 

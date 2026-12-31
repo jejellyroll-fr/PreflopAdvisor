@@ -336,9 +336,9 @@ def inspect_analysis_jsonl(path: str | Path, *, cancelled: Callable[[], bool] | 
     _raise_if_cancelled(cancelled)
     source_path = Path(path).expanduser().resolve()
     snapshot = _read_analysis_snapshot(source_path, cancelled)
-    _raise_if_cancelled(cancelled)
-    artifact_digest = snapshot.digest
     try:
+        _raise_if_cancelled(cancelled)
+        artifact_digest = snapshot.digest
         state = _validate_analysis_snapshot(snapshot, cancelled)
         if state.context is None or state.descriptors is None:
             raise AnalysisImportError("document contains no analysis rows")
