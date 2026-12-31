@@ -7,6 +7,8 @@ import hashlib
 import json
 import subprocess
 import tempfile
+import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -26,6 +28,22 @@ class ReplayInputs:
     ev_evidence: Path | None = None
     ev_source: Path | None = None
 
+    @classmethod
+    def from_directory(cls, directory: Path, tool: Path) -> ReplayInputs:
+        """Select a local bundle without executing anything from its contents."""
+        ev = directory / "ev-evidence.tsv"
+        source = directory / "ev-source.bin"
+        return cls(
+            tool,
+            directory / "solution.pe_sol",
+            directory / "metadata.csv",
+            directory / "contexts.csv",
+            directory / "context-artifacts.tsv",
+            directory / "reach-game.tsv",
+            ev if ev.is_file() else None,
+            source if source.is_file() else None,
+        )
+
 
 @dataclass(frozen=True)
 class ReplayEvidence:
@@ -44,7 +62,35 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def verify_analysis_replay(path: Path, inputs: ReplayInputs, *, timeout: float = 60) -> ReplayEvidence:
+def _run_producer(command: list[str], timeout: float, cancelled: Callable[[], bool] | None) -> None:
+    deadline = time.monotonic() + timeout
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
+        try:
+            while True:
+                if cancelled is not None and cancelled():
+                    raise InterruptedError("producer replay cancelled")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise AnalysisImportError("producer replay timed out")
+                try:
+                    result = process.wait(timeout=min(0.1, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            if result:
+                errors.seek(0)
+                detail = errors.read(4096).decode("utf-8", errors="replace").strip()
+                raise AnalysisImportError(f"producer replay failed ({result}): {detail}")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+
+def verify_analysis_replay(
+    path: Path, inputs: ReplayInputs, *, timeout: float = 60, cancelled: Callable[[], bool] | None = None
+) -> ReplayEvidence:
     """Recompute an exact-reach export with an explicitly selected local binary.
 
     This verifies reproducibility under the supplied game and context artifacts.
@@ -54,7 +100,7 @@ def verify_analysis_replay(path: Path, inputs: ReplayInputs, *, timeout: float =
         raise ValueError("replay timeout must be between 0 and 600 seconds")
     if inputs.ev_source is not None and inputs.ev_evidence is None:
         raise ValueError("EV source requires EV evidence")
-    original = inspect_analysis_jsonl(path)
+    original = inspect_analysis_jsonl(path, cancelled=cancelled)
     if (
         original.weight_kind != "realization_reach"
         or original.weight_semantics_status != EXACT_REACH
@@ -86,17 +132,12 @@ def verify_analysis_replay(path: Path, inputs: ReplayInputs, *, timeout: float =
         if inputs.ev_source is not None:
             command.extend(("--ev-source", str(inputs.ev_source.resolve())))
         try:
-            with tempfile.TemporaryFile() as errors:
-                result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=errors, timeout=timeout, check=False)
-                if result.returncode:
-                    errors.seek(0)
-                    detail = errors.read(4096).decode("utf-8", errors="replace").strip()
-                    raise AnalysisImportError(f"producer replay failed ({result.returncode}): {detail}")
-        except subprocess.TimeoutExpired as error:
-            raise AnalysisImportError("producer replay timed out") from error
+            _run_producer(command, timeout, cancelled)
+        except InterruptedError:
+            raise
         except OSError as error:
             raise AnalysisImportError(f"cannot run producer replay: {error}") from error
-        replayed = inspect_analysis_jsonl(output)
+        replayed = inspect_analysis_jsonl(output, cancelled=cancelled)
         if replayed.artifact_sha256 != original.artifact_sha256:
             raise AnalysisImportError("producer replay differs from the imported analysis")
         if _file_sha256(inputs.tool) != tool_digest:

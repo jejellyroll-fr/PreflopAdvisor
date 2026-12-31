@@ -12,7 +12,7 @@ def sha(data: bytes) -> str:
 
 
 def make_replay_fixture(root: Path, tool: Path) -> tuple[ReplayInputs, Path, list[str]]:
-    solution = root / "source.pe_sol"
+    solution = root / "solution.pe_sol"
     solution.write_bytes(
         struct.pack("<8sIIQQ", b"PESOL001", 1, 0, 2, 0)
         + struct.pack("<QIHH", 1, 2, 32768, 32767)
@@ -35,7 +35,7 @@ def make_replay_fixture(root: Path, tool: Path) -> tuple[ReplayInputs, Path, lis
     )
     context_hash = sha(b"replay-test-context")
     hashes = {}
-    artifacts = root / "artifacts.tsv"
+    artifacts = root / "context-artifacts.tsv"
     manifest = ["schema\tpe-strategy-context-artifacts/v1\n", "decision_context_hash\trole\tartifact_path\n"]
     for role in roles:
         artifact = root / (role + ".bin")
@@ -59,7 +59,7 @@ def make_replay_fixture(root: Path, tool: Path) -> tuple[ReplayInputs, Path, lis
         ),
         encoding="utf-8",
     )
-    game = root / "game.tsv"
+    game = root / "reach-game.tsv"
     game.write_text(
         "pe-external-game/v2\nplayers=2\nroot=0\n"
         f"source_sha256={sha(solution.read_bytes())}\ntree_sha256={hashes['game_tree']}\n"

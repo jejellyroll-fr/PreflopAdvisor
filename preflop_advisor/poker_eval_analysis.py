@@ -20,7 +20,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
+
+if TYPE_CHECKING:
+    from .poker_eval_replay import ReplayEvidence
 
 ANALYSIS_SCHEMA = "pe-strategy-analysis-row/v1"
 CONTEXT_SCHEMA = "pe-strategy-context/v1"
@@ -196,7 +199,9 @@ class AnalysisInspection:
                 raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line_number) from error
             yield row
 
-    def weighted_summary(self, *, cancelled: Callable[[], bool] | None = None) -> WeightedAnalysisSummary:
+    def weighted_summary(
+        self, *, replay: ReplayEvidence | None = None, cancelled: Callable[[], bool] | None = None
+    ) -> WeightedAnalysisSummary:
         """Aggregate hand-row means and, when verified, realization-reach weights.
 
         Class or abstraction rows are never expanded into physical combinations. Unit
@@ -208,6 +213,14 @@ class AnalysisInspection:
             return _unweighted_summary(self, rows)
         if self.producer_eligibility is not None and not self.producer_eligibility.weighted_aggregation:
             return _unweighted_summary(self, rows, weighted_status="producer_marks_weighted_aggregation_unsupported")
+        if replay is None:
+            return _unweighted_summary(self, rows, weighted_status="unavailable_local_replay_required")
+        if (
+            replay.analysis_sha256 != self.artifact_sha256
+            or replay.source_sha256 != self.source_sha256
+            or replay.decision_context_hash != self.decision_context_hash
+        ):
+            raise AnalysisImportError("replay evidence does not match the inspected analysis")
         return _weighted_summary(self, rows, cancelled)
 
 
@@ -281,7 +294,7 @@ def _weighted_summary(
     )
     weighted_probabilities = _normalize(probabilities, mass, inspection.action_descriptors)
     weighted_evs = _label_evs(ev_means, ev_mass, inspection.action_descriptors) if mass else None
-    status = "zero_reach_mass" if not mass else "producer_declared_exact_reach_over_supplied_rows"
+    status = "zero_reach_mass" if not mass else "replay_verified_exact_reach_over_supplied_rows"
     return WeightedAnalysisSummary(
         source_sha256=inspection.source_sha256,
         weight_kind=inspection.weight_kind,

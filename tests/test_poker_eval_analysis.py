@@ -85,6 +85,16 @@ def write_rows(tmp_path, rows) -> str:
     return str(path)
 
 
+def summary_with_test_replay(inspection):
+    # Synthetic proof for arithmetic tests only. Native replay is tested separately.
+    from preflop_advisor.poker_eval_replay import ReplayEvidence
+
+    proof = ReplayEvidence(
+        inspection.artifact_sha256, inspection.source_sha256, inspection.decision_context_hash, "0" * 64
+    )
+    return inspection.weighted_summary(replay=proof)
+
+
 def exact_reach_row(ordinal: int, hand_id: str, reach_weight: float, probabilities: list[float], *, with_ev=False):
     result = row(
         ordinal,
@@ -180,7 +190,9 @@ def test_frequency_only_concrete_rows_do_not_invent_action_values(tmp_path):
 
     inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
     imported = next(inspection.iter_rows())
-    summary = inspection.weighted_summary()
+    assert inspection.weighted_summary().weighted_status == "unavailable_local_replay_required"
+    assert inspection.weighted_summary().weighted_action_probabilities is None
+    summary = summary_with_test_replay(inspection)
 
     assert imported.hand_mapping == "concrete_mask"
     assert imported.reach_usable is True
@@ -205,9 +217,9 @@ def test_weighted_summary_uses_only_verified_exact_reach_and_reports_ev_coverage
         exact_reach_row(1, "0x000000000000001e", 0.75, [0.0, 1.0, 0.0], with_ev=True),
     ]
 
-    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+    summary = summary_with_test_replay(inspect_analysis_jsonl(write_rows(tmp_path, rows)))
 
-    assert summary.weighted_status == "producer_declared_exact_reach_over_supplied_rows"
+    assert summary.weighted_status == "replay_verified_exact_reach_over_supplied_rows"
     assert summary.coverage_scope == "supplied_rows_only"
     assert summary.weight_kind == "realization_reach"
     assert summary.positive_reach_rows == 2
@@ -340,7 +352,7 @@ def test_weighted_summary_reports_zero_reach_mass_without_dividing_by_zero(tmp_p
         exact_reach_row(1, "0x000000000000001e", 0.0, [0.0, 1.0, 0.0]),
     ]
 
-    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+    summary = summary_with_test_replay(inspect_analysis_jsonl(write_rows(tmp_path, rows)))
 
     assert summary.weighted_status == "zero_reach_mass"
     assert summary.positive_reach_rows == 0
@@ -358,7 +370,7 @@ def test_weighted_conditional_ev_mean_stays_finite_for_large_finite_rows(tmp_pat
         for action in item["action_probabilities"]:
             action["conditional_action_ev"] = 1e308
 
-    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+    summary = summary_with_test_replay(inspect_analysis_jsonl(write_rows(tmp_path, rows)))
 
     assert summary.weighted_conditional_action_evs == (
         ("fold", 1e308),
@@ -372,7 +384,7 @@ def test_tiny_positive_priced_reach_retains_conditional_evs(tmp_path):
         exact_reach_row(0, "0x000000000000000f", 1e-320, [1.0, 0.0, 0.0], with_ev=True),
         exact_reach_row(1, "0x000000000000001e", 1.0, [0.0, 1.0, 0.0]),
     ]
-    summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
+    summary = summary_with_test_replay(inspect_analysis_jsonl(write_rows(tmp_path, rows)))
     assert summary.weighted_ev_coverage == 1e-320
     assert summary.weighted_conditional_action_evs == (("fold", 1.0), ("call", 2.0), ("raise_to:2bb", 3.0))
 

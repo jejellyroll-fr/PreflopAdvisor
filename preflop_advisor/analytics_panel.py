@@ -71,6 +71,7 @@ from .native_pilot import native_pilot_evidence
 from .node_explorer import NodeExplorer
 from .observed_opportunities import OpportunityReport, load_opportunities
 from .poker_eval_analysis import AnalysisInspection, AnalysisRow, WeightedAnalysisSummary
+from .poker_eval_replay import ReplayInputs
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
 from .preflop_ev_dialog import PreflopEVDialog
 from .reach_report_dialog import ReachReportDialog
@@ -328,7 +329,9 @@ class AnalyticsPanel(QWidget):
         if path:
             self.start_strategy_analysis_import(path)
 
-    def start_strategy_analysis_import(self, path: str) -> None:
+    def start_strategy_analysis_import(
+        self, path: str, *, inspection: AnalysisInspection | None = None, replay_inputs: ReplayInputs | None = None
+    ) -> None:
         """Validate and summarize the bounded artifact in a cancellable worker."""
         self._analysis_request_id += 1
         request_id = self._analysis_request_id
@@ -338,7 +341,7 @@ class AnalyticsPanel(QWidget):
         self._analysis_progress.setAutoClose(False)
         self._analysis_progress.setAutoReset(False)
         self._analysis_progress.canceled.connect(self.cancel_strategy_analysis_import)
-        job = StrategyAnalysisImportJob(request_id, path)
+        job = StrategyAnalysisImportJob(request_id, path, inspection=inspection, replay_inputs=replay_inputs)
         job.stage.connect(self.update_strategy_analysis_stage)
         job.completed.connect(self.finish_strategy_analysis_import)
         job.preflop_completed.connect(self.finish_preflop_ev_import)
@@ -393,6 +396,8 @@ class AnalyticsPanel(QWidget):
                 f"Poker-eval marked this context as not eligible for display: {reasons}.",
             )
             return
+        if self._analysis_dialog is not None:
+            self._analysis_dialog.close()
         self.show_strategy_analysis(inspection, summary, preview)
 
     def fail_strategy_analysis_import(self, request_id: int, message: str) -> None:
@@ -440,6 +445,10 @@ class AnalyticsPanel(QWidget):
         row_table, row_caption = self.strategy_analysis_row_table(inspection, preview)
         layout.addWidget(row_caption)
         layout.addWidget(row_table, stretch=1)
+        if summary.weighted_status == "unavailable_local_replay_required":
+            verify = QPushButton("Verify exact reach with local producer…")
+            verify.clicked.connect(lambda: self.choose_analysis_replay(inspection))
+            layout.addWidget(verify)
         close = QPushButton("Close")
         close.clicked.connect(dialog.accept)
         layout.addWidget(close)
@@ -447,6 +456,17 @@ class AnalyticsPanel(QWidget):
         dialog.finished.connect(self._clear_strategy_analysis_dialog)
         dialog.open()
         return dialog
+
+    def choose_analysis_replay(self, inspection: AnalysisInspection) -> None:
+        """Run only the executable explicitly selected by the user."""
+        directory = QFileDialog.getExistingDirectory(self, "Select replay input bundle")
+        if not directory:
+            return
+        tool, _ = QFileDialog.getOpenFileName(self, "Select trusted pe-solution-report executable")
+        if not tool:
+            return
+        inputs = ReplayInputs.from_directory(Path(directory), Path(tool))
+        self.start_strategy_analysis_import(str(inspection.path), inspection=inspection, replay_inputs=inputs)
 
     @staticmethod
     def strategy_analysis_metadata_lines(inspection: AnalysisInspection, summary: WeightedAnalysisSummary) -> list[str]:
@@ -478,14 +498,14 @@ class AnalyticsPanel(QWidget):
                 f"weighted summary: {summary.weighted_status}."
             ),
             (
-                f"Conditional EV: {_percent(summary.weighted_ev_coverage)} producer-declared reach-mass coverage; "
+                f"Conditional EV: {_percent(summary.weighted_ev_coverage)} replay-verified reach-mass coverage; "
                 f"{inspection.rows_with_ev:,}/{inspection.row_count:,} rows, {ev_units}; "
                 f"{inspection.scoring_state}, trainer_compatible={inspection.trainer_compatible}. "
                 "No economic grade or adjacent-tree navigation is available."
             ),
             capability_line,
             (
-                "Reach and context claims are not independently replayed in this view. "
+                "Weighted results require a matching local producer replay. "
                 "All aggregates describe supplied rows only and do not prove full-range or population coverage."
             ),
         ]
@@ -503,7 +523,7 @@ class AnalyticsPanel(QWidget):
             [
                 "Action descriptor",
                 "Row mean",
-                "Producer-declared weighted frequency",
+                "Replay-verified weighted frequency",
                 "EV average over EV-covered reach (diagnostic-only)",
             ]
         )
