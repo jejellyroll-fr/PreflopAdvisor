@@ -24,6 +24,11 @@ def test_catalog_distinguishes_declared_complete_and_observed_publications(tmp_p
     assert complete.artifact_scope == "source-declared complete publication"
     assert observed.artifact_scope == "observed publication"
     assert legacy.artifact_scope == "publication with unknown completion"
+    old_evidence = {key: value for key, value in complete.evidence.items() if key != "Validated hand cards"}
+    old_index = replace(complete, evidence=old_evidence)
+    assert old_index.artifact_scope == "publication with unverified game"
+    save_analysis(config := LayeredConfig(tmp_path / "old-preset.ini", tmp_path / "old-user.ini"), old_index)
+    assert saved_analyses(config)[0].artifact_scope == old_index.artifact_scope
     assert filter_analyses([complete, observed], {"artifact_scope": observed.artifact_scope}) == [observed]
     assert "Strategy certification: Not independently certified" in complete.details()
 

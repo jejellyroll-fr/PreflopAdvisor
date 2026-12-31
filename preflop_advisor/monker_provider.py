@@ -111,6 +111,11 @@ class MonkerRangeProvider:
         if folder is None:
             raise RangeFolderNotFound(f"Tree folder not found: {tree_infos.get('folder', '')}")
         self.processor = ActionProcessor(list(reversed(seats)), tree_infos, configs)
+        self._context_mismatch = (
+            _publication_context_mismatch(self.generation.declared_context, self.metadata())
+            if self.generation and self.generation.source_complete
+            else ""
+        )
 
     @property
     def last_diagnostic(self) -> str | None:
@@ -215,6 +220,12 @@ class MonkerRangeProvider:
         an unnamed action is not something a player can be asked to choose.
         """
         self.processor.last_diagnostic = None
+        if self.generation and self._context_mismatch:
+            self.processor.last_diagnostic = (
+                f"Published generation {self.generation.identity} does not match the selected tree: {self._context_mismatch}. "
+                "Select a tree with the publication's declared context."
+            )
+            return EMPTY_NODE
         resolved = self.resolve(node)
         if resolved is None:
             return EMPTY_NODE
@@ -244,6 +255,11 @@ class MonkerRangeProvider:
                 f"Published generation has missing or changed actions or manifest. {context()} invariant={issue}"
             )
             return EMPTY_NODE
+        economic_refusal = None
+        if not generation or not generation.source_complete:
+            economic_refusal = "source_completion_unverified"
+        elif not generation.economic_eligible:
+            economic_refusal = "source_context_unverified"
         results = []
         for action, frequency, ev in self.processor.get_results(hand, line, resolved.hero, require_complete=True):
             if not action:
@@ -255,9 +271,7 @@ class MonkerRangeProvider:
                     ev=None if ev is None else float(ev),
                     # Only a publication validated against a producer declaration
                     # can supply economic scores. Legacy snapshots remain readable.
-                    economic_refusal=(
-                        None if self.generation and self.generation.source_complete else "source_completion_unverified"
-                    ),
+                    economic_refusal=economic_refusal,
                 )
             )
         issue = node_issue()
@@ -322,6 +336,26 @@ class MonkerRangeProvider:
                 continue
             return seat
         return None
+
+
+def _publication_context_mismatch(context: dict[str, Any], metadata: SimulationMetadata) -> str:
+    """Prevent a published strategy from being interpreted in a different game or unit."""
+    game = str(context.get("game", "")).upper()
+    if {"PLO4": "PLO"}.get(game, game) != {"PLO4": "PLO"}.get(metadata.game.upper(), metadata.game.upper()):
+        return "game"
+    for key, actual in (
+        ("seats", metadata.num_players),
+        ("stack_bb", metadata.stack_bb),
+        ("chips_per_bb", metadata.chips_per_bb),
+        ("ante_bb", metadata.ante_bb),
+    ):
+        expected = context.get(key)
+        if expected is not None and (isinstance(expected, bool) or expected != actual):
+            return key
+    seats = context.get("seat_order")
+    if seats is not None and (not isinstance(seats, (list, tuple)) or tuple(seats) != metadata.seats):
+        return "seat_order"
+    return ""
 
 
 def _chips_per_bb(settings: dict[str, Any]) -> float:

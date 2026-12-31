@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -19,7 +20,12 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from .errors import PreflopAdvisorError
-from .monker_distribution import DistributionError, validate_declaration, validate_distributions
+from .monker_distribution import (
+    DistributionError,
+    declared_hand_card_count,
+    validate_declaration,
+    validate_distributions,
+)
 
 MANIFEST_NAME = "generation.json"
 CURRENT_NAME = "CURRENT"
@@ -63,10 +69,15 @@ class PinnedGeneration:
     file_versions: dict[str, tuple[int, int, int, int, int]] = field(default_factory=dict, repr=False, compare=False)
     manifest_version: tuple[int, int, int, int, int] | None = field(default=None, repr=False, compare=False)
     source: str = field(default="", compare=False)
+    declared_context: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @property
     def identity(self) -> str:
         return f"{self.generation_id}:{self.manifest_digest}"
+
+    @property
+    def economic_eligible(self) -> bool:
+        return self.source_complete and publication_economic_context_complete(self.declared_context)
 
     def check_available(self) -> None:
         """Check the pinned manifest without rescanning the strategy tree."""
@@ -153,7 +164,7 @@ def _pin_verified_generation(
     contract = manifest.get("distribution_contract", {})
     nodes = {prefix: tuple(names) for prefix, names in contract.get("nodes", {}).items()}
     hashes = contract.get("files", {})
-    if manifest["source_completion"] != "source-declared-validated":
+    if not publication_source_complete(manifest):
         # An observed publication has an artifact inventory even when it has no
         # producer declaration of strategy completeness. Use it for integrity
         # checks without granting economic eligibility.
@@ -172,12 +183,63 @@ def _pin_verified_generation(
         str(manifest["generation_id"]),
         digest,
         str(manifest["context_id"]),
-        manifest["source_completion"] == "source-declared-validated",
+        publication_source_complete(manifest),
         nodes,
         hashes,
         manifest_version=version,
         source=str(manifest["provenance"]["source"]),
+        declared_context=dict(manifest["context"]),
     )
+
+
+def _publication_seats_valid(context: Mapping[str, Any]) -> bool:
+    seats = context.get("seat_order")
+    known_seats = {"UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BU", "BTN", "SB", "BB"}
+    if (
+        not isinstance(seats, (list, tuple))
+        or not 2 <= len(seats) <= 9
+        or not all(isinstance(seat, str) and seat in known_seats for seat in seats)
+        or len(set(seats)) != len(seats)
+        or tuple(seats[-2:]) != ("SB", "BB")
+    ):
+        return False
+    count = context.get("seats", len(seats))
+    return type(count) is int and count == len(seats)
+
+
+def _finite_context_number(value: Any, *, allow_zero: bool = False) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value) and (value >= 0 if allow_zero else value > 0)
+    except OverflowError:
+        return False
+
+
+def publication_economic_context_complete(context: Mapping[str, Any]) -> bool:
+    """Require the producer to declare the seats and units used to price EVs."""
+    ante = context.get("ante_bb")
+    return (
+        _publication_seats_valid(context)
+        and _finite_context_number(context.get("stack_bb"))
+        and _finite_context_number(context.get("chips_per_bb"))
+        and (ante is None or _finite_context_number(ante, allow_zero=True))
+    )
+
+
+def publication_source_complete(manifest: dict[str, Any]) -> bool:
+    """Require the game-aware validation marker for economic eligibility.
+
+    Older manifests did not validate hand size against the declared game.
+    They remain inspectable and can be republished to establish that evidence.
+    """
+    if manifest.get("source_completion") != "source-declared-validated":
+        return False
+    try:
+        count = declared_hand_card_count(manifest["context"])
+    except (DistributionError, KeyError, TypeError):
+        return False
+    return type(manifest.get("validated_hand_card_count")) is int and manifest["validated_hand_card_count"] == count
 
 
 def pin_monker_tree(tree: dict[str, Any]) -> tuple[dict[str, Any], PinnedGeneration | None]:
@@ -313,11 +375,16 @@ def _validate_manifest_claims(manifest: dict[str, Any]) -> None:
     if manifest.get("confidence") != "artifact-integrity-verified":
         raise GenerationError("unsupported generation confidence label")
     claim = manifest.get("source_completion")
-    if claim == "not-established-by-this-manifest" and "distribution_contract" not in manifest:
+    if claim == "not-established-by-this-manifest" and not {
+        "distribution_contract",
+        "validated_hand_card_count",
+    }.intersection(manifest):
         return
     if claim != "source-declared-validated":
         raise GenerationError("unsupported source completion claim")
     try:
+        if "validated_hand_card_count" in manifest and not publication_source_complete(manifest):
+            raise DistributionError("validated hand card count does not match the declared game")
         validate_declaration(
             manifest.get("distribution_contract"),
             manifest["files"],
@@ -497,10 +564,12 @@ def publish_generation(
                 declaration = validate_declaration(
                     completion, staged_inventory, manifest["context_id"], str(provenance.get("source", ""))
                 )
-                validate_distributions(staging, declaration)
+                hand_size = declared_hand_card_count(context)
+                validate_distributions(staging, declaration, hand_size)
             except DistributionError as error:
                 raise GenerationError(f"invalid distribution contract: {error}") from error
             manifest["source_completion"] = "source-declared-validated"
+            manifest["validated_hand_card_count"] = hand_size
             manifest["distribution_contract"] = declaration
         _write_manifest(staging, manifest)
         verify_generation(staging)
