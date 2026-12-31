@@ -452,6 +452,14 @@ class Match:
 
 
 @dataclass(frozen=True)
+class ReviewedTrainingSource:
+    """Source decisions and publication identity for a reviewed training queue."""
+
+    source_ids: tuple[str | None, ...]
+    generation_identity: str | None
+
+
+@dataclass(frozen=True)
 class ReviewedDecision:
     """One real decision, with whatever the solver says about it -- and only that much."""
 
@@ -1529,7 +1537,7 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
         taken_ev: float | None = None
         best_ev: float | None = None
         score = Score(None, None, None, None, "unmatched_or_incomparable")
-        generation_identity = None
+        generation_identity = selected_generations.get(match.simulation) if match.matched else None
         # Only a match the catalog judged close enough is priced. An approximate simulation is
         # still shown and drillable -- the frequencies are worth reading -- and an EV loss
         # computed across the gap it admits to would be exactly the number this layer exists
