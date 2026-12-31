@@ -289,7 +289,7 @@ class ReachLoadJob(QThread):
     def run(self) -> None:
         try:
             report = load_reach_report(self.path, self.isInterruptionRequested)
-            report.summary()
+            report.prepare_summary(self.isInterruptionRequested)
             if not self.isInterruptionRequested():
                 self.loaded.emit(report)
         except InterruptedError:
