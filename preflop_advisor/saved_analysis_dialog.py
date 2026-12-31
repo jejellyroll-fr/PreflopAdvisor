@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .config_store import LayeredConfig
+from .history import TrainingHistory
 from .node_explorer_panel import NodeExplorerPanel
 from .poker_eval_analysis import AnalysisInspection, AnalysisRow, inspect_analysis_jsonl
 from .preflop_ev_diagnostics import PreflopEVDiagnostics, inspect_preflop_ev, is_preflop_ev
@@ -42,7 +43,9 @@ from .saved_analysis_catalog import (
     saved_from_reach,
 )
 from .settings import ConfigSource
-from .strategy_generation import MANIFEST_NAME, pin_saved_generation
+from .strategy_generation import MANIFEST_NAME, PinnedGeneration, pin_saved_generation
+from .trainer import Spot
+from .trainer_panel import TrainerPanel
 
 PREVIEW_ROWS = 100
 
@@ -166,11 +169,19 @@ class SavedAnalysisDialog(QDialog):
     """Index only files explicitly selected by the user; retain older revisions."""
 
     def __init__(
-        self, config: LayeredConfig, parent: QWidget, *, tree_reader_configs: ConfigSource | None = None
+        self,
+        config: LayeredConfig,
+        parent: QWidget,
+        *,
+        tree_reader_configs: ConfigSource | None = None,
+        output_configs: ConfigSource | None = None,
+        history: TrainingHistory | None = None,
     ) -> None:
         super().__init__(parent)
         self.config = config
         self.tree_reader_configs = tree_reader_configs
+        self.output_configs = output_configs or {}
+        self.history = history
         self.job: AnalysisIndexJob | None = None
         self.operation = ""
         self.target: SavedAnalysis | None = None
@@ -387,15 +398,40 @@ class SavedAnalysisDialog(QDialog):
         dialog.setWindowTitle("Published strategy Explorer")
         dialog.resize(1050, 650)
         layout = QVBoxLayout(dialog)
-        identity = QLabel(f"Read only · Generation {preview.tree['table_key']}")
+        generation = preview.tree.get("_pinned_generation")
+        can_train = isinstance(generation, PinnedGeneration) and generation.source_complete
+        identity = QLabel(
+            f"{'Practice available for eligible nodes' if can_train else 'Read only'} · Generation {preview.tree['table_key']}"
+        )
         identity.setWordWrap(True)
         layout.addWidget(identity)
-        panel = NodeExplorerPanel(lambda: preview.tree, preview.configs, dialog, read_only=True)
+        panel = NodeExplorerPanel(lambda: preview.tree, preview.configs, dialog, read_only=not can_train)
+        if can_train:
+            panel.trainRequested.connect(lambda spot: self.show_published_practice(preview, spot))
         layout.addWidget(panel)
         close = QPushButton("Close")
         close.clicked.connect(dialog.accept)
         layout.addWidget(close)
-        self.status.setText("Published generation verified. Explorer is read only.")
+        self.status.setText("Published generation verified.")
+        dialog.exec()
+
+    def show_published_practice(self, preview: PublishedExplorer, spot: object) -> None:
+        """Practice an eligible node using the same pinned publication as the Explorer."""
+        generation = preview.tree.get("_pinned_generation")
+        if not isinstance(generation, PinnedGeneration) or not generation.source_complete or not isinstance(spot, Spot):
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Published strategy practice")
+        dialog.resize(1050, 700)
+        layout = QVBoxLayout(dialog)
+        panel = TrainerPanel(
+            lambda: preview.tree, preview.configs, self.output_configs, history=self.history, parent=dialog
+        )
+        layout.addWidget(panel)
+        panel.train_spot(spot)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
         dialog.exec()
 
     def show_manifest(self, entry: SavedAnalysis) -> None:
