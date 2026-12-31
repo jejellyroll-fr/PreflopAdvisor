@@ -95,7 +95,14 @@ class SavedAnalysis:
         if self.kind == "published strategy generation":
             completion = self.evidence.get("Source completion")
             if completion == "source-declared-validated":
-                return "source-declared complete publication"
+                verified = publication_source_complete(
+                    {
+                        "source_completion": completion,
+                        "context": self.dimensions,
+                        "validated_hand_card_count": self.evidence.get("Validated hand cards"),
+                    }
+                )
+                return "source-declared complete publication" if verified else "publication with unverified game"
             if completion == "not-established-by-this-manifest":
                 return "observed publication"
             if completion == "game-card-count-unverified":
@@ -488,6 +495,11 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
                 if manifest["source_completion"] == "source-declared-validated"
                 and not publication_source_complete(manifest)
                 else manifest["source_completion"]
+            ),
+            **(
+                {"Validated hand cards": manifest["validated_hand_card_count"]}
+                if publication_source_complete(manifest)
+                else {}
             ),
             "Strategy certification": "Not independently certified",
             "Economic grading": "Requires a complete source declaration",
