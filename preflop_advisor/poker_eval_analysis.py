@@ -20,6 +20,7 @@ import weakref
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
@@ -797,11 +798,22 @@ def _parse_actions(
         raise AnalysisImportError("action probability count disagrees with legal actions", line)
     ev_available, ev_units = _parse_ev_declaration(item, line)
     actions = [_parse_action(row, ev_available, line) for row in action_rows]
-    if len({action.descriptor for action in actions}) != len(actions):
-        raise AnalysisImportError("action descriptors must be unique", line)
+    if len({_action_identity(action.descriptor) for action in actions}) != len(actions):
+        raise AnalysisImportError("action descriptors must be semantically unique", line)
     if not math.isclose(sum(action.probability for action in actions), 1.0, rel_tol=0.0, abs_tol=1e-9):
         raise AnalysisImportError("action probabilities do not sum to one", line)
     return actions, ev_units, ev_available
+
+
+def _action_identity(descriptor: str) -> tuple[str, Decimal | None, str, str]:
+    """Compare validated descriptors by exact size while retaining action and reopening semantics."""
+    match = _SIZED_ACTION.fullmatch(descriptor)
+    if match is None:
+        return descriptor, None, "", ""
+    parts = descriptor.split(":")
+    amount = match.group(1) or match.group(2)
+    unit = parts[1][len(amount) :]
+    return parts[0], Decimal(amount), "chips" if unit == "chip" else unit, parts[2] if len(parts) > 2 else ""
 
 
 def _parse_ev_declaration(item: dict[str, Any], line: int) -> tuple[bool, str | None]:

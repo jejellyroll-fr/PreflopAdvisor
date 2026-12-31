@@ -42,7 +42,7 @@ Validation copies and hashes at most 64 MiB into a private temporary file in
 1 MiB chunks, then checks at most 100,000 rows with a 1 MiB line limit. The
 iterator reads from that same validated snapshot, so later file changes cannot
 swap in bytes that were not checked. It rejects mixed contexts, changed action order, duplicate hand IDs,
-non-finite numbers, invalid masks, incomplete action vectors, and unsupported
+non-finite numbers, invalid masks, incomplete action vectors, numerically duplicate sized actions, and unsupported
 schema or evidence states. Rows must share the context artifact manifest and
 weight provenance digests. Supplied conditional EVs must also share their
 provenance digest. The temporary file is released with the inspection.
