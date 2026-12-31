@@ -457,6 +457,22 @@ def _paired_catalog_evidence(document: dict[str, Any]) -> dict[str, str | int | 
     return evidence
 
 
+def _paired_catalog_row(
+    row: dict[str, Any], studies: list[dict[str, str]]
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    present = [study for study in studies if row.get(study["study"]) is not None]
+    key = row["key"]
+    identity = {"key": key, "studies": [study["study"] for study in present]}
+    board = _paired_catalog_context(key)
+    return identity, [{**board, **study} for study in present or [{}]]
+
+
+def _paired_row_has_ev(row: dict[str, Any]) -> bool:
+    return any(
+        isinstance(row.get(study), dict) and row[study].get("ev") is not None for study in ("baseline", "scenario")
+    )
+
+
 def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
     """Index the paired evidence without implying certification or grading."""
     stat = _verified_location(report.path, report.sha256, MAX_BYTES, cancelled)
@@ -474,23 +490,17 @@ def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[]
     for row in report.rows:
         if cancelled and cancelled():
             raise InterruptedError("Analysis indexing cancelled")
-        key = row["key"]
-        present = [study for study in studies if row.get(study["study"]) is not None]
-        row_identity = {"key": key, "studies": [study["study"] for study in present]}
+        row_identity, row_contexts = _paired_catalog_row(row, studies)
         digest.update(
             json.dumps(row_identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         )
         digest.update(b"\n")
-        board_context = _paired_catalog_context(key)
-        for study in present or [{}]:
-            context = {**board_context, **study}
+        for context in row_contexts:
             signature = tuple(sorted(context.items()))
             if signature not in seen:
                 seen.add(signature)
                 contexts.append(context)
-        rows_with_ev += any(
-            isinstance(row.get(study), dict) and row[study].get("ev") is not None for study in ("baseline", "scenario")
-        )
+        rows_with_ev += _paired_row_has_ev(row)
     return SavedAnalysis(
         path=str(report.path),
         artifact_sha256=report.sha256,
