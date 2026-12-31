@@ -38,12 +38,13 @@ if summary.weighted_action_probabilities is not None:
     print(summary.weighted_action_probabilities, summary.weighted_ev_coverage)
 ```
 
-Validation first captures a capped immutable snapshot of at most 64 MiB, then
-checks at most 100,000 rows and reads no more than 1 MiB per row at a time. The
+Validation copies and hashes at most 64 MiB into a private temporary file in
+1 MiB chunks, then checks at most 100,000 rows with a 1 MiB line limit. The
 iterator reads from that same validated snapshot, so later file changes cannot
 swap in bytes that were not checked. It rejects mixed contexts, changed action order, duplicate hand IDs,
 non-finite numbers, invalid masks, incomplete action vectors, and unsupported
-schema or evidence states.
+schema or evidence states. The temporary file is released with the inspection.
+Validation retains hand IDs in memory to detect duplicates within the row limit.
 
 Abstraction keys stay labeled as abstraction keys and are never counted as
 physical combinations. Unit-fallback and caller-declared weights are not
