@@ -162,23 +162,28 @@ class AnalysisIndexJob(QThread):
             if Path(self.path).suffix.lower() == ".json":
                 report = load_reach_report(self.path, cancelled=self.isInterruptionRequested)
                 if not self.isInterruptionRequested():
-                    self.completed.emit(saved_from_reach(report, cancelled=self.isInterruptionRequested), ())
+                    self._complete(saved_from_reach(report, cancelled=self.isInterruptionRequested), ())
                 return
             if is_preflop_ev(self.path):
                 ev_report = inspect_preflop_ev(self.path, cancelled=self.isInterruptionRequested)
                 entry = saved_from_preflop_ev(self.path, ev_report, cancelled=self.isInterruptionRequested)
                 if not self.isInterruptionRequested():
-                    self.completed.emit(entry, ev_report if self.preview else None)
+                    self._complete(entry, ev_report if self.preview else None)
                 return
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
                 return
             preview = self._analysis_preview(inspection) if self.preview else None
-            self.completed.emit(saved_from_inspection(inspection, cancelled=self.isInterruptionRequested), preview)
+            self._complete(saved_from_inspection(inspection, cancelled=self.isInterruptionRequested), preview)
         except InterruptedError:
             return
         except (OSError, ValueError) as error:
             self.failed.emit(str(error))
+
+    def _complete(self, entry: object, result: object) -> None:
+        """Discard results if cancellation arrived during final identity verification."""
+        if not self.isInterruptionRequested():
+            self.completed.emit(entry, result)
 
     def _run_native(self) -> None:
         if self.native_manifest is None or self.native_digest is None:
@@ -189,7 +194,7 @@ class AnalysisIndexJob(QThread):
         )
         entry = saved_from_native_turn(policy, manifest, inspection, cancelled=self.isInterruptionRequested)
         if not self.isInterruptionRequested():
-            self.completed.emit(entry, inspection if self.preview else None)
+            self._complete(entry, inspection if self.preview else None)
 
     def _run_publication(self) -> bool:
         if self.explore_target is not None and self.tree_reader_configs is not None:
@@ -198,13 +203,13 @@ class AnalysisIndexJob(QThread):
             )
             explorer = published_explorer(generation, manifest, self.tree_reader_configs)
             if not self.isInterruptionRequested():
-                self.completed.emit(self.explore_target, explorer)
+                self._complete(self.explore_target, explorer)
             return True
         path = Path(self.path)
         if path.is_dir() or path.name == MANIFEST_NAME:
             entry = saved_from_publication(path, cancelled=self.isInterruptionRequested)
             if not self.isInterruptionRequested():
-                self.completed.emit(entry, None)
+                self._complete(entry, None)
             return True
         return False
 
