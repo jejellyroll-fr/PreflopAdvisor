@@ -13,6 +13,7 @@ from .publication_fixtures import declaration, publish, setup_source
 
 
 def test_busy_builder_is_retried_without_changing_the_generation(tmp_path, monkeypatch):
+    monkeypatch.setattr(sqlite_store, "_PROGRESS_FACTORY", None)
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
     publish(source, repository, declaration(source))
@@ -39,6 +40,7 @@ def test_busy_builder_is_retried_without_changing_the_generation(tmp_path, monke
 
 
 def test_concurrent_readers_retry_a_readonly_generation_after_contention(tmp_path, monkeypatch):
+    monkeypatch.setattr(sqlite_store, "_PROGRESS_FACTORY", None)
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
     publish(source, repository, declaration(source))
