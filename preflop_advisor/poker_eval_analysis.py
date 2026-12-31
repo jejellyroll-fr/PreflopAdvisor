@@ -12,11 +12,13 @@ import hashlib
 import json
 import math
 import re
+import sys
 import tempfile
 import threading
 import weakref
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -215,13 +217,14 @@ class _RowSummary:
     positive_reach_rows: int
     zero_reach_rows: int
     max_reach_weight: float
+    max_ev_reach_weight: float
     all_rows_reach_usable: bool
 
 
 def _summarize_rows(inspection: AnalysisInspection, cancelled: Callable[[], bool] | None) -> _RowSummary:
     sums = [0.0] * len(inspection.action_descriptors)
     positive = zero = 0
-    max_weight = 0.0
+    max_weight = max_ev_weight = 0.0
     usable = True
     for row in inspection.iter_rows(cancelled=cancelled):
         for index, action in enumerate(row.actions):
@@ -231,9 +234,11 @@ def _summarize_rows(inspection: AnalysisInspection, cancelled: Callable[[], bool
         else:
             positive += 1
             max_weight = max(max_weight, row.reach_weight)
+            if row.actions[0].conditional_ev is not None:
+                max_ev_weight = max(max_ev_weight, row.reach_weight)
         usable = usable and row.reach_usable
     means = tuple((name, sums[i] / inspection.row_count) for i, name in enumerate(inspection.action_descriptors))
-    return _RowSummary(means, positive, zero, max_weight, usable)
+    return _RowSummary(means, positive, zero, max_weight, max_ev_weight, usable)
 
 
 def _has_verified_reach(inspection: AnalysisInspection, rows: _RowSummary) -> bool:
@@ -271,7 +276,9 @@ def _unweighted_summary(
 def _weighted_summary(
     inspection: AnalysisInspection, rows: _RowSummary, cancelled: Callable[[], bool] | None
 ) -> WeightedAnalysisSummary:
-    mass, probabilities, ev_mass, ev_means = _accumulate_weighted_rows(inspection, rows.max_reach_weight, cancelled)
+    mass, probabilities, ev_mass, ev_means = _accumulate_weighted_rows(
+        inspection, rows.max_reach_weight, rows.max_ev_reach_weight, cancelled
+    )
     weighted_probabilities = _normalize(probabilities, mass, inspection.action_descriptors)
     weighted_evs = _label_evs(ev_means, ev_mass, inspection.action_descriptors) if mass else None
     status = "zero_reach_mass" if not mass else "verified_exact_reach_over_supplied_rows"
@@ -286,14 +293,26 @@ def _weighted_summary(
         zero_reach_rows=rows.zero_reach_rows,
         row_mean_action_probabilities=rows.row_mean_action_probabilities,
         weighted_action_probabilities=weighted_probabilities,
-        weighted_ev_coverage=ev_mass / mass if mass else None,
+        weighted_ev_coverage=_ev_coverage(mass, ev_mass, rows.max_reach_weight, rows.max_ev_reach_weight),
         weighted_conditional_action_evs=weighted_evs,
         weighted_status=status,
     )
 
 
+def _ev_coverage(mass: float, ev_mass: float, max_weight: float, max_ev_weight: float) -> float | None:
+    if not mass:
+        return None
+    if not ev_mass:
+        return 0.0
+    ratio = max_ev_weight / max_weight
+    if ratio < sys.float_info.min:
+        # A subnormal ratio can lose precision before the row counts are applied.
+        return float(Fraction(ev_mass) * Fraction(max_ev_weight) / (Fraction(mass) * Fraction(max_weight)))
+    return (ev_mass / mass) * ratio
+
+
 def _accumulate_weighted_rows(
-    inspection: AnalysisInspection, max_weight: float, cancelled: Callable[[], bool] | None
+    inspection: AnalysisInspection, max_weight: float, max_ev_weight: float, cancelled: Callable[[], bool] | None
 ) -> tuple[float, list[float], float, list[float]]:
     count = len(inspection.action_descriptors)
     mass = ev_mass = 0.0
@@ -305,13 +324,16 @@ def _accumulate_weighted_rows(
         for index, action in enumerate(row.actions):
             probabilities[index] += weight * action.probability
         if row.actions[0].conditional_ev is not None:
-            next_ev_mass = ev_mass + weight
+            # Scale priced rows separately so tiny but positive EV evidence is
+            # retained even when its share of total reach underflows.
+            ev_weight = row.reach_weight / max_ev_weight if max_ev_weight else 0.0
+            next_ev_mass = ev_mass + ev_weight
             for index, action in enumerate(row.actions):
                 if action.conditional_ev is None:
                     raise AnalysisImportError("row contains an incomplete conditional-EV vector")
                 if next_ev_mass:
                     old_share = ev_mass / next_ev_mass
-                    new_share = weight / next_ev_mass
+                    new_share = ev_weight / next_ev_mass
                     ev_means[index] = ev_means[index] * old_share + action.conditional_ev * new_share
             ev_mass = next_ev_mass
     return mass, probabilities, ev_mass, ev_means
