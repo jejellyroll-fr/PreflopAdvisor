@@ -467,13 +467,15 @@ class ActionProcessor:
             if issue:
                 self.last_diagnostic = f"Published generation {generation.identity}: {issue}"
                 return True
-            # The source can be valid now while the cache was built during an
-            # earlier modification. Compare the indexed file versions too.
-            return not store.source_files_unchanged(names)
+            return False
 
         # A valid cache alone does not establish that its source publication is
         # still the one pinned by the caller. Discard the whole decision if it moves.
         if source_changed():
+            return (True, []) if generation is not None else (False, [])
+        # A valid source can have been restored after the cache was built from
+        # different bytes. Retry from verified files when its index is stale.
+        if generation is not None and not store.source_files_unchanged(names):
             return False, []
         try:
             rows = store.lookup_hands((self.get_filename(sequence), hand) for sequence in sequences)
@@ -487,6 +489,8 @@ class ActionProcessor:
             sqlite_store.forget(self.path, expected_store=store)
             return False, []
         if source_changed():
+            return (True, []) if generation is not None else (False, [])
+        if generation is not None and not store.source_files_unchanged(names):
             return False, []
         results = [
             [sequence[-1][1], row[0], row[1]] if row is not None else ["", 0.0, 0.0]
