@@ -1127,6 +1127,7 @@ class TrainerPanel(QWidget):
         progress = arms.get(policy)
         if progress is None:
             progress = StudyProgress.start(assignment, policy)
+            progress.generation_context = study_generation_context(self.study_generation, self.identity_status)
             arms[policy] = progress
             self.history.save_study(f"{key}:{policy}", progress)
         self.study_progress = progress
