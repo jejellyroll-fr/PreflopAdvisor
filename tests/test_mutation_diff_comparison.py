@@ -1,5 +1,6 @@
 """Check the archived mutation evidence and comparison behavior."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,19 @@ def test_archived_macos_survivors_match_linux_diffs():
         "only_before": 16,
         "only_after": 0,
     }
+
+
+def test_archived_chronology_comparison_matches_recorded_diffs():
+    linux = read_diffs(ARCHIVE / "0e8d54f-chronology/survivors.diff.gz")
+    mac = read_diffs(ARCHIVE / "695d9f0-chronology/survivors.diff.gz")
+    comparison = compare_diffs(linux, mac)
+    assert {key: len(value) for key, value in comparison.items()} == {
+        "same_diff": 38,
+        "changed_diff": 0,
+        "only_before": 26,
+        "only_after": 0,
+    }
+    assert comparison == json.loads((ARCHIVE / "chronology-diff-comparison.json").read_text(encoding="utf-8"))
 
 
 def test_comparison_distinguishes_changed_and_missing_diffs():

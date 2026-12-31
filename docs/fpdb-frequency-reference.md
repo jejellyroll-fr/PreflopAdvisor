@@ -39,16 +39,24 @@ The positive integration probe extends the synthetic FPDB fixture with declared
 cash context and rake and uses a synthetic pinned strategy. It checks two exact
 references with raise probabilities 0.2 and 0.8, one unmatched decision, reordered
 responses, and stale or incomplete references. The FPDB comparator reports an
-expected count of 1 and coverage of 2/3. The bridge in
+expected count of 1 and coverage of 2/3. The matched observed rate is 100%,
+the expected rate is 50%, and the difference is 50 percentage points. The probe
+also checks incompatible contexts, duplicate replies and the absence of a
+delta when no replies match. The bridge in
 `tests/fpdb_reference_probe.py` is test-only and handles these fixture rules.
 It does not establish a production FPDB wire adapter or certify a real solve.
 
-To run against a prepared FPDB checkout at commit
-`23583a4b4246c7abc0786b27709362831c79bebc` with its dependencies installed
+The probe passed against FPDB commit
+`96ee3f3271b216d457d62da221d9e9c114fe9e92`, the merge of FPDB PR #2040,
+on macOS arm64 with Python 3.12. Both positive and excluded cases passed
+in the two test files below. The checkout uses the upstream reader and
+comparator; the fixture-specific bridge remains test-only.
+
+To run against a prepared FPDB checkout with its dependencies installed
 in a separate Python environment, set `FPDB_SOURCE` to the checkout and
 `FPDB_PYTHON` to that environment's Python executable.
 
 ```sh
 FPDB_SOURCE=/path/to/fpdb FPDB_PYTHON=/path/to/fpdb-venv/bin/python \
-  uv run pytest --no-cov tests/test_fpdb_positive_reference.py
+  uv run pytest --no-cov tests/test_fpdb_positive_reference.py tests/test_fpdb_reference_golden.py
 ```

@@ -360,6 +360,11 @@ class ReachReportDialog(QDialog):
         self.export.setEnabled(False)
         self.export.clicked.connect(self.export_selected)
         buttons.addWidget(self.export)
+        self.inspect = QPushButton("Inspect selected")
+        self.inspect.setAutoDefault(False)
+        self.inspect.setEnabled(False)
+        self.inspect.clicked.connect(self.inspect_selected)
+        buttons.addWidget(self.inspect)
         self.coverage = QPushButton("Coverage details")
         self.coverage.setAutoDefault(False)
         self.coverage.setEnabled(False)
@@ -427,6 +432,7 @@ class ReachReportDialog(QDialog):
         self.model = self.proxy = None
         self.report = None
         self.export.setEnabled(False)
+        self.inspect.setEnabled(False)
         self.coverage.setEnabled(False)
         self.detail.clear()
         self.impact_summary.setText("No report loaded.")
@@ -475,8 +481,16 @@ class ReachReportDialog(QDialog):
     def _show_impact_summary(self, indices: list[int]) -> None:
         if self.report is None:
             return
-        summary = self.report.summary(indices if indices else None)
-        scope = "Selected rows" if indices else "All supplied rows"
+        if indices:
+            scope = "Selected rows"
+            summary = self.report.summary(indices)
+        elif self.proxy is not None and self.proxy.rowCount() != len(self.report.rows):
+            scope = "Visible rows"
+            visible = [self.proxy.mapToSource(self.proxy.index(i, 0)).row() for i in range(self.proxy.rowCount())]
+            summary = self.report.summary(visible)
+        else:
+            scope = "All supplied rows"
+            summary = self.report.summary()
         comparison = "Independent board jobs" if self.report.document["mode"] == "flop_jobs" else "Shared prefix"
         frequencies = _frequency_text(summary.frequencies)
         evs = _ev_text(summary.conditional_evs)
@@ -499,6 +513,7 @@ class ReachReportDialog(QDialog):
         self.proxy.texture = self.texture.currentData() or ""
         self.proxy.search = self.search.text()
         self.proxy.update()
+        self._show_impact_summary(self.selected_indices())
 
     def _set_filter_options(self, report: ReachReport) -> None:
         """List exact line identities and producer-declared texture labels for this report."""
@@ -532,9 +547,16 @@ class ReachReportDialog(QDialog):
         ReachRowDialog(self.report, source.row(), self).exec()
         self.table.setFocus()
 
+    def inspect_selected(self) -> None:
+        """Open the single selected row, preserving its sorted and filtered identity."""
+        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() is not None else []
+        if len(rows) == 1:
+            self.inspect_row(rows[0])
+
     def selection_changed(self, *_: Any) -> None:
         indices = self.selected_indices()
         self._show_impact_summary(indices)
+        self.inspect.setEnabled(len(indices) == 1)
         self.export.setEnabled(bool(indices) and self.export_job is None)
         if self.report and indices:
             row = self.report.rows[indices[0]]

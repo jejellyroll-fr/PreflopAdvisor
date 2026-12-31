@@ -3,7 +3,6 @@
 import json
 import os
 import subprocess
-import sys
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -17,6 +16,7 @@ from preflop_advisor.sizings import Sizing
 from preflop_advisor.strategy import StrategyResult
 from preflop_advisor.strategy_generation import pin_current_generation, publish_generation
 
+from .fpdb_subprocess import fpdb_environment, fpdb_python
 from .test_hand_review import FakeSimulation, matcher_over
 from .test_observed_opportunities import write_export
 
@@ -92,8 +92,9 @@ def test_fpdb_comparator_on_positive_reference(positive_reference):
     path, output, _response = positive_reference
     probe = Path(__file__).with_name("fpdb_reference_probe.py").read_text(encoding="utf-8")
     result = subprocess.run(
-        [os.environ.get("FPDB_PYTHON", sys.executable), "-c", probe, str(path), str(output)],
+        [fpdb_python(), "-c", probe, str(path), str(output)],
         cwd=source,
+        env=fpdb_environment(),
         capture_output=True,
         text=True,
         check=True,

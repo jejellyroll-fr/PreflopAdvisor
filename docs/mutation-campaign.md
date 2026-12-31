@@ -77,9 +77,11 @@ imports from resolving to an unrelated editable installation.
 | Distribution | 58 | 0 | 1,034 | None |
 | Chronology | 119 | 38 | 882 | [Review](mutation-reviews/695d9f0-chronology.tsv) |
 
-Generation and chronology classifications carry forward the earlier review
-for matching mutant identifiers and unchanged function ASTs. They remain
-provisional until the corresponding mutation diffs are independently compared.
+Generation classifications carry forward the earlier review for matching
+mutant identifiers and unchanged function ASTs and remain provisional pending
+a mutation-diff comparison. The [chronology diff comparison](#comparing-the-archived-chronology-diffs)
+confirms matching recorded source changes for the 38 macOS survivors. Runtime
+equivalence and potential defects remain unverified.
 The scoring survivor was inspected directly and changes only the type argument
 to `typing.cast`, which leaves the runtime value unchanged. Potential defects
 and uncovered branches in the review sheets remain follow-up work. These local
@@ -133,4 +135,26 @@ uv run python -m scripts.compare_mutation_diffs \
 
 This verifies the recorded changes, including their surrounding diff context.
 It does not prove equivalent execution or resolve the potential defects listed
-in the review sheets. The chronology review has not received this comparison.
+in the review sheets.
+
+## Comparing the archived chronology diffs
+
+The [Linux artifact](mutation-reviews/0e8d54f-chronology/) from the same
+workflow and the [macOS report](mutation-reviews/695d9f0-chronology/) retain
+the source revisions, input fingerprints, results and compressed survivor diffs.
+All 38 macOS survivor diffs match the Linux diffs after removing hunk offsets.
+Linux has 26 additional survivors. The archived Linux results record 93 killed,
+64 survived and 882 not checked. They contain no separate timeout, no-tests,
+skipped or infrastructure-error statuses, so those outcomes cannot be inferred
+from the unchecked count. No shared diff changed and no new survivor
+appears in the macOS report. The [comparison](mutation-reviews/chronology-diff-comparison.json)
+can be reproduced with the command below.
+
+```sh
+uv run python -m scripts.compare_mutation_diffs \
+  docs/mutation-reviews/0e8d54f-chronology/survivors.diff.gz \
+  docs/mutation-reviews/695d9f0-chronology/survivors.diff.gz
+```
+
+Matching diffs establish the recorded source changes only. They do not prove
+equivalent execution or resolve the potential defects in the chronology review.

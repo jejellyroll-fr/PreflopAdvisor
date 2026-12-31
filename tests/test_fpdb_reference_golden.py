@@ -2,7 +2,6 @@
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -10,6 +9,8 @@ import pytest
 from preflop_advisor.hand_review import NodeMatcher
 from preflop_advisor.observed_opportunities import load_opportunities
 from preflop_advisor.reference_export import write_reference
+
+from .fpdb_subprocess import fpdb_environment, fpdb_python
 
 FIXTURE = Path(__file__).parent / "fixtures" / "fpdb-frequency-reference"
 ROW_IDS = (
@@ -65,8 +66,9 @@ assert comparison.matched_count == 0 and comparison.expected_rate is None
 print(len(observed))
 """
     result = subprocess.run(
-        [sys.executable, "-c", script, str(FIXTURE.resolve()), str(response)],
+        [fpdb_python(), "-c", script, str(FIXTURE.resolve()), str(response)],
         cwd=source,
+        env=fpdb_environment(),
         capture_output=True,
         text=True,
         check=True,
