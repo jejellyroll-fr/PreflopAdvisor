@@ -144,7 +144,14 @@ class ActionProcessor:
         # Which line of play exists is still answered from the folder index: the range
         # files stay, and that lookup is already O(1). Only reading a hand out of one of
         # them is worth handing to a database.
-        self.store = sqlite_store.get_store(self.path, self.ending) if self._use_database() else None
+        self.store = None
+        if self._use_database():
+            if self._pinned_generation is not None:
+                self.store = sqlite_store.get_store(
+                    self.path, self.ending, published_manifest_digest=self._pinned_generation.manifest_digest
+                )
+            else:
+                self.store = sqlite_store.get_store(self.path, self.ending)
         if self.store is not None:
             self._file_names = self.store.range_filenames
             self._nodes = self._index_tree_nodes(self.store.range_filenames)
