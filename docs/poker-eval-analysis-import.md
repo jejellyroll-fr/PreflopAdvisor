@@ -48,6 +48,28 @@ weight provenance digests. Supplied conditional EVs must also share their
 provenance digest. The temporary file is released with the inspection.
 Validation retains hand IDs in memory to detect duplicates within the row limit.
 
+### Replaying exact-reach evidence
+
+For a stronger provenance check, explicitly select a trusted local
+`pe-solution-report` executable and the original input artifacts. The replay
+must produce byte-identical JSONL after both files pass the normal importer.
+
+```sh
+uv run python -m preflop_advisor.poker_eval_replay analysis-rows.jsonl \
+  --tool /trusted/bin/pe-solution-report --solution frozen.pe_sol \
+  --metadata metadata.csv --contexts contexts.csv \
+  --context-artifacts context-artifacts.tsv --reach-game reach-game.tsv
+```
+
+Supply `--ev-evidence` and `--ev-source` when those inputs were used in the
+original export. The result records the analysis, source, context and executable
+identities. The command runs the selected executable directly with a timeout
+of 60 seconds by default. Only select a binary you trust. A mismatch or failed
+replay exits unsuccessfully. This establishes reproducibility with that tool
+and the supplied game and context artifacts. It does not independently certify
+their poker semantics, the solver algorithm, EV quality or tree navigation.
+The Analytics view continues to label its aggregates as producer-declared.
+
 Abstraction keys stay labeled as abstraction keys and are never counted as
 physical combinations. Unit-fallback and caller-declared weights are not
 treated as observed reach. Conditional EV values and their declared units, when
@@ -69,7 +91,7 @@ rows whose combined reach in one context exceeds one, allowing a tolerance of
 computed or certify the source strategy.
 
 `weighted_summary()` reports the unweighted row mean separately from a weighted
-aggregate. It computes the latter only when every row has verified exact realization
+aggregate. It computes the latter only when every row has producer-declared exact realization
 reach, and returns the source, weight kind, zero/positive reach row counts, weighted
 action probabilities, and the share of supplied reach mass with a complete conditional
 EV vector. Conditional action EV means remain diagnostic-only. Its `coverage_scope` is

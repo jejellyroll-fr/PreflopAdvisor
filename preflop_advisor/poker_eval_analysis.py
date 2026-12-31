@@ -95,7 +95,7 @@ class AnalysisRow:
 class WeightedAnalysisSummary:
     """Row and reach-weighted aggregates over the rows present in one artifact.
 
-    Weighted values are available only for verified exact realization reach. Conditional
+    Weighted values require producer-declared exact realization reach. Conditional
     action EVs remain descriptive diagnostics and never make an artifact trainer-compatible.
     The import does not claim that its rows exhaust the full range or population.
     """
@@ -281,7 +281,7 @@ def _weighted_summary(
     )
     weighted_probabilities = _normalize(probabilities, mass, inspection.action_descriptors)
     weighted_evs = _label_evs(ev_means, ev_mass, inspection.action_descriptors) if mass else None
-    status = "zero_reach_mass" if not mass else "verified_exact_reach_over_supplied_rows"
+    status = "zero_reach_mass" if not mass else "producer_declared_exact_reach_over_supplied_rows"
     return WeightedAnalysisSummary(
         source_sha256=inspection.source_sha256,
         weight_kind=inspection.weight_kind,

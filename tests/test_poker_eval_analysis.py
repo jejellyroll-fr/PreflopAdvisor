@@ -207,7 +207,7 @@ def test_weighted_summary_uses_only_verified_exact_reach_and_reports_ev_coverage
 
     summary = inspect_analysis_jsonl(write_rows(tmp_path, rows)).weighted_summary()
 
-    assert summary.weighted_status == "verified_exact_reach_over_supplied_rows"
+    assert summary.weighted_status == "producer_declared_exact_reach_over_supplied_rows"
     assert summary.coverage_scope == "supplied_rows_only"
     assert summary.weight_kind == "realization_reach"
     assert summary.positive_reach_rows == 2

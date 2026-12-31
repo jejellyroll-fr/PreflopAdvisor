@@ -478,13 +478,16 @@ class AnalyticsPanel(QWidget):
                 f"weighted summary: {summary.weighted_status}."
             ),
             (
-                f"Conditional EV: {_percent(summary.weighted_ev_coverage)} verified reach-mass coverage; "
+                f"Conditional EV: {_percent(summary.weighted_ev_coverage)} producer-declared reach-mass coverage; "
                 f"{inspection.rows_with_ev:,}/{inspection.row_count:,} rows, {ev_units}; "
                 f"{inspection.scoring_state}, trainer_compatible={inspection.trainer_compatible}. "
                 "No economic grade or adjacent-tree navigation is available."
             ),
             capability_line,
-            "All rates and weighted aggregates describe supplied rows only; they do not prove full-range or population coverage.",
+            (
+                "Reach and context claims are not independently replayed in this view. "
+                "All aggregates describe supplied rows only and do not prove full-range or population coverage."
+            ),
         ]
 
     @staticmethod
@@ -500,7 +503,7 @@ class AnalyticsPanel(QWidget):
             [
                 "Action descriptor",
                 "Row mean",
-                "Verified weighted frequency",
+                "Producer-declared weighted frequency",
                 "EV average over EV-covered reach (diagnostic-only)",
             ]
         )
