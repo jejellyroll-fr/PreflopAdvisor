@@ -1,0 +1,1039 @@
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_1: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_2: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_3: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_4: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_5: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_6: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_7: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_8: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_9: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_10: survived
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_11: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_12: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_13: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_14: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_15: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_16: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_17: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_18: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_19: survived
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_20: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_21: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_22: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_23: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_24: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_25: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_26: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_27: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_28: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_29: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_30: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_31: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_32: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_33: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_34: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_35: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_36: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_37: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_38: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_39: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_40: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_41: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_42: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_43: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_44: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_45: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_46: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_47: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_48: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_49: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_50: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_51: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_52: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_53: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_54: killed
+    preflop_advisor.pilot_validation_chronology.x_record_presentation__mutmut_55: killed
+    preflop_advisor.pilot_validation_chronology.x__presentation_id__mutmut_1: not checked
+    preflop_advisor.pilot_validation_chronology.x__presentation_id__mutmut_2: not checked
+    preflop_advisor.pilot_validation_chronology.x__presentation_id__mutmut_3: not checked
+    preflop_advisor.pilot_validation_chronology.x__presentation_id__mutmut_4: not checked
+    preflop_advisor.pilot_validation_chronology.x__presentation_id__mutmut_5: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_1: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_2: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_3: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_4: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_5: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_6: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_7: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_8: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_9: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_10: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_11: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_12: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_13: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_14: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_15: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_16: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_17: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_18: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_19: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_20: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_21: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_22: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_23: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_24: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_25: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_26: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_27: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_28: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_29: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_unique_presentation__mutmut_30: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_1: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_2: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_3: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_4: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_5: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_6: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_7: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_8: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_9: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_10: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_11: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_12: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_13: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_14: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_15: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_16: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_17: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_18: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_19: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_20: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_21: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_22: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_23: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_24: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_25: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_26: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_27: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_28: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_29: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_30: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_31: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_coverage__mutmut_32: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_1: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_2: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_3: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_4: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_5: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_6: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_7: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_8: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_9: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_10: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_11: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_12: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_13: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_14: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_15: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_16: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_17: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_18: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_19: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_20: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_21: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_22: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_23: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_24: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_training_events__mutmut_25: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_1: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_2: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_3: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_4: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_5: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_6: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_7: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_8: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_9: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_10: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_11: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_12: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_13: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_14: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_15: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_16: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_17: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_18: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_19: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_20: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_21: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_22: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_23: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_24: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_25: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_26: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_27: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_28: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_29: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_30: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_31: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_32: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_33: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_34: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_35: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_36: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_37: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_38: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_39: not checked
+    preflop_advisor.pilot_validation_chronology.x__record_phase_bounds__mutmut_40: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁ__post_init____mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_6: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_7: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_8: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_9: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_10: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_11: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_12: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_13: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_14: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_15: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_16: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_17: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_18: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_19: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_20: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_21: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_22: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_23: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_24: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_25: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_26: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_27: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_28: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_29: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_30: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_31: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_32: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_33: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_34: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_35: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_36: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_37: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_38: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_39: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_40: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_41: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_42: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_43: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_44: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_45: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_46: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_47: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_48: not checked
+    preflop_advisor.practice_study.xǁStudyAssignmentǁcreate__mutmut_49: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_6: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_7: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_8: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_9: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_10: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_11: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_12: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁstart__mutmut_13: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_item_id__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_item_id__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_item_id__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_item_id__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_item_id__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_item_id__mutmut_6: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_item_id__mutmut_7: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_item_id__mutmut_8: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_item_id__mutmut_9: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_item_id__mutmut_10: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_item_id__mutmut_11: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_6: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_7: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_8: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_9: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_10: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_11: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_12: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_13: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁassessment_ids__mutmut_14: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_assessment_item_id__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_assessment_item_id__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_assessment_item_id__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_assessment_item_id__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁnext_assessment_item_id__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_6: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_7: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_8: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_9: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_10: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_11: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_12: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_13: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_14: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_15: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_16: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_17: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_18: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_19: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_20: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_21: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_22: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_23: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_24: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_25: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_26: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_27: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_28: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_29: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_30: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_31: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_32: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_33: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_34: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_35: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_36: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_37: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_38: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_39: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_40: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_41: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_42: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_43: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_44: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_45: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_46: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_47: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_48: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_49: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_50: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_51: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_52: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_53: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_54: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_55: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_56: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_57: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_58: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_59: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_60: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_61: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_62: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_63: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_64: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_65: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord__mutmut_66: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_6: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_7: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_8: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_9: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_10: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_11: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_12: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_13: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_14: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_15: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_16: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_17: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_18: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_19: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁrecord_assessment__mutmut_20: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_6: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_7: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_8: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_9: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_10: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_11: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_12: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_13: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_14: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_15: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_16: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_17: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_18: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_19: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_20: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_21: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_22: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_23: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_24: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_25: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_26: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_27: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_28: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_29: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_30: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁ_adaptive_item_id__mutmut_31: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_6: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_7: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_8: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_9: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_10: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_11: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_12: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_13: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_14: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_15: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_16: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_17: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_18: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_19: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_20: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_21: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_22: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_23: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_24: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_25: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_26: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_27: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_28: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_29: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_30: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_31: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_32: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_33: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_34: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_35: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_36: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_37: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_38: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_39: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_40: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_41: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_42: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_43: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_44: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_45: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁto_json__mutmut_46: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_6: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_7: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_8: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_9: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_10: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_11: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_12: not checked
+    preflop_advisor.practice_study.xǁStudyProgressǁfrom_json__mutmut_13: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_6: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_7: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_8: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_9: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_10: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_11: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_12: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_13: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_14: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_15: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_arms__mutmut_16: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_1: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_2: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_3: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_4: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_5: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_6: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_7: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_8: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_9: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_10: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_11: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_12: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_13: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_14: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_15: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_16: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_17: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_18: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_19: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_20: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_21: not checked
+    preflop_advisor.practice_study.xǁStudyComparisonǁfrom_delayed_assessments__mutmut_22: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_1: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_2: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_3: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_4: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_5: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_6: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_7: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_8: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_9: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_10: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_11: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_12: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_13: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_14: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_15: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_16: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_17: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_18: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_19: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_20: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_21: not checked
+    preflop_advisor.practice_study.x__comparison_assignment__mutmut_22: not checked
+    preflop_advisor.practice_study.x__validate_assignment__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_assignment__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_assignment__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_11: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_12: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_13: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_14: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_15: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_types__mutmut_16: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_11: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_12: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_13: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_14: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_15: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_16: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_17: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_18: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_19: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_20: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_21: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_22: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_23: not checked
+    preflop_advisor.practice_study.x__validate_assignment_id_sets__mutmut_24: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_11: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_12: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_13: not checked
+    preflop_advisor.practice_study.x__validate_assignment_limits__mutmut_14: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_11: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_12: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_13: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_14: not checked
+    preflop_advisor.practice_study.x__validated_families__mutmut_15: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_11: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_12: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_13: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_14: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_15: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_16: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_17: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_18: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_19: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_20: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_21: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_22: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_23: not checked
+    preflop_advisor.practice_study.x__validate_study_parameters__mutmut_24: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_11: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_12: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_13: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_14: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_15: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_16: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_17: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_18: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_19: not checked
+    preflop_advisor.practice_study.x__validate_candidates__mutmut_20: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_1: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_2: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_3: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_4: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_5: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_6: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_7: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_8: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_9: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_10: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_11: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_12: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_13: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_14: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_15: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_16: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_17: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_18: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_19: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_20: not checked
+    preflop_advisor.practice_study.x__initial_schedule__mutmut_21: not checked
+    preflop_advisor.practice_study.x__validate_response_cursor__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_response_cursor__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_response_cursor__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_response_cursor__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_response_cursor__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_response_cursor__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_response_cursor__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_11: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_12: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_13: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_14: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_15: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_16: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_17: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_18: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_19: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_20: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_21: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_22: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_23: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_24: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_25: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_26: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_27: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_28: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_29: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_30: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_31: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_32: not checked
+    preflop_advisor.practice_study.x__validate_response_scores__mutmut_33: not checked
+    preflop_advisor.practice_study.x__answer_time__mutmut_1: not checked
+    preflop_advisor.practice_study.x__answer_time__mutmut_2: not checked
+    preflop_advisor.practice_study.x__answer_time__mutmut_3: not checked
+    preflop_advisor.practice_study.x__answer_time__mutmut_4: not checked
+    preflop_advisor.practice_study.x__answer_time__mutmut_5: not checked
+    preflop_advisor.practice_study.x__answer_time__mutmut_6: not checked
+    preflop_advisor.practice_study.x__answer_time__mutmut_7: not checked
+    preflop_advisor.practice_study.x__answer_time__mutmut_8: not checked
+    preflop_advisor.practice_study.x__answer_time__mutmut_9: not checked
+    preflop_advisor.practice_study.x__answer_time__mutmut_10: not checked
+    preflop_advisor.practice_study.x__answer_time__mutmut_11: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_1: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_2: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_3: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_4: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_5: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_6: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_7: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_8: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_9: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_10: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_11: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_12: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_13: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_14: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_15: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_16: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_17: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_18: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_19: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_20: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_21: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_22: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_23: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_24: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_25: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_26: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_27: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_28: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_29: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_30: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_31: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_32: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_33: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_34: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_35: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_36: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_37: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_38: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_39: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_40: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_41: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_42: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_43: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_44: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_45: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_46: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_47: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_48: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_49: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_50: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_51: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_52: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_53: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_54: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_55: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_56: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_57: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_58: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_59: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_60: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_61: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_62: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_63: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_64: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_65: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_66: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_67: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_68: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_69: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_70: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_71: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_72: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_73: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_74: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_75: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_76: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_77: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_78: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_79: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_80: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_81: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_82: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_83: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_84: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_85: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_86: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_87: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_88: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_89: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_90: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_91: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_92: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_93: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_94: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_95: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_96: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_97: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_98: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_99: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_100: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_101: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_102: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_103: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_104: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_105: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_106: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_107: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_108: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_109: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_110: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_111: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_112: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_113: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_114: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_115: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_116: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_117: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_118: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_119: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_120: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_121: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_122: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_123: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_124: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_125: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_126: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_127: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_128: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_129: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_130: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_131: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_132: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_133: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_134: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_135: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_136: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_137: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_138: not checked
+    preflop_advisor.practice_study.x__parse_study_progress__mutmut_139: not checked
+    preflop_advisor.practice_study.x__validate_progress__mutmut_1: killed
+    preflop_advisor.practice_study.x__validate_progress__mutmut_2: killed
+    preflop_advisor.practice_study.x__validate_progress__mutmut_3: killed
+    preflop_advisor.practice_study.x__validate_progress__mutmut_4: killed
+    preflop_advisor.practice_study.x__validate_progress__mutmut_5: killed
+    preflop_advisor.practice_study.x__validate_progress__mutmut_6: killed
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_1: killed
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_2: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_3: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_4: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_5: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_6: killed
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_7: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_8: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_9: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_10: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_11: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_12: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_13: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_14: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_15: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_16: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_17: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_18: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_19: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_20: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_21: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_22: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_23: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_24: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_25: survived
+    preflop_advisor.practice_study.x__validate_assessments__mutmut_26: survived
+    preflop_advisor.practice_study.x__validate_mix_counts__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_mix_counts__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_mix_counts__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_mix_counts__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_mix_counts__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_mix_counts__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_mix_counts__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_mix_counts__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validate_mix_counts__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validate_mix_counts__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_11: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_12: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_13: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_14: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_15: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_16: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_17: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_18: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_19: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_20: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_21: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_22: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_23: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_24: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_25: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_26: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_27: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_28: not checked
+    preflop_advisor.practice_study.x__validate_mix_count_item__mutmut_29: not checked
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_1: killed
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_2: killed
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_3: killed
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_4: survived
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_5: survived
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_6: survived
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_7: survived
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_8: survived
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_9: killed
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_10: killed
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_11: killed
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_12: survived
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_13: survived
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_14: survived
+    preflop_advisor.practice_study.x__validate_progress_cursor__mutmut_15: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_1: killed
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_2: killed
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_3: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_4: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_5: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_6: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_7: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_8: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_9: killed
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_10: killed
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_11: killed
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_12: killed
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_13: killed
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_14: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_15: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_16: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_17: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_18: killed
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_19: killed
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_20: killed
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_21: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_22: survived
+    preflop_advisor.practice_study.x__validate_progress_schedule__mutmut_23: killed
+    preflop_advisor.practice_study.x__validate_progress_metrics__mutmut_1: killed
+    preflop_advisor.practice_study.x__validate_progress_metrics__mutmut_2: killed
+    preflop_advisor.practice_study.x__validate_progress_metrics__mutmut_3: killed
+    preflop_advisor.practice_study.x__validate_progress_metrics__mutmut_4: killed
+    preflop_advisor.practice_study.x__validate_metric_coverage__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_metric_coverage__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_metric_coverage__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_metric_coverage__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_metric_coverage__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_metric_coverage__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_metric_coverage__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_economic_scores__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_economic_scores__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_economic_scores__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_economic_scores__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_economic_scores__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_economic_scores__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_economic_scores__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_economic_scores__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validate_economic_scores__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validate_economic_scores__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_11: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_12: not checked
+    preflop_advisor.practice_study.x__validate_brier_scores__mutmut_13: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_1: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_2: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_3: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_4: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_5: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_6: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_7: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_8: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_9: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_10: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_11: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_12: not checked
+    preflop_advisor.practice_study.x__validate_mix_scores__mutmut_13: not checked
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_1: killed
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_2: killed
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_3: killed
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_4: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_5: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_6: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_7: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_8: killed
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_9: killed
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_10: killed
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_11: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_12: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_13: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_14: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_15: killed
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_16: killed
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_17: killed
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_18: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_19: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_20: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_21: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_22: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_23: killed
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_24: killed
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_25: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_26: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_27: survived
+    preflop_advisor.practice_study.x__validate_progress_completion__mutmut_28: survived
+    preflop_advisor.practice_study.x__mean__mutmut_1: not checked
+    preflop_advisor.practice_study.x__mean__mutmut_2: not checked
+    preflop_advisor.practice_study.x__mean__mutmut_3: not checked
+    preflop_advisor.practice_study.x__mean__mutmut_4: not checked
+    preflop_advisor.practice_study.x__valid_score__mutmut_1: not checked
+    preflop_advisor.practice_study.x__valid_score__mutmut_2: not checked
+    preflop_advisor.practice_study.x__valid_score__mutmut_3: not checked
+    preflop_advisor.practice_study.x__valid_score__mutmut_4: not checked
+    preflop_advisor.practice_study.x__valid_score__mutmut_5: not checked
+    preflop_advisor.practice_study.x__defined_summary__mutmut_1: not checked
+    preflop_advisor.practice_study.x__defined_summary__mutmut_2: not checked
+    preflop_advisor.practice_study.x__defined_summary__mutmut_3: not checked

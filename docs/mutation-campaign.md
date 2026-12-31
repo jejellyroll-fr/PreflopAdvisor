@@ -133,4 +133,23 @@ uv run python -m scripts.compare_mutation_diffs \
 
 This verifies the recorded changes, including their surrounding diff context.
 It does not prove equivalent execution or resolve the potential defects listed
-in the review sheets. The chronology review has not received this comparison.
+in the review sheets.
+
+## Comparing the archived chronology diffs
+
+The [Linux artifact](mutation-reviews/0e8d54f-chronology/) from the same
+workflow and the [macOS report](mutation-reviews/695d9f0-chronology/) retain
+the source revisions, input fingerprints, results and compressed survivor diffs.
+All 38 macOS survivor diffs match the Linux diffs after removing hunk offsets.
+Linux has 26 additional survivors. No shared diff changed and no new survivor
+appears in the macOS report. The [comparison](mutation-reviews/chronology-diff-comparison.json)
+can be reproduced with the command below.
+
+```sh
+uv run python -m scripts.compare_mutation_diffs \
+  docs/mutation-reviews/0e8d54f-chronology/survivors.diff.gz \
+  docs/mutation-reviews/695d9f0-chronology/survivors.diff.gz
+```
+
+Matching diffs establish the recorded source changes only. They do not prove
+equivalent execution or resolve the potential defects in the chronology review.
