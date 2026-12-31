@@ -301,6 +301,19 @@ def _common_weights(
     return math.fsum(weights), matched, complete
 
 
+def _common_vector(positive: list[tuple[float, dict[str, Any]]], field: str, mass: float) -> list[float]:
+    size = len(positive[0][1]["key"]["actions"])
+    return [math.fsum(w * row[field][i] for w, row in positive) / mass for i in range(size)]
+
+
+def _check_common_evs(study: dict[str, Any], positive: list[tuple[float, dict[str, Any]]], mass: float) -> None:
+    if any(row.get("ev") is None for _, row in positive):
+        if study.get("conditional_action_ev") is not None:
+            raise ValueError("common EV aggregate lacks evidence")
+        return
+    _check_vector(study.get("conditional_action_ev"), _common_vector(positive, "ev", mass), "common conditional EV")
+
+
 def _check_common_study(study: Any, name: str, matched: list[tuple[float, dict[str, Any]]], mass: float) -> None:
     if not isinstance(study, dict):
         raise ValueError("invalid common reference study")
@@ -309,15 +322,8 @@ def _check_common_study(study: Any, name: str, matched: list[tuple[float, dict[s
             raise ValueError("zero common exposure cannot have an aggregate")
         return
     positive = [(weight, row[name]) for weight, row in matched if weight > 0]
-    size = len(positive[0][1]["key"]["actions"])
-    frequencies = [math.fsum(w * row["frequencies"][i] for w, row in positive) / mass for i in range(size)]
-    _check_vector(study.get("frequencies"), frequencies, "common frequencies")
-    if any(row.get("ev") is None for _, row in positive):
-        if study.get("conditional_action_ev") is not None:
-            raise ValueError("common EV aggregate lacks evidence")
-    else:
-        ev = [math.fsum(w * row["ev"][i] for w, row in positive) / mass for i in range(size)]
-        _check_vector(study.get("conditional_action_ev"), ev, "common conditional EV")
+    _check_vector(study.get("frequencies"), _common_vector(positive, "frequencies", mass), "common frequencies")
+    _check_common_evs(study, positive, mass)
 
 
 def _check_common_reference(
