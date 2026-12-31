@@ -126,6 +126,8 @@ class ActionProcessor:
             raise GenerationError("Pinned generation does not match the selected range folder.")
         self._snapshot_lock = threading.RLock()
         self._navigation_cache: tuple[FileVersion, frozenset[str], set[str]] | None = None
+        self._source_names_cache: OrderedDict[tuple[tuple[tuple[str, str], ...], str], list[str]] = OrderedDict()
+        self._source_names_config: tuple[Any, ...] | None = None
         self._diagnostic_local = threading.local()
 
         self._settings = normalize(configs)
@@ -709,11 +711,35 @@ class ActionProcessor:
         """
         if self._pinned_generation is not None or any(action == "Raise" for _, action in actions):
             return None
+        # Cache only name construction. The store still checks each file version
+        # before and after the lookup, including names absent from the inventory.
+        key = (tuple(actions), position)
+        config = (self.position_list, self.valid_actions, self.raise_size_keys, self.action_codes, self.ending)
+        with self._snapshot_lock:
+            if config != self._source_names_config:
+                self._source_names_cache.clear()
+                self._source_names_config = (
+                    self.position_list.copy(),
+                    self.valid_actions.copy(),
+                    self.raise_size_keys.copy(),
+                    self.action_codes.copy(),
+                    self.ending,
+                )
+            cached = self._source_names_cache.get(key)
+            if cached is not None:
+                self._source_names_cache.move_to_end(key)
+                return cached
         prefix = self.get_action_sequence(actions)
-        return [
+        names = [
             self.get_filename(self.get_action_sequence([*prefix, candidate]))
             for candidate in self._action_candidates(position)
         ]
+        with self._snapshot_lock:
+            self._source_names_cache[key] = names
+            self._source_names_cache.move_to_end(key)
+            if len(self._source_names_cache) > 256:
+                self._source_names_cache.popitem(last=False)
+        return names
 
     def find_valid_raise_sizes(
         self, full_action_sequence: ActionSequence, node_index: set[str] | None = None

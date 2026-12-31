@@ -1584,3 +1584,23 @@ def test_repeated_file_decisions_keep_the_same_actions(small_tree, tree_configs)
     second = processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
     assert first and second == first
     assert processor.last_diagnostic is None
+
+
+def test_explicit_source_name_cache_tracks_reader_configuration(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+    original = processor.get_filename
+    calls = []
+
+    def filename(sequence):
+        calls.append(sequence)
+        return original(sequence)
+
+    monkeypatch.setattr(processor, "get_filename", filename)
+    names = processor._explicit_source_names([], "SB")
+    assert names and calls
+    count = len(calls)
+    assert processor._explicit_source_names([], "SB") == names
+    assert len(calls) == count
+    processor.action_codes["fold"] = "999"
+    assert processor._explicit_source_names([], "SB") != names
+    assert len(calls) > count
