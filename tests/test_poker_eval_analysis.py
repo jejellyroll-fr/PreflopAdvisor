@@ -238,6 +238,36 @@ def test_exact_joint_reach_allows_rounding_without_renormalizing(tmp_path):
     assert [row.reach_weight for row in inspection.iter_rows()] == [0.4, 0.6000000005]
 
 
+@pytest.mark.parametrize(
+    "field, label",
+    [
+        ("context_artifact_manifest_sha256", "context artifact manifest"),
+        ("weight_provenance_sha256", "weight provenance"),
+        ("conditional_action_ev_provenance_sha256", "conditional EV provenance"),
+    ],
+)
+def test_single_context_rejects_mixed_provenance(tmp_path, field, label):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 0.4, [1.0, 0.0, 0.0], with_ev=True),
+        exact_reach_row(1, "0x000000000000001e", 0.6, [0.0, 1.0, 0.0], with_ev=True),
+    ]
+    rows[1][field] = digest(99)
+    with pytest.raises(AnalysisImportError, match=label):
+        inspect_analysis_jsonl(write_rows(tmp_path, rows))
+
+
+def test_conditional_ev_provenance_is_pinned_after_missing_rows(tmp_path):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 0.3, [1.0, 0.0, 0.0]),
+        exact_reach_row(1, "0x000000000000001e", 0.3, [0.0, 1.0, 0.0], with_ev=True),
+        exact_reach_row(2, "0x000000000000002d", 0.3, [0.0, 1.0, 0.0], with_ev=True),
+    ]
+    assert inspect_analysis_jsonl(write_rows(tmp_path, rows)).rows_with_ev == 2
+    rows[2]["conditional_action_ev_provenance_sha256"] = digest(99)
+    with pytest.raises(AnalysisImportError, match="conditional EV provenance"):
+        inspect_analysis_jsonl(write_rows(tmp_path, rows))
+
+
 def test_unverified_weights_are_not_treated_as_probabilities(tmp_path):
     item = row(0, weight_kind="range_prior", weight_semantics_status="caller_declared_unverified", reach_weight=3.0)
     inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
