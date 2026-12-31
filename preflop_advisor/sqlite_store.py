@@ -421,14 +421,18 @@ def tree_fingerprint(folder: str, ending: str) -> str:
     if not folder:
         raise FileNotFoundError("No range folder configured")
     folder = canonical_resource_path(folder)
-    return _versions_fingerprint(folder, _range_versions(folder, ending))
+    return _versions_fingerprint(folder, _range_versions(folder, ending), ending)
 
 
-def _versions_fingerprint(folder: str, versions: dict[str, RangeVersion]) -> str:
+def _versions_fingerprint(folder: str, versions: dict[str, RangeVersion], ending: str) -> str:
     digest = hashlib.sha256((RANGE_READER_VERSION + "\n").encode())
     manifest = _published_manifest(folder)
     if manifest is not None:
         digest.update((_manifest_digest(manifest) + "\n").encode())
+        # A published cache path includes the ingestion contract. The
+        # in-memory registry and stored fingerprint must distinguish it too,
+        # even when two filename filters happen to match the same files.
+        digest.update(f"published-cache:{SCHEMA_VERSION}:{len(ending)}:{ending}\n".encode())
     for name, (device, inode, size, mtime, ctime) in sorted(versions.items()):
         digest.update(f"{name}:{device}:{inode}:{size}:{mtime}:{ctime}\n".encode())
     return f"{len(versions)}:{digest.hexdigest()}"
@@ -558,7 +562,7 @@ class TreeStore:
         except OSError:
             self.close()
             raise
-        if _versions_fingerprint(self.folder, self._source_versions) != self.fingerprint:
+        if _versions_fingerprint(self.folder, self._source_versions, self.ending) != self.fingerprint:
             self.close()
             raise RangeFilesChanging(f"Range files of {self.folder} changed while opening the database")
         logger.debug("SQLite store ready: %s, %d files indexed", self.db_path, len(self._filenames))
