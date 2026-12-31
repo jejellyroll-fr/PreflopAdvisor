@@ -46,7 +46,7 @@ non-finite numbers, invalid masks, incomplete action vectors, and unsupported
 schema or evidence states. Rows must share the context artifact manifest and
 weight provenance digests. Supplied conditional EVs must also share their
 provenance digest. The temporary file is released with the inspection.
-Validation retains hand IDs in memory to detect duplicates within the row limit.
+Duplicate hand IDs are checked using a private temporary SQLite index with a bounded page cache. The index is removed after validation, including on cancellation or failure. The validated byte snapshot remains available for streaming.
 
 ### Replaying exact-reach evidence
 
