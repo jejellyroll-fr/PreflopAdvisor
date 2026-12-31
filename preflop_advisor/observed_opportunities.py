@@ -110,7 +110,7 @@ def _file_version(stat: os.stat_result) -> tuple[int, int, int, int, int]:
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def _read_json(path: Path, cancelled: Callable[[], bool] | None = None) -> dict[str, Any]:
+def _read_bounded_bytes(path: Path, cancelled: Callable[[], bool] | None) -> bytearray:
     raw = bytearray()
     with path.open("rb") as source:
         before = os.fstat(source.fileno())
@@ -128,6 +128,11 @@ def _read_json(path: Path, cancelled: Callable[[], bool] | None = None) -> dict[
         after = os.fstat(source.fileno())
     if _file_version(before) != _file_version(after) or _file_version(after) != _file_version(path.stat()):
         raise ValueError(f"{path.name} changed during import; reopen the export")
+    return raw
+
+
+def _read_json(path: Path, cancelled: Callable[[], bool] | None = None) -> dict[str, Any]:
+    raw = _read_bounded_bytes(path, cancelled)
     try:
         value = json.loads(
             raw.decode("utf-8"),
