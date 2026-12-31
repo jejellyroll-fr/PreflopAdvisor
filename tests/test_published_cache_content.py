@@ -11,7 +11,7 @@ from preflop_advisor.scoring import strategy_issue
 from preflop_advisor.strategy import node_for, provider_for
 
 from .conftest import REFERENCE_HAND
-from .test_monker_distribution import declaration, publish, setup_source
+from .publication_fixtures import declaration, publish, setup_source
 
 
 @pytest.mark.parametrize("keep_open", [False, True])

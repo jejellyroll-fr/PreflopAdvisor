@@ -8,7 +8,7 @@ from preflop_advisor.strategy_generation import GenerationError, pin_monker_tree
 from preflop_advisor.tree_reader_helpers import ActionProcessor
 
 from .conftest import REFERENCE_HAND
-from .test_monker_distribution import declaration, publish, setup_source
+from .publication_fixtures import declaration, publish, setup_source
 
 
 @pytest.mark.parametrize("database", ["yes", "no"])
