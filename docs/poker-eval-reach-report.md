@@ -28,6 +28,8 @@ board filters and do not establish strategy or equity.
 Sort the `Δ vs report (pp)` column to find rows with the largest absolute
 action-frequency difference from the report's exposure-weighted mean. This is
 descriptive for the supplied rows and is unavailable for zero-exposure rows.
+Summary, deviation and export queries require valid source row indices.
+Negative indices, booleans and non-integer values are rejected.
 The summary switches to the selected rows when a selection is made. It weights
 frequencies by exposure and reports conditional EV means only over rows with
 EVs, alongside the fraction of exposure covered by those EVs. Independent flop
