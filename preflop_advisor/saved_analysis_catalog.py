@@ -457,6 +457,23 @@ def saved_analyses(config: LayeredConfig) -> list[SavedAnalysis]:
 
 def save_analysis(config: LayeredConfig, entry: SavedAnalysis, relocated_key: str | None = None) -> None:
     """Update the existing user configuration after a successful inspection."""
+    # Repair legacy publication records when the user explicitly saves the
+    # catalog. Loading the catalog remains read-only.
+    for key, raw in config.section(SECTION).items():
+        if not config.is_overridden(SECTION, key):
+            continue
+        try:
+            old = SavedAnalysis(**json.loads(raw or ""))
+            if (
+                old.kind == "published strategy generation"
+                and old.artifact_sha256
+                and old.source_sha256 == old.artifact_sha256
+                and key == old.key.lower()
+            ):
+                corrected = replace(old, source_sha256="")
+                config.set(SECTION, key, json.dumps(asdict(corrected), sort_keys=True, separators=(",", ":")))
+        except (ValueError, TypeError, AttributeError, UnicodeEncodeError):
+            continue
     config.set(SECTION, entry.key, json.dumps(asdict(entry), sort_keys=True, separators=(",", ":")))
     if relocated_key and relocated_key != entry.key:
         config.reset(SECTION, relocated_key)
