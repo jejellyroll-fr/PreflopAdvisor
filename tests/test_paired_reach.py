@@ -7,7 +7,12 @@ import pytest
 from PySide6.QtCore import QItemSelectionModel
 
 from preflop_advisor.paired_reach import load_paired_reach
-from preflop_advisor.paired_reach_dialog import PairedReachDialog, _family_key, write_paired_selection
+from preflop_advisor.paired_reach_dialog import (
+    PairedReachDialog,
+    _family_key,
+    paired_decision_detail,
+    write_paired_selection,
+)
 
 GOLDEN = Path(__file__).parent / "fixtures/poker-eval/paired-reach-upstream/output.json"
 
@@ -96,7 +101,13 @@ def test_dialog_filters_and_inspects_paired_rows(qtbot):
         index, QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
     )
     assert dialog.export.isEnabled()
+    assert "Baseline" in dialog.detail.toPlainText()
+    assert "Scenario" in dialog.detail.toPlainText()
+    assert "conditional EV Unavailable" in dialog.detail.toPlainText()
+    dialog.raw_detail.setChecked(True)
     assert '"baseline"' in dialog.detail.toPlainText()
+    dialog.raw_detail.setChecked(False)
+    assert "frequency" in dialog.detail.toPlainText()
     dialog.search.setText("no such board")
     assert dialog.proxy.rowCount() == 0
 
@@ -161,3 +172,15 @@ def test_return_to_family_reenables_focus_without_selection_change(qtbot):
     assert dialog.focus.isEnabled()
     dialog.focus_family()
     assert dialog.back.isEnabled()
+
+
+def test_decision_details_preserve_missing_policy_and_lock_reason():
+    report = load_paired_reach(GOLDEN.with_name("output-missing-policy.json"))
+    first = paired_decision_detail(report, 0)
+    second = paired_decision_detail(report, 1)
+    assert "unsupported-lock" in first
+    assert "decision reach 0.1" in first
+    assert "exact bet probability 0.5" in first
+    assert "frequency Unavailable" in second
+    assert "decision reach 0.9" in second
+    assert "Sampling status is not supplied" in second
