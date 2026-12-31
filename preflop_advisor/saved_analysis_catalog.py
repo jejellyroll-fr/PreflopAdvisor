@@ -475,10 +475,14 @@ def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[]
         if cancelled and cancelled():
             raise InterruptedError("Analysis indexing cancelled")
         key = row["key"]
-        digest.update(json.dumps(key, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+        present = [study for study in studies if row.get(study["study"]) is not None]
+        row_identity = {"key": key, "studies": [study["study"] for study in present]}
+        digest.update(
+            json.dumps(row_identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        )
         digest.update(b"\n")
         board_context = _paired_catalog_context(key)
-        for study in studies:
+        for study in present or [{}]:
             context = {**board_context, **study}
             signature = tuple(sorted(context.items()))
             if signature not in seen:

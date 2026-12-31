@@ -108,3 +108,23 @@ def test_paired_context_hash_includes_study_and_utility_identity(tmp_path, chang
     path.write_text(json.dumps(document), encoding="utf-8")
     changed = saved_from_paired_reach(load_paired_reach(path))
     assert changed.context_hash != original.context_hash
+
+
+def test_missing_study_does_not_match_an_uncovered_board():
+    report = load_paired_reach(GOLDEN.with_name("output-missing-pair.json"))
+    entry = saved_from_paired_reach(report)
+    baseline_only = next(
+        c["board"]
+        for c in entry.contexts
+        if c["study"] == "baseline"
+        and not any(other["board"] == c["board"] and other["study"] == "scenario" for other in entry.contexts)
+    )
+    assert filter_analyses([entry], {"dimension:board": baseline_only, "dimension:study": "baseline"}) == [entry]
+    assert filter_analyses([entry], {"dimension:board": baseline_only, "dimension:study": "scenario"}) == []
+    assert (
+        filter_analyses(
+            [entry],
+            {"dimension:board": baseline_only, "dimension:generation": report.document["scenario"]["generation"]},
+        )
+        == []
+    )
