@@ -49,6 +49,12 @@ def strategy_issue(
             return result.economic_refusal
     if any(result.ev is None or not math.isfinite(result.ev) for result in results):
         return "incomplete_or_nonfinite_ev"
+    if chips_per_bb is not None:
+        values = [result.ev / chips_per_bb for result in results if result.ev is not None]
+        if not all(math.isfinite(value) for value in values):
+            return "nonfinite_normalized_ev"
+        if not math.isfinite(max(values) - min(values)):
+            return "nonfinite_ev_loss"
     return ""
 
 
