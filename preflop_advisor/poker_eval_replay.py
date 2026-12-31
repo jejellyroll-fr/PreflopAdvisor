@@ -101,8 +101,14 @@ def _snapshot_inputs(
         copies[name] = destination
         digests.append((name, digest.hexdigest()))
     return ReplayInputs(
-        inputs.tool, copies["solution"], copies["metadata"], copies["contexts"],
-        copies["context_artifacts"], copies["reach_game"], copies.get("ev_evidence"), copies.get("ev_source"),
+        inputs.tool,
+        copies["solution"],
+        copies["metadata"],
+        copies["contexts"],
+        copies["context_artifacts"],
+        copies["reach_game"],
+        copies.get("ev_evidence"),
+        copies.get("ev_source"),
     ), tuple(digests)
 
 
