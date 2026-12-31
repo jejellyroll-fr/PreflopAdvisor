@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
@@ -196,7 +197,7 @@ class SavedAnalysis:
         return datetime.fromtimestamp(self.file_mtime_ns / 1_000_000_000, timezone.utc).isoformat(timespec="seconds")
 
     def details(self) -> str:
-        facts = {
+        facts: dict[str, str | int | float] = {
             "Artifact scope": self.artifact_scope,
             "Artifact SHA-256": self.artifact_sha256,
             "Source SHA-256": self.source_sha256 or "Unknown",
@@ -209,9 +210,9 @@ class SavedAnalysis:
             "Quality target": "Unknown",
             "Context identity": self.context_hash or "Unknown",
             **{f"Context {key}": value for key, value in self.dimensions.items()},
-            **self.evidence,
         }
         facts.update(_covered_context_facts(self.contexts))
+        facts.update({f"Evidence {key}": value for key, value in self.evidence.items()})
         return "\n".join(f"{key}: {value}" for key, value in facts.items())
 
 
@@ -482,17 +483,98 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
     )
 
 
+def _valid_saved_analysis(entry: SavedAnalysis) -> bool:
+    """Validate persisted records before exposing them to filters or the UI."""
+    strings = (
+        entry.path,
+        entry.artifact_sha256,
+        entry.source_sha256,
+        entry.policy_hash,
+        entry.context_hash,
+        entry.context_status,
+        entry.kind,
+    )
+    if not all(isinstance(value, str) for value in strings) or not entry.path or not entry.artifact_sha256:
+        return False
+    checks = (
+        _valid_catalog_location,
+        _valid_catalog_counts,
+        _valid_catalog_publication,
+        _valid_catalog_file_identity,
+        _valid_catalog_dimensions,
+        _valid_catalog_evidence,
+        _valid_catalog_contexts,
+    )
+    return all(check(entry) for check in checks)
+
+
+def _valid_catalog_location(entry: SavedAnalysis) -> bool:
+    try:
+        entry.path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return "\0" not in entry.path
+
+
+def _valid_catalog_counts(entry: SavedAnalysis) -> bool:
+    counts = (entry.rows, entry.rows_with_ev, entry.file_size)
+    return all(type(value) is int and value >= 0 for value in counts) and entry.rows_with_ev <= entry.rows
+
+
+def _valid_catalog_publication(entry: SavedAnalysis) -> bool:
+    return not (
+        entry.kind == "published strategy generation"
+        and (Path(entry.path).name != MANIFEST_NAME or entry.rows != 0 or entry.rows_with_ev != 0)
+    )
+
+
+def _valid_catalog_file_identity(entry: SavedAnalysis) -> bool:
+    if type(entry.file_mtime_ns) is not int or any(
+        value is not None and type(value) is not int
+        for value in (entry.file_device, entry.file_inode, entry.file_ctime_ns)
+    ):
+        return False
+    try:
+        _ = entry.file_date
+    except (OverflowError, OSError, ValueError):
+        return False
+    return True
+
+
+def _valid_catalog_dimensions(entry: SavedAnalysis) -> bool:
+    return isinstance(entry.dimensions, dict) and all(
+        isinstance(key, str) and type(value) in (str, int) for key, value in entry.dimensions.items()
+    )
+
+
+def _valid_catalog_evidence(entry: SavedAnalysis) -> bool:
+    return isinstance(entry.evidence, dict) and all(
+        isinstance(key, str)
+        and type(value) in (str, int, float)
+        and (not isinstance(value, float) or math.isfinite(value))
+        for key, value in entry.evidence.items()
+    )
+
+
+def _valid_catalog_contexts(entry: SavedAnalysis) -> bool:
+    return isinstance(entry.contexts, list) and all(
+        isinstance(context, dict)
+        and all(isinstance(key, str) and isinstance(value, str) for key, value in context.items())
+        for context in entry.contexts
+    )
+
+
 def saved_analyses(config: LayeredConfig) -> list[SavedAnalysis]:
     entries = []
-    for raw in config.section(SECTION).values():
+    for key, raw in config.section(SECTION).items():
         try:
             value: Any = json.loads(raw or "")
             entry = SavedAnalysis(**value)
-            # Older publication entries copied the manifest digest into the
-            # source field. The manifest identifies the artifact, not its source.
+            # Migrate old publication records before validating the persisted entry.
             if entry.kind == "published strategy generation" and entry.source_sha256 == entry.artifact_sha256:
                 entry = replace(entry, source_sha256="")
-            entries.append(entry)
+            if _valid_saved_analysis(entry) and key == entry.key.lower():
+                entries.append(entry)
         except (ValueError, TypeError):
             continue
     return sorted(entries, key=lambda entry: (entry.context_hash, entry.artifact_sha256, entry.path))
