@@ -56,6 +56,23 @@ result = compare_matched_frequency(
 )
 assert result.expected_count == Decimal("1.0") and result.expected_rate == Decimal("0.5")
 assert result.matched_count == 2 and result.coverage == Decimal(2) / 3
+assert result.matched_observed_count == 2 and result.matched_rate == 1 and result.delta == Decimal("0.5")
+unmatched = compare_matched_frequency(
+    observed, [], manifest_digest=manifest["content_hash"], generation=generation, target="Raise"
+)
+assert unmatched.matched_count == 0 and unmatched.expected_rate is None and unmatched.delta is None
+try:
+    compare_matched_frequency(
+        observed,
+        [references[0], references[0]],
+        manifest_digest=manifest["content_hash"],
+        generation=generation,
+        target="Raise",
+    )
+except ValueError as error:
+    assert "duplicate reference identity" in str(error)
+else:
+    raise AssertionError("duplicate references must be rejected")
 stale = [replace(references[0], generation="old"), references[1]]
 rechecked = compare_matched_frequency(
     observed, stale, manifest_digest=manifest["content_hash"], generation=generation, target="Raise"
@@ -66,4 +83,13 @@ rechecked = compare_matched_frequency(
     observed, partial, manifest_digest=manifest["content_hash"], generation=generation, target="Raise"
 )
 assert rechecked.matched_count == 1 and rechecked.exclusions["incomplete_strategy"] == 1
+wrong_context = replace(references[0], context=replace(references[0].context, prefix_digest="changed"))
+rechecked = compare_matched_frequency(
+    observed,
+    [wrong_context, references[1]],
+    manifest_digest=manifest["content_hash"],
+    generation=generation,
+    target="Raise",
+)
+assert rechecked.matched_count == 1 and rechecked.exclusions["incompatible_context"] == 1
 print(f"{result.matched_count} matched; expected count {result.expected_count}; coverage 2/3")
