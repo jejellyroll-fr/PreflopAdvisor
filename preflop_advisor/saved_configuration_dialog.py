@@ -35,7 +35,7 @@ class SavedConfigurationDialog(QDialog):
         self.search.setPlaceholderText("Search configuration, game, folder or declared metadata")
         layout.addWidget(self.search)
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(("Configuration", "Game", "Players", "Big blind", "Folder"))
+        self.table.setHorizontalHeaderLabels(("Configuration", "Game", "Players", "Stack (bb)", "Folder"))
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -57,7 +57,7 @@ class SavedConfigurationDialog(QDialog):
         self.details.clear()
         for row, entry in enumerate(self.entries):
             self.table.insertRow(row)
-            for column, value in enumerate((entry.key, entry.game, entry.players, entry.big_blind, entry.folder)):
+            for column, value in enumerate((entry.key, entry.game, entry.players, entry.stack_bb, entry.folder)):
                 self.table.setItem(row, column, QTableWidgetItem(value or "Unknown"))
 
     def selection_changed(self) -> None:

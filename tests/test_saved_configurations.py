@@ -23,10 +23,12 @@ def test_configuration_identity_and_search(tmp_path):
 
 def test_configuration_browser_is_read_only(tmp_path, qtbot):
     config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
-    config.set("TreeInfos", "Table1", "6,1,PLO,missing/path,Example")
+    config.set("TreeInfos", "Table1", "6,100,PLO,missing/path,Example")
     dialog = SavedConfigurationDialog(config, None)
     qtbot.addWidget(dialog)
     assert dialog.table.rowCount() == 1
+    assert dialog.table.horizontalHeaderItem(3).text() == "Stack (bb)"
+    assert dialog.table.item(0, 3).text() == "100"
     dialog.table.selectRow(0)
     assert "Configuration SHA-256" in dialog.details.toPlainText()
     dialog.search.setText("not present")
