@@ -80,6 +80,15 @@ def _read_payload(
     return bool(int.from_bytes(weighted, "little"))
 
 
+def _validate_header(header: bytes) -> tuple[int, int, int, int, int, int]:
+    if len(header) != HEADER.size:
+        raise ValueError("Truncated checkpoint header")
+    magic, version, endian, iteration, entries, config, game, tree, _rng = HEADER.unpack(header)
+    if magic != MAGIC or version != 6 or endian != 0x01020304 or entries > 10_000_000:
+        raise ValueError("Unsupported or invalid poker-eval checkpoint header")
+    return version, iteration, entries, config, game, tree
+
+
 def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> CheckpointInspection:
     """Verify the v6 payload checksum and identity without executing or resuming it.
 
@@ -93,11 +102,7 @@ def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool]
         if not HEADER.size + 4 + 8 + 16 <= before.st_size <= MAX_CHECKPOINT_BYTES:
             raise ValueError("Invalid checkpoint size")
         header = source.read(HEADER.size)
-        if len(header) != HEADER.size:
-            raise ValueError("Truncated checkpoint header")
-        magic, version, endian, iteration, entries, config, game, tree, _rng = HEADER.unpack(header)
-        if magic != MAGIC or version != 6 or endian != 0x01020304 or entries > 10_000_000:
-            raise ValueError("Unsupported or invalid poker-eval checkpoint header")
+        version, iteration, entries, config, game, tree = _validate_header(header)
         digest.update(header)
         weighted = _read_payload(source, before.st_size - HEADER.size - 16, digest.update, cancelled)
         after = os.fstat(source.fileno())
