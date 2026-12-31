@@ -124,6 +124,21 @@ def test_five_card_suited_group_is_valid(tmp_path):
     assert pin_current_generation(repository).source_complete
 
 
+@pytest.mark.parametrize("hand", ["(AA)(23)", "A(22)45", "AAAAA", "(AAA)2"])
+def test_impossible_physical_hands_cannot_be_published(tmp_path, hand):
+    source = setup_source(tmp_path)
+    (source / "0.rng").write_text(f"{hand}\n0.25;-100\n", encoding="utf-8")
+    with pytest.raises(GenerationError, match="invalid hand"):
+        publish(source, tmp_path / "published", declaration(source))
+
+
+def test_publication_cannot_mix_four_and_five_card_hands(tmp_path):
+    source = setup_source(tmp_path)
+    (source / "2.rng").write_text("(23456)\n0.75;1500\n", encoding="utf-8")
+    with pytest.raises(GenerationError, match="mixed 4- and 5-card hands"):
+        publish(source, tmp_path / "published", declaration(source))
+
+
 @pytest.mark.parametrize("use_database", ["yes", "no"])
 def test_bom_prefixed_ranges_are_read_after_validation(tmp_path, tree_configs, use_database):
     source = setup_source(tmp_path)
