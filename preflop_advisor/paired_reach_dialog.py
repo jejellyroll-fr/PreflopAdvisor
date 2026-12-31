@@ -106,22 +106,28 @@ class PairedFilter(QSortFilterProxyModel):
         self.actor, self.change, self.search_text, self.family = actor, change, search.casefold(), family
         self.invalidateFilter()
 
+    def _matches_context(self, key: dict[str, Any]) -> bool:
+        if self.actor is not None and key["actor"] != self.actor:
+            return False
+        return self.family is None or _family_key(key) == self.family
+
+    def _matches_search(self, record: dict[str, Any]) -> bool:
+        if not self.search_text:
+            return True
+        text = " ".join(str(value) for value in _cells(record)).casefold()
+        return all(term in text for term in self.search_text.split())
+
     def filterAcceptsRow(self, row: int, parent: QModelIndex | QPersistentModelIndex) -> bool:
         model = self.sourceModel()
         if not isinstance(model, PairedModel):
             return False
         record = model.report.rows[row]
         key = record["key"]
-        if self.actor is not None and key["actor"] != self.actor:
-            return False
-        if self.family is not None and _family_key(key) != self.family:
+        if not self._matches_context(key):
             return False
         if self.change and self.change not in board_changes(key["board"]):
             return False
-        if self.search_text:
-            text = " ".join(str(value) for value in _cells(record)).casefold()
-            return all(term in text for term in self.search_text.split())
-        return True
+        return self._matches_search(record)
 
 
 def _check_destination(report: PairedReachReport, destination: Path) -> None:
@@ -136,7 +142,9 @@ def _verify_source(report: PairedReachReport, cancelled: Callable[[], bool]) -> 
         raise ValueError("Source changed. Reopen the report before exporting.")
 
 
-def _selected_rows(report: PairedReachReport, indices: list[int], cancelled: Callable[[], bool]) -> list[dict[str, Any]]:
+def _selected_rows(
+    report: PairedReachReport, indices: list[int], cancelled: Callable[[], bool]
+) -> list[dict[str, Any]]:
     selected = []
     for index in dict.fromkeys(indices):
         if cancelled():
