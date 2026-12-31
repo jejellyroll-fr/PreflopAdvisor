@@ -111,6 +111,39 @@ def test_aggregate_cannot_erase_or_invent_small_values(tmp_path, field, row_valu
         load_reach_report(write_report(tmp_path, data))
 
 
+def test_aggregate_accepts_producer_rounding_for_cancelling_evs(tmp_path):
+    from math import fsum
+
+    data = document()
+    for row, weight, value in zip(data["rows"], (0.1, 0.3), (3.0, -1.0), strict=True):
+        row.update(target_mass=weight, exposure=weight, ev=[value, value])
+    total = fsum(row["exposure"] for row in data["rows"])
+    producer_ev = fsum(row["exposure"] * row["ev"][0] for row in data["rows"]) / total
+    data.update(
+        expected_mass=total,
+        completed_mass=total,
+        exposure=total,
+        frequencies=[0.35, 0.65],
+        ev=[producer_ev, producer_ev],
+    )
+    load_reach_report(write_report(tmp_path, data))
+
+
+def test_aggregate_handles_large_integer_ev_products(tmp_path):
+    data = document()
+    weight, ev = 10**300, 10**300
+    for row in data["rows"]:
+        row.update(target_mass=weight, reach=1, exposure=weight, ev=[ev, ev])
+    data.update(
+        expected_mass=2 * weight,
+        completed_mass=2 * weight,
+        exposure=2 * weight,
+        frequencies=[0.5, 0.5],
+        ev=[ev, ev],
+    )
+    assert load_reach_report(write_report(tmp_path, data)).document["ev"] == [ev, ev]
+
+
 def test_source_replacement_and_cancellation(tmp_path):
     path = write_report(tmp_path, document())
     report = load_reach_report(path)
