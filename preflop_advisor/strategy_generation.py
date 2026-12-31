@@ -218,12 +218,11 @@ def _finite_context_number(value: Any, *, allow_zero: bool = False) -> bool:
 
 def publication_economic_context_complete(context: Mapping[str, Any]) -> bool:
     """Require the producer to declare the seats and units used to price EVs."""
-    ante = context.get("ante_bb")
     return (
         _publication_seats_valid(context)
         and _finite_context_number(context.get("stack_bb"))
         and _finite_context_number(context.get("chips_per_bb"))
-        and (ante is None or _finite_context_number(ante, allow_zero=True))
+        and _finite_context_number(context.get("ante_bb"), allow_zero=True)
     )
 
 
