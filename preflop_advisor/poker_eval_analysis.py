@@ -452,6 +452,9 @@ class _InspectionState:
     context_status: str | None = None
     context_verified: bool = False
     hand_mapping_sha: str | None = None
+    context_manifest_sha: str | None = None
+    weight_provenance_sha: str | None = None
+    ev_provenance_sha: str | None = None
     weight_kind: str | None = None
     weight_semantics: str | None = None
     source_sha: str | None = None
@@ -490,6 +493,9 @@ class _InspectionState:
         self.context_status = metadata["context_identity_status"]
         self.context_verified = metadata["context_artifacts_verified"]
         self.hand_mapping_sha = metadata["hand_mapping_sha256"]
+        self.context_manifest_sha = metadata["context_artifact_manifest_sha256"]
+        self.weight_provenance_sha = metadata["weight_provenance_sha256"]
+        self.ev_provenance_sha = metadata["ev_provenance_sha256"]
         self.weight_kind = metadata["weight_kind"]
         self.weight_semantics = metadata["weight_semantics_status"]
         self.source_sha = metadata["source_sha256"]
@@ -505,6 +511,8 @@ class _InspectionState:
             (row.hand_mapping == self.hand_mapping, "hand mapping"),
             (metadata["hand_card_count"] == self.hand_card_count, "hand card count"),
             (metadata["hand_mapping_sha256"] == self.hand_mapping_sha, "hand mapping identity"),
+            (metadata["context_artifact_manifest_sha256"] == self.context_manifest_sha, "context artifact manifest"),
+            (metadata["weight_provenance_sha256"] == self.weight_provenance_sha, "weight provenance"),
             (metadata["context_identity_status"] == self.context_status, "context identity status"),
             (metadata["context_artifacts_verified"] == self.context_verified, "context artifact identity"),
             (metadata["weight_kind"] == self.weight_kind, "weight kind"),
@@ -518,7 +526,10 @@ class _InspectionState:
         if row.conditional_ev_units is not None:
             if self.ev_units is not None and row.conditional_ev_units != self.ev_units:
                 raise AnalysisImportError("mixed conditional-EV units in a single-context stream", line)
+            if self.ev_provenance_sha is not None and metadata["ev_provenance_sha256"] != self.ev_provenance_sha:
+                raise AnalysisImportError("mixed conditional EV provenance in a single-context stream", line)
             self.ev_units = row.conditional_ev_units
+            self.ev_provenance_sha = metadata["ev_provenance_sha256"]
 
 
 def _validate_analysis_snapshot(
@@ -612,6 +623,9 @@ def _parse_row(item: Any, line_number: int, expected_ordinal: int) -> tuple[Anal
         "weight_semantics_status": weight_semantics,
         "source_sha256": item["source_sha256"],
         "hand_mapping_sha256": item["hand_mapping_sha256"],
+        "context_artifact_manifest_sha256": item.get("context_artifact_manifest_sha256"),
+        "weight_provenance_sha256": item["weight_provenance_sha256"],
+        "ev_provenance_sha256": item.get("conditional_action_ev_provenance_sha256") if ev_available else None,
         "producer_eligibility": eligibility,
     }
 
