@@ -89,19 +89,13 @@ def _check_destination(report: PairedReachReport, destination: Path) -> None:
         raise ValueError("Choose a destination other than the source report.")
 
 
-def write_paired_selection(
-    report: PairedReachReport, path: str, indices: list[int], cancelled: Callable[[], bool]
-) -> None:
-    """Export supplied evidence only, checking the source before atomic publication."""
-    destination = Path(path)
-    _check_destination(report, destination)
+def _verify_source(report: PairedReachReport, cancelled: Callable[[], bool]) -> None:
+    _, digest = _read_report_bytes(report.path, cancelled)
+    if digest != report.sha256:
+        raise ValueError("Source changed. Reopen the report before exporting.")
 
-    def verify() -> None:
-        _, digest = _read_report_bytes(report.path, cancelled)
-        if digest != report.sha256:
-            raise ValueError("Source changed. Reopen the report before exporting.")
 
-    verify()
+def _selected_rows(report: PairedReachReport, indices: list[int], cancelled: Callable[[], bool]) -> list[dict[str, Any]]:
     selected = []
     for index in dict.fromkeys(indices):
         if cancelled():
@@ -109,32 +103,51 @@ def write_paired_selection(
         if type(index) is not int or not 0 <= index < len(report.rows):
             raise ValueError("Invalid selected row.")
         selected.append(report.rows[index])
-    result = {
-        "schema": "preflop-paired-reach-selection/v1",
-        "source_sha256": report.sha256,
-        "source_schema": report.document["schema"],
-        "certified": False,
-        "assumptions": {k: v for k, v in report.document.items() if k != "rows"},
-        "rows": selected,
-    }
-    temporary: str | None = None
+    return selected
+
+
+def _write_selection_file(result: dict[str, Any], destination: Path, cancelled: Callable[[], bool]) -> Path:
+    temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as out:
-            temporary = out.name
+            temporary = Path(out.name)
             for i, chunk in enumerate(
                 json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=2).iterencode(result)
             ):
                 if i % 1024 == 0 and cancelled():
                     raise InterruptedError()
                 out.write(chunk)
-        verify()
+        return temporary
+    except BaseException:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        raise
+
+
+def write_paired_selection(
+    report: PairedReachReport, path: str, indices: list[int], cancelled: Callable[[], bool]
+) -> None:
+    """Export supplied evidence only, checking the source before atomic publication."""
+    destination = Path(path)
+    _check_destination(report, destination)
+    _verify_source(report, cancelled)
+    result = {
+        "schema": "preflop-paired-reach-selection/v1",
+        "source_sha256": report.sha256,
+        "source_schema": report.document["schema"],
+        "certified": False,
+        "assumptions": {k: v for k, v in report.document.items() if k != "rows"},
+        "rows": _selected_rows(report, indices, cancelled),
+    }
+    temporary = _write_selection_file(result, destination, cancelled)
+    try:
+        _verify_source(report, cancelled)
         if cancelled():
             raise InterruptedError()
         _check_destination(report, destination)
         os.replace(temporary, destination)
     finally:
-        if temporary:
-            Path(temporary).unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
 
 
 class PairedJob(QThread):
