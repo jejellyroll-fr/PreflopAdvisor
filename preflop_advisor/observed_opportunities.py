@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -105,12 +106,36 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _read_json(path: Path) -> dict[str, Any]:
-    if path.stat().st_size > MAX_EXPORT_BYTES:
-        raise ValueError(f"{path.name} exceeds the {MAX_EXPORT_BYTES // (1024 * 1024)} MiB import limit")
+def _file_version(stat: os.stat_result) -> tuple[int, int, int, int, int]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _read_bounded_bytes(path: Path, cancelled: Callable[[], bool] | None) -> bytearray:
+    raw = bytearray()
+    with path.open("rb") as source:
+        before = os.fstat(source.fileno())
+        if before.st_size > MAX_EXPORT_BYTES:
+            raise ValueError(f"{path.name} exceeds the {MAX_EXPORT_BYTES} byte import limit")
+        while True:
+            if cancelled is not None and cancelled():
+                raise InterruptedError("opportunity import cancelled")
+            chunk = source.read(min(1024 * 1024, MAX_EXPORT_BYTES + 1 - len(raw)))
+            if not chunk:
+                break
+            raw.extend(chunk)
+            if len(raw) > MAX_EXPORT_BYTES:
+                raise ValueError(f"{path.name} exceeds the {MAX_EXPORT_BYTES} byte import limit")
+        after = os.fstat(source.fileno())
+    if _file_version(before) != _file_version(after) or _file_version(after) != _file_version(path.stat()):
+        raise ValueError(f"{path.name} changed during import; reopen the export")
+    return raw
+
+
+def _read_json(path: Path, cancelled: Callable[[], bool] | None = None) -> dict[str, Any]:
+    raw = _read_bounded_bytes(path, cancelled)
     try:
         value = json.loads(
-            path.read_text(encoding="utf-8"),
+            raw.decode("utf-8"),
             parse_constant=_reject_constant,
             object_pairs_hook=_unique_object,
         )
@@ -395,8 +420,8 @@ def load_opportunities(
     manifest_path = document_path.with_name("manifest.json")
     if document_path.name != "opportunities.json":
         raise ValueError("choose the FPDB opportunities.json file; manifest.json must be beside it")
-    document = _read_json(document_path)
-    manifest = _read_json(manifest_path)
+    document = _read_json(document_path, cancelled)
+    manifest = _read_json(manifest_path, cancelled)
     total = len(document.get("decisions", []))
     rows = _validate(document, manifest, cancelled, progress)
     for generation in generations_of(matcher):

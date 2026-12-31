@@ -2,10 +2,12 @@
 
 import hashlib
 import json
+import sys
 from copy import deepcopy
 
 import pytest
 
+from preflop_advisor import observed_opportunities
 from preflop_advisor.hand_review import NodeMatcher
 from preflop_advisor.observed_opportunities import load_opportunities
 
@@ -157,6 +159,66 @@ def test_large_import_can_be_cancelled_between_decision_batches(tmp_path) -> Non
 
     with pytest.raises(InterruptedError, match="cancelled"):
         load_opportunities(path, NodeMatcher([]), cancelled=lambda: True)
+
+
+def test_import_bounds_reads_even_if_file_grows(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "opportunities.json"
+    path.write_bytes(b"{}")
+    monkeypatch.setattr(observed_opportunities, "MAX_EXPORT_BYTES", 64)
+    grown = False
+
+    def grow():
+        nonlocal grown
+        if not grown:
+            with path.open("ab") as output:
+                output.write(b" " * 100)
+            grown = True
+        return False
+
+    with pytest.raises(ValueError, match="64 byte import limit"):
+        observed_opportunities._read_json(path, grow)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows may deny replacing an open file")
+def test_import_rejects_replaced_file_during_read(tmp_path) -> None:
+    path = tmp_path / "opportunities.json"
+    path.write_text('{"value": 1}', encoding="utf-8")
+    calls = 0
+
+    def replace_file():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            replacement = tmp_path / "replacement.json"
+            replacement.write_text('{"value": 2}', encoding="utf-8")
+            replacement.replace(path)
+        return False
+
+    with pytest.raises(ValueError, match="changed during import"):
+        observed_opportunities._read_json(path, replace_file)
+
+
+def test_import_rejects_in_place_change_during_read(tmp_path) -> None:
+    path = tmp_path / "opportunities.json"
+    path.write_text('{"value": 1}', encoding="utf-8")
+    calls = 0
+
+    def modify_file():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            path.write_text('{"value": 200}', encoding="utf-8")
+        return False
+
+    with pytest.raises(ValueError, match="changed during import"):
+        observed_opportunities._read_json(path, modify_file)
+
+
+def test_import_can_cancel_before_reading(tmp_path) -> None:
+    path = tmp_path / "opportunities.json"
+    path.write_text("{}", encoding="utf-8")
+    with pytest.raises(InterruptedError, match="cancelled"):
+        observed_opportunities._read_json(path, lambda: True)
 
 
 def test_import_can_cancel_during_reference_construction(tmp_path, monkeypatch) -> None:
