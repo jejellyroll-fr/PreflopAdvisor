@@ -112,6 +112,10 @@ def _exclusion_reason(comparison: str, generation: object, entry: ReviewedDecisi
         return "source_completion_unverified"
     if not generation.economic_eligible:
         return "source_context_unverified"
+    if entry.generation_identity is None:
+        return "review_generation_unverified"
+    if entry.generation_identity != generation.identity:
+        return "review_generation_mismatch"
     if not legal:
         return "legal_actions_unavailable"
     issue = distribution_issue(entry.mix, legal)
@@ -152,8 +156,8 @@ def _reference_row(
     return {
         "row_reference": row_reference(digest, hand_id, identity[1]),
         "action_index": entry.decision.index,
-        "generation": pinned.identity if pinned else None,
-        "context_id": pinned.context_id if pinned else None,
+        "generation": entry.generation_identity,
+        "context_id": pinned.context_id if pinned and pinned.identity == entry.generation_identity else None,
         "compatibility": comparison,
         "frequency_eligible": eligible,
         "ev_eligible": eligible and entry.ev_loss_bb is not None,
