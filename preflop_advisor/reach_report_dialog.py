@@ -78,30 +78,47 @@ def _ev_text(values: tuple[tuple[str, float], ...] | None) -> str:
     return " / ".join(f"{action} {value:.6g}" for action, value in values or ()) or "Unavailable"
 
 
-def _values(row: dict[str, Any]) -> tuple[Any, ...]:
-    identity = row["identity"]
-    actions = " / ".join(f"{a} {f:.1%}" for a, f in zip(identity["actions"], row["frequencies"], strict=True))
+def _coverage_label(row: dict[str, Any]) -> str:
+    if row.get("sampled") is True:
+        return "Sampled"
+    if row.get("sampled") is False:
+        return "Exact"
+    return "Unknown"
+
+
+def _action_frequencies(row: dict[str, Any]) -> str:
+    return " / ".join(
+        f"{action} {frequency:.1%}"
+        for action, frequency in zip(row["identity"]["actions"], row["frequencies"], strict=True)
+    )
+
+
+def _action_evs(row: dict[str, Any]) -> str:
     ev = row.get("ev")
-    evs = (
-        " / ".join(f"{a} {v:.6g}" for a, v in zip(identity["actions"], ev, strict=True))
-        if ev is not None
-        else "Unavailable"
-    )
-    coverage = "Sampled" if row.get("sampled") is True else "Exact" if row.get("sampled") is False else "Unknown"
-    return (
-        str(row["id"]),
-        _board(identity["board"]),
-        identity["actor"],
-        identity["street"],
-        _line(identity),
-        actions,
-        row["reach"],
-        row["exposure"],
-        coverage,
-        identity["generation"],
-        evs,
-        identity["utility"],
-    )
+    if ev is None:
+        return "Unavailable"
+    return " / ".join(f"{action} {value:.6g}" for action, value in zip(row["identity"]["actions"], ev, strict=True))
+
+
+_CELL_READERS: tuple[Callable[[dict[str, Any]], Any], ...] = (
+    lambda row: str(row["id"]),
+    lambda row: _board(row["identity"]["board"]),
+    lambda row: row["identity"]["actor"],
+    lambda row: row["identity"]["street"],
+    lambda row: _line(row["identity"]),
+    _action_frequencies,
+    lambda row: row["reach"],
+    lambda row: row["exposure"],
+    _coverage_label,
+    lambda row: row["identity"]["generation"],
+    _action_evs,
+    lambda row: row["identity"]["utility"],
+)
+
+
+def _cell_value(row: dict[str, Any], column: int) -> Any:
+    """Format only the requested cell as Qt paints or sorts the virtual table."""
+    return _CELL_READERS[column](row) if 0 <= column < len(_CELL_READERS) else None
 
 
 class ReachModel(QAbstractTableModel):
@@ -128,7 +145,7 @@ class ReachModel(QAbstractTableModel):
             if role == SORT:
                 return -1.0 if deviation is None else deviation
             return "Unavailable" if deviation is None else f"{deviation:.2f}"
-        value = _values(self.report.rows[index.row()])[index.column()]
+        value = _cell_value(self.report.rows[index.row()], index.column())
         if role == DISPLAY and index.column() in (6, 7):
             return f"{value:.6g}"
         return value
@@ -159,9 +176,13 @@ class ReachFilter(QSortFilterProxyModel):
             return False
         if self.texture and self.texture not in record["textures"]:
             return False
+        if not self.change and not self.search:
+            return True
         changes = board_changes(identity["board"])
         if self.change and self.change not in changes:
             return False
+        if not self.search:
+            return True
         text = _search_text(record, changes)
         return all(term in text.lower() for term in self.search.lower().split())
 
