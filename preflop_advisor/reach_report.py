@@ -29,6 +29,13 @@ class ReachSummary:
     conditional_evs: tuple[tuple[str, float], ...] | None
 
 
+def _source_index(index: int, count: int) -> int:
+    """Reject invalid identities before indexing, including Python's negative indices."""
+    if type(index) is not int or not 0 <= index < count:
+        raise ValueError("selection contains an invalid source row index")
+    return index
+
+
 @dataclass(frozen=True)
 class ReachReport:
     path: Path
@@ -44,11 +51,12 @@ class ReachReport:
         """Summarize selected rows using exposure, retaining partial EV coverage."""
         if indices is None:
             return self.full_summary
-        return _summarize_rows(tuple(self.rows[i] for i in dict.fromkeys(indices)))
+        selected = dict.fromkeys(_source_index(i, len(self.rows)) for i in indices)
+        return _summarize_rows(tuple(self.rows[i] for i in selected))
 
     def deviation_pp(self, index: int) -> float | None:
         """Maximum action-frequency difference from the report's weighted mean."""
-        row = self.rows[index]
+        row = self.rows[_source_index(index, len(self.rows))]
         baseline = self.document.get("frequencies")
         if row["exposure"] <= 0 or baseline is None:
             return None
@@ -79,9 +87,7 @@ class ReachReport:
 
     def selection(self, indices: list[int]) -> dict[str, Any]:
         """Preserve producer assumptions and original identities in a local selection."""
-        if any(type(index) is not int or not 0 <= index < len(self.rows) for index in indices):
-            raise ValueError("selection contains an invalid source row index")
-        selected = list(dict.fromkeys(indices))
+        selected = list(dict.fromkeys(_source_index(index, len(self.rows)) for index in indices))
         summary = self.summary(selected)
         return {
             "schema": SELECTION_SCHEMA,

@@ -394,6 +394,20 @@ def test_unstable_file_fallback_is_explicitly_unavailable(small_tree, tree_confi
     assert processor.last_diagnostic == "Range files did not stabilize; this decision is unavailable."
 
 
+def test_exhausted_reads_without_a_specific_diagnostic_fail_closed(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
+    attempts = []
+
+    def unavailable(*args):
+        attempts.append(args)
+        return False, []
+
+    monkeypatch.setattr(processor, "_read_file_decision", unavailable)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert len(attempts) == 3
+    assert processor.last_diagnostic == "Range files did not stabilize; this decision is unavailable."
+
+
 @pytest.mark.parametrize("use_database", ["no", "yes"])
 def test_partially_reexported_distribution_is_unavailable_until_complete(small_tree, tree_configs, use_database):
     folder = Path(small_tree)
@@ -1206,6 +1220,21 @@ def test_reading_through_the_store_agrees_with_reading_the_files(tmp_path, hu_tr
         )
 
 
+def test_synthetic_store_and_files_agree_across_nodes(synthetic_tree, tree_configs):
+    """The mutation sandbox builds its own tree instead of relying on repository ranges."""
+    from_files = ActionProcessor(HU_POSITIONS, dict(synthetic_tree), dict(tree_configs))
+    from_store = ActionProcessor(HU_POSITIONS, dict(synthetic_tree), dict(tree_configs) | {"usedatabase": "yes"})
+    assert from_store.store is not None
+    for position, actions in (
+        ("SB", []),
+        ("BB", [("SB", "Raise")]),
+        ("SB", [("SB", "Raise"), ("BB", "Raise100")]),
+    ):
+        expected = from_files.get_results(REFERENCE_HAND, actions, position)
+        assert expected, (position, actions)
+        assert from_store.get_results(REFERENCE_HAND, actions, position) == expected
+
+
 def test_a_database_failing_mid_session_falls_back_to_the_range_files(tmp_path, hu_tree, tree_configs):
     """The files it was built from are still there, so a broken database costs nothing.
 
@@ -1641,3 +1670,46 @@ def test_unstable_source_configuration_requires_full_fingerprint(small_tree, tre
 
     monkeypatch.setattr(processor, "get_filename", filename)
     assert processor._explicit_source_names([], "SB") is None
+
+
+@pytest.mark.parametrize("change", ["stable", "before", "after", "unreadable"])
+def test_full_fingerprint_guards_store_reads_without_explicit_source_names(
+    small_tree, tree_configs, monkeypatch, change
+):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+    assert processor.store is not None
+    store = processor.store
+    sequences = processor.action_sequences_at([], "SB")
+    calls = []
+
+    def fingerprint(path, ending):
+        assert path == processor.path and ending == processor.ending
+        if change == "unreadable":
+            raise OSError("unavailable")
+        if change == "before" or (change == "after" and calls):
+            return "changed"
+        return store.fingerprint
+
+    lookup = store.lookup_hands
+
+    def read(requests):
+        calls.append(True)
+        return lookup(requests)
+
+    monkeypatch.setattr(sqlite_store, "tree_fingerprint", fingerprint)
+    monkeypatch.setattr(store, "lookup_hands", read)
+    handled, rows = processor._read_store_decision(store, sequences, REFERENCE_HAND, True, None)
+    assert handled == (change == "stable")
+    assert bool(rows) == (change == "stable")
+    assert len(calls) == int(change in ("stable", "after"))
+
+
+def test_store_cannot_publish_a_truncated_batch(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+    assert processor.store is not None
+    store = processor.store
+    sequences = processor.action_sequences_at([], "SB")
+    assert len(sequences) > 1
+    monkeypatch.setattr(store, "lookup_hands", lambda requests: [(0.25, -100.0)])
+    with pytest.raises(ValueError, match="shorter"):
+        processor._read_store_decision(store, sequences, REFERENCE_HAND, True, None)

@@ -1,49 +1,18 @@
 """Publication contract tests using synthetic Monker exports."""
 
-import hashlib
-
 import pytest
 
 from preflop_advisor.scoring import strategy_issue
 from preflop_advisor.strategy import node_for, provider_for
 from preflop_advisor.strategy_generation import (
     GenerationError,
-    _context_id,
     current_generation,
     pin_current_generation,
     pin_monker_tree,
-    publish_generation,
 )
 
 from .conftest import REFERENCE_HAND
-
-CONTEXT = {"game": "PLO4", "seats": 6, "stack_bb": 100}
-PROVENANCE = {"format": "Monker .rng", "source": "synthetic-producer"}
-
-
-def declaration(source):
-    return {
-        "schema": "monker-complete-rng/v1",
-        "source": PROVENANCE["source"],
-        "context_id": _context_id(CONTEXT),
-        "export_id": "run-1",
-        "status": "complete",
-        "ev_policy": "required-for-all-actions",
-        "files": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in source.glob("*.rng")},
-        "nodes": {"": ["0.rng", "2.rng"]},
-    }
-
-
-def setup_source(tmp_path, first="0.25;-100", second="0.75;1500"):
-    source = tmp_path / "source"
-    source.mkdir()
-    (source / "0.rng").write_text(f"(3K)(4A)\n{first}\n", encoding="utf-8")
-    (source / "2.rng").write_text(f"(3K)(4A)\n{second}\n", encoding="utf-8")
-    return source
-
-
-def publish(source, repository, completion):
-    return publish_generation(source, repository, context=CONTEXT, provenance=PROVENANCE, completion=completion)
+from .publication_fixtures import declaration, publish, setup_source
 
 
 def test_declared_complete_publication_is_pinned_and_legacy_is_not(tmp_path):
@@ -240,6 +209,55 @@ def test_pinned_processor_discards_sqlite_rows_if_publication_moves_during_read(
     monkeypatch.setattr(processor.store, "lookup_hands", changing_lookup)
     assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
     assert "2.rng" in (processor.last_diagnostic or "")
+
+
+@pytest.mark.parametrize("change_during_read", [False, True])
+def test_pinned_store_refuses_changed_generation_without_file_fallback(
+    tmp_path, tree_configs, monkeypatch, change_during_read
+):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    configs = {**dict(tree_configs), "UseDatabase": "yes"}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    processor = provider.processor
+    assert provider.generation is not None and processor.store is not None
+    store = processor.store
+    sequences = processor.action_sequences_at(
+        [], "SB", node_index=processor._nodes, range_filenames=processor._file_names
+    )
+    changed = provider.generation.directory / "2.rng"
+    lookup = store.lookup_hands
+    calls = []
+
+    def changing_lookup(requests):
+        calls.append(True)
+        rows = lookup(requests)
+        changed.write_text("changed", encoding="utf-8")
+        return rows
+
+    monkeypatch.setattr(store, "lookup_hands", changing_lookup)
+    if not change_during_read:
+        changed.write_text("changed", encoding="utf-8")
+    handled, rows = processor._read_store_decision(store, sequences, REFERENCE_HAND, True, None)
+    assert handled and rows == []
+    assert len(calls) == int(change_during_read)
+    assert provider.generation.identity in (processor.last_diagnostic or "")
+
+
+def test_pinned_file_reader_rejects_partial_distribution_when_completeness_is_required(tmp_path, tree_configs):
+    source = setup_source(tmp_path, "1.0;-100", "1.0;1500")
+    (source / "2.rng").write_text("AAAA\n1.0;1500\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    publish(source, repository, None)
+    tree, generation = pin_monker_tree(
+        {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
+    )
+    assert generation is not None
+    processor = provider_for(tree, dict(tree_configs) | {"usedatabase": "no"}).processor
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert "Missing hand rows" in (processor.last_diagnostic or "")
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=False)
 
 
 @pytest.mark.parametrize("use_database", ["yes", "no"])
