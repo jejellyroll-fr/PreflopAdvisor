@@ -10,6 +10,32 @@ from preflop_advisor import reach_report_dialog as view
 from preflop_advisor.reach_report import load_reach_report
 
 
+def test_virtual_cell_readers_preserve_all_columns():
+    golden = Path(__file__).parent / "fixtures/poker-eval/reach/flop-jobs-v1.json"
+    row = dict(load_reach_report(golden).rows[0], sampled=True, ev=[-1.0, 2.0])
+    identity = row["identity"]
+    expected = (
+        str(row["id"]),
+        view._board(identity["board"]),
+        identity["actor"],
+        identity["street"],
+        view._line(identity),
+        " / ".join(f"{a} {f:.1%}" for a, f in zip(identity["actions"], row["frequencies"], strict=True)),
+        row["reach"],
+        row["exposure"],
+        "Sampled",
+        identity["generation"],
+        f'{identity["actions"][0]} -1 / {identity["actions"][1]} 2',
+        identity["utility"],
+    )
+    assert tuple(view._cell_value(row, column) for column in range(len(expected))) == expected
+    assert view._cell_value(row, -1) is None
+    assert view._cell_value(row, len(expected)) is None
+    assert view._coverage_label(dict(row, sampled=False)) == "Exact"
+    assert view._coverage_label(dict(row, sampled=None)) == "Unknown"
+    assert view._action_evs(dict(row, ev=None)) == "Unavailable"
+
+
 def test_virtual_cells_and_unfiltered_rows_do_not_compute_board_details(qtbot, monkeypatch):
     golden = Path(__file__).parent / "fixtures/poker-eval/reach/flop-jobs-v1.json"
     report = load_reach_report(golden)

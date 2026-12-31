@@ -86,30 +86,39 @@ def _coverage_label(row: dict[str, Any]) -> str:
     return "Unknown"
 
 
+def _action_frequencies(row: dict[str, Any]) -> str:
+    return " / ".join(
+        f"{action} {frequency:.1%}"
+        for action, frequency in zip(row["identity"]["actions"], row["frequencies"], strict=True)
+    )
+
+
+def _action_evs(row: dict[str, Any]) -> str:
+    ev = row.get("ev")
+    if ev is None:
+        return "Unavailable"
+    return " / ".join(f"{action} {value:.6g}" for action, value in zip(row["identity"]["actions"], ev, strict=True))
+
+
+_CELL_READERS: tuple[Callable[[dict[str, Any]], Any], ...] = (
+    lambda row: str(row["id"]),
+    lambda row: _board(row["identity"]["board"]),
+    lambda row: row["identity"]["actor"],
+    lambda row: row["identity"]["street"],
+    lambda row: _line(row["identity"]),
+    _action_frequencies,
+    lambda row: row["reach"],
+    lambda row: row["exposure"],
+    _coverage_label,
+    lambda row: row["identity"]["generation"],
+    _action_evs,
+    lambda row: row["identity"]["utility"],
+)
+
+
 def _cell_value(row: dict[str, Any], column: int) -> Any:
     """Format only the requested cell as Qt paints or sorts the virtual table."""
-    identity = row["identity"]
-    if column == 0:
-        return str(row["id"])
-    if column == 1:
-        return _board(identity["board"])
-    if column == 4:
-        return _line(identity)
-    if column == 5:
-        return " / ".join(f"{a} {f:.1%}" for a, f in zip(identity["actions"], row["frequencies"], strict=True))
-    if column in (6, 7):
-        return row["reach" if column == 6 else "exposure"]
-    if column == 8:
-        return _coverage_label(row)
-    if column == 10:
-        ev = row.get("ev")
-        return (
-            " / ".join(f"{a} {v:.6g}" for a, v in zip(identity["actions"], ev, strict=True))
-            if ev is not None
-            else "Unavailable"
-        )
-    identity_field = {2: "actor", 3: "street", 9: "generation", 11: "utility"}.get(column)
-    return identity.get(identity_field) if identity_field else None
+    return _CELL_READERS[column](row) if 0 <= column < len(_CELL_READERS) else None
 
 
 class ReachModel(QAbstractTableModel):
