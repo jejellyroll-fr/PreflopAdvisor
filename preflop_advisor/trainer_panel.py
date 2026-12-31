@@ -100,6 +100,27 @@ ANY_FAMILY = "Any line"
 ANY_CLASS = "Any hand"
 
 
+def _apply_study_key_identity(
+    context: dict[str, Any], recorded: StudyGenerationContext | None, logical: bool, published: bool
+) -> None:
+    """Apply recorded provenance or retain only the logical request identity."""
+    if recorded is not None:
+        identity = f"{recorded.generation_id}:{recorded.manifest_digest}"
+        context.update(
+            generation=identity,
+            strategy_revision=identity,
+            economic_context_id=recorded.context_id,
+            identity_status=recorded.validator_status,
+            provider_directory=recorded.provider_directory,
+            source=recorded.source,
+        )
+    if logical:
+        for field in ("strategy_revision", "economic_context_id", "identity_status", "provider_directory", "source"):
+            context.pop(field, None)
+        if published:
+            context["generation"] = "published"
+
+
 class TrainerPanel(QWidget):
     """One question at a time, with the session's running tally beside it."""
 
@@ -1005,21 +1026,7 @@ class TrainerPanel(QWidget):
         if not legacy:
             context["provider_directory"] = str(self.study_generation.directory) if self.study_generation else None
             context["source"] = self.study_generation.source if self.study_generation else None
-        if recorded is not None:
-            identity = f"{recorded.generation_id}:{recorded.manifest_digest}"
-            context.update(
-                generation=identity,
-                strategy_revision=identity,
-                economic_context_id=recorded.context_id,
-                identity_status=recorded.validator_status,
-                provider_directory=recorded.provider_directory,
-                source=recorded.source,
-            )
-        if logical:
-            for field in ("strategy_revision", "economic_context_id", "identity_status", "provider_directory", "source"):
-                context.pop(field, None)
-            if self.study_generation is not None:
-                context["generation"] = "published"
+        _apply_study_key_identity(context, recorded, logical, self.study_generation is not None)
         digest = hashlib.sha256(json.dumps(context, sort_keys=True).encode("utf-8")).hexdigest()
         version = "request-v1" if logical else "v1" if legacy else "v2"
         return f"trainer-study-{version}:{digest}"
