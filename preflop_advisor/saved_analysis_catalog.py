@@ -453,12 +453,24 @@ def _valid_saved_analysis(entry: SavedAnalysis) -> bool:
     )
     if not all(isinstance(value, str) for value in strings) or not entry.path or not entry.artifact_sha256:
         return False
+    return (
+        _valid_catalog_location(entry)
+        and _valid_catalog_counts(entry)
+        and _valid_catalog_dimensions(entry)
+        and _valid_catalog_evidence(entry)
+        and _valid_catalog_contexts(entry)
+    )
+
+
+def _valid_catalog_location(entry: SavedAnalysis) -> bool:
     try:
         entry.path.encode("utf-8")
     except UnicodeEncodeError:
         return False
-    if "\0" in entry.path:
-        return False
+    return "\0" not in entry.path
+
+
+def _valid_catalog_counts(entry: SavedAnalysis) -> bool:
     counts = (entry.rows, entry.rows_with_ev, entry.file_size)
     if any(type(value) is not int or value < 0 for value in counts) or entry.rows_with_ev > entry.rows:
         return False
@@ -475,17 +487,25 @@ def _valid_saved_analysis(entry: SavedAnalysis) -> bool:
         _ = entry.file_date
     except (OverflowError, OSError, ValueError):
         return False
-    if not isinstance(entry.dimensions, dict) or not all(
+    return True
+
+
+def _valid_catalog_dimensions(entry: SavedAnalysis) -> bool:
+    return isinstance(entry.dimensions, dict) and all(
         isinstance(key, str) and type(value) in (str, int) for key, value in entry.dimensions.items()
-    ):
-        return False
-    if not isinstance(entry.evidence, dict) or not all(
+    )
+
+
+def _valid_catalog_evidence(entry: SavedAnalysis) -> bool:
+    return isinstance(entry.evidence, dict) and all(
         isinstance(key, str)
         and type(value) in (str, int, float)
         and (not isinstance(value, float) or math.isfinite(value))
         for key, value in entry.evidence.items()
-    ):
-        return False
+    )
+
+
+def _valid_catalog_contexts(entry: SavedAnalysis) -> bool:
     return isinstance(entry.contexts, list) and all(
         isinstance(context, dict)
         and all(isinstance(key, str) and isinstance(value, str) for key, value in context.items())
