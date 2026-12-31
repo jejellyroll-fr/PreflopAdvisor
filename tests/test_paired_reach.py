@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QItemSelectionModel
 
-from preflop_advisor.paired_reach import load_paired_reach
+from preflop_advisor.paired_reach import load_paired_reach, paired_policy_deltas, paired_policy_distance
 from preflop_advisor.paired_reach_dialog import (
     PairedReachDialog,
     _family_key,
@@ -184,3 +184,41 @@ def test_decision_details_preserve_missing_policy_and_lock_reason():
     assert "frequency Unavailable" in second
     assert "decision reach 0.9" in second
     assert "Sampling status is not supplied" in second
+
+
+def test_policy_distance_uses_conditional_vectors_and_preserves_missing():
+    report = load_paired_reach(GOLDEN)
+    row = report.rows[0]
+    assert paired_policy_distance(row) == pytest.approx(0)
+    changed = {**row, "scenario": {**row["scenario"], "frequencies": [0.1, 0.6, 0.3]}}
+    assert paired_policy_deltas(changed) == pytest.approx((-0.3, 0, 0.3))
+    assert paired_policy_distance(changed) == pytest.approx(0.3)
+    changed["scenario"]["reach"] = 0.01
+    assert paired_policy_distance(changed) == pytest.approx(0.3)
+    missing = load_paired_reach(GOLDEN.with_name("output-missing-policy.json")).rows[1]
+    assert paired_policy_distance(missing) is None
+    assert paired_policy_deltas({**row, "baseline": None}) is None
+
+
+def test_policy_filter_sort_and_family_restore(qtbot):
+    dialog = PairedReachDialog(None)
+    qtbot.addWidget(dialog)
+    dialog.load(str(GOLDEN.with_name("output-missing-policy.json")))
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    assert dialog.proxy is not None
+    dialog.distance.setCurrentIndex(dialog.distance.findData(-1.0))
+    assert dialog.proxy.rowCount() == 1
+    dialog.table.selectRow(0)
+    assert "Policy comparison unavailable" in dialog.detail.toPlainText()
+    dialog.focus_family()
+    assert dialog.proxy.rowCount() == 2
+    dialog.leave_family()
+    assert dialog.distance.currentData() == -1.0
+    assert dialog.proxy.rowCount() == 1
+    dialog.distance.setCurrentIndex(dialog.distance.findData(0.1))
+    assert dialog.proxy.rowCount() == 0
+    dialog.distance.setCurrentIndex(0)
+    dialog.table.sortByColumn(7, __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.SortOrder.DescendingOrder)
+    assert dialog.proxy.rowCount() == 2
+    dialog.table.selectRow(0)
+    assert "Policy total variation" in dialog.detail.toPlainText()

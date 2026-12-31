@@ -25,6 +25,23 @@ class PairedReachReport:
     rows: tuple[dict[str, Any], ...]
 
 
+def paired_policy_deltas(row: dict[str, Any]) -> tuple[float, ...] | None:
+    """Return scenario minus baseline probabilities for a validated decision."""
+    baseline, scenario = row.get("baseline"), row.get("scenario")
+    if baseline is None or scenario is None:
+        return None
+    left, right = baseline.get("frequencies"), scenario.get("frequencies")
+    if left is None or right is None:
+        return None
+    return tuple(b - a for a, b in zip(left, right, strict=True))
+
+
+def paired_policy_distance(row: dict[str, Any]) -> float | None:
+    """Total variation between the two supplied conditional action policies."""
+    deltas = paired_policy_deltas(row)
+    return None if deltas is None else min(1.0, math.fsum(abs(delta) for delta in deltas) / 2)
+
+
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
