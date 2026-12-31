@@ -146,3 +146,18 @@ def test_family_focus_preserves_context_and_restores_filters(qtbot):
     assert dialog.change.currentData() == "overcard"
     assert dialog.selected_indices() == original
     assert not dialog.back.isEnabled()
+
+
+def test_return_to_family_reenables_focus_without_selection_change(qtbot):
+    dialog = PairedReachDialog(None)
+    qtbot.addWidget(dialog)
+    dialog.load(str(GOLDEN))
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    dialog.table.selectRow(0)
+    assert dialog.focus.isEnabled()
+    dialog.focus_family()
+    assert not dialog.focus.isEnabled()
+    dialog.leave_family()
+    assert dialog.focus.isEnabled()
+    dialog.focus_family()
+    assert dialog.back.isEnabled()

@@ -424,6 +424,7 @@ class PairedReachDialog(QDialog):
         self.back.setEnabled(False)
         self.restore_focused_row()
         self.focused_index = None
+        self.selection_changed()
 
     def export_selected(self) -> None:
         indices = self.selected_indices()
