@@ -47,6 +47,7 @@ from .saved_analysis_catalog import (
     saved_from_publication,
     saved_from_reach,
 )
+from .saved_configuration_dialog import SavedConfigurationDialog
 from .saved_native_checkpoint import saved_from_checkpoint
 from .saved_native_turn import saved_from_native_turn
 from .settings import ConfigSource
@@ -297,6 +298,7 @@ class SavedAnalysisDialog(QDialog):
         layout.addWidget(self.details)
         buttons = QHBoxLayout()
         for label, action in (
+            ("Saved configurations…", self.browse_configurations),
             ("Index file…", self.index_file),
             ("Index publication…", self.index_publication),
             ("Index native turn…", self.index_native_turn),
@@ -322,6 +324,10 @@ class SavedAnalysisDialog(QDialog):
         layout.addWidget(self.status)
         self.update_filter_fields()
         self.refresh()
+
+    def browse_configurations(self) -> None:
+        """Browse existing declarations without treating them as solved artifacts."""
+        SavedConfigurationDialog(self.config, self).exec()
 
     def update_filter_fields(self) -> None:
         selected = self.filter_field.currentData()
