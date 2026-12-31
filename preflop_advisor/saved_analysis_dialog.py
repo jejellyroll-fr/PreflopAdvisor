@@ -27,7 +27,7 @@ from .config_store import LayeredConfig
 from .history import TrainingHistory
 from .native_turn_policy import NativeTurnInspection, inspect_native_turn_policy
 from .node_explorer_panel import NodeExplorerPanel
-from .poker_eval_analysis import AnalysisInspection, AnalysisRow, inspect_analysis_jsonl
+from .poker_eval_analysis import AnalysisInspection, AnalysisRow, inspect_analysis_jsonl, is_analysis_jsonl
 from .preflop_ev_diagnostics import PreflopEVDiagnostics, inspect_preflop_ev, is_preflop_ev
 from .preflop_ev_dialog import PreflopEVDialog
 from .published_explorer import PublishedExplorer, published_explorer
@@ -159,16 +159,16 @@ class AnalysisIndexJob(QThread):
                 return
             if self._run_publication():
                 return
-            if Path(self.path).suffix.lower() == ".json":
-                report = load_reach_report(self.path, cancelled=self.isInterruptionRequested)
-                if not self.isInterruptionRequested():
-                    self._complete(saved_from_reach(report, cancelled=self.isInterruptionRequested), ())
-                return
             if is_preflop_ev(self.path):
                 ev_report = inspect_preflop_ev(self.path, cancelled=self.isInterruptionRequested)
                 entry = saved_from_preflop_ev(self.path, ev_report, cancelled=self.isInterruptionRequested)
                 if not self.isInterruptionRequested():
                     self._complete(entry, ev_report if self.preview else None)
+                return
+            if Path(self.path).suffix.lower() == ".json" and not is_analysis_jsonl(self.path):
+                report = load_reach_report(self.path, cancelled=self.isInterruptionRequested)
+                if not self.isInterruptionRequested():
+                    self._complete(saved_from_reach(report, cancelled=self.isInterruptionRequested), ())
                 return
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():

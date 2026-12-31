@@ -539,6 +539,19 @@ def _parse_analysis_line(raw: bytes, line: int, expected_ordinal: int) -> tuple[
         raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line) from error
 
 
+def is_analysis_jsonl(path: str | Path) -> bool:
+    """Recognize a bounded first analysis row independently of the filename."""
+    try:
+        with Path(path).open("rb") as source:
+            raw = source.readline(MAX_ROW_BYTES + 1)
+        if len(raw) > MAX_ROW_BYTES:
+            return False
+        record = _strict_json_loads(raw.decode("utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return False
+    return isinstance(record, dict) and record.get("schema") == ANALYSIS_SCHEMA
+
+
 def _strict_json_loads(value: str) -> Any:
     def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
         result: dict[str, Any] = {}
