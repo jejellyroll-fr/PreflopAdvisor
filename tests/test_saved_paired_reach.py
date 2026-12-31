@@ -8,7 +8,12 @@ import pytest
 from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.paired_reach import load_paired_reach
 from preflop_advisor.paired_reach_dialog import PairedReachDialog
-from preflop_advisor.saved_analysis_catalog import saved_analyses, saved_from_paired_reach
+from preflop_advisor.saved_analysis_catalog import (
+    filter_analyses,
+    save_analysis,
+    saved_analyses,
+    saved_from_paired_reach,
+)
 from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
 
 GOLDEN = Path(__file__).parent / "fixtures/poker-eval/paired-reach-upstream/output.json"
@@ -60,3 +65,20 @@ def test_paired_index_cancellation_and_changed_source(tmp_path):
     shutil.copyfile(MISSING, path)
     with pytest.raises(ValueError, match="changed"):
         saved_from_paired_reach(report)
+
+
+def test_catalog_preserves_common_reference_coverage_without_inventing_values(tmp_path):
+    folder = GOLDEN.parent
+    partial = saved_from_paired_reach(load_paired_reach(folder / "output-common-scenario-missing.json"))
+    legacy = saved_from_paired_reach(load_paired_reach(GOLDEN))
+    assert partial.evidence["Common reference"] == "scenario"
+    assert partial.evidence["Common completeness"] == "Matched subset only"
+    assert partial.evidence["Matched exposure"] == pytest.approx(0.01)
+    assert legacy.evidence["Common reference"] == "Unavailable"
+    assert "Matched exposure" not in legacy.evidence
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    save_analysis(config, partial)
+    save_analysis(config, legacy)
+    restored = saved_analyses(config)
+    assert filter_analyses(restored, {"evidence:Common completeness": "Matched subset only"}) == [partial]
+    assert filter_analyses(restored, {"evidence:Common reference": "Unavailable"}) == [legacy]
