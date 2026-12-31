@@ -1,5 +1,10 @@
 """Contract tests for the interleaved decision benchmark."""
 
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -29,6 +34,37 @@ def test_invalid_measurement_settings_are_rejected_before_copying(tmp_path):
 def test_non_repository_is_rejected(tmp_path):
     with pytest.raises(ValueError, match="worktree"):
         revision(tmp_path)
+
+
+def test_worker_imports_reader_from_selected_worktree(tmp_path):
+    root = tmp_path / "selected"
+    package = root / "preflop_advisor"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "config.ini").write_text("[TreeReader]\nusedatabase = yes\n", encoding="utf-8")
+    (package / "tree_reader_helpers.py").write_text(
+        """from types import SimpleNamespace
+class ActionProcessor:
+    def __init__(self, *args):
+        self.store = SimpleNamespace(is_open=True)
+        self.last_diagnostic = None
+    def _read_store_decision(self, *args):
+        return True, [["selected reader", 1.0, 0.0]]
+    def get_results(self, *args, **kwargs):
+        return self._read_store_decision()[1]
+""",
+        encoding="utf-8",
+    )
+    script = Path(__file__).resolve().parents[1] / "scripts" / "benchmark_interleaved_decisions.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "_worker", str(root), str(tmp_path), "1", "1"],
+        cwd=tmp_path,
+        env={key: value for key, value in os.environ.items() if not key.startswith(("COV_CORE_", "COVERAGE_"))},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(result.stdout)["decision"] == [["selected reader", 1.0, 0.0]]
 
 
 class FakeProcessor:

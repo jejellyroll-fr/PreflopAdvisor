@@ -20,6 +20,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 
 def run_order(pairs: int) -> list[str]:
     """Alternate the order of each pair to reduce ordering effects."""
@@ -209,6 +212,10 @@ def main() -> None:
         _, _, root, tree, iterations, warmup = sys.argv
         print(json.dumps(worker(Path(root), Path(tree), int(iterations), int(warmup))))
         return
+    # Importing output helpers also imports the harness package. Workers must
+    # first load preflop_advisor from the selected worktree.
+    from scripts.benchmark_outputs import validate_output_location, write_benchmark_text
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--before", type=Path, required=True)
     parser.add_argument("--after", type=Path, required=True)
@@ -218,10 +225,14 @@ def main() -> None:
     parser.add_argument("--warmup", type=int, default=50)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    try:
+        validate_output_location(args.tree, [args.output] if args.output else [])
+    except ValueError as error:
+        parser.error(str(error))
     report = compare(args.before, args.after, args.tree, args.pairs, args.iterations, args.warmup)
     rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output:
-        args.output.write_text(rendered, encoding="utf-8")
+        write_benchmark_text(args.output, rendered, source=args.tree)
     else:
         print(rendered, end="")
 

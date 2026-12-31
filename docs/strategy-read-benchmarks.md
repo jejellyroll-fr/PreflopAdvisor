@@ -1,5 +1,10 @@
 # Strategy read benchmarks
 
+Benchmark reports must be written outside the measured range tree and all
+published generations. JSON and CSV reports are replaced atomically, so a
+failed write leaves the previous report intact and hard links cannot modify
+source files.
+
 Run the offline harness from the repository root:
 
 ```sh

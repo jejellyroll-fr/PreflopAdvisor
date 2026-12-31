@@ -28,8 +28,12 @@ try:
 except ImportError:  # pragma: no cover - unavailable on Windows
     resource = None  # type: ignore[assignment]
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from preflop_advisor import sqlite_store
 from preflop_advisor.tree_reader_helpers import ActionProcessor, clear_cache
+from scripts.benchmark_outputs import benchmark_output, validate_output_location, write_benchmark_text
 
 HAND = "(3K)(4A)"
 USER_HAND = "AhKs4h3s"
@@ -99,13 +103,6 @@ def validate_run_settings(args: argparse.Namespace) -> None:
         raise ValueError("repetitions must be <=100 and warm/parallel iterations must be <=100000")
     if args.threads > 64:
         raise ValueError("threads must be <=64")
-
-
-def validate_output_location(source: Path, outputs: list[Path]) -> None:
-    """Keep generated reports outside the source range tree, including via symlinks."""
-    source = source.resolve()
-    if any(path.resolve().is_relative_to(source) for path in outputs):
-        raise ValueError("benchmark output must be outside the source tree")
 
 
 def _arguments() -> argparse.Namespace:
@@ -479,7 +476,7 @@ def write_csv_report(path: Path, report: dict[str, Any]) -> None:
         "range_files": report["corpus"]["range_files"],
         "range_bytes": report["corpus"]["range_bytes"],
     }
-    with path.open("w", encoding="utf-8", newline="") as output:
+    with benchmark_output(path, newline="") as output:
         writer = csv.DictWriter(output, fieldnames=fields)
         writer.writeheader()
         for name, metric in sorted(report["samples"].items()):
@@ -488,6 +485,7 @@ def write_csv_report(path: Path, report: dict[str, Any]) -> None:
 
 def run_benchmark(args: argparse.Namespace) -> int:
     validate_run_settings(args)
+    validate_output_location(args.tree, [p for p in (args.output, getattr(args, "csv_output", None)) if p])
     config = configparser.ConfigParser()
     config.read(Path("preflop_advisor/config.ini"))
     configs = dict(config["TreeReader"]) | {"usedatabase": "yes"}
@@ -498,7 +496,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
     rendered = json.dumps(result, indent=2, sort_keys=True)
     print(rendered)
     if args.output:
-        args.output.write_text(rendered + "\n", encoding="utf-8")
+        write_benchmark_text(args.output, rendered + "\n", source=source)
     if csv_output := getattr(args, "csv_output", None):
         write_csv_report(csv_output, result)
     return 0
