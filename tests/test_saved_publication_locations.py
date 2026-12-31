@@ -7,7 +7,7 @@ from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.saved_analysis_catalog import saved_analyses
 from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
 
-from .test_monker_distribution import declaration, publish, setup_source
+from .publication_fixtures import declaration, publish, setup_source
 
 
 def test_copied_publications_and_relocation_keep_distinct_locations(tmp_path, qtbot):
@@ -58,3 +58,8 @@ def test_copied_publications_and_relocation_keep_distinct_locations(tmp_path, qt
         entry for entry in entries if entry.artifact_sha256 == first.artifact_sha256 and entry.key != copied.key
     )
     assert relocated.path == str(moved / relative_manifest)
+    assert {(entry.path, entry.artifact_sha256) for entry in entries} == {
+        (copied.path, first.artifact_sha256),
+        (newer.path, newer.artifact_sha256),
+        (str(moved / relative_manifest), first.artifact_sha256),
+    }

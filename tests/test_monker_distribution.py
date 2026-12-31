@@ -1,49 +1,18 @@
 """Publication contract tests using synthetic Monker exports."""
 
-import hashlib
-
 import pytest
 
 from preflop_advisor.scoring import strategy_issue
 from preflop_advisor.strategy import node_for, provider_for
 from preflop_advisor.strategy_generation import (
     GenerationError,
-    _context_id,
     current_generation,
     pin_current_generation,
     pin_monker_tree,
-    publish_generation,
 )
 
 from .conftest import REFERENCE_HAND
-
-CONTEXT = {"game": "PLO4", "seats": 6, "stack_bb": 100}
-PROVENANCE = {"format": "Monker .rng", "source": "synthetic-producer"}
-
-
-def declaration(source):
-    return {
-        "schema": "monker-complete-rng/v1",
-        "source": PROVENANCE["source"],
-        "context_id": _context_id(CONTEXT),
-        "export_id": "run-1",
-        "status": "complete",
-        "ev_policy": "required-for-all-actions",
-        "files": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in source.glob("*.rng")},
-        "nodes": {"": ["0.rng", "2.rng"]},
-    }
-
-
-def setup_source(tmp_path, first="0.25;-100", second="0.75;1500"):
-    source = tmp_path / "source"
-    source.mkdir()
-    (source / "0.rng").write_text(f"(3K)(4A)\n{first}\n", encoding="utf-8")
-    (source / "2.rng").write_text(f"(3K)(4A)\n{second}\n", encoding="utf-8")
-    return source
-
-
-def publish(source, repository, completion):
-    return publish_generation(source, repository, context=CONTEXT, provenance=PROVENANCE, completion=completion)
+from .publication_fixtures import declaration, publish, setup_source
 
 
 def test_declared_complete_publication_is_pinned_and_legacy_is_not(tmp_path):
