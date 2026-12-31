@@ -714,32 +714,43 @@ class ActionProcessor:
         # Cache only name construction. The store still checks each file version
         # before and after the lookup, including names absent from the inventory.
         key = (tuple(actions), position)
-        config = (self.position_list, self.valid_actions, self.raise_size_keys, self.action_codes, self.ending)
-        with self._snapshot_lock:
-            if config != self._source_names_config:
-                self._source_names_cache.clear()
-                self._source_names_config = (
-                    self.position_list.copy(),
-                    self.valid_actions.copy(),
-                    self.raise_size_keys.copy(),
-                    self.action_codes.copy(),
-                    self.ending,
-                )
-            cached = self._source_names_cache.get(key)
-            if cached is not None:
+        for _ in range(_DECISION_READ_ATTEMPTS):
+            with self._snapshot_lock:
+                config = self._source_names_configuration()
+                if config != self._source_names_config:
+                    self._source_names_cache.clear()
+                    self._source_names_config = (
+                        self.position_list.copy(),
+                        self.valid_actions.copy(),
+                        self.raise_size_keys.copy(),
+                        self.action_codes.copy(),
+                        self.ending,
+                    )
+                snapshot = self._source_names_config
+                cached = self._source_names_cache.get(key)
+                if cached is not None:
+                    self._source_names_cache.move_to_end(key)
+                    return cached
+            prefix = self.get_action_sequence(actions)
+            names = [
+                self.get_filename(self.get_action_sequence([*prefix, candidate]))
+                for candidate in self._action_candidates(position)
+            ]
+            with self._snapshot_lock:
+                # Another reader may have invalidated the cache while we built
+                # the names. Never publish or use a mixed configuration.
+                if snapshot != self._source_names_config or snapshot != self._source_names_configuration():
+                    continue
+                self._source_names_cache[key] = names
                 self._source_names_cache.move_to_end(key)
-                return cached
-        prefix = self.get_action_sequence(actions)
-        names = [
-            self.get_filename(self.get_action_sequence([*prefix, candidate]))
-            for candidate in self._action_candidates(position)
-        ]
-        with self._snapshot_lock:
-            self._source_names_cache[key] = names
-            self._source_names_cache.move_to_end(key)
-            if len(self._source_names_cache) > 256:
-                self._source_names_cache.popitem(last=False)
-        return names
+                if len(self._source_names_cache) > 256:
+                    self._source_names_cache.popitem(last=False)
+                return names
+        # A changing configuration cannot safely use the per-file shortcut.
+        return None
+
+    def _source_names_configuration(self) -> tuple[Any, ...]:
+        return self.position_list, self.valid_actions, self.raise_size_keys, self.action_codes, self.ending
 
     def find_valid_raise_sizes(
         self, full_action_sequence: ActionSequence, node_index: set[str] | None = None

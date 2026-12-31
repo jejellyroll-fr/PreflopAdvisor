@@ -1604,3 +1604,40 @@ def test_explicit_source_name_cache_tracks_reader_configuration(small_tree, tree
     processor.action_codes["fold"] = "999"
     assert processor._explicit_source_names([], "SB") != names
     assert len(calls) > count
+
+
+def test_inflight_source_names_cannot_overwrite_a_new_configuration(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+    entered, release = threading.Event(), threading.Event()
+    original = processor.get_filename
+
+    def filename(sequence):
+        result = original(sequence)
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(processor, "get_filename", filename)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(processor._explicit_source_names, [], "SB")
+        try:
+            assert entered.wait(5)
+            processor.action_codes["fold"] = "999"
+            current = processor._explicit_source_names([], "SB")
+        finally:
+            release.set()
+        assert first.result(timeout=5) == current
+    assert processor._explicit_source_names([], "SB") == current
+
+
+def test_unstable_source_configuration_requires_full_fingerprint(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "yes"})
+    original = processor.get_filename
+
+    def filename(sequence):
+        processor.action_codes["fold"] = str(int(processor.action_codes["fold"]) + 1)
+        return original(sequence)
+
+    monkeypatch.setattr(processor, "get_filename", filename)
+    assert processor._explicit_source_names([], "SB") is None
