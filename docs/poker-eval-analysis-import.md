@@ -138,6 +138,11 @@ artifact, a frequency-only row or an abstraction key receives no pilot
 evidence. Production certification still requires independently verified
 context, units, action ordering, reach and EV provenance.
 
+The saved-analysis catalogue retains this scoped display comparison and its
+oracle digest for the byte-identical fixture. It lists the independent
+limitations for weighted summaries, grading and navigation separately.
+Other artifacts receive no independent pilot evidence.
+
 ## Bounded native turn policy inspection
 
 The separate read-only inspector supports the poker-eval
