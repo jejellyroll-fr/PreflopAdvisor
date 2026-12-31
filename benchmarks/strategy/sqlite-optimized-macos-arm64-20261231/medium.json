@@ -1,0 +1,181 @@
+{
+  "corpus": {
+    "fingerprint": "460d0356eadbeeed5042b7e7053855800a24ebf4e7faadcfb6e5c97436a4bb56",
+    "path": "temporary-copy/medium",
+    "range_bytes": 5856577,
+    "range_files": 12
+  },
+  "environment": {
+    "cpu_count": 10,
+    "cpu_model": "Apple M5",
+    "host_class": "local-macos-arm64",
+    "machine": "arm64",
+    "os": "macOS-27.0.1-arm64-arm-64bit",
+    "processor": "arm",
+    "python": "3.12.14",
+    "sqlite": "3.53.1",
+    "threads": 8
+  },
+  "limitations": [
+    "Only the supplied corpus is measured; unavailable size tiers are not synthesized.",
+    "RSS high-water uses resource.getrusage and is supported on Linux/macOS, not Windows.",
+    "P95/P99 are omitted for metrics with fewer than 100 samples.",
+    "RSS is process-wide peak; tracemalloc excludes native SQLite allocations."
+  ],
+  "revision": "c97026bb046b62ad04682eb87472d88e056134d7",
+  "samples": {
+    "cold_build_cpu_ms": {
+      "mad": 3.337,
+      "median": 709.365,
+      "n": 3,
+      "p95": null,
+      "p99": null,
+      "unit": "ms"
+    },
+    "cold_build_ms": {
+      "mad": 11.9509,
+      "median": 765.7288,
+      "n": 3,
+      "p95": null,
+      "p99": null,
+      "unit": "ms"
+    },
+    "complete_decision_ms": {
+      "mad": 0.0084,
+      "median": 0.0461,
+      "n": 300,
+      "p95": 0.1024,
+      "p99": 0.1703,
+      "unit": "ms"
+    },
+    "decision_cpu_ms_per_repetition": {
+      "mad": 2.527,
+      "median": 6.603,
+      "n": 3,
+      "p95": null,
+      "p99": null,
+      "unit": "ms"
+    },
+    "file_fallback_decision_ms": {
+      "mad": 0.0303,
+      "median": 0.2069,
+      "n": 300,
+      "p95": 0.5375,
+      "p99": 0.7147,
+      "unit": "ms"
+    },
+    "file_fallback_reads_ms": {
+      "mad": 0.0066,
+      "median": 0.0632,
+      "n": 300,
+      "p95": 0.1806,
+      "p99": 4.602,
+      "unit": "ms"
+    },
+    "file_fallback_two_fingerprints_ms": {
+      "mad": 0.0202,
+      "median": 0.1304,
+      "n": 300,
+      "p95": 0.3351,
+      "p99": 0.4209,
+      "unit": "ms"
+    },
+    "invalidation_ms": {
+      "mad": 0.0097,
+      "median": 0.1096,
+      "n": 3,
+      "p95": null,
+      "p99": null,
+      "unit": "ms"
+    },
+    "parallel_cpu_ms_per_repetition": {
+      "mad": 0.438,
+      "median": 9.439,
+      "n": 3,
+      "p95": null,
+      "p99": null,
+      "unit": "ms"
+    },
+    "parallel_decision_ms": {
+      "mad": 0.0023,
+      "median": 0.1193,
+      "n": 3,
+      "p95": null,
+      "p99": null,
+      "unit": "ms"
+    },
+    "parallel_latency_ms": {
+      "mad": 0.0192,
+      "median": 0.1041,
+      "n": 240,
+      "p95": 2.0157,
+      "p99": 4.1738,
+      "unit": "ms"
+    },
+    "parallel_lock_wait_us": {
+      "mad": 0.084,
+      "median": 0.25,
+      "n": 240,
+      "p95": 1128.958,
+      "p99": 3163.25,
+      "unit": "microseconds"
+    },
+    "parallel_throughput_decisions_per_second": {
+      "mad": 165.8886,
+      "median": 8380.4735,
+      "n": 3,
+      "p95": null,
+      "p99": null,
+      "unit": "decisions/second"
+    },
+    "process_rss_peak_bytes": {
+      "baseline_bytes": 27475968,
+      "delta_bytes": 17367040,
+      "scope": "whole benchmark process peak; not attributed per phase",
+      "unit": "bytes",
+      "value": 44843008
+    },
+    "python_tracemalloc_peak_bytes": {
+      "mad": 45.0,
+      "median": 30653.0,
+      "n": 3,
+      "p95": null,
+      "p99": null,
+      "unit": "bytes"
+    },
+    "rebuild_ms": {
+      "mad": 5.0241,
+      "median": 858.4571,
+      "n": 3,
+      "p95": null,
+      "p99": null,
+      "unit": "ms"
+    },
+    "serial_lock_wait_us": {
+      "mad": 0.043,
+      "median": 0.166,
+      "n": 603,
+      "p95": 0.25,
+      "p99": 0.375,
+      "unit": "microseconds"
+    },
+    "warm_lookup_ms": {
+      "mad": 0.0004,
+      "median": 0.0095,
+      "n": 300,
+      "p95": 0.0107,
+      "p99": 0.0139,
+      "unit": "ms"
+    }
+  },
+  "schema": "preflopadvisor-strategy-benchmark/v1",
+  "settings": {
+    "cache_state": "isolated-cold-and-warm",
+    "hand": "AhKs4h3s",
+    "parallel_iterations": 80,
+    "repetitions": 3,
+    "threads": 8,
+    "warm_iterations": 100
+  },
+  "working_tree_dirty": false
+}

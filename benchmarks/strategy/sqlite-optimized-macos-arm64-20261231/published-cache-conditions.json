@@ -1,0 +1,20 @@
+{
+  "revision": "c97026bb046b62ad04682eb87472d88e056134d7",
+  "host_class": "local-arm64",
+  "tier_host_class": "local-macos-arm64",
+  "host_identity": "Apple M5, macOS 27.0.1, Python 3.12.14, SQLite 3.53.1",
+  "cache_state": {
+    "cold_build": "Private cache directory removed before opening each store",
+    "warm_reopen": "In-process stores cleared after cold build, then reopened against the same private cache",
+    "lookup": "Repeated reads from the reopened store"
+  },
+  "measurement_script": "scripts/benchmark_published_cache.py",
+  "arguments": [
+    "--host-class",
+    "local-arm64",
+    "--repetitions",
+    "5",
+    "--lookups",
+    "1000"
+  ]
+}
