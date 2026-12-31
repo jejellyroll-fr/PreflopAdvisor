@@ -28,9 +28,10 @@ def test_replay_checks_bytes_and_never_promotes_capabilities(tmp_path, monkeypat
     inputs = inputs_at(tmp_path)
     commands = []
 
-    def replay(command, timeout, cancelled):
+    def replay(command, timeout, cancelled, *, cwd):
         commands.append(command)
         assert timeout == 60 and cancelled is None
+        assert cwd == inputs.context_artifacts.resolve().parent
         shutil.copyfile(path, command[command.index("--analysis-jsonl") + 1])
 
     monkeypatch.setattr(poker_eval_replay, "_run_producer", replay)
@@ -46,7 +47,7 @@ def test_replay_checks_bytes_and_never_promotes_capabilities(tmp_path, monkeypat
     with pytest.raises(AnalysisImportError, match="does not match"):
         inspection.weighted_summary(replay=replace(proof, analysis_sha256="0" * 64))
 
-    def changed(command, *_args):
+    def changed(command, *_args, **_kwargs):
         output = Path(command[command.index("--analysis-jsonl") + 1])
         data = json.loads(path.read_text())
         data["reach_weight"] = 0.4
@@ -56,7 +57,7 @@ def test_replay_checks_bytes_and_never_promotes_capabilities(tmp_path, monkeypat
     with pytest.raises(AnalysisImportError, match="differs"):
         verify_analysis_replay(path, inputs)
 
-    def replaced_tool(command, *_args):
+    def replaced_tool(command, *_args, **_kwargs):
         shutil.copyfile(path, command[command.index("--analysis-jsonl") + 1])
         inputs.tool.write_bytes(b"changed producer")
 
@@ -64,7 +65,7 @@ def test_replay_checks_bytes_and_never_promotes_capabilities(tmp_path, monkeypat
     with pytest.raises(AnalysisImportError, match="tool changed"):
         verify_analysis_replay(path, inputs)
 
-    def replaced_input(command, *_args):
+    def replaced_input(command, *_args, **_kwargs):
         shutil.copyfile(path, command[command.index("--analysis-jsonl") + 1])
         inputs.reach_game.write_bytes(b"changed game")
 

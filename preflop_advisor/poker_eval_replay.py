@@ -78,11 +78,19 @@ def _input_digests(inputs: ReplayInputs, cancelled: Callable[[], bool] | None) -
     return tuple((name, _file_sha256(path, cancelled)) for name, path in files if path is not None)
 
 
-def _run_producer(command: list[str], timeout: float, cancelled: Callable[[], bool] | None) -> None:
+def _run_producer(
+    command: list[str], timeout: float, cancelled: Callable[[], bool] | None, *, cwd: Path | None = None
+) -> None:
     deadline = time.monotonic() + timeout
     with tempfile.TemporaryFile() as errors:
         # The user selects the trusted executable. No shell is used.
-        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors, shell=False)  # nosec B603  # nosemgrep
+        process = subprocess.Popen(  # nosec B603  # nosemgrep
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=errors,
+            shell=False,
+            cwd=cwd,  # nosemgrep
+        )
         try:
             while True:
                 if cancelled is not None and cancelled():
@@ -158,7 +166,7 @@ def verify_analysis_replay(
         output = Path(temporary) / "analysis.jsonl"
         command = _replay_command(inputs, original.decision_context_hash, output)
         try:
-            _run_producer(command, timeout, cancelled)
+            _run_producer(command, timeout, cancelled, cwd=inputs.context_artifacts.resolve().parent)
         except InterruptedError:
             raise
         except OSError as error:
