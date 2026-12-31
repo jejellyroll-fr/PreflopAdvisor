@@ -13,7 +13,7 @@ import json
 import math
 import random
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -32,6 +32,39 @@ class StudyCandidate:
 
     item_id: str
     family: str
+
+
+@dataclass(frozen=True)
+class StudyGenerationContext:
+    """The publication and provider used to produce a resumable study."""
+
+    generation_id: str
+    manifest_digest: str
+    context_id: str
+    source: str
+    provider_directory: str
+    validator_status: str
+    source_complete: bool
+    economic_context_verified: bool = False
+
+    def __post_init__(self) -> None:
+        values = (
+            self.generation_id,
+            self.manifest_digest,
+            self.context_id,
+            self.provider_directory,
+            self.validator_status,
+        )
+        if any(not isinstance(value, str) or not value.strip() for value in values):
+            raise ValueError("Study generation context is incomplete")
+        if (
+            not isinstance(self.source, str)
+            or type(self.source_complete) is not bool
+            or type(self.economic_context_verified) is not bool
+        ):
+            raise ValueError("Study generation context is invalid")
+        if len(self.manifest_digest) != 64 or any(c not in "0123456789abcdef" for c in self.manifest_digest):
+            raise ValueError("Study generation manifest digest is invalid")
 
 
 @dataclass(frozen=True)
@@ -91,6 +124,7 @@ class StudyProgress:
     completed_at: str | None = None
     assessment_results: dict[str, tuple[float, float | None, float | None]] = field(default_factory=dict)
     mix_counts_by_item: dict[str, dict[str, int]] = field(default_factory=dict)
+    generation_context: StudyGenerationContext | None = None
 
     @classmethod
     def start(cls, assignment: StudyAssignment, policy: StudyPolicy) -> StudyProgress:
@@ -245,6 +279,7 @@ class StudyProgress:
                     for item_id, (loss, brier, mix) in sorted(self.assessment_results.items())
                 },
                 "mix_counts_by_item": self.mix_counts_by_item,
+                "generation_context": asdict(self.generation_context) if self.generation_context else None,
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -306,6 +341,12 @@ def _comparison_assignment(arms: dict[StudyPolicy, StudyProgress]) -> StudyAssig
     assignments = {progress.assignment for progress in arms.values()}
     if len(assignments) != 1:
         raise ValueError("Study arms must share one assignment and budget")
+    contexts = {progress.generation_context for progress in arms.values()}
+    if len(contexts) != 1 or None in contexts:
+        raise ValueError("Study arms must share one verified generation context")
+    context = next(iter(contexts))
+    if context is None or not context.source_complete or not context.economic_context_verified:
+        raise ValueError("Study comparison requires a complete published generation")
     return next(iter(assignments))
 
 
@@ -450,6 +491,9 @@ def _parse_study_progress(raw: object) -> StudyProgress:
         completed_at=raw["completed_at"],
         assessment_results=assessments,
         mix_counts_by_item=mix_counts,
+        generation_context=StudyGenerationContext(**raw["generation_context"])
+        if raw.get("generation_context") is not None
+        else None,
     )
 
 

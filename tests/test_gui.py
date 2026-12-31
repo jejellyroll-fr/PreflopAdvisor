@@ -313,6 +313,16 @@ def test_a_completed_study_comparison_stays_visible_when_resumed(monkeypatch, ma
     assert trainer.question_study_item_id is None
 
 
+def test_study_summary_does_not_display_invalid_saved_arms(monkeypatch, main_window):
+    trainer = main_window.trainer
+
+    def invalid_study(_key):
+        raise ValueError("Invalid saved study")
+
+    monkeypatch.setattr(trainer.history, "load_study", invalid_study)
+    assert trainer.study_comparison_summary("invalid") == ""
+
+
 def test_blind_assessment_feedback_waits_until_all_arms_finish(monkeypatch, main_window):
     trainer = main_window.trainer
     trainer.study_budget.setValue(2)

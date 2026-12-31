@@ -44,7 +44,15 @@ from .history import HistoryFilter, TrainingAnswer, TrainingHistory, canonical_h
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .practice_scoring import brier_loss
-from .practice_study import POLICIES, StudyAssignment, StudyCandidate, StudyComparison, StudyPolicy, StudyProgress
+from .practice_study import (
+    POLICIES,
+    StudyAssignment,
+    StudyCandidate,
+    StudyComparison,
+    StudyGenerationContext,
+    StudyPolicy,
+    StudyProgress,
+)
 from .scoring import SCORING_VERSION, distribution_issue
 from .settings import ConfigSource, get
 from .sizings import Sizing
@@ -65,6 +73,24 @@ CARDS_PER_GAME = {"NL": 2, "PLO": 4, "PLO8": 4, "PLO5": 5}
 TILE_HEIGHT = 120
 
 EMPTY_STATE = "Pick a tree in the Advisor tab, then deal a hand."
+
+
+def study_generation_context(generation: PinnedGeneration | None, status: str) -> StudyGenerationContext | None:
+    """Record the exact publication and provider used by a study."""
+    if generation is None:
+        return None
+    return StudyGenerationContext(
+        generation.generation_id,
+        generation.manifest_digest,
+        generation.context_id,
+        generation.source,
+        str(generation.directory),
+        status,
+        generation.source_complete,
+        generation.economic_eligible,
+    )
+
+
 #: Chooser entry standing for the whole catalogue.
 ANY_SPOT = "Any situation"
 #: Labels of the filter bar's list entries that stand for "no restriction".
@@ -949,7 +975,7 @@ class TrainerPanel(QWidget):
         )
         return selected
 
-    def study_context_key(self, seed: int, budget: int) -> str:
+    def study_context_key(self, seed: int, budget: int, *, legacy: bool = False) -> str:
         """Key one shared three-arm assignment to the selected tree and trainer filters."""
         context = {
             "simulation_id": self.simulation_id,
@@ -968,8 +994,11 @@ class TrainerPanel(QWidget):
             "seed": seed,
             "budget": budget,
         }
+        if not legacy:
+            context["provider_directory"] = str(self.study_generation.directory) if self.study_generation else None
+            context["source"] = self.study_generation.source if self.study_generation else None
         digest = hashlib.sha256(json.dumps(context, sort_keys=True).encode("utf-8")).hexdigest()
-        return f"trainer-study-v1:{digest}"
+        return f"trainer-study-{'v1' if legacy else 'v2'}:{digest}"
 
     @staticmethod
     def study_item_id(question: Question) -> str:
@@ -1038,7 +1067,11 @@ class TrainerPanel(QWidget):
         spots = self.chosen_spots(list(metadata.seats))
         seed = self.study_seed.value()
         budget = self.study_budget.value()
-        unique = self.study_candidates(provider, spots, metadata.game, seed)
+        try:
+            unique = self.study_candidates(provider, spots, metadata.game, seed)
+        except PreflopAdvisorError as error:
+            self.study_status_label.setText(f"Study unavailable: {error}")
+            return
         self.study_generation = generation
         key = self.study_context_key(seed, budget)
         study_state = self.load_study_assignment(key, unique, seed, budget)
@@ -1048,8 +1081,9 @@ class TrainerPanel(QWidget):
             self.study_source_tree = source_tree
             self.study_tree = dict(tree)
         assignment, arms = study_state
+        resumed = any(progress is not None and progress.completed > 0 for progress in arms.values())
         policy = cast(StudyPolicy, self.study_policy_choice.currentData())
-        self.activate_study(key, assignment, arms, policy, budget, seed)
+        self.activate_study(key, assignment, arms, policy, budget, seed, resumed=resumed)
 
     def prepare_study_context(self) -> None:
         """Clear the previous question and review provenance before changing tree context."""
@@ -1085,6 +1119,8 @@ class TrainerPanel(QWidget):
         policy: StudyPolicy,
         budget: int,
         seed: int,
+        *,
+        resumed: bool = False,
     ) -> None:
         """Set the selected policy state and show its comparison or next question."""
         if self.history is None:
@@ -1092,12 +1128,14 @@ class TrainerPanel(QWidget):
         progress = arms.get(policy)
         if progress is None:
             progress = StudyProgress.start(assignment, policy)
+            progress.generation_context = study_generation_context(self.study_generation, self.identity_status)
             arms[policy] = progress
             self.history.save_study(f"{key}:{policy}", progress)
         self.study_progress = progress
         self.study_key = key
         self.study_status_label.setText(
-            f"{policy.title()} arm · {progress.completed}/{budget} answers · "
+            ("Resumed matching study" if resumed else "Study ready for the selected generation")
+            + f" · {policy.title()} arm · {progress.completed}/{budget} answers · "
             f"shared family holdout: {len(assignment.holdout_ids)} items · seed {seed}"
             + (" · legacy source, session only" if self.study_generation is None else "")
         )
@@ -1157,12 +1195,29 @@ class TrainerPanel(QWidget):
             self.study_status_label.setText(f"Saved study state is invalid: {error}")
             return None
         existing = [progress for progress in arms.values() if progress is not None]
+        expected = study_generation_context(self.study_generation, self.identity_status)
+        if any(progress.generation_context != expected for progress in existing):
+            self.study_status_label.setText(
+                "Saved study generation is incompatible. Start a new study with a different seed or budget."
+            )
+            return None
         if existing:
             assignment = existing[0].assignment
             if any(progress.assignment != assignment for progress in existing):
                 self.study_status_label.setText("Saved study arms disagree on their shared assignment.")
                 return None
         else:
+            old_key = self.study_context_key(seed, budget, legacy=True)
+            try:
+                old_study = any(self.history.load_study(f"{old_key}:{policy}") is not None for policy in POLICIES)
+            except ValueError as error:
+                self.study_status_label.setText(f"Saved study state is invalid: {error}")
+                return None
+            if old_study and self.study_generation is not None:
+                self.study_status_label.setText(
+                    "Older study lacks provider provenance. Start a new study with a different seed or budget."
+                )
+                return None
             return self.create_study_arms(key, candidates, seed, budget)
         return assignment, arms
 
@@ -1180,6 +1235,7 @@ class TrainerPanel(QWidget):
         arms: dict[StudyPolicy, StudyProgress | None] = {}
         for policy in POLICIES:
             progress = StudyProgress.start(assignment, policy)
+            progress.generation_context = study_generation_context(self.study_generation, self.identity_status)
             arms[policy] = progress
             self.history.save_study(f"{key}:{policy}", progress)
         return assignment, arms
@@ -1209,7 +1265,10 @@ class TrainerPanel(QWidget):
         """Show a measured comparison only after all arms finish the shared holdout."""
         if self.history is None:
             return ""
-        arms = {policy: self.history.load_study(f"{study_key}:{policy}") for policy in POLICIES}
+        try:
+            arms = {policy: self.history.load_study(f"{study_key}:{policy}") for policy in POLICIES}
+        except ValueError:
+            return ""
         if any(progress is None for progress in arms.values()):
             return ""
         complete_arms = {policy: progress for policy, progress in arms.items() if progress is not None}
