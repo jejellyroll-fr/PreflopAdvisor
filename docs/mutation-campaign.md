@@ -191,6 +191,12 @@ full `generation` partition run on macOS at `0459d25`. It used the updated test
 selection, including pinned and concurrent reads. The result was 221 killed,
 71 survived and 1,839 not checked. The latter includes mutants outside this
 partition. No other statuses were reported. The archive contains the input
-fingerprint, revision, raw results, compressed diffs and an unreviewed triage
-sheet. The 71 survivors still require individual classification. This run
+fingerprint, revision, raw results, compressed diffs and the reviewed triage
+sheet. Of the 71 survivors, 54 were assessed as having no material business
+impact, two change only SQL capitalization, and 15 were treated as potential integrity
+risks. The [targeted replay](mutation-reviews/0459d25-generation/targeted-replay.tsv)
+detects those 15 with the added tests and the existing file/store agreement
+test. One additional filename computation has no effect on valid unpinned
+decisions. The replay used the archived edits individually in a disposable
+checkout and ran the named tests with the new regression tests. This run
 does not establish release certification.

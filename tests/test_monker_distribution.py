@@ -242,6 +242,55 @@ def test_pinned_processor_discards_sqlite_rows_if_publication_moves_during_read(
     assert "2.rng" in (processor.last_diagnostic or "")
 
 
+@pytest.mark.parametrize("change_during_read", [False, True])
+def test_pinned_store_refuses_changed_generation_without_file_fallback(
+    tmp_path, tree_configs, monkeypatch, change_during_read
+):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    configs = {**dict(tree_configs), "UseDatabase": "yes"}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    processor = provider.processor
+    assert provider.generation is not None and processor.store is not None
+    store = processor.store
+    sequences = processor.action_sequences_at(
+        [], "SB", node_index=processor._nodes, range_filenames=processor._file_names
+    )
+    changed = provider.generation.directory / "2.rng"
+    lookup = store.lookup_hands
+    calls = []
+
+    def changing_lookup(requests):
+        calls.append(True)
+        rows = lookup(requests)
+        changed.write_text("changed", encoding="utf-8")
+        return rows
+
+    monkeypatch.setattr(store, "lookup_hands", changing_lookup)
+    if not change_during_read:
+        changed.write_text("changed", encoding="utf-8")
+    handled, rows = processor._read_store_decision(store, sequences, REFERENCE_HAND, True, None)
+    assert handled and rows == []
+    assert len(calls) == int(change_during_read)
+    assert provider.generation.identity in (processor.last_diagnostic or "")
+
+
+def test_pinned_file_reader_rejects_partial_distribution_when_completeness_is_required(tmp_path, tree_configs):
+    source = setup_source(tmp_path, "1.0;-100", "1.0;1500")
+    (source / "2.rng").write_text("AAAA\n1.0;1500\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    publish(source, repository, None)
+    tree, generation = pin_monker_tree(
+        {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
+    )
+    assert generation is not None
+    processor = provider_for(tree, dict(tree_configs) | {"usedatabase": "no"}).processor
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert "Missing hand rows" in (processor.last_diagnostic or "")
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=False)
+
+
 @pytest.mark.parametrize("use_database", ["yes", "no"])
 @pytest.mark.parametrize("declared_complete", [True, False])
 def test_pinned_reads_hash_only_requested_files_once(
