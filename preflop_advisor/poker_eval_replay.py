@@ -84,13 +84,8 @@ def _run_producer(
     deadline = time.monotonic() + timeout
     with tempfile.TemporaryFile() as errors:
         # The user selects the trusted executable. No shell is used.
-        process = subprocess.Popen(  # nosec B603  # nosemgrep
-            command,
-            stdout=subprocess.DEVNULL,
-            stderr=errors,
-            shell=False,
-            cwd=cwd,  # nosemgrep
-        )
+        discard = subprocess.DEVNULL
+        process = subprocess.Popen(command, stdout=discard, stderr=errors, cwd=cwd, shell=False)  # nosec B603  # nosemgrep
         try:
             while True:
                 if cancelled is not None and cancelled():
