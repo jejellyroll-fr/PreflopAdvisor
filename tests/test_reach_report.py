@@ -137,6 +137,30 @@ def test_exposure_weighted_summary_and_partial_ev_coverage(tmp_path):
     assert report.summary([0]).ev_coverage == 0
 
 
+def test_export_distinguishes_selected_evidence_from_full_report(tmp_path):
+    data = document()
+    data["rows"][1]["ev"] = [2.0, 4.0]
+    report = load_reach_report(write_report(tmp_path, data))
+    selection = report.selection([1, 1])
+    assert selection["assumptions"]["frequencies"][1] == pytest.approx(0.65)
+    assert selection["selected_summary"] == {
+        "scope": "selected_rows",
+        "exposure": 3,
+        "frequencies": {"check": 0.2, "bet:1pot": 0.8},
+        "ev_coverage": 1,
+        "conditional_evs": {"check": 2.0, "bet:1pot": 4.0},
+    }
+    assert report.selection([0])["selected_summary"]["conditional_evs"] is None
+    assert report.selection([0, 1])["selected_summary"]["ev_coverage"] == pytest.approx(0.75)
+    assert report.selection([])["selected_summary"]["frequencies"] is None
+
+
+@pytest.mark.parametrize("indices", [[-1], [2], [True]])
+def test_export_rejects_invalid_source_indices(indices):
+    with pytest.raises(ValueError, match="source row index"):
+        load_reach_report(GOLDEN).selection(indices)
+
+
 def test_zero_exposure_has_no_comparison_or_ev_coverage(tmp_path):
     data = document()
     data["rows"][0].update(target_mass=0, exposure=0)
