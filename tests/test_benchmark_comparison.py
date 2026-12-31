@@ -5,15 +5,25 @@ from copy import deepcopy
 import pytest
 
 from scripts.benchmark_strategy_tiers import copy_tiers
-from scripts.compare_strategy_benchmarks import compare_reports
+from scripts.compare_strategy_benchmarks import REQUIRED_METRICS, compare_reports
 
 
 def report():
+    sample = {"n": 100, "median": 2, "mad": 0.1, "p95": 3, "p99": 4, "unit": "ms"}
+    samples = {name: deepcopy(sample) for name in REQUIRED_METRICS}
+    samples["process_rss_peak_bytes"] = {"value": 100, "baseline_bytes": 50, "delta_bytes": 50, "unit": "bytes"}
     return {
         "schema": "preflopadvisor-strategy-benchmark/v1",
         "revision": "a",
         "working_tree_dirty": False,
-        "environment": {"host_class": "test", "machine": "arm64", "cpu_model": "cpu", "python": "3.12"},
+        "environment": {
+            "host_class": "test",
+            "machine": "arm64",
+            "cpu_model": "cpu",
+            "python": "3.12",
+            "os": "test",
+            "sqlite": "3",
+        },
         "settings": {
             "repetitions": 5,
             "warm_iterations": 100,
@@ -22,17 +32,17 @@ def report():
             "cache_state": "isolated-cold-and-warm",
             "hand": "AhKs4h3s",
         },
-        "corpus": {"fingerprint": "abc", "range_files": 3, "range_bytes": 100},
-        "samples": {"decision": {"n": 100, "median": 2, "mad": 0.1, "p95": 3, "p99": 4, "unit": "ms"}},
+        "corpus": {"fingerprint": "a" * 64, "range_files": 3, "range_bytes": 100},
+        "samples": samples,
     }
 
 
 def test_comparison_reports_deltas_without_equating_revisions():
     before, after = report(), report()
     after["revision"] = "b"
-    after["samples"]["decision"]["median"] = 3
+    after["samples"]["complete_decision_ms"]["median"] = 3
     result = compare_reports(before, after)
-    assert result["metrics"]["decision"]["statistics"]["median"]["percent_change"] == 50
+    assert result["metrics"]["complete_decision_ms"]["statistics"]["median"]["percent_change"] == 50
 
 
 @pytest.mark.parametrize(
@@ -42,7 +52,7 @@ def test_comparison_reports_deltas_without_equating_revisions():
         ("environment", "host_class", None),
         ("settings", "threads", 4),
         ("corpus", "fingerprint", "other"),
-        ("samples", "decision", {"n": 10, "median": 2, "unit": "ms"}),
+        ("samples", "complete_decision_ms", {"n": 10, "median": 2, "unit": "ms"}),
     ],
 )
 def test_incomparable_reports_are_refused(section, key, value):
@@ -63,6 +73,36 @@ def test_dirty_and_legacy_reports_are_refused():
     del after["settings"]
     with pytest.raises(ValueError):
         compare_reports(before, after)
+
+
+@pytest.mark.parametrize(
+    "section,key,value",
+    [
+        ("environment", "sqlite", None),
+        ("environment", "os", ""),
+        ("settings", "threads", True),
+        ("corpus", "fingerprint", "unknown"),
+        (
+            "samples",
+            "complete_decision_ms",
+            {"n": 1, "median": float("nan"), "mad": 0, "p95": None, "p99": None, "unit": "ms"},
+        ),
+        ("samples", "complete_decision_ms", {"n": 1, "median": None, "mad": 0, "p95": None, "p99": None, "unit": "ms"}),
+        ("samples", "complete_decision_ms", {"n": 1, "median": 1, "mad": 0, "p95": None, "p99": None}),
+    ],
+)
+def test_identically_incomplete_or_invalid_reports_are_refused(section, key, value):
+    invalid = report()
+    invalid[section][key] = value
+    with pytest.raises(ValueError):
+        compare_reports(invalid, deepcopy(invalid))
+
+
+def test_missing_metric_is_refused_even_when_missing_from_both_reports():
+    invalid = report()
+    del invalid["samples"]["rebuild_ms"]
+    with pytest.raises(ValueError, match="required benchmark metrics"):
+        compare_reports(invalid, deepcopy(invalid))
 
 
 def test_tiers_copy_root_first_without_modifying_source(tmp_path):

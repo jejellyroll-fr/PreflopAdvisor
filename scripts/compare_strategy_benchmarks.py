@@ -6,38 +6,89 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
 SCHEMA = "preflopadvisor-strategy-benchmark/v1"
+REQUIRED_METRICS = frozenset(
+    (
+        "cold_build_ms",
+        "cold_build_cpu_ms",
+        "warm_lookup_ms",
+        "complete_decision_ms",
+        "parallel_decision_ms",
+        "parallel_latency_ms",
+        "parallel_throughput_decisions_per_second",
+        "parallel_cpu_ms_per_repetition",
+        "invalidation_ms",
+        "rebuild_ms",
+        "decision_cpu_ms_per_repetition",
+        "parallel_lock_wait_us",
+        "serial_lock_wait_us",
+        "file_fallback_two_fingerprints_ms",
+        "file_fallback_reads_ms",
+        "file_fallback_decision_ms",
+        "python_tracemalloc_peak_bytes",
+        "process_rss_peak_bytes",
+    )
+)
 
 
 def _number(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    try:
+        finite = type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        finite = False
+    if not finite:
         raise ValueError("metric must be finite")
     return float(value)
 
 
 def _validate_report(report: dict[str, Any]) -> None:
-    if report.get("schema") != SCHEMA or not report.get("revision") or report.get("working_tree_dirty") is not False:
+    if (
+        not isinstance(report, dict)
+        or report.get("schema") != SCHEMA
+        or not _text(report.get("revision"))
+        or report.get("working_tree_dirty") is not False
+    ):
         raise ValueError("reports require a supported schema and clean revision")
     env, settings, corpus = report.get("environment"), report.get("settings"), report.get("corpus")
     _validate_metadata(env, settings, corpus)
-    if not isinstance(report.get("samples"), dict) or not report["samples"]:
-        raise ValueError("reports lack samples")
+    if not isinstance(report.get("samples"), dict) or not REQUIRED_METRICS.issubset(report["samples"]):
+        raise ValueError("reports lack required benchmark metrics")
 
 
 def _validate_metadata(env: Any, settings: Any, corpus: Any) -> None:
-    if not isinstance(env, dict) or not all(env.get(key) for key in ("host_class", "machine", "cpu_model")):
+    if not isinstance(env, dict) or not all(
+        _text(env.get(key)) for key in ("host_class", "machine", "cpu_model", "os", "python", "sqlite")
+    ):
         raise ValueError("reports require an explicit host class and machine identity")
-    if not isinstance(settings, dict) or not all(
-        key in settings
-        for key in ("repetitions", "warm_iterations", "parallel_iterations", "threads", "cache_state", "hand")
+    if (
+        not isinstance(settings, dict)
+        or not all(
+            _positive_int(settings.get(key))
+            for key in ("repetitions", "warm_iterations", "parallel_iterations", "threads")
+        )
+        or not all(_text(settings.get(key)) for key in ("cache_state", "hand"))
     ):
         raise ValueError("reports lack measurement settings")
-    if not isinstance(corpus, dict) or not corpus.get("fingerprint"):
+    if (
+        not isinstance(corpus, dict)
+        or not _text(corpus.get("fingerprint"))
+        or not re.fullmatch(r"[0-9a-f]{64}", corpus["fingerprint"])
+        or not all(_positive_int(corpus.get(key)) for key in ("range_files", "range_bytes"))
+    ):
         raise ValueError("reports lack a corpus fingerprint")
+
+
+def _text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _positive_int(value: Any) -> bool:
+    return type(value) is int and value > 0
 
 
 def _check_conditions(before: dict[str, Any], after: dict[str, Any]) -> None:
@@ -68,10 +119,23 @@ def _statistics(name: str, a: dict[str, Any], b: dict[str, Any]) -> dict[str, An
 
 
 def _compare_metric(name: str, a: Any, b: Any) -> dict[str, Any]:
-    if not isinstance(a, dict) or not isinstance(b, dict) or a.get("unit") != b.get("unit"):
+    if not isinstance(a, dict) or not isinstance(b, dict) or not _text(a.get("unit")) or a.get("unit") != b.get("unit"):
         raise ValueError(f"{name} units differ")
-    if ("n" in a or "n" in b) and (type(a.get("n")) is not int or a["n"] < 1 or a["n"] != b.get("n")):
+    if ("n" in a or "n" in b) and (
+        type(a.get("n")) is not int or type(b.get("n")) is not int or a["n"] < 1 or a["n"] != b["n"]
+    ):
         raise ValueError(f"{name} sample counts differ")
+    required = (
+        ("n", "median", "mad", "p95", "p99")
+        if name != "process_rss_peak_bytes"
+        else ("value", "baseline_bytes", "delta_bytes")
+    )
+    if any(
+        key not in sample or (sample[key] is None and key not in ("p95", "p99"))
+        for sample in (a, b)
+        for key in required
+    ):
+        raise ValueError(f"{name} lacks required statistics")
     return {"unit": a.get("unit"), "statistics": _statistics(name, a, b)}
 
 
