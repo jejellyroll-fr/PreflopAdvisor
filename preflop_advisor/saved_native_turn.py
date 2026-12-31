@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable
+from os import stat_result
 from pathlib import Path
 
 from .native_turn_policy import MAX_MANIFEST_BYTES, MAX_POLICY_BYTES, NativeTurnInspection
@@ -29,7 +30,6 @@ def saved_from_native_turn(
     policy_path, manifest_path = policy_path.resolve(), manifest_path.resolve()
     stat = _verified_location(policy_path, inspection.export_sha256, MAX_POLICY_BYTES, cancelled)
     manifest_stat = _verified_location(manifest_path, inspection.manifest_sha256, MAX_MANIFEST_BYTES, cancelled)
-    available = sum(row.probabilities is not None for row in inspection.decisions)
     contexts = [
         {"actor": str(actor), "line": "Facing bet" if facing else "No bet faced"}
         for actor, facing in sorted({(row.actor, row.facing_bet) for row in inspection.decisions})
@@ -58,23 +58,30 @@ def saved_from_native_turn(
         file_inode=stat.st_ino,
         file_ctime_ns=stat.st_ctime_ns,
         kind=NATIVE_TURN_KIND,
-        evidence={
-            "Native manifest path": str(manifest_path),
-            "Trusted manifest SHA-256": inspection.manifest_sha256,
-            "Manifest file size": manifest_stat.st_size,
-            "Manifest file mtime ns": manifest_stat.st_mtime_ns,
-            "Manifest file device": manifest_stat.st_dev,
-            "Manifest file inode": manifest_stat.st_ino,
-            "Manifest file ctime ns": manifest_stat.st_ctime_ns,
-            "Policy rows present": f"{available}/{len(inspection.decisions)}",
-            "Compatible private pairs": inspection.compatible_pairs,
-            "Solver": inspection.algorithm,
-            "Iterations": inspection.iterations,
-            "Iteration budget": inspection.iteration_budget,
-            "Producer target reached": str(inspection.target_reached),
-            "Economic grading": "Unavailable",
-            "Tree navigation": "Unavailable",
-            "Practice": "Unavailable",
-        },
+        evidence=_native_evidence(inspection, manifest_path, manifest_stat),
         contexts=contexts,
     )
+
+
+def _native_evidence(
+    inspection: NativeTurnInspection, manifest_path: Path, manifest_stat: stat_result
+) -> dict[str, str | int | float]:
+    available = sum(row.probabilities is not None for row in inspection.decisions)
+    return {
+        "Native manifest path": str(manifest_path),
+        "Trusted manifest SHA-256": inspection.manifest_sha256,
+        "Manifest file size": manifest_stat.st_size,
+        "Manifest file mtime ns": manifest_stat.st_mtime_ns,
+        "Manifest file device": manifest_stat.st_dev,
+        "Manifest file inode": manifest_stat.st_ino,
+        "Manifest file ctime ns": manifest_stat.st_ctime_ns,
+        "Policy rows present": f"{available}/{len(inspection.decisions)}",
+        "Compatible private pairs": inspection.compatible_pairs,
+        "Solver": inspection.algorithm,
+        "Iterations": inspection.iterations,
+        "Iteration budget": inspection.iteration_budget,
+        "Producer target reached": str(inspection.target_reached),
+        "Economic grading": "Unavailable",
+        "Tree navigation": "Unavailable",
+        "Practice": "Unavailable",
+    }
