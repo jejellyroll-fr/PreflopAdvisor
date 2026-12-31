@@ -137,6 +137,24 @@ def test_large_import_can_be_cancelled_between_decision_batches(tmp_path) -> Non
         load_opportunities(path, NodeMatcher([]), cancelled=lambda: True)
 
 
+def test_import_can_cancel_during_reference_construction(tmp_path, monkeypatch) -> None:
+    from preflop_advisor import reference_export
+
+    path = write_export(tmp_path, export_payload())
+    build_row = reference_export._reference_row
+    cancelled = False
+
+    def build_and_cancel(*args, **kwargs):
+        nonlocal cancelled
+        row = build_row(*args, **kwargs)
+        cancelled = True
+        return row
+
+    monkeypatch.setattr(reference_export, "_reference_row", build_and_cancel)
+    with pytest.raises(InterruptedError, match="frequency reference construction cancelled"):
+        load_opportunities(path, NodeMatcher([]), cancelled=lambda: cancelled)
+
+
 def test_import_progress_uses_one_denominator_for_validation_and_matching(tmp_path) -> None:
     path = write_export(tmp_path, export_payload())
     progress: list[tuple[int, int]] = []

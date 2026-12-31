@@ -7,10 +7,12 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import cached_property
 from pathlib import Path
+from sys import float_info
 from typing import Any
 
 SCHEMA = "pe-reach-report/v1"
@@ -110,14 +112,14 @@ def _weighted_frequencies(
     rows: list[dict[str, Any]], actions: list[str], exposure: float
 ) -> tuple[tuple[str, float], ...]:
     return tuple(
-        (action, math.fsum(row["exposure"] / exposure * row["frequencies"][i] for row in rows))
+        (action, _finite_sum(row["exposure"] / exposure * row["frequencies"][i] for row in rows))
         for i, action in enumerate(actions)
     )
 
 
 def _summarize_rows(rows: tuple[dict[str, Any], ...]) -> ReachSummary:
     positive = [row for row in rows if row["exposure"] > 0]
-    exposure = math.fsum(row["exposure"] for row in positive)
+    exposure = _finite_sum(row["exposure"] for row in positive)
     if not exposure:
         return ReachSummary(0.0, None, None, None)
     actions = positive[0]["identity"]["actions"]
@@ -128,23 +130,59 @@ def _summarize_rows(rows: tuple[dict[str, Any], ...]) -> ReachSummary:
 
 def _weighted_evs(rows: list[dict[str, Any]], actions: list[str]) -> tuple[float, tuple[tuple[str, float], ...] | None]:
     priced = [row for row in rows if row.get("ev") is not None]
-    ev_mass = math.fsum(row["exposure"] for row in priced)
+    ev_mass = _finite_sum(row["exposure"] for row in priced)
     if not ev_mass:
         return 0.0, None
-    evs = tuple(
-        (action, math.fsum(row["exposure"] / ev_mass * row["ev"][i] for row in priced))
-        for i, action in enumerate(actions)
-    )
+    evs = tuple((action, _weighted_ev(priced, i, ev_mass)) for i, action in enumerate(actions))
     return ev_mass, evs
 
 
+def _weighted_ev(rows: list[dict[str, Any]], index: int, exposure: float) -> float:
+    """Use exact arithmetic when cancellation or float limits threaten the mean."""
+    scale = max(abs(row["ev"][index]) for row in rows)
+    if not scale:
+        return 0.0
+    try:
+        mean = _finite_sum(row["exposure"] / exposure * row["ev"][index] for row in rows)
+    except ValueError:
+        return _exact_weighted_ev(rows, index)
+    if abs(mean) <= scale * 1e-5 or scale >= float_info.max / 2:
+        return _exact_weighted_ev(rows, index)
+    return mean
+
+
+def _exact_weighted_ev(rows: list[dict[str, Any]], index: int) -> float:
+    numerator = sum((Fraction(row["exposure"]) * Fraction(row["ev"][index]) for row in rows), Fraction())
+    denominator = sum((Fraction(row["exposure"]) for row in rows), Fraction())
+    return float(numerator / denominator)
+
+
 def _number(value: Any, label: str, *, maximum: float | None = None) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not _is_finite_number(value):
         raise ValueError(f"{label} must be a finite number")
     number = float(value)
     if not math.isfinite(number) or number < 0 or (maximum is not None and number > maximum):
         raise ValueError(f"{label} is outside its allowed range")
     return number
+
+
+def _is_finite_number(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _finite_sum(values: Iterable[float]) -> float:
+    try:
+        total = math.fsum(values)
+    except OverflowError as error:
+        raise ValueError("report numeric sum exceeds the supported range") from error
+    if not math.isfinite(total):
+        raise ValueError("report numeric sum exceeds the supported range")
+    return total
 
 
 def _cards(value: Any) -> list[int]:
@@ -259,7 +297,7 @@ def _row_values(row: dict[str, Any], identity: dict[str, Any]) -> None:
     actions = identity["actions"]
     if not isinstance(frequencies, list) or len(frequencies) != len(actions):
         raise ValueError("frequency vector does not match actions")
-    if abs(math.fsum(_number(f, "frequency", maximum=1) for f in frequencies) - 1) > 1e-9:
+    if abs(_finite_sum(_number(f, "frequency", maximum=1) for f in frequencies) - 1) > 1e-9:
         raise ValueError("frequencies do not sum to one")
     _row_evidence(row, actions)
 
@@ -278,7 +316,7 @@ def _validate_ev(ev: Any, actions: list[str]) -> None:
         return
     if not isinstance(ev, list) or len(ev) != len(actions):
         raise ValueError("invalid conditional EV vector")
-    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in ev):
+    if any(not _is_finite_number(v) for v in ev):
         raise ValueError("invalid conditional EV vector")
 
 
@@ -409,13 +447,13 @@ def _validate_totals(document: dict[str, Any], rows: list[Any]) -> tuple[float, 
     excluded = document.get("excluded_mass")
     if not isinstance(excluded, dict):
         raise ValueError("invalid excluded mass")
-    excluded_mass = math.fsum(_number(v, "excluded mass") for v in excluded.values())
-    if not math.isclose(expected, completed + censored + excluded_mass, rel_tol=1e-9, abs_tol=1e-12):
+    excluded_mass = _finite_sum(_number(v, "excluded mass") for v in excluded.values())
+    if not math.isclose(expected, _finite_sum((completed, censored, excluded_mass)), rel_tol=1e-9, abs_tol=1e-12):
         raise ValueError("coverage mass does not reconcile")
-    if not math.isclose(completed, math.fsum(row["target_mass"] for row in rows), rel_tol=1e-9, abs_tol=1e-12):
+    if not math.isclose(completed, _finite_sum(row["target_mass"] for row in rows), rel_tol=1e-9, abs_tol=1e-12):
         raise ValueError("completed mass does not match rows")
     exposure = _number(document.get("exposure"), "total exposure")
-    if not math.isclose(exposure, math.fsum(row["exposure"] for row in rows), rel_tol=1e-9, abs_tol=1e-12):
+    if not math.isclose(exposure, _finite_sum(row["exposure"] for row in rows), rel_tol=1e-9, abs_tol=0.0):
         raise ValueError("total exposure does not match rows")
     _validate_aggregates(document, rows, exposure)
     return censored, excluded
@@ -441,16 +479,21 @@ def _aggregate_values(reported: Any, positive: list[Any], exposure: float, field
     size = len(positive[0]["identity"]["actions"])
     if not isinstance(reported, list) or len(reported) != size:
         raise ValueError(f"invalid aggregate {field}")
+    exposure = _finite_sum(row["exposure"] for row in positive)
     for i, value in enumerate(reported):
-        expected_value = math.fsum(row["exposure"] * row[field][i] for row in positive) / exposure
+        expected_value = (
+            _weighted_ev(positive, i, exposure)
+            if field == "ev"
+            else _finite_sum(row["exposure"] / exposure * row[field][i] for row in positive)
+        )
         if not _matches_number(value, expected_value):
             raise ValueError(f"aggregate {field} does not match weighted rows")
 
 
 def _matches_number(value: Any, expected: float) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not _is_finite_number(value):
         return False
-    return math.isfinite(value) and math.isclose(value, expected, rel_tol=1e-9, abs_tol=1e-12)
+    return math.isclose(value, expected, rel_tol=1e-9, abs_tol=1e-12)
 
 
 def _validate_coverage(

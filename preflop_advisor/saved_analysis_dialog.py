@@ -269,8 +269,10 @@ class SavedAnalysisDialog(QDialog):
         self.active_filters = QLabel("No structured filters")
         self.active_filters.setWordWrap(True)
         layout.addWidget(self.active_filters)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Context", "Report", "Rows / EV", "Location status", "File"])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(
+            ["Context", "Artifact scope", "Artifact", "Rows / EV", "Location status", "File"]
+        )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setSortingEnabled(True)
@@ -368,6 +370,7 @@ class SavedAnalysisDialog(QDialog):
             for column, value in enumerate(
                 (
                     dimensions,
+                    entry.artifact_scope,
                     entry.artifact_sha256[:16],
                     "Unknown"
                     if entry.kind == "published strategy generation"
