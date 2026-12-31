@@ -17,6 +17,9 @@ import tracemalloc
 from pathlib import Path
 from typing import Any
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from preflop_advisor.strategy_generation import (
     _context_id,
     pin_current_generation,
@@ -24,6 +27,7 @@ from preflop_advisor.strategy_generation import (
     select_generation,
     verify_generation,
 )
+from scripts.benchmark_outputs import validate_output_location, write_benchmark_text
 from scripts.benchmark_strategy_reads import code_revision, corpus_fingerprint, cpu_model, rss_peak_bytes, summarize
 from scripts.benchmark_strategy_tiers import copy_tiers
 
@@ -176,6 +180,10 @@ def main() -> None:
     parser.add_argument("--host-class", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    try:
+        validate_output_location(args.tree, [args.output])
+    except ValueError as error:
+        parser.error(str(error))
     if not 1 <= args.repetitions <= 100:
         parser.error("repetitions must be 1..100")
     if sys.platform not in {"darwin", "linux"}:
@@ -206,7 +214,7 @@ def main() -> None:
             report["tiers"][label] = {}
             for mode in ("observed", "synthetic_validated"):
                 report["tiers"][label][mode] = _run_worker(source, args.repetitions, mode, label)
-    args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    write_benchmark_text(args.output, json.dumps(report, indent=2) + "\n", source=args.tree)
 
 
 if __name__ == "__main__":

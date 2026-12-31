@@ -55,6 +55,14 @@ def main() -> int:
     try:
         benchmark_strategy_reads.validate_run_settings(args)
         benchmark_strategy_reads.validate_output_location(args.tree, [args.output_dir])
+        benchmark_strategy_reads.validate_output_location(
+            args.tree,
+            [
+                args.output_dir / f"{tier}.{extension}"
+                for tier in ("small", "medium", "full")
+                for extension in ("json", "csv")
+            ],
+        )
     except ValueError as error:
         parser.error(str(error))
     args.output_dir.mkdir(parents=True, exist_ok=True)

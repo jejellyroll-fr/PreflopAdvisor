@@ -13,8 +13,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from preflop_advisor import sqlite_store
 from preflop_advisor.strategy_generation import current_generation, publish_generation
+from scripts.benchmark_outputs import validate_output_location, write_benchmark_text
 from scripts.benchmark_strategy_reads import HAND, code_revision, corpus_fingerprint, cpu_model, summarize
 
 
@@ -138,6 +142,10 @@ def main() -> None:
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("BEFORE", "AFTER"))
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    try:
+        validate_output_location(args.tree, [args.output] if args.output else [])
+    except ValueError as error:
+        parser.error(str(error))
     if not 1 <= args.repetitions <= 100 or not 1 <= args.lookups <= 100_000:
         parser.error("repetitions must be 1..100 and lookups 1..100000")
     try:
@@ -150,7 +158,7 @@ def main() -> None:
         parser.error(str(error))
     result = json.dumps(report, indent=2) + "\n"
     if args.output:
-        args.output.write_text(result, encoding="utf-8")
+        write_benchmark_text(args.output, result, source=args.tree)
     else:
         print(result, end="")
 
