@@ -59,6 +59,8 @@ FILTER_LABELS = {
     "dimension:actor": "Actor",
     "dimension:line": "Action prefix",
     "dimension:generation": "Generation",
+    "dimension:study": "Study",
+    "dimension:tree": "Tree",
     "dimension:stack_bb": "Stack (bb)",
     "dimension:ante_bb": "Ante (bb)",
     "dimension:seat_order": "Seat order",
@@ -432,6 +434,14 @@ def _paired_catalog_context(key: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _paired_study_contexts(document: dict[str, Any]) -> list[dict[str, str]]:
+    """Keep the study name bound to its own generation and tree."""
+    return [
+        {"study": study, "generation": document[study]["generation"], "tree": document[study]["tree"]}
+        for study in ("baseline", "scenario")
+    ]
+
+
 def _paired_catalog_evidence(document: dict[str, Any]) -> dict[str, str | int | float]:
     evidence: dict[str, str | int | float] = {
         "Utility": document["utility"],
@@ -451,6 +461,13 @@ def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[]
     """Index the paired evidence without implying certification or grading."""
     stat = _verified_location(report.path, report.sha256, MAX_BYTES, cancelled)
     digest = hashlib.sha256()
+    studies = _paired_study_contexts(report.document)
+    identity = {
+        "studies": studies,
+        **{key: report.document[key] for key in ("utility", "averaging", "weight_definition")},
+    }
+    digest.update(json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    digest.update(b"\n")
     contexts: list[dict[str, str]] = []
     seen: set[tuple[tuple[str, str], ...]] = set()
     rows_with_ev = 0
@@ -460,11 +477,13 @@ def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[]
         key = row["key"]
         digest.update(json.dumps(key, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
         digest.update(b"\n")
-        context = _paired_catalog_context(key)
-        signature = tuple(sorted(context.items()))
-        if signature not in seen:
-            seen.add(signature)
-            contexts.append(context)
+        board_context = _paired_catalog_context(key)
+        for study in studies:
+            context = {**board_context, **study}
+            signature = tuple(sorted(context.items()))
+            if signature not in seen:
+                seen.add(signature)
+                contexts.append(context)
         rows_with_ev += any(
             isinstance(row.get(study), dict) and row[study].get("ev") is not None for study in ("baseline", "scenario")
         )
@@ -485,7 +504,7 @@ def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[]
         file_ctime_ns=stat.st_ctime_ns,
         kind="paired reach report",
         evidence=_paired_catalog_evidence(report.document),
-        contexts=contexts,
+        contexts=contexts or studies,
     )
 
 

@@ -7,7 +7,7 @@ Each study uses its own board chance × conditional decision reach × exact bet 
 
 ## Saved analyses
 
-Index a paired JSON report from **Saved analyses** to keep its source digest, decision contexts, study identities, exposures and warnings in the local catalog. Inspect opens the paired viewer after verifying that the file still matches the indexed digest. If it changed, rescan to index the new revision. Earlier revisions remain listed. Relocation requires the same artifact bytes. Catalog entries remain descriptive and cannot enable economic grading or tree navigation.
+Index a paired JSON report from **Saved analyses** to keep its source digest, decision contexts, study identities, exposures and warnings in the local catalog. Filter by study, generation, tree or board to find matching evidence. Combined context filters must match the same study and decision. Inspect opens the paired viewer after verifying that the file still matches the indexed digest. If it changed, rescan to index the new revision. Earlier revisions remain listed. Relocation requires the same artifact bytes. Catalog entries remain descriptive and cannot enable economic grading or tree navigation.
 
 ## Fixture provenance
 
