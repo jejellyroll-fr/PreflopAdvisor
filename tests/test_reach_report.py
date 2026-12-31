@@ -378,7 +378,7 @@ def test_export_cannot_replace_the_source_report(tmp_path, qtbot, monkeypatch):
     original = path.read_bytes()
     dialog = ReachReportDialog(None, str(path))
     qtbot.addWidget(dialog)
-    qtbot.waitUntil(lambda: dialog.report is not None, timeout=5000)
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
     monkeypatch.setattr(dialog, "selected_indices", lambda: [0])
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
     dialog.export_selected()
