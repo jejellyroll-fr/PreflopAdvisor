@@ -155,7 +155,7 @@ class SavedAnalysis:
         return datetime.fromtimestamp(self.file_mtime_ns / 1_000_000_000, timezone.utc).isoformat(timespec="seconds")
 
     def details(self) -> str:
-        facts = {
+        facts: dict[str, str | int | float] = {
             "Artifact SHA-256": self.artifact_sha256,
             "Source SHA-256": self.source_sha256 or "Unknown",
             "Frozen policy hash": self.policy_hash or "Unknown",
@@ -167,9 +167,9 @@ class SavedAnalysis:
             "Quality target": "Unknown",
             "Context identity": self.context_hash or "Unknown",
             **{f"Context {key}": value for key, value in self.dimensions.items()},
-            **self.evidence,
         }
         facts.update(_covered_context_facts(self.contexts))
+        facts.update({f"Evidence {key}": value for key, value in self.evidence.items()})
         return "\n".join(f"{key}: {value}" for key, value in facts.items())
 
 
@@ -453,8 +453,18 @@ def _valid_saved_analysis(entry: SavedAnalysis) -> bool:
     )
     if not all(isinstance(value, str) for value in strings) or not entry.path or not entry.artifact_sha256:
         return False
+    try:
+        entry.path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    if "\0" in entry.path:
+        return False
     counts = (entry.rows, entry.rows_with_ev, entry.file_size)
     if any(type(value) is not int or value < 0 for value in counts) or entry.rows_with_ev > entry.rows:
+        return False
+    if entry.kind == "published strategy generation" and (
+        Path(entry.path).name != MANIFEST_NAME or entry.rows != 0 or entry.rows_with_ev != 0
+    ):
         return False
     if type(entry.file_mtime_ns) is not int or any(
         value is not None and type(value) is not int
@@ -485,11 +495,11 @@ def _valid_saved_analysis(entry: SavedAnalysis) -> bool:
 
 def saved_analyses(config: LayeredConfig) -> list[SavedAnalysis]:
     entries = []
-    for raw in config.section(SECTION).values():
+    for key, raw in config.section(SECTION).items():
         try:
             value: Any = json.loads(raw or "")
             entry = SavedAnalysis(**value)
-            if _valid_saved_analysis(entry):
+            if _valid_saved_analysis(entry) and key == entry.key.lower():
                 entries.append(entry)
         except (ValueError, TypeError):
             continue
