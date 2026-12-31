@@ -1,12 +1,14 @@
 """A review and its FPDB response must retain the selected publication."""
 
+import hashlib
 import json
 import shutil
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
-from preflop_advisor.hand_review import NodeMatcher, review
+from preflop_advisor.hand_review import NodeMatcher, load_document, review
 from preflop_advisor.reference_export import ReferenceSnapshot, reference_snapshot, write_reference
 from preflop_advisor.simulation_catalog import Rake
 from preflop_advisor.strategy import StrategyResult
@@ -36,6 +38,33 @@ def test_reference_rejects_duplicate_and_aliased_source_decisions():
         reference_snapshot(MANIFEST, reviewed, matcher, source_hand_ids={})
     snapshot = reference_snapshot(MANIFEST, reviewed, matcher, source_hand_ids={("h1", 0): 123, ("h2", 0): 124})
     assert len({row["row_reference"] for row in snapshot.rows}) == 2
+
+
+def test_reference_keeps_two_actions_from_one_hand_distinct_when_reordered():
+    fixture_dir = Path(__file__).parent / "fixtures/fpdb-v1"
+    manifest = json.loads((fixture_dir / "manifest.json").read_text(encoding="utf-8"))
+    hands, report = load_document(fixture_dir / manifest["fixture"])
+    assert not report.problems
+    hand = next(hand for hand in hands if hand.hand_id.endswith("#selected-second-hero-turn"))
+    decisions = hand.decisions()
+    assert [decision.index for decision in decisions] == [0, 2]
+    matcher = NodeMatcher([])
+    reviewed = review(decisions, matcher)
+    source_ids = {(hand.hand_id, index): 77 for index in (0, 2)}
+    forward = reference_snapshot(MANIFEST, reviewed, matcher, source_hand_ids=source_ids)
+    reverse = reference_snapshot(MANIFEST, reviewed[::-1], matcher, source_hand_ids=source_ids)
+    expected = []
+    for index in (0, 2):
+        canonical = json.dumps(
+            {"manifest": MANIFEST["content_hash"], "hand": 77, "action": index},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+        )
+        expected.append("sha256:" + hashlib.sha256(canonical.encode()).hexdigest())
+    assert [row["row_reference"] for row in forward.rows] == expected
+    assert [row["row_reference"] for row in reverse.rows] == expected[::-1]
+    assert [row["action_index"] for row in reverse.rows] == [2, 0]
 
 
 def test_reference_cannot_overwrite_a_publication_or_current_pointer(tmp_path):

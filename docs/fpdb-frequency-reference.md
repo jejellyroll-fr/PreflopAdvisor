@@ -31,6 +31,10 @@ the public prefix and sizing before joining a response to an observed decision.
 EV eligibility is counted separately; the response contains no EV values or
 frequency-derived score. Counts refer to submitted decisions, not hands. Each
 eligible decision has weight one. An empty eligible set has no frequency rate.
+On import, the number of distinct exported hands cannot exceed the declared
+eligible hands. Eligible decisions omitted by the selected spots must reconcile
+with the `spot_not_matched` exclusion count. Hands with no selected spot may
+remain in the eligible-hand count.
 
 The response omits player names, notes, file paths and cards. Publication handles
 are checked before the atomic file replacement; cancellation or an unavailable

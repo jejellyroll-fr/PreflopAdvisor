@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from copy import deepcopy
 
 import pytest
 
@@ -128,6 +129,27 @@ def test_export_refuses_duplicate_scoped_decision_ids(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="duplicate observed decision id"):
         load_opportunities(path, NodeMatcher([]))
+
+
+def test_export_rejects_more_distinct_hands_than_declared_eligible(tmp_path) -> None:
+    document = export_payload()
+    second = deepcopy(document["decisions"][0])
+    second["hand_id"] = 12346
+    second["review"]["hands"][0]["hand_id"] = "12346"
+    document["decisions"].append(second)
+    document["coverage"].update(eligible_decisions=2, exported_decisions=2)
+    with pytest.raises(ValueError, match="exported hands exceed"):
+        load_opportunities(write_export(tmp_path, document), NodeMatcher([]))
+
+
+def test_export_reconciles_unmatched_decisions_without_requiring_all_hands_to_export(tmp_path) -> None:
+    document = export_payload()
+    document["coverage"].update(eligible_hands=2, candidate_hands=2, eligible_decisions=2)
+    with pytest.raises(ValueError, match="spot_not_matched"):
+        load_opportunities(write_export(tmp_path, document), NodeMatcher([]))
+    document["coverage"]["exclusions"] = {"spot_not_matched": 1}
+    report = load_opportunities(write_export(tmp_path, document), NodeMatcher([]))
+    assert report.eligible_hands == 2 and report.exported_decisions == 1
 
 
 def test_large_import_can_be_cancelled_between_decision_batches(tmp_path) -> None:
