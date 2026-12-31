@@ -184,8 +184,9 @@ PYTHONPATH=. python -m scripts.benchmark_published_cache --host-class local-arm6
 ```
 
 The full-tier median complete decision rose from 0.0222 to 0.0384 ms against
-the archived three-tier baseline at `6b4881f`. Eight-thread decision latency
-rose from 0.0908 to 0.1481 ms. These measurements include the accumulated
+the archived three-tier baseline at `6b4881f`. Under eight threads, median
+individual decision latency rose from 0.5699 to 1.1004 ms. The amortized time
+per decision (inverse throughput) rose from 0.0908 to 0.1481 ms. These measurements include the accumulated
 changes since that baseline and cannot isolate the cost of one PR. Cold build
 and rebuild medians were 1,213 and 1,172 ms. The full tier contains 31 files.
 The published-cache medians were 1,031 ms for cold build, 29.26 ms for warm
