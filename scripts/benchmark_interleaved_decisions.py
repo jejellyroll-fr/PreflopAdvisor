@@ -109,7 +109,7 @@ def _sample(root: Path, tree: Path, iterations: int, warmup: int) -> dict[str, A
     ]
     env = dict(os.environ, PYTHONPATH=str(root))
     output = subprocess.check_output(command, cwd=root, env=env, text=True)  # nosec B603  # nosemgrep
-    return json.loads(output)
+    return cast(dict[str, Any], json.loads(output))
 
 
 def _validate_samples(samples: list[dict[str, Any]]) -> None:
