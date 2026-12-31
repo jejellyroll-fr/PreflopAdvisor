@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -76,12 +77,18 @@ def reference_snapshot(
     check_cancelled()
     generations = generations_of(matcher)
     digest = manifest.get("content_hash")
-    if not isinstance(digest, str) or not digest:
-        raise ValueError("FPDB source manifest content_hash is required")
+    if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError("A valid FPDB source manifest content_hash is required")
     rows = []
+    references: set[str] = set()
     for entry in reviewed:
         check_cancelled()
-        rows.append(_reference_row(entry, matcher, digest, source_hand_ids))
+        row = _reference_row(entry, matcher, digest, source_hand_ids)
+        reference = row["row_reference"]
+        if reference in references:
+            raise ValueError("Duplicate observed decision reference")
+        references.add(reference)
+        rows.append(row)
     check_cancelled()
     snapshot = ReferenceSnapshot(digest, tuple(rows), generations)
     snapshot.check_available()
@@ -128,7 +135,16 @@ def _reference_row(
     eligible = not reason
     actions = _reference_actions(entry) if eligible else []
     identity = (entry.decision.hand.hand_id, entry.decision.index)
+    if source_hand_ids is not None and identity not in source_hand_ids:
+        raise ValueError("Observed decision is missing its source hand identity")
     hand_id = source_hand_ids[identity] if source_hand_ids is not None else identity[0]
+    if (
+        type(hand_id) not in (str, int)
+        or (isinstance(hand_id, str) and not hand_id.strip())
+        or type(identity[1]) is not int
+        or identity[1] < 0
+    ):
+        raise ValueError("Invalid observed decision identity")
     return {
         "row_reference": row_reference(digest, hand_id, identity[1]),
         "action_index": entry.decision.index,

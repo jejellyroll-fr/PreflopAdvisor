@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 
-from preflop_advisor.hand_review import review
+from preflop_advisor.hand_review import NodeMatcher, review
 from preflop_advisor.reference_export import ReferenceSnapshot, reference_snapshot, write_reference
 from preflop_advisor.simulation_catalog import Rake
 from preflop_advisor.strategy import StrategyResult
@@ -15,6 +15,26 @@ from preflop_advisor.strategy_generation import GenerationError, pin_current_gen
 from .test_hand_review import FakeSimulation, act, hand_of, matcher_over
 
 MANIFEST = {"content_hash": "sha256:" + "a" * 64}
+
+
+@pytest.mark.parametrize("digest", [None, "", "sha256:abc", "sha256:" + "g" * 64])
+def test_reference_requires_a_valid_source_manifest_digest(digest):
+    with pytest.raises(ValueError, match="content_hash"):
+        reference_snapshot({"content_hash": digest}, [], NodeMatcher([]))
+
+
+def test_reference_rejects_duplicate_and_aliased_source_decisions():
+    matcher = NodeMatcher([])
+    decisions = [hand_of(act("SB", "Fold"), hand_id=hand_id).decisions()[0] for hand_id in ("h1", "h2")]
+    reviewed = review(decisions, matcher)
+    with pytest.raises(ValueError, match="Duplicate observed decision"):
+        reference_snapshot(MANIFEST, [reviewed[0], reviewed[0]], matcher)
+    with pytest.raises(ValueError, match="Duplicate observed decision"):
+        reference_snapshot(MANIFEST, reviewed, matcher, source_hand_ids={("h1", 0): 123, ("h2", 0): 123})
+    with pytest.raises(ValueError, match="missing its source hand identity"):
+        reference_snapshot(MANIFEST, reviewed, matcher, source_hand_ids={})
+    snapshot = reference_snapshot(MANIFEST, reviewed, matcher, source_hand_ids={("h1", 0): 123, ("h2", 0): 124})
+    assert len({row["row_reference"] for row in snapshot.rows}) == 2
 
 
 def test_reference_cannot_overwrite_a_publication_or_current_pointer(tmp_path):
