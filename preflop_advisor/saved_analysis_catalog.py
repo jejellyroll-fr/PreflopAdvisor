@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -415,7 +415,7 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
     return SavedAnalysis(
         path=str(manifest_path),
         artifact_sha256=digest,
-        source_sha256=digest,
+        source_sha256="",
         policy_hash="",
         context_hash=manifest["context_id"],
         dimensions=dimensions,
@@ -444,7 +444,12 @@ def saved_analyses(config: LayeredConfig) -> list[SavedAnalysis]:
     for raw in config.section(SECTION).values():
         try:
             value: Any = json.loads(raw or "")
-            entries.append(SavedAnalysis(**value))
+            entry = SavedAnalysis(**value)
+            # Older publication entries copied the manifest digest into the
+            # source field. The manifest identifies the artifact, not its source.
+            if entry.kind == "published strategy generation" and entry.source_sha256 == entry.artifact_sha256:
+                entry = replace(entry, source_sha256="")
+            entries.append(entry)
         except (ValueError, TypeError):
             continue
     return sorted(entries, key=lambda entry: (entry.context_hash, entry.artifact_sha256, entry.path))

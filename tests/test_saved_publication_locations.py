@@ -1,13 +1,34 @@
 """Published copies remain distinct locations in the saved analysis catalogue."""
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 from preflop_advisor.config_store import LayeredConfig
-from preflop_advisor.saved_analysis_catalog import saved_analyses
+from preflop_advisor.saved_analysis_catalog import save_analysis, saved_analyses, saved_from_publication
 from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
 
 from .publication_fixtures import declaration, publish, setup_source
+
+
+def test_publication_manifest_digest_is_not_reported_as_source_digest(tmp_path):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "publication"
+    publish(source, repository, declaration(source))
+    entry = saved_from_publication(repository)
+
+    assert entry.artifact_sha256
+    assert entry.source_sha256 == ""
+    assert "Source SHA-256: Unknown" in entry.details()
+    assert entry.evidence["Source"]
+
+    preset, user = tmp_path / "preset.ini", tmp_path / "user.ini"
+    config = LayeredConfig(preset, user)
+    save_analysis(config, replace(entry, source_sha256=entry.artifact_sha256))
+    (restored,) = saved_analyses(LayeredConfig(preset, user))
+    assert restored.artifact_sha256 == entry.artifact_sha256
+    assert restored.source_sha256 == ""
+    assert not restored.matches_filters({"source_sha256": entry.artifact_sha256})
 
 
 def test_copied_publications_and_relocation_keep_distinct_locations(tmp_path, qtbot):
