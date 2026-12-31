@@ -67,8 +67,7 @@ def _study_detail(
     if evidence is None:
         return f"{heading}\nDecision evidence unavailable."
     frequencies, evs = evidence.get("frequencies"), evidence.get("ev")
-    exposure = _exposure(evidence)
-    assert exposure is not None
+    exposure = float(evidence["chance"] * evidence["reach"] * evidence["bet_probability"])
     lines = [
         heading,
         (
