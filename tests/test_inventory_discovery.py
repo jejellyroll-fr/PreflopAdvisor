@@ -26,6 +26,7 @@ def test_inventory_cancels_while_enumerating_a_large_directory(tmp_path, monkeyp
     def tracked_scandir(path):
         scanned.append(path)
         with original_scandir(path) as entries:
+
             def tracked_entries():
                 nonlocal seen
                 for entry in entries:
