@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -39,8 +40,17 @@ def test_changed_location_with_same_size_and_mtime_is_changed_after_restart(tmp_
     original = path.stat()
     data = path.read_bytes()
     replacement = tmp_path / "replacement" if replacement_mode == "replace" else path
-    replacement.write_bytes(bytes([data[0] ^ 1]) + data[1:])
-    os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+    # Some filesystems coalesce ctime updates within one clock tick. The
+    # location indicator is a metadata hint, so exercise a distinct version.
+    deadline = time.monotonic() + 3
+    while True:
+        replacement.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+        os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+        if replacement_mode == "replace" or replacement.stat().st_ctime_ns != original.st_ctime_ns:
+            break
+        if time.monotonic() >= deadline:
+            pytest.skip("Filesystem does not expose a changing ctime for in-place writes")
+        time.sleep(0.01)
     if replacement_mode == "replace":
         replacement.replace(path)
     (restored,) = saved_analyses(LayeredConfig(preset, user))
