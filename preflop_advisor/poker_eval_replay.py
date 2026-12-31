@@ -126,6 +126,7 @@ def verify_analysis_replay(
 ) -> ReplayEvidence:
     """Recompute exact reach with a user-selected trusted local binary.
 
+
     Replay does not certify poker semantics or the producer's algorithm.
     """
     _validate_replay_inputs(inputs, timeout)
