@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -439,12 +440,57 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
     )
 
 
+def _valid_saved_analysis(entry: SavedAnalysis) -> bool:
+    """Validate persisted records before exposing them to filters or the UI."""
+    strings = (
+        entry.path,
+        entry.artifact_sha256,
+        entry.source_sha256,
+        entry.policy_hash,
+        entry.context_hash,
+        entry.context_status,
+        entry.kind,
+    )
+    if not all(isinstance(value, str) for value in strings) or not entry.path or not entry.artifact_sha256:
+        return False
+    counts = (entry.rows, entry.rows_with_ev, entry.file_size)
+    if any(type(value) is not int or value < 0 for value in counts) or entry.rows_with_ev > entry.rows:
+        return False
+    if type(entry.file_mtime_ns) is not int or any(
+        value is not None and type(value) is not int
+        for value in (entry.file_device, entry.file_inode, entry.file_ctime_ns)
+    ):
+        return False
+    try:
+        _ = entry.file_date
+    except (OverflowError, OSError, ValueError):
+        return False
+    if not isinstance(entry.dimensions, dict) or not all(
+        isinstance(key, str) and type(value) in (str, int) for key, value in entry.dimensions.items()
+    ):
+        return False
+    if not isinstance(entry.evidence, dict) or not all(
+        isinstance(key, str)
+        and type(value) in (str, int, float)
+        and (not isinstance(value, float) or math.isfinite(value))
+        for key, value in entry.evidence.items()
+    ):
+        return False
+    return isinstance(entry.contexts, list) and all(
+        isinstance(context, dict)
+        and all(isinstance(key, str) and isinstance(value, str) for key, value in context.items())
+        for context in entry.contexts
+    )
+
+
 def saved_analyses(config: LayeredConfig) -> list[SavedAnalysis]:
     entries = []
     for raw in config.section(SECTION).values():
         try:
             value: Any = json.loads(raw or "")
-            entries.append(SavedAnalysis(**value))
+            entry = SavedAnalysis(**value)
+            if _valid_saved_analysis(entry):
+                entries.append(entry)
         except (ValueError, TypeError):
             continue
     return sorted(entries, key=lambda entry: (entry.context_hash, entry.artifact_sha256, entry.path))
