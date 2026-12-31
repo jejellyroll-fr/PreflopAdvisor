@@ -25,7 +25,7 @@ def test_virtual_cell_readers_preserve_all_columns():
         row["exposure"],
         "Sampled",
         identity["generation"],
-        f'{identity["actions"][0]} -1 / {identity["actions"][1]} 2',
+        f"{identity['actions'][0]} -1 / {identity['actions'][1]} 2",
         identity["utility"],
     )
     assert tuple(view._cell_value(row, column) for column in range(len(expected))) == expected
@@ -55,7 +55,7 @@ def test_virtual_cells_and_unfiltered_rows_do_not_compute_board_details(qtbot, m
     last = len(large.rows) - 1
     index = model.index(last, 7)
     assert model.data(index, Qt.ItemDataRole.UserRole) == large.rows[last]["exposure"]
-    assert model.data(index, Qt.ItemDataRole.DisplayRole) == f'{large.rows[last]["exposure"]:.6g}'
+    assert model.data(index, Qt.ItemDataRole.DisplayRole) == f"{large.rows[last]['exposure']:.6g}"
     assert proxy.filterAcceptsRow(last, QModelIndex())
     proxy.actor = "not the actor"
     assert not proxy.filterAcceptsRow(last, QModelIndex())
