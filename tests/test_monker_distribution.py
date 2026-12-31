@@ -199,6 +199,23 @@ def test_complete_distribution_without_economic_context_is_readable_but_unscored
     assert strategy_issue(results) == "source_context_unverified"
 
 
+@pytest.mark.parametrize("declared_ante", ["missing", None])
+def test_unknown_publication_ante_cannot_enable_economic_scoring(tmp_path, tree_configs, declared_ante):
+    source = setup_source(tmp_path)
+    context = dict(CONTEXT)
+    context.pop("ante_bb", None)
+    if declared_ante is None:
+        context["ante_bb"] = None
+    repository = tmp_path / "published"
+    completion = declaration(source) | {"context_id": _context_id(context)}
+    publish_generation(source, repository, context=context, provenance=PROVENANCE, completion=completion)
+    results = provider_for({"plrs": 2, "folder": str(repository)}, tree_configs).strategy(
+        node_for("SB", []), REFERENCE_HAND
+    )
+    assert results
+    assert strategy_issue(results) == "source_context_unverified"
+
+
 @pytest.mark.parametrize(
     "override",
     [
