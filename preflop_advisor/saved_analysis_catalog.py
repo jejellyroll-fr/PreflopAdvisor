@@ -17,7 +17,14 @@ from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
 from .preflop_ev_diagnostics import MAX_BYTES as MAX_PREFLOP_EV_BYTES
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
 from .reach_report import MAX_BYTES, ReachReport
-from .strategy_generation import MANIFEST_NAME, MAX_MANIFEST_BYTES, current_generation_manifest, verify_generation
+from .strategy_generation import (
+    MANIFEST_NAME,
+    MAX_MANIFEST_BYTES,
+    current_generation_manifest,
+    publication_economic_context_complete,
+    publication_source_complete,
+    verify_generation,
+)
 
 SECTION = "SavedAnalysis"
 NATIVE_TURN_KIND = "native turn policy diagnostic"
@@ -89,9 +96,18 @@ class SavedAnalysis:
         if self.kind == "published strategy generation":
             completion = self.evidence.get("Source completion")
             if completion == "source-declared-validated":
-                return "source-declared complete publication"
+                verified = publication_source_complete(
+                    {
+                        "source_completion": completion,
+                        "context": self.dimensions,
+                        "validated_hand_card_count": self.evidence.get("Validated hand cards"),
+                    }
+                )
+                return "source-declared complete publication" if verified else "publication with unverified game"
             if completion == "not-established-by-this-manifest":
                 return "observed publication"
+            if completion == "game-card-count-unverified":
+                return "publication with unverified game"
             return "publication with unknown completion"
         return self.kind
 
@@ -475,9 +491,23 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
         evidence={
             "Generation": manifest["generation_id"],
             "Source": str(manifest["provenance"]["source"]),
-            "Source completion": manifest["source_completion"],
+            "Source completion": (
+                "game-card-count-unverified"
+                if manifest["source_completion"] == "source-declared-validated"
+                and not publication_source_complete(manifest)
+                else manifest["source_completion"]
+            ),
+            **(
+                {"Validated hand cards": manifest["validated_hand_card_count"]}
+                if publication_source_complete(manifest)
+                else {}
+            ),
             "Strategy certification": "Not independently certified",
-            "Economic grading": "Requires a complete source declaration",
+            "Economic grading": (
+                "Requires a complete source declaration and compatible tree"
+                if publication_economic_context_complete(manifest["context"])
+                else "Unavailable: incomplete economic context"
+            ),
             "Tree navigation": "Requires a compatible simulation provider",
         },
     )
