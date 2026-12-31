@@ -52,11 +52,21 @@ on macOS arm64 with Python 3.12. Both positive and excluded cases passed
 in the two test files below. The checkout uses the upstream reader and
 comparator; the fixture-specific bridge remains test-only.
 
+The [three-spot probe](../tests/test_fpdb_three_spot_reference.py) also checks
+BU unopened, BU facing a CO limp, and BB facing a BU open together. It validates
+the source context, exact action descriptors, row identities and generation
+through the FPDB comparator. With synthetic raise probabilities of 0.2, 0.8 and
+0.6, all three decisions match and the expected raise count is 1.6. This probe
+passed against FPDB `80a41ce875c002d5b67e434277e575f30fb62fe0` on macOS arm64.
+Its rules and strategy are synthetic. Production adapter wiring and real
+strategy certification remain separate work.
+
 To run against a prepared FPDB checkout with its dependencies installed
 in a separate Python environment, set `FPDB_SOURCE` to the checkout and
 `FPDB_PYTHON` to that environment's Python executable.
 
 ```sh
 FPDB_SOURCE=/path/to/fpdb FPDB_PYTHON=/path/to/fpdb-venv/bin/python \
-  uv run pytest --no-cov tests/test_fpdb_positive_reference.py tests/test_fpdb_reference_golden.py
+  uv run pytest --no-cov tests/test_fpdb_positive_reference.py tests/test_fpdb_reference_golden.py \
+  tests/test_fpdb_three_spot_reference.py
 ```
