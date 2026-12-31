@@ -91,6 +91,26 @@ def test_tiny_missing_mass_must_be_accounted_for(tmp_path, kind):
         load_reach_report(write_report(tmp_path, data))
 
 
+@pytest.mark.parametrize(
+    ("field", "row_values", "reported"),
+    [
+        ("frequencies", [1e-14, 1 - 1e-14], [0, 1 - 1e-14]),
+        ("frequencies", [0, 1], [-1e-14, 1]),
+        ("frequencies", [1, 0], [1 + 1e-13, 0]),
+        ("ev", [1e-14, -1e-14], [0, -1e-14]),
+        ("ev", [0, 0], [1e-14, 0]),
+    ],
+)
+def test_aggregate_cannot_erase_or_invent_small_values(tmp_path, field, row_values, reported):
+    data = document()
+    for row in data["rows"]:
+        row[field] = row_values
+    data["ev"] = [0, 0]
+    data[field] = reported
+    with pytest.raises(ValueError, match="aggregate"):
+        load_reach_report(write_report(tmp_path, data))
+
+
 def test_source_replacement_and_cancellation(tmp_path):
     path = write_report(tmp_path, document())
     report = load_reach_report(path)

@@ -489,6 +489,8 @@ def _aggregate_values(reported: Any, positive: list[Any], exposure: float, field
         raise ValueError(f"invalid aggregate {field}")
     exposure = _finite_sum(row["exposure"] for row in positive)
     for i, value in enumerate(reported):
+        if field == "frequencies" and (not _is_finite_number(value) or not 0 <= value <= 1):
+            raise ValueError(f"invalid aggregate {field}")
         expected_value = (
             _weighted_ev(positive, i, exposure)
             if field == "ev"
@@ -501,7 +503,9 @@ def _aggregate_values(reported: Any, positive: list[Any], exposure: float, field
 def _matches_number(value: Any, expected: float) -> bool:
     if not _is_finite_number(value):
         return False
-    return math.isclose(value, expected, rel_tol=1e-9, abs_tol=1e-12)
+    # An absolute tolerance would allow a reported zero to erase a rare
+    # action or a small EV, and could also invent evidence where none exists.
+    return math.isclose(value, expected, rel_tol=1e-9, abs_tol=0.0)
 
 
 def _validate_coverage(
