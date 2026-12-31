@@ -371,8 +371,15 @@ def _validate(
     coverage, counts, rows = _validate_coverage(document)
     manifest_counts = _validate_manifest(document, manifest, selection, coverage, counts)
     cleaned = _validate_rows(rows, spots, cancelled, progress)
-    if manifest_counts.get("hands") != counts["eligible_hands"]:
+    hands_count = manifest_counts.get("hands")
+    if not _is_nonnegative_int(hands_count) or hands_count != counts["eligible_hands"]:
         raise ValueError("manifest hand count does not match the selection coverage")
+    exported_hands = {row["decision"].hand.hand_id for row in cleaned}
+    if len(exported_hands) > counts["eligible_hands"]:
+        raise ValueError("exported hands exceed coverage.eligible_hands")
+    unmatched = coverage["exclusions"].get("spot_not_matched", 0)
+    if counts["eligible_decisions"] - counts["exported_decisions"] != unmatched:
+        raise ValueError("coverage decision counts disagree with spot_not_matched exclusions")
     return cleaned
 
 
