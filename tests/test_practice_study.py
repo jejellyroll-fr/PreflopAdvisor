@@ -162,6 +162,46 @@ def test_restored_fixed_schedule_cannot_draw_a_holdout_item():
         StudyProgress.from_json(progress.to_json())
 
 
+@pytest.mark.parametrize(
+    ("policy", "tamper"),
+    [
+        ("fixed", "presented"),
+        ("fixed", "schedule"),
+        ("random", "presented"),
+        ("random", "schedule"),
+        ("adaptive", "presented"),
+    ],
+)
+def test_restored_study_rejects_changed_seeded_choices(policy, tamper):
+    progress = StudyProgress.start(assignment(), policy)
+    for loss in (0.25, 2.0, 0.5):
+        progress.next_item_id()
+        progress.record(loss)
+    progress.next_item_id()
+    state = json.loads(progress.to_json())
+    if tamper == "schedule":
+        key = "scheduled_ids"
+    else:
+        key = "presented_ids"
+    original = state[key][0]
+    state[key][0] = next(item for item in progress.assignment.practice_ids if item != original)
+    with pytest.raises(ValueError, match="seed|replay|schedule"):
+        StudyProgress.from_json(json.dumps(state))
+
+
+def test_adaptive_replay_uses_only_prior_losses():
+    plan = StudyAssignment(71, 9, ("a", "b", "c", "d"), ("holdout",), 0)
+    progress = StudyProgress.start(plan, "adaptive")
+    for _ in range(8):
+        progress.next_item_id()
+        progress.record(0.0)
+        assert StudyProgress.from_json(progress.to_json()).to_json() == progress.to_json()
+    state = json.loads(progress.to_json())
+    state["losses_bb"][0] = 100.0
+    with pytest.raises(ValueError, match="seeded replay"):
+        StudyProgress.from_json(json.dumps(state))
+
+
 def test_comparison_requires_complete_arms_with_the_same_equal_budget():
     plan = assignment()
     arms = {policy: StudyProgress.start(plan, policy) for policy in ("fixed", "random", "adaptive")}
@@ -270,7 +310,8 @@ def test_assessment_items_cannot_be_used_before_delay_or_scored_twice():
 def test_repeated_choice_fidelity_counts_only_eligible_repeated_items_and_survives_restart():
     plan = assignment()
     item_id = plan.practice_ids[0]
-    progress = StudyProgress(assignment=plan, policy="fixed", scheduled_ids=(item_id,) * plan.budget)
+    plan = replace(plan, practice_ids=(item_id,))
+    progress = StudyProgress.start(plan, "fixed")
     target = {"Call": 0.5, "Fold": 0.5}
 
     for _ in range(plan.budget):

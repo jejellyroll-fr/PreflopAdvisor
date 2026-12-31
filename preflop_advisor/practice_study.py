@@ -246,14 +246,7 @@ class StudyProgress:
         for item_id, loss in zip(self.presented_ids, self.losses_bb):
             counts[item_id] += 1
             losses[item_id] += loss
-        weights = [
-            ADAPTIVE_EXPLORATION_WEIGHT + losses[item_id] / max(1, counts[item_id])
-            for item_id in self.assignment.practice_ids
-        ]
-        # B311 is suppressed: deterministic seeded choices support reproducible studies.
-        return random.Random(self.assignment.seed + attempt).choices(  # nosec B311
-            self.assignment.practice_ids, weights=weights, k=1
-        )[0]
+        return _adaptive_draw(self.assignment, attempt, counts, losses)
 
     def to_json(self) -> str:
         """Serialize complete resumable state in a stable, versioned JSON shape."""
@@ -425,6 +418,16 @@ def _initial_schedule(assignment: StudyAssignment, policy: StudyPolicy) -> tuple
     return tuple(source.choice(assignment.practice_ids) for _ in range(assignment.budget))
 
 
+def _adaptive_draw(assignment: StudyAssignment, attempt: int, counts: dict[str, int], losses: dict[str, float]) -> str:
+    weights = [
+        ADAPTIVE_EXPLORATION_WEIGHT + losses[item_id] / max(1, counts[item_id]) for item_id in assignment.practice_ids
+    ]
+    # B311 is suppressed: deterministic seeded choices support reproducible studies.
+    return random.Random(assignment.seed + attempt).choices(  # nosec B311
+        assignment.practice_ids, weights=weights, k=1
+    )[0]
+
+
 def _validate_response_cursor(progress: StudyProgress) -> None:
     if len(progress.presented_ids) != progress.completed + 1:
         raise ValueError("Select the next study item before recording its result")
@@ -499,8 +502,8 @@ def _parse_study_progress(raw: object) -> StudyProgress:
 
 def _validate_progress(progress: StudyProgress) -> None:
     _validate_progress_cursor(progress)
-    _validate_progress_schedule(progress)
     _validate_progress_metrics(progress)
+    _validate_progress_schedule(progress)
     _validate_progress_completion(progress)
     _validate_assessments(progress)
     _validate_mix_counts(progress)
@@ -552,6 +555,27 @@ def _validate_progress_schedule(progress: StudyProgress) -> None:
         raise ValueError("Study state has an incomplete fixed schedule")
     if any(item_id not in progress.assignment.practice_ids for item_id in progress.scheduled_ids):
         raise ValueError("Study schedule contains an item from the holdout")
+    if progress.policy == "adaptive":
+        _validate_adaptive_replay(progress)
+    else:
+        expected = _initial_schedule(progress.assignment, progress.policy)
+        if (
+            progress.scheduled_ids != expected
+            or tuple(progress.presented_ids) != expected[: len(progress.presented_ids)]
+        ):
+            raise ValueError("Study schedule differs from the seeded replay")
+
+
+def _validate_adaptive_replay(progress: StudyProgress) -> None:
+    """Verify each draw using only losses available before that draw."""
+    counts = dict.fromkeys(progress.assignment.practice_ids, 0)
+    losses = dict.fromkeys(progress.assignment.practice_ids, 0.0)
+    for attempt, item_id in enumerate(progress.presented_ids):
+        if item_id != _adaptive_draw(progress.assignment, attempt, counts, losses):
+            raise ValueError("Study choices differ from the seeded replay")
+        if attempt < progress.completed:
+            counts[item_id] += 1
+            losses[item_id] += progress.losses_bb[attempt]
 
 
 def _validate_progress_metrics(progress: StudyProgress) -> None:
