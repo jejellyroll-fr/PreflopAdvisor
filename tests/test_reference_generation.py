@@ -193,7 +193,23 @@ def test_review_and_reference_keep_the_selected_generation_when_current_changes(
         refused = reference_snapshot(MANIFEST, fresh_review, matcher).rows[0]
         assert refused["exclusion_reason"] == "rake_unverified"
         assert not refused["frequency_eligible"]
+    for changed_context in (
+        {"seat_order": ["BU", "SB", "BB"], "seats": 3},
+        {"stack_bb": 50},
+        {"ante_bb": 1},
+        {"chips_per_bb": 2000},
+    ):
+        publish_reference_fixture(source, repository, context_overrides=changed_context)
+        simulation.generation = pin_current_generation(repository)
+        fresh_review = review([decisions[0]], matcher)
+        refused = reference_snapshot(MANIFEST, fresh_review, matcher).rows[0]
+        assert refused["exclusion_reason"] == "publication_context_mismatch"
+        assert not refused["frequency_eligible"]
     simulation.generation = generation
+    simulation.game = "PLO5"
+    refused = reference_snapshot(MANIFEST, reviewed[:1], matcher).rows[0]
+    assert refused["exclusion_reason"] == "publication_context_mismatch"
+    simulation.game = "PLO"
     unknown_rake = replace(reviewed[0].decision.hand, rake_percent=None, rake_cap=None, rake_profile="")
     unverified = replace(reviewed[0], decision=replace(reviewed[0].decision, hand=unknown_rake))
     refused = reference_snapshot(MANIFEST, [unverified], matcher).rows[0]

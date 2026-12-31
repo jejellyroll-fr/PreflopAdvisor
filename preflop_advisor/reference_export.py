@@ -176,6 +176,8 @@ def _reference_evidence(
     reason = _exclusion_reason(comparison, pinned, entry, legal)
     if reason:
         return reason, None, []
+    if not _publication_context_matches(pinned, provider):
+        return "publication_context_mismatch", None, []
     rake = _verified_rake(entry, matcher, pinned)
     if rake is None:
         return "rake_unverified", None, []
@@ -183,6 +185,32 @@ def _reference_evidence(
     if descriptors is None:
         return "action_sizing_unavailable", None, []
     return "", rake, descriptors
+
+
+def _publication_context_matches(pinned: PinnedGeneration | None, provider: StrategyProvider | None) -> bool:
+    if pinned is None or provider is None:
+        return False
+    context = pinned.declared_context
+    meta = provider.metadata()
+    game = str(context.get("game", "")).upper()
+    game = {"PLO4": "PLO"}.get(game, game)
+    provider_game = {"PLO4": "PLO"}.get(meta.game.upper(), meta.game.upper())
+    if game != provider_game or tuple(context.get("seat_order", ())) != meta.seats:
+        return False
+    if context.get("seats") != meta.num_players:
+        return False
+    dimensions = (
+        (context.get("stack_bb"), meta.stack_bb),
+        (context.get("ante_bb"), meta.ante_bb),
+        (context.get("chips_per_bb"), meta.chips_per_bb),
+    )
+    return all(
+        isinstance(declared, (int, float))
+        and not isinstance(declared, bool)
+        and actual is not None
+        and math.isclose(declared, actual, rel_tol=1e-9, abs_tol=1e-9)
+        for declared, actual in dimensions
+    )
 
 
 def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher, pinned: PinnedGeneration | None) -> Rake | None:
