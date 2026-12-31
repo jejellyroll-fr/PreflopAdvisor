@@ -634,8 +634,6 @@ class TreeStore:
 
     def source_files_unchanged(self, names: list[str]) -> bool:
         """Check explicit decision files, including actions absent from the cached inventory."""
-        if self._published_cache:
-            return tree_fingerprint(self.folder, self.ending) == self.fingerprint
         for name in set(names):
             try:
                 version = _range_version(os.stat(os.path.join(self.folder, name)))

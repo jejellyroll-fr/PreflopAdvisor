@@ -107,3 +107,24 @@ def test_detected_relocated_manifest_cannot_downgrade_during_store_creation(tmp_
         assert not (moved / sqlite_store.DB_NAME).exists()
     finally:
         sqlite_store.clear_stores()
+
+
+def test_pinned_cache_cannot_serve_a_transiently_modified_source(tmp_path, tree_configs):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    pinned = pin_current_generation(repository)
+    files = [pinned.directory / name for name in ("0.rng", "2.rng")]
+    original = [path.read_bytes() for path in files]
+    files[0].write_text("(3K)(4A)\n0.6;-100\n", encoding="utf-8")
+    files[1].write_text("(3K)(4A)\n0.4;1500\n", encoding="utf-8")
+    try:
+        configs = {**dict(tree_configs), "UseDatabase": "yes"}
+        provider = provider_for({"plrs": 2, "folder": str(pinned.directory), "_pinned_generation": pinned}, configs)
+        assert provider.processor.store is not None
+        for path, content in zip(files, original, strict=True):
+            path.write_bytes(content)
+        results = provider.strategy(node_for("SB", []), REFERENCE_HAND)
+        assert [result.frequency for result in results] == [0.25, 0.75]
+    finally:
+        sqlite_store.clear_stores()
