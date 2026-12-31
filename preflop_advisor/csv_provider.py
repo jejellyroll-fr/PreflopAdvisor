@@ -40,6 +40,7 @@ import os
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import groupby
 from typing import Any
 
 from .csv_format import (
@@ -53,6 +54,7 @@ from .csv_format import (
 from .errors import CsvImportError, RangeFolderNotFound
 from .hand_convert_helper import hand_key_of
 from .paths import resolve_range_folder
+from .scoring import distribution_issue
 from .settings import ConfigSource, normalize, seats_for
 from .sizings import Sizing
 from .strategy import EMPTY_NODE, Node, NodePath, SimulationMetadata, StrategyResult
@@ -62,8 +64,8 @@ logger = logging.getLogger(__name__)
 #: The index of a CSV simulation, written beside the tables it indexes.
 DB_NAME = "preflop-csv.db"
 #: Bumped when the schema or the ingestion changes in a way that invalidates an earlier
-#: index. Version 1 is the first.
-SCHEMA_VERSION = "1"
+#: index. Version 2 retains the original hand identity for completeness checks.
+SCHEMA_VERSION = "2"
 #: What a Monker export counts a big blind in, when the tree entry does not say. The CSV
 #: reader shares it: nothing about a table declares its chips, and converting a column of big
 #: blinds needs one number.
@@ -84,6 +86,7 @@ CREATE INDEX IF NOT EXISTS idx_nodes_hero ON nodes(hero);
 CREATE TABLE IF NOT EXISTS strategies (
     node_id   INTEGER NOT NULL,
     hand      TEXT NOT NULL,   -- canonical key: "AhKs4h3s" is stored as "(3K)(4A)"
+    raw_hand  TEXT NOT NULL,   -- source identity before collapsing suit combinations
     action    TEXT NOT NULL,
     frequency REAL NOT NULL,
     ev        REAL,            -- NULL where the export omitted it
@@ -264,6 +267,7 @@ class CsvIndex:
         self.db_path = os.path.join(folder, db_name)
         self.nodes: list[StoredNode] = []
         self._connection: sqlite3.Connection | None = None
+        self._action_names: dict[int, tuple[str, ...]] = {}
         self._node_ids: dict[str, int] = {}
         #: How the *first* readable table of the folder was read, which is what the report
         #: says the folder was read with. Set while building, and ``None`` on an index read
@@ -306,6 +310,7 @@ class CsvIndex:
         self._connection.execute("PRAGMA query_only=ON")
 
     def close(self) -> None:
+        self._action_names.clear()
         if self._connection is not None:
             self._connection.close()
             self._connection = None
@@ -448,8 +453,9 @@ class CsvIndex:
             ordinal = ordinals.get(identity, 0)
             ordinals[identity] = ordinal + 1
             connection.execute(
-                "INSERT INTO strategies(node_id, hand, action, frequency, ev, ordinal) VALUES (?, ?, ?, ?, ?, ?)",
-                (node_id, hand_key_of(row.hand), row.action, row.frequency, row.ev, ordinal),
+                "INSERT INTO strategies(node_id, hand, raw_hand, action, frequency, ev, ordinal) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (node_id, hand_key_of(row.hand), row.hand, row.action, row.frequency, row.ev, ordinal),
             )
             connection.execute(
                 "INSERT OR IGNORE INTO actions(name, kind, sizing_kind, sizing_value) VALUES (?, ?, ?, ?)",
@@ -537,13 +543,16 @@ class CsvIndex:
 
     def action_names(self, node_id: int) -> list[str]:
         """Every action of one node, in the order the export listed them."""
-        return [
-            row["action"]
-            for row in self.connection.execute(
-                "SELECT action, MIN(ordinal) AS first FROM strategies WHERE node_id = ? GROUP BY action ORDER BY first",
-                (node_id,),
+        if node_id not in self._action_names:
+            self._action_names[node_id] = tuple(
+                row["action"]
+                for row in self.connection.execute(
+                    "SELECT action, MIN(ordinal) AS first FROM strategies WHERE node_id = ? "
+                    "GROUP BY action ORDER BY first",
+                    (node_id,),
+                )
             )
-        ]
+        return list(self._action_names[node_id])
 
     def strategy(self, node_id: int, hand: str) -> tuple[StrategyResult, ...]:
         """One node's strategy for one hand, averaged over the rows of that hand's key.
@@ -554,18 +563,36 @@ class CsvIndex:
         becoming a zero expectation.
         """
         rows = self.connection.execute(
-            "SELECT action, AVG(frequency) AS frequency, AVG(ev) AS ev, MIN(ordinal) AS first "
+            "SELECT action, AVG(frequency) AS frequency, "
+            "CASE WHEN COUNT(ev) = COUNT(*) THEN AVG(ev) ELSE NULL END AS ev, MIN(ordinal) AS first "
             "FROM strategies WHERE node_id = ? AND hand = ? GROUP BY action ORDER BY first",
             (node_id, hand),
         )
+        refusal = self._hand_distribution_issue(node_id, hand)
         return tuple(
             StrategyResult(
                 action=str(row["action"]),
                 frequency=float(row["frequency"]),
                 ev=None if row["ev"] is None else float(row["ev"]),
+                economic_refusal=refusal or None,
             )
             for row in rows
         )
+
+    def _hand_distribution_issue(self, node_id: int, hand: str) -> str:
+        """Check each source hand before averaging it into a canonical hand class."""
+        expected = self.action_names(node_id)
+        rows = self.connection.execute(
+            "SELECT raw_hand, action, frequency FROM strategies WHERE node_id = ? AND hand = ? "
+            "ORDER BY raw_hand, ordinal",
+            (node_id, hand),
+        )
+        for _, group in groupby(rows, key=lambda row: row["raw_hand"]):
+            results = tuple(StrategyResult(str(row["action"]), float(row["frequency"])) for row in group)
+            issue = distribution_issue(results, expected)
+            if issue:
+                return f"csv_source_hand_{issue}"
+        return ""
 
     def hands_at(self, node_id: int) -> list[str]:
         """The hand keys this node holds, sorted."""
