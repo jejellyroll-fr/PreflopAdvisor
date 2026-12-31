@@ -20,20 +20,33 @@ class PreflopEVDialog(QDialog):
             f"Game fingerprint {manifest['context_identity']} · {manifest.get('policy')}\n"
             f"Artifact SHA-256 {report.sha256}\n"
             f"{report.rows_with_ev}/{report.row_count} decisions with estimated EV · "
-            f"Scope complete: {report.summary['scope_complete']} · {report.summary.get('completeness_reason', '')}\n"
+            f"Reported scope complete: {report.summary['scope_complete']} · "
+            f"{report.summary.get('completeness_reason', '')}\n"
+            "Report scope covers visited solver infosets, not necessarily every hand. "
             "Context identity is incomplete. EVs are empirical estimates in big blinds. "
             "Grading, reach weighting and tree navigation are unavailable."
         )
         heading.setWordWrap(True)
         layout.addWidget(heading)
         layout.addWidget(QLabel(f"Showing {len(report.preview)} of {report.row_count} decisions"))
-        self.decisions = QTableWidget(len(report.preview), 5, self)
-        self.decisions.setHorizontalHeaderLabels(("Hand", "Actor", "Board", "Infoset", "EV status"))
+        self.decisions = QTableWidget(len(report.preview), 8, self)
+        self.decisions.setHorizontalHeaderLabels(
+            ("Hand", "Actor", "Board", "Infoset", "EV status", "Pot (bb)", "To call (bb)", "Tree node")
+        )
         self.decisions.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.decisions.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.decisions.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         for index, row in enumerate(report.preview):
-            values = (row["hand"], str(row["actor"]), row.get("board") or "Preflop", row["infoset_key"], row["status"])
+            values = (
+                row["hand"],
+                str(row["actor"]),
+                row.get("board") or "Preflop",
+                row["infoset_key"],
+                row["status"],
+                f"{row['pot_bb']:.6g}",
+                f"{row['to_call_bb']:.6g}",
+                "Generated" if row["tree_node_index"] == -1 else str(row["tree_node_index"]),
+            )
             for column, value in enumerate(values):
                 self.decisions.setItem(index, column, QTableWidgetItem(str(value)))
         self.decisions.resizeColumnsToContents()
