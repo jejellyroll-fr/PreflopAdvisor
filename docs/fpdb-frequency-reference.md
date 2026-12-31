@@ -39,6 +39,8 @@ remain in the eligible-hand count.
 The response omits player names, notes, file paths and cards. Publication handles
 are checked before the atomic file replacement; cancellation or an unavailable
 manifest leaves the destination untouched.
+The export also refuses the imported `opportunities.json` and `manifest.json`
+as destinations, including filesystem aliases of either input.
 
 ## Cross-reader verification
 
