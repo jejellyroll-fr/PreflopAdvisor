@@ -394,6 +394,20 @@ def test_unstable_file_fallback_is_explicitly_unavailable(small_tree, tree_confi
     assert processor.last_diagnostic == "Range files did not stabilize; this decision is unavailable."
 
 
+def test_exhausted_reads_without_a_specific_diagnostic_fail_closed(small_tree, tree_configs, monkeypatch):
+    processor = ActionProcessor(HU_POSITIONS, {"folder": small_tree}, dict(tree_configs) | {"usedatabase": "no"})
+    attempts = []
+
+    def unavailable(*args):
+        attempts.append(args)
+        return False, []
+
+    monkeypatch.setattr(processor, "_read_file_decision", unavailable)
+    assert processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == []
+    assert len(attempts) == 3
+    assert processor.last_diagnostic == "Range files did not stabilize; this decision is unavailable."
+
+
 @pytest.mark.parametrize("use_database", ["no", "yes"])
 def test_partially_reexported_distribution_is_unavailable_until_complete(small_tree, tree_configs, use_database):
     folder = Path(small_tree)

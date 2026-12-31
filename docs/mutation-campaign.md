@@ -158,3 +158,29 @@ uv run python -m scripts.compare_mutation_diffs \
 
 Matching diffs establish the recorded source changes only. They do not prove
 equivalent execution or resolve the potential defects in the chronology review.
+
+
+## Targeted generation survivor follow-up
+
+The 13 entries marked as potential defects in the archived
+[Linux generation review](mutation-reviews/0e8d54f-generation.tsv) were
+replayed individually against clean revision `c97026b`. The historical
+expressions were applied to the corresponding current functions in a
+disposable checkout. This was a targeted replay of selected changes, not a
+new full mutmut campaign.
+
+| Historical mutant IDs | Result with the current SQLite reader tests |
+| --- | --- |
+| 22, 23, 24, 84, 85, 86 | Detected by index refresh or reuse tests |
+| 37, 42, 82 | Detected by malformed or incomplete decision tests |
+| 57, 58 | Detected by post-read fingerprint failure and retry tests |
+| 64 | Survived the original test run. The new fallback diagnostic test detects it. |
+| 60 | Survived. The public reader restores the same generic diagnostic after retries. The internal per-attempt diagnostic differs. |
+
+The baseline passed 97 tests in `tests/test_sqlite_store.py`. Each replay ran
+that file with `pytest -q -x -o addopts=`. For 64, the new test also checks that
+an exhausted read without a specific diagnostic returns an unavailable result.
+The archived [survivor diffs](mutation-reviews/0e8d54f-generation/survivors.diff.gz)
+identify the original edits. Apply one corresponding edit at a time in a
+disposable checkout and restore it between runs. A full campaign is still
+needed to measure all current survivors.
