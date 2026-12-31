@@ -187,6 +187,23 @@ def _reference_evidence(
 
 def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher, pinned: PinnedGeneration | None) -> Rake | None:
     """Require agreement between the publication, catalog and observed rake."""
+    publication_rake = _declared_rake(pinned)
+    if publication_rake is None:
+        return None
+    catalog_entry = matcher.catalog.entry(entry.match.simulation)
+    if catalog_entry is None:
+        return None
+    hand = entry.decision.hand
+    source = catalog_entry.meta.rake.resolved(matcher.catalog.profiles)
+    observed = Rake(hand.rake_percent, hand.rake_cap, hand.rake_cap_unit, hand.rake_profile).resolved(
+        matcher.catalog.profiles
+    )
+    if not _matching_rakes(source, publication_rake) or not _matching_rakes(source, observed):
+        return None
+    return source
+
+
+def _declared_rake(pinned: PinnedGeneration | None) -> Rake | None:
     declared = pinned.declared_context.get("rake") if pinned else None
     if not isinstance(declared, Mapping):
         return None
@@ -202,20 +219,9 @@ def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher, pinned: Pinned
     if not unit.strip():
         return None
     try:
-        publication_rake = Rake(float(percent), float(cap), unit)
+        return Rake(float(percent), float(cap), unit)
     except (ValueError, OverflowError):
         return None
-    catalog_entry = matcher.catalog.entry(entry.match.simulation)
-    if catalog_entry is None:
-        return None
-    hand = entry.decision.hand
-    source = catalog_entry.meta.rake.resolved(matcher.catalog.profiles)
-    observed = Rake(hand.rake_percent, hand.rake_cap, hand.rake_cap_unit, hand.rake_profile).resolved(
-        matcher.catalog.profiles
-    )
-    if not _matching_rakes(source, publication_rake) or not _matching_rakes(source, observed):
-        return None
-    return source
 
 
 def _matching_rakes(source: Rake, observed: Rake) -> bool:
