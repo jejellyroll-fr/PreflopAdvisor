@@ -33,14 +33,14 @@ import logging
 import os
 import sqlite3
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from .hand_classes import classify
 from .hand_convert_helper import convert_hand, normalize_monker_hand
 from .practice_scoring import brier_loss, mix_total_variation
-from .practice_study import StudyProgress
+from .practice_study import StudyGenerationContext, StudyProgress
 from .scoring import SCORING_VERSION
 from .strategy import node_for, node_identity
 from .trainer import VERDICTS
@@ -50,7 +50,7 @@ from .types import ActionSequence
 logger = logging.getLogger(__name__)
 
 #: Bumped for every migration below. Stored in ``PRAGMA user_version``.
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 #: One entry per version, applied in order to a database that is behind. Append-only:
 #: an existing file is upgraded in place, never dropped and rebuilt, because the rows in
@@ -172,6 +172,14 @@ MIGRATIONS: tuple[str, ...] = (
         study_key  TEXT PRIMARY KEY,
         payload    TEXT NOT NULL,
         updated_at TEXT NOT NULL
+    ) WITHOUT ROWID;
+    """,
+    # -- 10 -----------------------------------------------------------------------
+    # Link a logical study request to its pinned generation-specific assignment.
+    """
+    CREATE TABLE study_links (
+        request_key TEXT PRIMARY KEY,
+        study_key TEXT NOT NULL
     ) WITHOUT ROWID;
     """,
 )
@@ -691,6 +699,40 @@ class TrainingHistory:
         if row is None:
             return None
         return StudyProgress.from_json(str(row["payload"]))
+
+    def study_link(self, request_key: str) -> str | None:
+        """Find the generation-specific assignment previously bound to a request."""
+        row = self.connection.execute(
+            "SELECT study_key FROM study_links WHERE request_key=?", (request_key,)
+        ).fetchone()
+        return str(row["study_key"]) if row else None
+
+    def study_generations(self, seed: int, budget: int) -> Iterator[tuple[str, StudyGenerationContext]]:
+        """Recover older generation-specific keys when no request link exists yet."""
+        rows = self.connection.execute(
+            "SELECT study_key, payload FROM study_progress WHERE study_key LIKE 'trainer-study-v2:%' "
+            "ORDER BY updated_at, study_key"
+        )
+        seen: set[str] = set()
+        for row in rows:
+            key = str(row["study_key"]).rsplit(":", 1)[0]
+            if key in seen:
+                continue
+            progress = StudyProgress.from_json(str(row["payload"]))
+            if progress.assignment.seed == seed and progress.assignment.budget == budget and progress.generation_context:
+                seen.add(key)
+                yield key, progress.generation_context
+
+    def bind_study(self, request_key: str, study_key: str) -> str:
+        """Bind once, including when two application instances start concurrently."""
+        with self.connection:
+            self.connection.execute(
+                "INSERT OR IGNORE INTO study_links(request_key, study_key) VALUES (?, ?)", (request_key, study_key)
+            )
+        linked = self.study_link(request_key)
+        if linked is None:
+            raise ValueError("Study link could not be stored")
+        return linked
 
     def delete_study(self, study_key: str) -> None:
         """Forget a study arm without changing the learner's answer history."""
