@@ -221,10 +221,7 @@ def test_weighted_summary_uses_only_verified_exact_reach_and_reports_ev_coverage
 
 @pytest.mark.parametrize("weights", [(1.1,), (1e300,), (0.6, 0.5)])
 def test_exact_joint_reach_cannot_exceed_context_probability(tmp_path, weights):
-    rows = [
-        exact_reach_row(i, f"0x{15 << i:016x}", weight, [1.0, 0.0, 0.0])
-        for i, weight in enumerate(weights)
-    ]
+    rows = [exact_reach_row(i, f"0x{15 << i:016x}", weight, [1.0, 0.0, 0.0]) for i, weight in enumerate(weights)]
     with pytest.raises(AnalysisImportError, match="exact joint reach mass exceeds one"):
         inspect_analysis_jsonl(write_rows(tmp_path, rows))
 
