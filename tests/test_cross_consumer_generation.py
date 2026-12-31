@@ -74,7 +74,7 @@ def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_conf
             sqlite_store.clear_stores()
         else:
             folder = sqlite_store.canonical_resource_path(pinned_tree["folder"])
-            store = sqlite_store._STORES.get(folder)
+            store = sqlite_store._STORES.get(sqlite_store._store_key(folder, ".rng"))
             if database == "yes":
                 assert store is not None and store.is_open
             with ThreadPoolExecutor(max_workers=1) as executor:
