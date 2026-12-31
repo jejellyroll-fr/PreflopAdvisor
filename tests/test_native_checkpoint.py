@@ -1,5 +1,6 @@
 """Verify checkpoint container inspection without granting resume or grading."""
 
+import hashlib
 import os
 import subprocess
 from pathlib import Path
@@ -13,6 +14,7 @@ from preflop_advisor.saved_analysis_dialog import AnalysisIndexJob, SavedAnalysi
 from preflop_advisor.saved_native_checkpoint import saved_from_checkpoint
 
 GOLDEN = Path(__file__).parent / "fixtures/poker-eval/checkpoint/holdem-v6.ckpt"
+LEGACY = GOLDEN.with_name("legacy-v2.ckpt")
 SOLVE_ARGS = (
     "--game",
     "holdem",
@@ -112,6 +114,27 @@ def test_checkpoint_cancellation_and_changed_index(tmp_path):
     path.write_bytes(b"replaced")
     with pytest.raises(ValueError, match="changed"):
         saved_from_checkpoint(inspection)
+
+
+def test_legacy_checkpoint_has_no_weighted_flag(tmp_path):
+    inspection = inspect_native_checkpoint(LEGACY)
+    assert inspection.version == 2
+    assert inspection.iteration == 42 and inspection.entries == 1
+    assert inspection.game_hash == 0x11112222
+    assert inspection.tree_hash == 0x33334444
+    assert not inspection.weighted_priors
+    assert inspection.sha256 == hashlib.sha256(LEGACY.read_bytes()).hexdigest()
+    entry = saved_from_checkpoint(inspection)
+    assert entry.evidence["Payload checksum"] == "Verified"
+    assert entry.evidence["Economic grading"] == "Unavailable"
+    corrupted = bytearray(LEGACY.read_bytes())
+    corrupted[64] ^= 1
+    path = tmp_path / "corrupted.ckpt"
+    path.write_bytes(corrupted)
+    with pytest.raises(ValueError, match="checksum"):
+        inspect_native_checkpoint(path)
+    with pytest.raises(InterruptedError, match="cancelled"):
+        inspect_native_checkpoint(LEGACY, cancelled=lambda: True)
 
 
 def test_native_solver_can_resume_golden_when_available(tmp_path):
