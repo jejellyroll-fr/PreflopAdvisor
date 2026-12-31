@@ -9,7 +9,7 @@ import os
 import re
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ class ReferenceSnapshot:
     manifest_digest: str
     rows: tuple[dict[str, Any], ...]
     generations: tuple[PinnedGeneration, ...]
+    source_paths: tuple[Path, ...] = field(default=(), repr=False, compare=False)
 
     def check_available(self) -> None:
         for generation in self.generations:
@@ -68,6 +69,7 @@ def reference_snapshot(
     matcher: NodeMatcher,
     *,
     source_hand_ids: Mapping[tuple[str, int], int | str] | None = None,
+    source_paths: Sequence[Path] = (),
     cancelled: Callable[[], bool] | None = None,
 ) -> ReferenceSnapshot:
     def check_cancelled() -> None:
@@ -90,7 +92,8 @@ def reference_snapshot(
         references.add(reference)
         rows.append(row)
     check_cancelled()
-    snapshot = ReferenceSnapshot(digest, tuple(rows), generations)
+    protected = tuple(dict.fromkeys(path for source in source_paths for path in (source.absolute(), source.resolve())))
+    snapshot = ReferenceSnapshot(digest, tuple(rows), generations, protected)
     snapshot.check_available()
     check_cancelled()
     return snapshot
@@ -302,7 +305,7 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
     snapshot.check_available()
     check_cancelled()
     destination = Path(path)
-    require_output_outside_publications(destination)
+    _check_reference_destination(snapshot, destination)
     fd, temporary = tempfile.mkstemp(prefix=".frequency-reference-", dir=destination.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
@@ -315,7 +318,15 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
         check_cancelled()
         snapshot.check_available()
         check_cancelled()
-        require_output_outside_publications(destination)
+        _check_reference_destination(snapshot, destination)
         os.replace(temporary, destination)
     finally:
         Path(temporary).unlink(missing_ok=True)
+
+
+def _check_reference_destination(snapshot: ReferenceSnapshot, destination: Path) -> None:
+    require_output_outside_publications(destination)
+    resolved = destination.resolve()
+    for source in snapshot.source_paths:
+        if resolved == source.resolve() or (destination.exists() and source.exists() and destination.samefile(source)):
+            raise ValueError("Choose a destination other than the FPDB opportunity export or manifest")
