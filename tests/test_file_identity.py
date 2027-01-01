@@ -1,10 +1,11 @@
 import hashlib
 import os
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
 
-from preflop_advisor import file_identity
+from preflop_advisor import file_identity, sqlite_store
 
 
 def different_handle_stat(stat):
@@ -44,3 +45,18 @@ def test_windows_fallback_rejects_replaced_path_and_changed_handle(tmp_path, mon
     replacement.write_bytes(b"first")
     os.replace(replacement, path)
     assert not file_identity.read_is_current(path, stat, handle, handle, digest)
+
+
+def test_range_inventory_uses_path_stat_instead_of_cached_directory_entry(tmp_path, monkeypatch):
+    path = tmp_path / "0.rng"
+    path.write_bytes(b"range")
+    entry = SimpleNamespace(
+        name=path.name,
+        path=str(path),
+        is_file=lambda: True,
+        stat=lambda: different_handle_stat(path.stat()),
+    )
+    monkeypatch.setattr(sqlite_store.os, "scandir", lambda _: nullcontext([entry]))
+    assert sqlite_store._range_versions(str(tmp_path), ".rng") == {
+        path.name: file_identity.stat_version(path.stat())
+    }
