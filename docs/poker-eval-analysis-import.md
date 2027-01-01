@@ -42,6 +42,9 @@ In **Saved analyses → Inspect**, use **Next page** and **Previous page** to
 inspect all rows in bounded pages. Pages read the same validated snapshot even
 if the original file changes after opening. Page loads can be cancelled.
 Reopen the report to inspect a newer revision. The viewer remains read-only.
+Select a row to inspect its hand mapping, reach status, action probabilities,
+conditional EV units and reported standard errors. Producer-declared reach
+still requires local replay before weighted aggregation can be used.
 
 Validation copies and hashes at most 64 MiB into a private temporary file in
 1 MiB chunks, then checks at most 100,000 rows with a 1 MiB line limit. The

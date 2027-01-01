@@ -14,7 +14,7 @@ from preflop_advisor.saved_analysis_dialog import (
     SavedAnalysisDialog,
 )
 
-from .test_poker_eval_analysis import row, write_rows
+from .test_poker_eval_analysis import exact_reach_row, row, write_rows
 
 
 def test_pages_preserve_ordinals_and_snapshot_after_source_replacement(tmp_path):
@@ -53,6 +53,8 @@ def test_diagnostics_page_forward_back_and_keep_snapshot(qtbot, tmp_path, monkey
     dialog.next_page()
     qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
     assert dialog.table.item(0, 0).text() == "100"
+    assert "Row 100 · abstraction_key" in dialog.row_evidence.toPlainText()
+    assert "unverified or unavailable" in dialog.row_evidence.toPlainText()
     dialog.next_page()
     qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
     assert dialog.table.rowCount() == 5
@@ -100,3 +102,28 @@ def test_cancel_page_keeps_current_rows(qtbot, tmp_path, monkeypatch):
     qtbot.waitUntil(lambda: dialog.job is None, timeout=5000)
     assert dialog.table.item(0, 0).text() == "0"
     assert "cancelled" in dialog.page_status.text()
+
+
+def test_selected_row_exposes_reach_mapping_and_conditional_ev(qtbot, tmp_path, monkeypatch):
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 0.25, [0.1, 0.2, 0.7], with_ev=True),
+        exact_reach_row(1, "0x00000000000000f0", 0, [0.5, 0.2, 0.3], with_ev=True),
+    ]
+    path = write_rows(tmp_path, rows)
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    catalog = SavedAnalysisDialog(config, None)
+    qtbot.addWidget(catalog)
+    opened = []
+    monkeypatch.setattr(AnalysisPreviewDialog, "exec", lambda dialog: opened.append(dialog))
+    catalog.start_scan(path, "index", None)
+    qtbot.waitUntil(lambda: catalog.job is None, timeout=10000)
+    catalog.table.selectRow(0)
+    catalog.inspect_selected()
+    qtbot.waitUntil(lambda: catalog.job is None, timeout=10000)
+    (dialog,) = opened
+    dialog.table.setCurrentCell(1, 0)
+    detail = dialog.row_evidence.toPlainText()
+    assert "Row 1 · concrete_mask · 0x00000000000000f0" in detail
+    assert "Reach 0 · producer-declared usable" in detail
+    assert "fold · 50.00% · EV 1 bb" in detail
+    assert "Economic grading and tree navigation are unavailable" in detail
