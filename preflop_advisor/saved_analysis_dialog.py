@@ -756,7 +756,11 @@ class SavedAnalysisDialog(QDialog):
             return
         self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
         if isinstance(preview, AnalysisPreview):
-            AnalysisPreviewDialog(entry, preview, self).exec()
+            dialog = AnalysisPreviewDialog(entry, preview, self)
+            try:
+                dialog.exec()
+            finally:
+                dialog.deleteLater()
         elif isinstance(preview, PreflopEVDiagnostics):
             PreflopEVDialog(preview, self).exec()
         elif isinstance(preview, NativeTurnInspection):
