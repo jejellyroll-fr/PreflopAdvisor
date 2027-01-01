@@ -15,10 +15,11 @@ from pathlib import Path
 from typing import Any
 
 from .hand_review import NodeMatcher, ReviewedDecision, generations_of
+from .monker_provider import MonkerRangeProvider
 from .scoring import distribution_issue
 from .simulation_catalog import EXACT, Rake, _provider_action_kind, raise_to_bb
 from .strategy import StrategyProvider
-from .strategy_generation import PinnedGeneration, require_output_outside_publications
+from .strategy_generation import GenerationError, PinnedGeneration, require_output_outside_publications
 
 
 def _digest(value: object) -> str:
@@ -38,10 +39,15 @@ class ReferenceSnapshot:
     manifest_digest: str
     rows: tuple[dict[str, Any], ...]
     generations: tuple[PinnedGeneration, ...]
+    action_files: tuple[tuple[PinnedGeneration, tuple[str, ...]], ...] = ()
 
     def check_available(self) -> None:
         for generation in self.generations:
             generation.check_available()
+        for generation, names in self.action_files:
+            issue = generation.node_issue(list(names))
+            if issue:
+                raise GenerationError(f"Pinned strategy action file unavailable or changed: {issue}")
 
     def document(self) -> dict[str, Any]:
         rows = self.rows
@@ -81,6 +87,7 @@ def reference_snapshot(
         raise ValueError("A valid FPDB source manifest content_hash is required")
     rows = []
     references: set[str] = set()
+    action_files: dict[tuple[str, tuple[str, ...]], PinnedGeneration] = {}
     for entry in reviewed:
         check_cancelled()
         row = _reference_row(entry, matcher, digest, source_hand_ids)
@@ -89,8 +96,15 @@ def reference_snapshot(
             raise ValueError("Duplicate observed decision reference")
         references.add(reference)
         rows.append(row)
+        if row["frequency_eligible"] and entry.match.node is not None:
+            pinned, _, provider = _reference_context(entry, matcher)
+            if pinned is not None and isinstance(provider, MonkerRangeProvider):
+                names = provider.publication_action_files(entry.match.node)
+                action_files[(pinned.identity, names)] = pinned
     check_cancelled()
-    snapshot = ReferenceSnapshot(digest, tuple(rows), generations)
+    snapshot = ReferenceSnapshot(
+        digest, tuple(rows), generations, tuple((generation, names) for (_, names), generation in action_files.items())
+    )
     snapshot.check_available()
     check_cancelled()
     return snapshot
