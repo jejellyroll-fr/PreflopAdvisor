@@ -13,8 +13,10 @@ import math
 import os
 import shutil
 import tempfile
+import threading
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -33,6 +35,9 @@ MANIFEST_NAME = "generation.json"
 CURRENT_NAME = "CURRENT"
 SCHEMA_VERSION = 1
 MAX_MANIFEST_BYTES = 64 * 1024 * 1024
+_VALIDATED_DISTRIBUTIONS: OrderedDict[str, None] = OrderedDict()
+_VALIDATION_LOCK = threading.Lock()
+_MAX_VALIDATED_DISTRIBUTIONS = 32
 
 
 class GenerationError(ValueError, PreflopAdvisorError):
@@ -518,7 +523,33 @@ def verify_generation(
     manifest = _read_manifest(root)
     _validate_manifest_identity(manifest)
     _validate_inventory(root, manifest, cancelled)
+    if publication_source_complete(manifest):
+        _verify_complete_distributions(root, manifest, cancelled)
     return manifest
+
+
+def _verify_complete_distributions(root: Path, manifest: dict[str, Any], cancelled: Callable[[], bool] | None) -> None:
+    """Recheck imported claims against the actual, digest-bound action bytes once per contract."""
+    if cancelled and cancelled():
+        raise InterruptedError("Generation verification cancelled")
+    declaration = manifest["distribution_contract"]
+    hand_size = declared_hand_card_count(manifest["context"])
+    key = _context_id({"declaration": declaration, "hand_size": hand_size})
+    with _VALIDATION_LOCK:
+        if key in _VALIDATED_DISTRIBUTIONS:
+            _VALIDATED_DISTRIBUTIONS.move_to_end(key)
+            return
+    try:
+        validate_distributions(root, declaration, hand_size, cancelled)
+    except DistributionError as error:
+        raise GenerationError(f"invalid distribution contract: {error}") from error
+    if cancelled and cancelled():
+        raise InterruptedError("Generation verification cancelled")
+    with _VALIDATION_LOCK:
+        _VALIDATED_DISTRIBUTIONS[key] = None
+        _VALIDATED_DISTRIBUTIONS.move_to_end(key)
+        while len(_VALIDATED_DISTRIBUTIONS) > _MAX_VALIDATED_DISTRIBUTIONS:
+            _VALIDATED_DISTRIBUTIONS.popitem(last=False)
 
 
 def _copy_stable_source(source_root: Path, staging: Path) -> list[dict[str, Any]]:
@@ -615,7 +646,6 @@ def publish_generation(
                     completion, staged_inventory, manifest["context_id"], str(provenance.get("source", ""))
                 )
                 hand_size = declared_hand_card_count(context)
-                validate_distributions(staging, declaration, hand_size)
             except DistributionError as error:
                 raise GenerationError(f"invalid distribution contract: {error}") from error
             manifest["source_completion"] = "source-declared-validated"

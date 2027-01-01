@@ -1,6 +1,8 @@
 """Publication contract tests using synthetic Monker exports."""
 
+import hashlib
 import json
+from collections import OrderedDict
 
 import pytest
 
@@ -88,6 +90,44 @@ def test_declaration_rejects_mixed_ev_generation_and_missing_actions(tmp_path):
     complete["nodes"] = {"": ["0.rng"]}
     with pytest.raises(GenerationError, match="omits"):
         publish(source, tmp_path / "published", complete)
+
+
+def test_imported_manifest_cannot_bless_an_invalid_distribution(tmp_path):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    generation = current_generation(repository)
+    action = generation / "2.rng"
+    action.write_text("(3K)(4A)\n0.33;1500\n", encoding="utf-8")
+    manifest_path = generation / "generation.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    digest = hashlib.sha256(action.read_bytes()).hexdigest()
+    manifest["distribution_contract"]["files"][action.name] = digest
+    entry = next(row for row in manifest["files"] if row["path"] == action.name)
+    entry.update(sha256=digest, size=action.stat().st_size)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(GenerationError, match="frequency sum"):
+        pin_current_generation(repository)
+
+
+def test_distribution_validation_is_cached_by_content_and_preserves_line_endings(tmp_path, monkeypatch):
+    source = setup_source(tmp_path)
+    for path in source.glob("*.rng"):
+        path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes().replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(strategy_generation, "_VALIDATED_DISTRIBUTIONS", OrderedDict())
+    original = strategy_generation.validate_distributions
+    calls = []
+
+    def validate(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(strategy_generation, "validate_distributions", validate)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    pin_current_generation(repository)
+    pin_current_generation(repository)
+    assert len(calls) == 1
 
 
 def test_missing_hand_and_duplicate_canonical_hand_are_rejected(tmp_path):
@@ -489,3 +529,31 @@ def test_manifest_changed_during_verification_cannot_be_pinned(tmp_path, monkeyp
     )
     with pytest.raises(GenerationError, match="changed while verifying"):
         resolve(repository)
+
+
+def test_cancelled_distribution_verification_is_never_cached(tmp_path, monkeypatch):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    generation = current_generation(repository)
+    monkeypatch.setattr(strategy_generation, "_VALIDATED_DISTRIBUTIONS", OrderedDict())
+    with pytest.raises(InterruptedError):
+        strategy_generation.verify_generation(generation, cancelled=lambda: True)
+    assert not strategy_generation._VALIDATED_DISTRIBUTIONS
+
+
+def test_sql_validation_can_be_interrupted():
+    import sqlite3
+
+    from preflop_advisor.monker_distribution import _cancellable_sql
+
+    connection = sqlite3.connect(":memory:")
+    checks = iter((False, True, True))
+    try:
+        with pytest.raises(InterruptedError), _cancellable_sql(connection, lambda: next(checks, True)):
+            connection.execute(
+                "WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<1000000) SELECT sum(x) FROM n"
+            ).fetchone()
+        assert connection.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        connection.close()

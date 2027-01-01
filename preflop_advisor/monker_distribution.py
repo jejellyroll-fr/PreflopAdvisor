@@ -6,10 +6,12 @@ and checks every distribution. It does not independently certify solver accuracy
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
@@ -115,64 +117,118 @@ def _valid_hand(hand: str) -> bool:
     )
 
 
-def _rows(path: Path) -> Iterator[tuple[str, float]]:
-    with path.open(encoding="utf-8-sig") as source:
+def _parse_distribution_row(path: Path, line_number: int, hand: str, value_line: str) -> tuple[str, float]:
+    if not _valid_hand(hand):
+        raise DistributionError(f"{path.name}:{line_number}: invalid hand")
+    try:
+        key = normalize_monker_hand(hand)
+    except (IndexError, KeyError, ValueError) as error:
+        raise DistributionError(f"{path.name}:{line_number}: invalid hand {hand}") from error
+    values = parse_values(value_line, reject_non_finite=True)
+    if values is None or values[1] is None or not 0 <= values[0] <= 1:
+        raise DistributionError(f"{path.name}:{line_number + 1}: invalid frequency or missing EV for {hand}")
+    return key, values[0]
+
+
+def _rows(path: Path, expected_digest: str, cancelled: Callable[[], bool] | None) -> Iterator[tuple[str, float]]:
+    digest = hashlib.sha256()
+    # Preserve line endings and the optional BOM when hashing the exact bytes
+    # that are validated, including on platforms with newline translation.
+    with path.open(encoding="utf-8", newline="") as source:
         line_number = 0
         while True:
+            if cancelled and cancelled():
+                raise InterruptedError("Generation verification cancelled")
             hand_line = source.readline()
             if not hand_line:
                 break
+            digest.update(hand_line.encode("utf-8"))
             line_number += 1
-            hand = hand_line.strip()
+            hand = (hand_line.removeprefix("\ufeff") if line_number == 1 else hand_line).strip()
             value_line = source.readline()
+            digest.update(value_line.encode("utf-8"))
             line_number += 1
-            if not _valid_hand(hand):
-                raise DistributionError(f"{path.name}:{line_number - 1}: invalid hand")
-            try:
-                key = normalize_monker_hand(hand)
-            except (IndexError, KeyError, ValueError) as error:
-                raise DistributionError(f"{path.name}:{line_number - 1}: invalid hand {hand}") from error
-            values = parse_values(value_line, reject_non_finite=True)
-            if values is None or values[1] is None or not 0 <= values[0] <= 1:
-                raise DistributionError(f"{path.name}:{line_number}: invalid frequency or missing EV for {hand}")
-            yield key, values[0]
+            yield _parse_distribution_row(path, line_number - 1, hand, value_line)
+    if digest.hexdigest() != expected_digest:
+        raise DistributionError(f"{path.name}: action bytes differ from the declared digest")
 
 
-def validate_distributions(root: Path, declaration: dict[str, Any], hand_size: int) -> None:
+@contextmanager
+def _cancellable_sql(connection: sqlite3.Connection, cancelled: Callable[[], bool] | None) -> Iterator[None]:
+    """Interrupt long SQLite statements when the caller cancels."""
+    if cancelled:
+        connection.set_progress_handler(lambda: int(cancelled()), 1000)
+    try:
+        if cancelled and cancelled():
+            raise InterruptedError("Generation verification cancelled")
+        yield
+        if cancelled and cancelled():
+            raise InterruptedError("Generation verification cancelled")
+    except sqlite3.OperationalError as error:
+        if cancelled and cancelled():
+            raise InterruptedError("Generation verification cancelled") from error
+        raise
+    finally:
+        connection.set_progress_handler(None, 0)
+
+
+def validate_distributions(
+    root: Path, declaration: dict[str, Any], hand_size: int, cancelled: Callable[[], bool] | None = None
+) -> None:
     """Check complete hand sets and frequency sums using a bounded-memory disk index."""
     with tempfile.TemporaryDirectory(prefix="monker-validation-") as directory:
         connection = sqlite3.connect(str(Path(directory) / "validation.sqlite"))
         try:
-            connection.execute(
-                "CREATE TABLE rows (hand TEXT, action INTEGER, frequency REAL, PRIMARY KEY(hand, action)) WITHOUT ROWID"
-            )
-            for prefix, names in declaration["nodes"].items():
-                connection.execute("DELETE FROM rows")
-                for action, name in enumerate(names):
-                    _index_action(connection, root / name, action, hand_size)
-                bad = connection.execute(
-                    "SELECT hand, COUNT(*), SUM(frequency) FROM rows GROUP BY hand "
-                    "HAVING COUNT(*) != ? OR SUM(frequency) < ? OR SUM(frequency) > ? LIMIT 1",
-                    (len(names), 1 - DISTRIBUTION_TOLERANCE, 1 + DISTRIBUTION_TOLERANCE),
-                ).fetchone()
-                if bad:
-                    raise DistributionError(
-                        f"node {prefix!r}, hand {bad[0]}: {bad[1]} of {len(names)} actions, frequency sum {bad[2]}"
-                    )
+            with _cancellable_sql(connection, cancelled):
+                _validate_index(connection, root, declaration, hand_size, cancelled)
         finally:
             connection.close()
 
 
-def _index_action(connection: sqlite3.Connection, path: Path, action: int, hand_size: int) -> None:
+def _validate_index(
+    connection: sqlite3.Connection,
+    root: Path,
+    declaration: dict[str, Any],
+    hand_size: int,
+    cancelled: Callable[[], bool] | None,
+) -> None:
+    connection.execute(
+        "CREATE TABLE rows (hand TEXT, action INTEGER, frequency REAL, PRIMARY KEY(hand, action)) WITHOUT ROWID"
+    )
+    for prefix, names in declaration["nodes"].items():
+        connection.execute("DELETE FROM rows")
+        for action, name in enumerate(names):
+            _index_action(connection, root / name, action, hand_size, declaration["files"][name], cancelled)
+        bad = connection.execute(
+            "SELECT hand, COUNT(*), SUM(frequency) FROM rows GROUP BY hand "
+            "HAVING COUNT(*) != ? OR SUM(frequency) < ? OR SUM(frequency) > ? LIMIT 1",
+            (len(names), 1 - DISTRIBUTION_TOLERANCE, 1 + DISTRIBUTION_TOLERANCE),
+        ).fetchone()
+        if bad:
+            raise DistributionError(
+                f"node {prefix!r}, hand {bad[0]}: {bad[1]} of {len(names)} actions, frequency sum {bad[2]}"
+            )
+
+
+def _index_action(
+    connection: sqlite3.Connection,
+    path: Path,
+    action: int,
+    hand_size: int,
+    expected_digest: str,
+    cancelled: Callable[[], bool] | None,
+) -> None:
     count = 0
     name = path.name
     try:
-        for hand, frequency in _rows(path):
+        for hand, frequency in _rows(path, expected_digest, cancelled):
             size = sum(char in "AKQJT98765432" for char in hand)
             if size != hand_size:
                 raise DistributionError(f"{name}: expected {hand_size}-card hands, got {size}")
             connection.execute("INSERT INTO rows VALUES (?, ?, ?)", (hand, action, frequency))
             count += 1
+    except InterruptedError:
+        raise
     except sqlite3.IntegrityError as error:
         raise DistributionError(f"{name}: duplicate canonical hand {hand}") from error
     except (OSError, UnicodeError) as error:
