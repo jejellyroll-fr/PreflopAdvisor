@@ -19,6 +19,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -57,6 +58,45 @@ def _cells(row: dict[str, Any]) -> tuple[Any, ...]:
         (row.get("baseline") or {}).get("lock", "Missing"),
         (row.get("scenario") or {}).get("lock", "Missing"),
     )
+
+
+def _study_detail(
+    name: str, study: dict[str, Any], evidence: dict[str, Any] | None, actions: list[str], unit: str
+) -> str:
+    heading = f"{name} · {study['generation']}"
+    if evidence is None:
+        return f"{heading}\nDecision evidence unavailable."
+    frequencies, evs = evidence.get("frequencies"), evidence.get("ev")
+    exposure = float(evidence["chance"] * evidence["reach"] * evidence["bet_probability"])
+    lines = [
+        heading,
+        (
+            f"Board chance {evidence['chance']:.6g} · decision reach {evidence['reach']:.6g} · "
+            f"exact bet probability {evidence['bet_probability']:.6g}"
+        ),
+        f"Exposure {exposure:.6g} · reported lock {evidence['lock']}",
+    ]
+    if evidence.get("reason"):
+        lines.append(f"Lock reason: {evidence['reason']}")
+    for index, action in enumerate(actions):
+        frequency = "Unavailable" if frequencies is None else f"{frequencies[index]:.1%}"
+        ev = "Unavailable" if evs is None else f"{evs[index]:.6g} {unit}"
+        lines.append(f"{action} · frequency {frequency} · conditional EV {ev}")
+    return "\n".join(lines)
+
+
+def paired_decision_detail(report: PairedReachReport, index: int) -> str:
+    row, document = report.rows[index], report.document
+    key = row["key"]
+    lines = [
+        f"Board {_board(key['board'])} · actor {key['actor']}",
+        f"Line {_line(key)}",
+        f"Utility {document['utility']} · averaging {document['averaging']}",
+        "Reported evidence is descriptive. Sampling status is not supplied by this schema.",
+    ]
+    for study in ("baseline", "scenario"):
+        lines.append(_study_detail(study.title(), document[study], row.get(study), key["actions"], document["utility"]))
+    return "\n\n".join(lines)
 
 
 class PairedModel(QAbstractTableModel):
@@ -302,6 +342,9 @@ class PairedReachDialog(QDialog):
         self.table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
         self.table.setSortingEnabled(True)
         layout.addWidget(self.table, stretch=3)
+        self.raw_detail = QCheckBox("Show source JSON")
+        self.raw_detail.toggled.connect(self.refresh_detail)
+        layout.addWidget(self.raw_detail)
         self.detail = QTextEdit()
         self.detail.setReadOnly(True)
         layout.addWidget(self.detail, stretch=1)
@@ -370,10 +413,18 @@ class PairedReachDialog(QDialog):
         indices = self.selected_indices()
         self.export.setEnabled(bool(indices) and self.job is None)
         self.focus.setEnabled(len(indices) == 1 and self.family is None and self.job is None)
-        if self.report and indices:
-            self.detail.setPlainText(json.dumps(self.report.rows[indices[0]], ensure_ascii=False, indent=2))
-        else:
+        self.refresh_detail()
+
+    def refresh_detail(self, *_: Any) -> None:
+        indices = self.selected_indices()
+        if self.report is None or not indices:
             self.detail.clear()
+            return
+        index = indices[0]
+        if self.raw_detail.isChecked():
+            self.detail.setPlainText(json.dumps(self.report.rows[index], ensure_ascii=False, indent=2))
+        else:
+            self.detail.setPlainText(paired_decision_detail(self.report, index))
 
     def selected_indices(self) -> list[int]:
         if self.proxy is None or self.table.selectionModel() is None:
