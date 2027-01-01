@@ -1182,60 +1182,73 @@ class TrainerPanel(QWidget):
             return None
         self.study_question_phase = "training"
         if progress.assignment.baseline_required:
-            arms = self.study_arms_for_gate()
-            if arms is None:
-                return None
-            order = progress.assignment.arm_order
-            preceding = set(order[: order.index(progress.policy)])
-            earlier = [arm for arm in arms if arm.policy in preceding]
-            baseline = progress.next_baseline_item_id()
-            if baseline is not None:
-                if any(arm.next_baseline_item_id() is not None for arm in earlier):
-                    self.study_gate_message = f"Complete baselines in the saved arm order: {', '.join(order)}."
-                    return None
-                self.study_question_phase = "baseline"
+            handled, baseline = self._study_baseline_gate(progress)
+            if handled:
                 return baseline
-            if any(arm.next_baseline_item_id() is not None for arm in arms):
-                self.study_gate_message = "Complete the blind baseline in every arm before training."
-                return None
-            if progress.completed < progress.assignment.budget and any(
-                arm.completed < arm.assignment.budget for arm in earlier
-            ):
-                self.study_gate_message = f"Complete training in the saved arm order: {', '.join(order)}."
-                return None
         item = progress.next_item_id()
         if item is not None:
             return item
-        if progress.assignment.baseline_required:
-            arms = self.study_arms_for_gate()
-            if arms is None:
-                return None
-            if any(arm.completed_at is None for arm in arms):
-                self.study_gate_message = "Complete training in every arm before delayed assessment."
-                return None
-            latest = max(datetime.fromisoformat(arm.completed_at) for arm in arms if arm.completed_at is not None)
-            if now < latest + timedelta(seconds=progress.assignment.assessment_delay_seconds):
-                self.study_gate_message = "The shared delayed-assessment interval has not elapsed."
-                return None
+        if progress.assignment.baseline_required and not self._study_delay_ready(progress, now):
+            return None
         self.study_question_phase = "assessment"
         return progress.next_assessment_item_id(now)
+
+    def _study_baseline_gate(self, progress: StudyProgress) -> tuple[bool, str | None]:
+        arms = self.study_arms_for_gate()
+        if arms is None:
+            return True, None
+        order = progress.assignment.arm_order
+        preceding = set(order[: order.index(progress.policy)])
+        earlier = [arm for arm in arms if arm.policy in preceding]
+        baseline = progress.next_baseline_item_id()
+        if baseline is not None:
+            if any(arm.next_baseline_item_id() is not None for arm in earlier):
+                self.study_gate_message = f"Complete baselines in the saved arm order: {', '.join(order)}."
+                return True, None
+            self.study_question_phase = "baseline"
+            return True, baseline
+        if any(arm.next_baseline_item_id() is not None for arm in arms):
+            self.study_gate_message = "Complete the blind baseline in every arm before training."
+            return True, None
+        if progress.completed < progress.assignment.budget and any(
+            arm.completed < arm.assignment.budget for arm in earlier
+        ):
+            self.study_gate_message = f"Complete training in the saved arm order: {', '.join(order)}."
+            return True, None
+        return False, None
+
+    def _study_delay_ready(self, progress: StudyProgress, now: datetime) -> bool:
+        arms = self.study_arms_for_gate()
+        if arms is None:
+            return False
+        if any(arm.completed_at is None for arm in arms):
+            self.study_gate_message = "Complete training in every arm before delayed assessment."
+            return False
+        latest = max(datetime.fromisoformat(arm.completed_at) for arm in arms if arm.completed_at is not None)
+        if now < latest + timedelta(seconds=progress.assignment.assessment_delay_seconds):
+            self.study_gate_message = "The shared delayed-assessment interval has not elapsed."
+            return False
+        return True
 
     def study_arms_for_gate(self) -> list[StudyProgress] | None:
         if self.history is None or self.study_key is None or self.study_progress is None:
             return None
         try:
             arms = [self.history.load_study(f"{self.study_key}:{policy}") for policy in POLICIES]
-            if any(
-                arm is None
-                or arm.assignment != self.study_progress.assignment
-                or arm.generation_context != self.study_progress.generation_context
-                for arm in arms
-            ):
+            if any(not self._compatible_study_arm(arm, self.study_progress) for arm in arms):
                 raise ValueError("Study arms are missing or incompatible")
         except (ValueError, sqlite3.Error) as error:
             self.study_gate_message = f"Study unavailable: {error}"
             return None
         return [arm for arm in arms if arm is not None]
+
+    @staticmethod
+    def _compatible_study_arm(arm: StudyProgress | None, reference: StudyProgress) -> bool:
+        return (
+            arm is not None
+            and arm.assignment == reference.assignment
+            and arm.generation_context == reference.generation_context
+        )
 
     def draw_observed_error(self, provider: StrategyProvider, spots: list[Spot], cards: int) -> Question | None:
         """Resample a gradeable hand at a node with matching, verified historical errors."""
