@@ -63,6 +63,42 @@ def test_unavailable_ev_and_cancellation_remain_explicit(tmp_path):
         inspect_preflop_ev(FIXTURE, cancelled=lambda: True)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda r: r[0].update(solver_infosets=1),
+        lambda r: r[0].update(report_row_limit=1),
+        lambda r: r[0].update(solver_infosets=3),
+        lambda r: r[0].update(solver_infosets=True),
+        lambda r: r[0].update(report_row_limit=-1),
+        lambda r: r[0].update(scope="unknown"),
+    ],
+)
+def test_inconsistent_solver_coverage_is_refused(tmp_path, change):
+    rows = records()
+    change(rows)
+    with pytest.raises(ValueError):
+        inspect_preflop_ev(write_records(tmp_path / "report.jsonl", rows))
+
+
+def test_board_query_completeness_is_scoped_to_the_requested_board(tmp_path):
+    rows = records()
+    rows[0].update(scope="complete-board-query", solver_infosets=3, report_row_limit=1)
+    report = inspect_preflop_ev(write_records(tmp_path / "report.jsonl", rows))
+    assert report.summary["scope_complete"] is True
+    assert report.row_count == 2
+
+
+def test_capped_strategy_report_can_remain_incomplete(tmp_path):
+    rows = records()
+    del rows[2]
+    rows[0]["report_row_limit"] = 1
+    rows[-1].update(emitted_rows=1, scope_complete=False)
+    report = inspect_preflop_ev(write_records(tmp_path / "report.jsonl", rows))
+    assert report.row_count == 1
+    assert report.summary["scope_complete"] is False
+
+
 def test_analysis_worker_opens_read_only_preflop_diagnostics(qtbot):
     from preflop_advisor.analytics_panel import AnalyticsPanel
 
