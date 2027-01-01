@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 from collections.abc import Callable
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -159,51 +160,60 @@ def _family_key(key: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
-class PairedFilter(QSortFilterProxyModel):
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.actor: int | None = None
-        self.change = ""
-        self.family: tuple[Any, ...] | None = None
-        self.search_text = ""
-        self.distance: float | None = None
+@dataclass(frozen=True)
+class PairedFilters:
+    actor: int | None = None
+    change: str = ""
+    search: str = ""
+    family: tuple[Any, ...] | None = None
+    distance: float | None = None
 
-    def update_filters(
-        self, actor: int | None, change: str, search: str, family: tuple[Any, ...] | None, distance: float | None = None
-    ) -> None:
-        self.actor, self.change, self.search_text, self.family = actor, change, search.casefold(), family
-        self.distance = distance
-        self.invalidateFilter()
-
-    def _matches_context(self, key: dict[str, Any]) -> bool:
+    def matches(self, record: dict[str, Any]) -> bool:
+        key = record["key"]
         if self.actor is not None and key["actor"] != self.actor:
             return False
-        return self.family is None or _family_key(key) == self.family
-
-    def _matches_search(self, record: dict[str, Any]) -> bool:
-        if not self.search_text:
-            return True
-        text = " ".join(str(value) for value in _cells(record)).casefold()
-        return all(term in text for term in self.search_text.split())
-
-    def filterAcceptsRow(self, row: int, parent: QModelIndex | QPersistentModelIndex) -> bool:
-        model = self.sourceModel()
-        if not isinstance(model, PairedModel):
-            return False
-        record = model.report.rows[row]
-        key = record["key"]
-        if not self._matches_context(key):
+        if self.family is not None and _family_key(key) != self.family:
             return False
         if self.change and self.change not in board_changes(key["board"]):
             return False
         if self.distance is not None:
             distance = paired_policy_distance(record)
-            if self.distance < 0:
-                if distance is not None:
-                    return False
-            elif distance is None or distance + 1e-12 < self.distance:
+            if self.distance < 0 and distance is not None:
                 return False
-        return self._matches_search(record)
+            if self.distance >= 0 and (distance is None or distance + 1e-12 < self.distance):
+                return False
+        terms = self.search.casefold().split()
+        if terms:
+            text = " ".join(str(value) for value in _cells(record)).casefold()
+            return all(term in text for term in terms)
+        return True
+
+    def indices(self, report: PairedReachReport, cancelled: Callable[[], bool]) -> list[int]:
+        result = []
+        for index, row in enumerate(report.rows):
+            if cancelled():
+                raise InterruptedError()
+            if self.matches(row):
+                result.append(index)
+        return result
+
+
+class PairedFilter(QSortFilterProxyModel):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.filters = PairedFilters()
+
+    def update_filters(
+        self, actor: int | None, change: str, search: str, family: tuple[Any, ...] | None, distance: float | None = None
+    ) -> None:
+        self.filters = PairedFilters(actor, change, search.casefold(), family, distance)
+        self.invalidateFilter()
+
+    def filterAcceptsRow(self, row: int, parent: QModelIndex | QPersistentModelIndex) -> bool:
+        model = self.sourceModel()
+        if not isinstance(model, PairedModel):
+            return False
+        return self.filters.matches(model.report.rows[row])
 
 
 def _check_destination(report: PairedReachReport, destination: Path) -> None:
@@ -249,7 +259,12 @@ def _write_selection_file(result: dict[str, Any], destination: Path, cancelled: 
 
 
 def write_paired_selection(
-    report: PairedReachReport, path: str, indices: list[int], cancelled: Callable[[], bool]
+    report: PairedReachReport,
+    path: str,
+    indices: list[int],
+    cancelled: Callable[[], bool],
+    *,
+    filters: PairedFilters | None = None,
 ) -> None:
     """Export supplied evidence only, checking the source before atomic publication."""
     destination = Path(path)
@@ -264,6 +279,9 @@ def write_paired_selection(
         "rows": _selected_rows(report, indices, cancelled),
         "selected_summary": paired_selection_summary(report, indices, cancelled),
     }
+    if filters is not None:
+        result["selection_scope"] = {"kind": "filtered_rows", "filters": asdict(filters)}
+        result["selected_summary"]["scope"] = "filtered_rows"
     temporary = _write_selection_file(result, destination, cancelled)
     try:
         _verify_source(report, cancelled)
@@ -320,12 +338,20 @@ class PairedJob(QThread):
 class PairedSummaryJob(PairedJob):
     summarized = Signal(object)
 
+    def __init__(self, parent: QWidget, report: PairedReachReport, indices: list[int] | None = None,
+                 filters: PairedFilters | None = None) -> None:
+        super().__init__(parent, "", report, indices)
+        self.filters = filters
+
     def run(self) -> None:
         try:
             if self.report is None:
                 return
             _verify_source(self.report, self.isInterruptionRequested)
-            summary = paired_selection_summary(self.report, self.indices, self.isInterruptionRequested)
+            indices = self.filters.indices(self.report, self.isInterruptionRequested) if self.filters else self.indices
+            summary = paired_selection_summary(self.report, indices, self.isInterruptionRequested)
+            if self.filters:
+                summary["scope"] = "filtered_rows"
             _verify_source(self.report, self.isInterruptionRequested)
             if not self.isInterruptionRequested():
                 self.summarized.emit(summary)
@@ -335,8 +361,28 @@ class PairedSummaryJob(PairedJob):
             self.failed.emit(str(error))
 
 
+class PairedFilteredExportJob(PairedJob):
+    def __init__(self, parent: QWidget, path: str, report: PairedReachReport, filters: PairedFilters) -> None:
+        super().__init__(parent, path, report)
+        self.filters = filters
+
+    def run(self) -> None:
+        try:
+            if self.report is None:
+                return
+            _verify_source(self.report, self.isInterruptionRequested)
+            indices = self.filters.indices(self.report, self.isInterruptionRequested)
+            write_paired_selection(self.report, self.path, indices, self.isInterruptionRequested, filters=self.filters)
+            self.saved.emit()
+        except InterruptedError:
+            pass
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+            self.failed.emit(str(error))
+
+
 def _selection_summary_text(summary: dict[str, Any], unit: str) -> str:
-    lines = [f"Selected rows · {summary['rows']} decisions · each study uses its own exposure"]
+    scope = "Filtered rows" if summary.get("scope") == "filtered_rows" else "Selected rows"
+    lines = [f"{scope} · {summary['rows']} decisions · each study uses its own exposure"]
     lines.extend(_selection_study_text(name.title(), summary[name], unit) for name in ("baseline", "scenario"))
     common = summary.get("common_reference")
     if common is not None:
@@ -418,6 +464,7 @@ class PairedReachDialog(QDialog):
         self._inspect_target: tuple[PairedReachReport, int] | None = None
 
         self._summary_indices: list[int] | None = None
+        self._summary_filters: PairedFilters | None = None
         layout = QVBoxLayout(self)
         buttons = QHBoxLayout()
         self.open_button = QPushButton("Open paired report…")
@@ -434,7 +481,14 @@ class PairedReachDialog(QDialog):
         self.summarize = QPushButton("Summarize selected…")
         self.summarize.setEnabled(False)
         self.summarize.clicked.connect(self.summarize_selected)
-        for button in (self.open_button, self.cancel, self.inspect, self.summarize, self.export):
+        self.summarize_filtered = QPushButton("Summarize filtered…")
+        self.summarize_filtered.setEnabled(False)
+        self.summarize_filtered.clicked.connect(self.summarize_filtered_rows)
+        self.export_filtered = QPushButton("Export filtered…")
+        self.export_filtered.setEnabled(False)
+        self.export_filtered.clicked.connect(self.export_filtered_rows)
+        for button in (self.open_button, self.cancel, self.inspect, self.summarize, self.export,
+                       self.summarize_filtered, self.export_filtered):
             buttons.addWidget(button)
         layout.addLayout(buttons)
         self.summary = QLabel("No report loaded.")
@@ -512,6 +566,8 @@ class PairedReachDialog(QDialog):
         self.back.setEnabled(False)
         self.export.setEnabled(False)
         self.summarize.setEnabled(False)
+        self.summarize_filtered.setEnabled(False)
+        self.export_filtered.setEnabled(False)
         self.selection_summary.clear()
         self.summary.setText("Validating report…")
         self.detail.clear()
@@ -524,6 +580,8 @@ class PairedReachDialog(QDialog):
         self.inspect.setEnabled(False)
 
         self.summarize.setEnabled(False)
+        self.summarize_filtered.setEnabled(False)
+        self.export_filtered.setEnabled(False)
         self.cancel.setEnabled(True)
         job.loaded.connect(self.loaded)
         job.failed.connect(self.failed)
@@ -536,6 +594,8 @@ class PairedReachDialog(QDialog):
         if self.job is None or self.job.isInterruptionRequested():
             return
         self.report = report
+        self.summarize_filtered.setEnabled(True)
+        self.export_filtered.setEnabled(True)
         self.status.setText(
             "Loaded snapshot · Descriptive only. Reported locks and EVs are not independently certified."
         )
@@ -582,6 +642,7 @@ class PairedReachDialog(QDialog):
 
     def filter_changed(self, *_: Any) -> None:
         if self.proxy:
+            previous = self.proxy.filters
             self.proxy.update_filters(
                 self.actor.currentData(),
                 self.change.currentData(),
@@ -589,6 +650,8 @@ class PairedReachDialog(QDialog):
                 self.family,
                 self.distance.currentData(),
             )
+            if previous != self.proxy.filters:
+                self.selection_summary.clear()
 
     def focus_family(self) -> None:
         indices = self.selected_indices()
@@ -645,6 +708,14 @@ class PairedReachDialog(QDialog):
         if path:
             self.start_job(PairedJob(self, path, self.report, indices))
 
+    def export_filtered_rows(self) -> None:
+        if self.report is None or self.proxy is None or self.job is not None:
+            return
+        filters = self.proxy.filters
+        path, _ = QFileDialog.getSaveFileName(self, "Export filtered paired evidence", "", "JSON (*.json)")
+        if path:
+            self.start_job(PairedFilteredExportJob(self, path, self.report, filters))
+
     def inspect_selected(self) -> None:
         indices = self.selected_indices()
         if self.report is None or len(indices) != 1 or self.job is not None:
@@ -679,16 +750,30 @@ class PairedReachDialog(QDialog):
         if self.report is None or not indices or self.job is not None:
             return
         self._summary_indices = indices
+        self._summary_filters = None
         self.selection_summary.setText("Calculating selected evidence…")
-        job = PairedSummaryJob(self, "", self.report, indices)
+        job = PairedSummaryJob(self, self.report, indices)
         job.summarized.connect(self.summary_ready)
         self.start_job(job)
         self.summarize.setEnabled(False)
 
+    def summarize_filtered_rows(self) -> None:
+        if self.report is None or self.proxy is None or self.job is not None:
+            return
+        self._summary_indices = None
+        self._summary_filters = self.proxy.filters
+        self.selection_summary.setText("Calculating filtered evidence…")
+        job = PairedSummaryJob(self, self.report, filters=self._summary_filters)
+        job.summarized.connect(self.summary_ready)
+        self.start_job(job)
+
     def summary_ready(self, summary: dict[str, Any]) -> None:
         if self.job is None or self.job.isInterruptionRequested() or self.report is None:
             return
-        if self._summary_indices == self.selected_indices():
+        if self._summary_filters is not None:
+            if self.proxy is not None and self._summary_filters == self.proxy.filters:
+                self.selection_summary.setText(_selection_summary_text(summary, self.report.document["utility"]))
+        elif self._summary_indices == self.selected_indices():
             self.selection_summary.setText(_selection_summary_text(summary, self.report.document["utility"]))
 
     def failed(self, reason: str) -> None:
@@ -716,9 +801,12 @@ class PairedReachDialog(QDialog):
         self._inspect_target = None
 
         self.summarize.setEnabled(bool(self.selected_indices()))
-        if self.selection_summary.text() == "Calculating selected evidence…":
+        self.summarize_filtered.setEnabled(self.report is not None)
+        self.export_filtered.setEnabled(self.report is not None)
+        if self.selection_summary.text() in ("Calculating selected evidence…", "Calculating filtered evidence…"):
             self.selection_summary.clear()
         self._summary_indices = None
+        self._summary_filters = None
 
     def reject(self) -> None:
         if self.job:
