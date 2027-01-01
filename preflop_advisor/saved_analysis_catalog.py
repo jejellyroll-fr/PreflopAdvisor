@@ -195,7 +195,10 @@ class SavedAnalysis:
             return self.evidence.get("Generation")
         if self.kind == "published strategy generation" and key == "seat_count":
             return self.dimensions.get("seats", self.dimensions.get(key))
-        return self.dimensions.get(key)
+        value = self.dimensions.get(key)
+        if self.kind == "published strategy generation" and value == "null":
+            return None
+        return value
 
     def filter_values(self, field_name: str) -> set[str | None]:
         """Return all indexed values for a field, including missing context values."""
@@ -560,7 +563,6 @@ def _publication_dimensions(manifest: dict[str, Any]) -> dict[str, int | str]:
     }
     if type(context.get("seats")) is int:
         dimensions["seat_count"] = context["seats"]
-    dimensions["generation"] = manifest["generation_id"]
     return dimensions
 
 
