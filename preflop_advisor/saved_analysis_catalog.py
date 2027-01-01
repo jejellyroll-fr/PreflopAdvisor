@@ -331,6 +331,9 @@ def _verified_location(
 ) -> os.stat_result:
     """Bind location metadata to the validated bytes, even if the file was replaced."""
     digest = hashlib.sha256()
+    # Windows can report different device/inode values for fstat and stat.
+    # Compare each kind of identity with another observation of the same kind.
+    location_before = path.stat()
     with path.open("rb") as source:
         before = os.fstat(source.fileno())
         if before.st_size > max_bytes:
@@ -347,13 +350,15 @@ def _verified_location(
                 raise ValueError("Analysis file exceeds the size limit")
             digest.update(chunk)
         after = os.fstat(source.fileno())
+    location_after = path.stat()
     if (
         digest.hexdigest() != expected_digest
         or _file_version(before) != _file_version(after)
-        or _file_version(after) != _file_version(path.stat())
+        or _file_version(location_before) != _file_version(location_after)
+        or (after.st_size, after.st_mtime_ns) != (location_after.st_size, location_after.st_mtime_ns)
     ):
         raise ValueError("Analysis file changed during indexing; rescan the file")
-    return after
+    return location_after
 
 
 def saved_from_inspection(

@@ -35,3 +35,29 @@ def test_same_named_reports_keep_content_and_location_identity_after_restart(tmp
     rescanned = saved_from_inspection(inspect_analysis_jsonl(folders[0] / "analysis.jsonl"))
     save_analysis(reopened, rescanned)
     assert saved_analyses(LayeredConfig(preset, user)) == expected
+
+
+def test_verified_location_compares_handle_and_path_identity_portably(tmp_path, monkeypatch):
+    import hashlib
+    import os
+    from types import SimpleNamespace
+
+    from preflop_advisor import saved_analysis_catalog as catalog
+
+    path = tmp_path / "report"
+    path.write_bytes(b"report")
+    original_fstat = os.fstat
+
+    def windows_fstat(fd):
+        stat = original_fstat(fd)
+        return SimpleNamespace(
+            st_dev=stat.st_dev + 1,
+            st_ino=stat.st_ino + 1,
+            st_size=stat.st_size,
+            st_mtime_ns=stat.st_mtime_ns,
+            st_ctime_ns=stat.st_ctime_ns,
+        )
+
+    monkeypatch.setattr(catalog.os, "fstat", windows_fstat)
+    result = catalog._verified_location(path, hashlib.sha256(b"report").hexdigest(), 100, None)
+    assert catalog._file_version(result) == catalog._file_version(path.stat())
