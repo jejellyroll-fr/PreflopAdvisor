@@ -41,10 +41,12 @@ def write_study_presentations(
         "schema": "preflopadvisor-study-presentations/v1",
         "pilot_v2_complete": False,
         "limitations": [
-            "Baseline presentations are not captured",
+            "Participant and scenario metadata are not captured",
             "Evidence references are not independently certified",
+            *([] if first.assignment.baseline_required else ["Baseline presentations are not captured"]),
         ],
         "assignment": asdict(first.assignment),
+        "arm_order": first.assignment.arm_order,
         "generation_context": asdict(first.generation_context) if first.generation_context else None,
         "arms": {policy: [asdict(row) for row in arms[policy].presentations] for policy in POLICIES},
     }

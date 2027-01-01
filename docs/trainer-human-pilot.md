@@ -203,9 +203,16 @@ writes a local `preflopadvisor-study-presentations/v1` JSON file. The export
 contains the assignment and generation context alongside each arm's raw rows.
 Earlier studies cannot recover responses that were never captured.
 
-This export is still incomplete for the pilot v2 contract. Baseline
-presentations, participant and scenario metadata, application environment
-metadata and independent evidence references remain to be implemented.
+For new studies, select **Record a blind baseline before training** to capture
+the same held-out items before practice. The saved seed selects one of six arm
+orders. Complete each arm's baseline in that order, then train in the same
+order. Feedback remains hidden during baseline and delayed assessment.
+The shared delay begins after the last arm finishes training. Reopen the study
+with the same seed, budget and baseline setting to resume it.
+
+This export is still incomplete for the pilot v2 contract. Participant and
+scenario metadata, application environment metadata and independent evidence
+references remain to be implemented.
 The export is marked `pilot_v2_complete=false`. Delayed mixed-strategy
 fidelity requires repeated choices for the same item and is unavailable for a
 single presentation.

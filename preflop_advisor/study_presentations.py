@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .practice_scoring import brier_loss
 
-StudyPhase = Literal["training", "delayed_assessment"]
+StudyPhase = Literal["baseline", "training", "delayed_assessment"]
 
 
 def _time(moment: datetime) -> str:
@@ -44,7 +44,7 @@ class StudyPresentation:
         now: datetime,
         reference_evs_bb: dict[str, float] | None = None,
     ) -> StudyPresentation:
-        if not item_id or phase not in ("training", "delayed_assessment"):
+        if not item_id or phase not in ("baseline", "training", "delayed_assessment"):
             raise ValueError("Invalid study presentation")
         brier_loss(targets, targets)
         _validate_evs(reference_evs_bb, targets)
@@ -85,11 +85,13 @@ def validate_presentations(
     completed: int,
     holdouts: tuple[str, ...],
     assessments: dict[str, tuple[float, float | None, float | None]],
+    baselines: dict[str, tuple[float, float | None, float | None]],
 ) -> None:
     """Reject inconsistent saved evidence while allowing older studies without it."""
     identifiers: set[str] = set()
     answered_training: set[int] = set()
     answered_assessments: set[str] = set()
+    answered_baselines: set[str] = set()
     pending = 0
     for row in presentations:
         if (
@@ -109,13 +111,15 @@ def validate_presentations(
                 if index >= completed or index in answered_training:
                     raise ValueError("Duplicate or unrecorded training presentation")
                 answered_training.add(index)
-        elif row.phase == "delayed_assessment":
+        elif row.phase in ("baseline", "delayed_assessment"):
             if row.training_index is not None or row.item_id not in holdouts:
                 raise ValueError("Study presentation is not a holdout")
             if row.answered_at is not None:
-                if row.item_id not in assessments or row.item_id in answered_assessments:
+                results = baselines if row.phase == "baseline" else assessments
+                seen = answered_baselines if row.phase == "baseline" else answered_assessments
+                if row.item_id not in results or row.item_id in seen:
                     raise ValueError("Duplicate or unrecorded assessment presentation")
-                answered_assessments.add(row.item_id)
+                seen.add(row.item_id)
         else:
             raise ValueError("Unknown study presentation phase")
         brier_loss(row.target_frequencies, row.target_frequencies)

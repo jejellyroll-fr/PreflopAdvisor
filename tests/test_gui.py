@@ -380,6 +380,48 @@ def test_study_persists_raw_presentation_and_blocks_early_export(monkeypatch, ma
     assert "Finish all delayed assessments" in trainer.study_status_label.text()
 
 
+def test_study_blind_baselines_gate_all_arms(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.study_baseline_check.setChecked(True)
+    revealed = []
+    monkeypatch.setattr(trainer, "reveal", lambda *_args, **_kwargs: revealed.append(True))
+    from preflop_advisor.practice_study import POLICIES, StudyAssignment
+
+    order = StudyAssignment(61, 2, ("practice",), ("holdout",), 60, True).arm_order
+    for arm in order:
+        trainer.study_policy_choice.setCurrentIndex(trainer.study_policy_choice.findData(arm))
+        trainer.start_study()
+        assert trainer.study_progress is not None, trainer.study_status_label.text()
+        while trainer.study_question_phase == "baseline":
+            assert trainer.question is not None
+            trainer.answer(trainer.question.actions()[0])
+            assert "withheld" in trainer.verdict_label.text()
+            trainer.next_hand()
+            if trainer.question is None:
+                break
+        assert not revealed
+        if arm != order[-1]:
+            assert trainer.question is None
+            assert "every arm" in trainer.study_status_label.text()
+        else:
+            assert trainer.question is None
+            assert "saved arm order" in trainer.study_status_label.text()
+        assert trainer.study_progress.completed == 0
+
+    assert set(order) == set(POLICIES)
+    trainer.study_policy_choice.setCurrentIndex(trainer.study_policy_choice.findData(order[0]))
+    trainer.start_study()
+    assert trainer.question is not None and trainer.study_question_phase == "training"
+    trainer.answer(trainer.question.actions()[0])
+    trainer.next_hand()
+    assert trainer.question is not None
+    trainer.answer(trainer.question.actions()[0])
+    trainer.next_hand()
+    assert trainer.question is None
+    assert "training in every arm" in trainer.study_status_label.text()
+
+
 def test_study_candidate_generation_uses_its_seed_not_the_trainers_prior_rng(qtbot, main_window, tmp_path):
     first = main_window.trainer
     second_window = MainWindow(history_path=default_path(tmp_path / "second"))
