@@ -8,6 +8,7 @@ folder goes through -- so a table that imports here is one the Advisor and the T
 
 import csv
 import os
+from pathlib import Path
 
 import pytest
 
@@ -362,7 +363,8 @@ def test_reading_a_table_builds_an_index_beside_it(folder):
 
     assert report.built is True
     assert report.usable is True
-    assert os.path.isfile(os.path.join(str(folder), "preflop-csv.db"))
+    assert os.path.isfile(index.db_path)
+    assert Path(index.db_path).parent.parent.name == "preflop-csv.db.cache"
     assert report.files == ("solution.csv",)
     assert report.rows == len(TABLE)
     assert report.nodes == 4

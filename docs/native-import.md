@@ -438,13 +438,25 @@ stay, as the ticket's own scope asks, for what the first does not read.
 
 The CSV index binds its cache to the source bytes and column/unit settings when
 opened. A rebuild reads private copies and checks the source inventory again
-before replacing the index. If the sources change during indexing, the previous
-index is retained and the import must be retried. This establishes index
+before publishing a new index. Builders for the same fingerprint coordinate through a
+separate SQLite lock and reuse the completed index. A busy lock reports a retryable
+error. A SHA-256 sidecar verifies each cached database before reuse. Missing or
+modified indexes are rebuilt under a new name without removing active readers' files.
+Index files are immutable and grouped by source
+fingerprint under `preflop-csv.db.cache`. Readers already using an index keep
+their own file open when a new one is published, including on Windows. If the
+sources change during indexing, the previous index is retained and the import
+must be retried. Cache files can be removed when no readers or builders are using them. This establishes index
 integrity for the copied tables without certifying a solver publication.
 The serving connection also checks that identity before reading. Physical card
 combinations are compared independently of card order. Duplicate combinations,
 impossible repeated cards and mixtures of class rows with physical rows for the
 same class are refused for scoring and frequency reference use.
+
+Measure cold builds, warm reopens and checksum cost using an isolated synthetic
+table with `python scripts/benchmark_csv_cache.py --rows 100000 --repetitions 5`.
+The repeated two-action workload measures cache overhead and does not represent
+a real distribution of hands.
 
 A save the reader refuses is answered with the reader's own reason -- the format version,
 the tree signature, the check that failed -- followed by those two paths. A folder of
