@@ -725,7 +725,13 @@ def current_generation_manifest(
     return directory, manifest
 
 
-def select_generation(repository: str | os.PathLike[str], generation_id: str) -> Path:
+def select_generation(
+    repository: str | os.PathLike[str],
+    generation_id: str,
+    *,
+    expected_manifest_digest: str | None = None,
+    cancelled: Callable[[], bool] | None = None,
+) -> Path:
     """Atomically select a verified retained generation, including for rollback."""
     root = Path(repository).resolve(strict=True)
     try:
@@ -734,9 +740,17 @@ def select_generation(repository: str | os.PathLike[str], generation_id: str) ->
     except (ValueError, AttributeError) as error:
         raise GenerationError("invalid generation_id") from error
     directory = _generation_directory(root, generation_id)
-    manifest = verify_generation(directory)
+    manifest_path = directory / MANIFEST_NAME
+    version = _file_version(manifest_path)
+    manifest = verify_generation(directory, cancelled=cancelled)
     if manifest["generation_id"] != generation_id:
         raise GenerationError("generation directory does not match manifest")
+    if expected_manifest_digest is not None and _sha256(manifest_path, cancelled) != expected_manifest_digest:
+        raise GenerationError("Generation manifest differs from the indexed report; rescan it.")
+    if _file_version(manifest_path) != version:
+        raise GenerationError("Generation manifest changed during selection.")
+    if cancelled and cancelled():
+        raise InterruptedError("Generation selection cancelled")
     pointer_tmp = root / f".{CURRENT_NAME}.{uuid.uuid4().hex}.tmp"
     try:
         _replace_current(root, generation_id, pointer_tmp)

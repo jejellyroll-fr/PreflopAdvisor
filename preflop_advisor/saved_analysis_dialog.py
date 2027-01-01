@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -59,7 +60,7 @@ from .saved_configuration_dialog import SavedConfigurationDialog
 from .saved_native_checkpoint import saved_from_checkpoint
 from .saved_native_turn import saved_from_native_turn
 from .settings import ConfigSource
-from .strategy_generation import MANIFEST_NAME, pin_saved_generation, saved_generation_manifest
+from .strategy_generation import MANIFEST_NAME, pin_saved_generation, saved_generation_manifest, select_generation
 from .trainer import Spot
 from .trainer_panel import TrainerPanel
 
@@ -413,6 +414,44 @@ class AnalysisIndexJob(QThread):
         )
 
 
+def _publication_repository(entry: SavedAnalysis | None) -> Path | None:
+    if entry is None or entry.kind != "published strategy generation" or entry.location_status != "available":
+        return None
+    path = Path(entry.path)
+    generation = entry.evidence.get("Generation")
+    if path.name != MANIFEST_NAME or path.parent.parent.name != "generations" or generation != path.parent.name:
+        return None
+    return path.parent.parent.parent
+
+
+class SelectGenerationJob(AnalysisIndexJob):
+    """Verify the indexed generation before atomically updating its repository pointer."""
+
+    def __init__(self, parent: QWidget, entry: SavedAnalysis, repository: Path) -> None:
+        super().__init__(str(repository), parent)
+        self.entry = entry
+        self.committed = False
+
+    def run(self) -> None:
+        try:
+            repository = _publication_repository(self.entry)
+            if repository is None or str(repository) != self.path:
+                raise ValueError("Publication location changed. Rescan before selecting it.")
+            generation = Path(self.entry.path).parent.name
+            select_generation(
+                repository,
+                generation,
+                expected_manifest_digest=self.entry.artifact_sha256,
+                cancelled=self.isInterruptionRequested,
+            )
+            self.committed = True
+            self.completed.emit(self.entry, None)
+        except InterruptedError:
+            pass
+        except (OSError, ValueError) as error:
+            self.failed.emit(str(error))
+
+
 class SavedAnalysisDialog(QDialog):
     """Index only files explicitly selected by the user; retain older revisions."""
 
@@ -494,6 +533,10 @@ class SavedAnalysisDialog(QDialog):
         self.explore.setToolTip("Open the selected published generation read only.")
         self.explore.clicked.connect(self.open_explorer)
         buttons.addWidget(self.explore)
+        self.select_current = QPushButton("Select as current…")
+        self.select_current.setEnabled(False)
+        self.select_current.clicked.connect(self.select_current_generation)
+        buttons.addWidget(self.select_current)
         self.cancel = QPushButton("Cancel scan")
         self.cancel.clicked.connect(self.cancel_scan)
         self.cancel.setEnabled(False)
@@ -610,6 +653,33 @@ class SavedAnalysisDialog(QDialog):
             if self.tree_reader_configs is None
             else reason or "Open the selected published generation in Explorer."
         )
+        self.select_current.setEnabled(self.job is None and _publication_repository(entry) is not None)
+        self.select_current.setToolTip("Verify and select this retained generation for future readers.")
+
+    def select_current_generation(self) -> None:
+        entry = self.selected()
+        repository = _publication_repository(entry)
+        if self.job is not None or entry is None or repository is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Select current generation",
+            f"Select generation {Path(entry.path).parent.name} as CURRENT in {repository}?\n"
+            "Future readers will use this generation. Existing pinned readers remain unchanged.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.operation, self.target = "select current", entry
+        self.job = SelectGenerationJob(self, entry, repository)
+        self.job.completed.connect(self.scan_completed)
+        self.job.failed.connect(self.scan_failed)
+        self.job.finished.connect(self.scan_finished)
+        self.select_current.setEnabled(False)
+        self.cancel.setEnabled(True)
+        self.status.setText("Verifying generation before selecting it…")
+        self.job.start()
 
     def open_explorer(self) -> None:
         entry = self.selected()
@@ -729,6 +799,7 @@ class SavedAnalysisDialog(QDialog):
         self.job.completed.connect(self.scan_completed)
         self.job.failed.connect(self.scan_failed)
         self.job.finished.connect(self.scan_finished)
+        self.select_current.setEnabled(False)
         self.status.setText("Validating analysis…")
         self.cancel.setEnabled(True)
         self.job.start()
@@ -821,6 +892,11 @@ class SavedAnalysisDialog(QDialog):
         entry: SavedAnalysis,
         preview: AnalysisPreview | PublishedExplorer | PreflopEVDiagnostics | NativeTurnInspection | None,
     ) -> None:
+        if self.operation == "select current" and isinstance(self.job, SelectGenerationJob):
+            if self.job.committed:
+                self.status.setText("Current generation selected. Existing pinned readers remain unchanged.")
+                self.refresh()
+            return
         if self.job is None or self.job.isInterruptionRequested():
             return
         if not self._matches_selected_artifact(entry):
@@ -854,11 +930,13 @@ class SavedAnalysisDialog(QDialog):
     def scan_finished(self) -> None:
         interrupted = self.job is not None and self.job.isInterruptionRequested()
         if self.job is not None:
-            if self.job.isInterruptionRequested():
+            committed = isinstance(self.job, SelectGenerationJob) and self.job.committed
+            if self.job.isInterruptionRequested() and not committed:
                 self.status.setText("Scan cancelled.")
             self.job.deleteLater()
             self.job = None
         self.cancel.setEnabled(False)
+        self.selection_changed()
         pending, self.pending_publication = self.pending_publication, None
         if pending is not None and not interrupted:
             self.start_scan(str(pending), "index", None)
