@@ -8,6 +8,14 @@ identify the original suits. Each row retains its own board and generation.
 The filter is disabled for shared-prefix reports, where the parent board is
 already fixed by the report contract.
 
+Select one positive-exposure row and choose **Use selected as reference** to
+compare other rows against that decision. The delta column sorts by the largest
+absolute frequency change in percentage points. Selecting a row also shows
+signed changes for each action. The reference stays fixed through sorting and
+filtering and resets when a report is loaded. Zero-exposure rows have no delta.
+**Clear reference** restores comparison against the full report mean. These
+display comparisons do not change the exported source rows or certify them.
+
 Analytics can open a `pe-reach-report/v1` JSON report produced by the offline
 `research.runout_strategy_reports` command in poker-eval. The saved analysis
 catalog also indexes these reports by their file digest and can reopen a

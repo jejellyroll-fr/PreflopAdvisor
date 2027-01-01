@@ -953,3 +953,50 @@ def test_flop_family_filter_preserves_independent_job_identity(tmp_path, qtbot):
     assert not dialog.family.isEnabled()
     assert dialog.family.currentData() == ""
     assert dialog.proxy is not None and dialog.proxy.rowCount() == 2
+
+
+def test_reference_deltas_are_signed_and_require_positive_exposure():
+    report = load_reach_report(GOLDEN)
+    assert dict(report.reference_deltas(1, 0)) == pytest.approx({"check": -60, "bet:1pot": 60})
+    assert dict(report.reference_deltas(0, 0)) == pytest.approx({"check": 0, "bet:1pot": 0})
+    rows = (report.rows[0] | {"exposure": 0}, report.rows[1])
+    zero = replace(report, rows=rows)
+    assert zero.reference_deltas(1, 0) is None
+    assert zero.reference_deltas(0, 1) is None
+    with pytest.raises(ValueError, match="index"):
+        report.reference_deltas(0, -1)
+
+
+def test_reference_selection_survives_sort_and_filter_but_resets_on_load(tmp_path, qtbot):
+    from preflop_advisor.reach_report_dialog import HEADERS
+
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert dialog.proxy is not None and dialog.model is not None
+    selection = dialog.table.selectionModel()
+    flags = QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows
+    index = dialog.proxy.mapFromSource(dialog.model.index(0, 0))
+    selection.select(index, flags)
+    assert dialog.use_reference.isEnabled()
+    dialog.use_reference.click()
+    assert dialog.model.reference == 0
+    assert dialog.clear_reference.isEnabled()
+    delta_column = len(HEADERS) - 1
+    dialog.table.sortByColumn(delta_column, Qt.SortOrder.DescendingOrder)
+    index = dialog.proxy.mapFromSource(dialog.model.index(1, 0))
+    selection.select(index, flags)
+    assert "Reference a" in dialog.comparison.text()
+    assert "bet:1pot +60.00 pp" in dialog.comparison.text()
+    assert dialog.model.data(dialog.model.index(1, delta_column), Qt.ItemDataRole.UserRole) == pytest.approx(60)
+    dialog.search.setText("tree-b")
+    assert dialog.model.reference == 0
+    dialog.clear_reference.click()
+    assert dialog.model.reference is None
+    dialog.search.clear()
+    selection.select(dialog.proxy.mapFromSource(dialog.model.index(0, 0)), flags)
+    dialog.use_reference.click()
+    dialog.load(str(write_report(tmp_path, document())))
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert dialog.model is not None and dialog.model.reference is None
+    assert not dialog.clear_reference.isEnabled()

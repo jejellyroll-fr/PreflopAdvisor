@@ -73,6 +73,19 @@ class ReachReport:
             return None
         return float(100 * max(abs(value - mean) for value, mean in zip(row["frequencies"], baseline, strict=True)))
 
+    def reference_deltas(self, index: int, reference: int) -> tuple[tuple[str, float], ...] | None:
+        """Return signed percentage-point changes against one supplied decision."""
+        row = self.rows[_source_index(index, len(self.rows))]
+        baseline = self.rows[_source_index(reference, len(self.rows))]
+        if row["exposure"] <= 0 or baseline["exposure"] <= 0:
+            return None
+        return tuple(
+            (action, 100 * (value - previous))
+            for action, value, previous in zip(
+                row["identity"]["actions"], row["frequencies"], baseline["frequencies"], strict=True
+            )
+        )
+
     def unchanged(self, cancelled: Callable[[], bool] = lambda: False) -> bool:
         try:
             selected = self.selected_path or self.path
