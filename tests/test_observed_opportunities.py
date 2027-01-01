@@ -2,14 +2,17 @@
 
 import hashlib
 import json
+import os
 import sys
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
 from preflop_advisor import observed_opportunities
 from preflop_advisor.hand_review import NodeMatcher
 from preflop_advisor.observed_opportunities import load_opportunities
+from preflop_advisor.reference_export import write_reference
 
 
 def export_payload() -> dict[str, object]:
@@ -93,6 +96,30 @@ def test_verified_export_keeps_selection_and_matching_coverage_separate(tmp_path
     assert report.error_rate is None
     assert report.decision_spots == ("bu_unopened",)
     assert report.by_spot[0].exported == 1
+
+
+def test_reference_export_cannot_replace_its_fpdb_inputs(tmp_path) -> None:
+    path = write_export(tmp_path, export_payload())
+    report = load_opportunities(path, NodeMatcher([]))
+    assert report.reference is not None
+    sources = (Path(path), tmp_path / "manifest.json")
+    originals = [source.read_bytes() for source in sources]
+    for source in sources:
+        with pytest.raises(ValueError, match="FPDB opportunity export or manifest"):
+            write_reference(report.reference, source)
+    alias = tmp_path / "alias.json"
+    try:
+        os.link(sources[0], alias)
+    except OSError:
+        pass  # Some filesystems do not support hard links.
+    else:
+        with pytest.raises(ValueError, match="FPDB opportunity export or manifest"):
+            write_reference(report.reference, alias)
+    assert [source.read_bytes() for source in sources] == originals
+    output = tmp_path / "reference.json"
+    write_reference(report.reference, output)
+    assert json.loads(output.read_text())["source_manifest_digest"] == report.reference.manifest_digest
+    assert str(tmp_path) not in output.read_text()
 
 
 def test_export_refuses_a_document_that_does_not_match_the_manifest(tmp_path) -> None:

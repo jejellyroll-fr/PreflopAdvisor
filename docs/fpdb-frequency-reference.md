@@ -21,6 +21,15 @@ known matching rake and a pinned, source-declared complete publication are
 frequency eligible. The publication must declare its seat order, stack and
 chips per big blind. An observed publication or incomplete context remains
 excluded even when its visible frequencies sum to one.
+The publication context must also declare the rake used by the solve, for
+example `"rake": {"percent": 5.0, "cap": 3.0, "cap_unit": "bb"}`.
+The optional `profile` is a label. The declared percentage, cap and unit
+must agree with both the catalog and the observed hand. Missing, invalid or
+different values exclude the row with `rake_unverified`. A catalog profile
+alone cannot establish the rake used to produce a publication.
+The provider's game, acting seat order, stack, ante and chips per big blind
+must also agree with the publication context. A disagreement excludes the
+row with `publication_context_mismatch`.
 The serialized decimal probabilities must sum to exactly one for FPDB's
 normalized comparison. Vectors that only meet the local floating-point tolerance
 are excluded with `frequency_precision_incompatible`; the exporter does not
@@ -39,6 +48,8 @@ remain in the eligible-hand count.
 The response omits player names, notes, file paths and cards. Publication handles
 are checked before the atomic file replacement; cancellation or an unavailable
 manifest leaves the destination untouched.
+The export also refuses the imported `opportunities.json` and `manifest.json`
+as destinations, including filesystem aliases of either input.
 
 ## Cross-reader verification
 
@@ -67,6 +78,14 @@ through the FPDB comparator. With synthetic raise probabilities of 0.2, 0.8 and
 passed against FPDB `80a41ce875c002d5b67e434277e575f30fb62fe0` on macOS arm64.
 Its rules and strategy are synthetic. Production adapter wiring and real
 strategy certification remain separate work.
+
+The [synthetic pilot replay](../tests/test_fpdb_pilot_replay.py) extends the
+three-spot fixture with explicitly synthetic EVs. It checks each decision's
+match and pricing counts, exact replay, resampling of a different holding,
+and persisted history scoped by source decision and publication. It also checks
+that later actions leave the earlier result unchanged and that a changed or
+missing publication is refused. The provider and EVs are test doubles.
+These checks do not certify a real solve or establish human learning outcomes.
 
 To run against a prepared FPDB checkout with its dependencies installed
 in a separate Python environment, set `FPDB_SOURCE` to the checkout and

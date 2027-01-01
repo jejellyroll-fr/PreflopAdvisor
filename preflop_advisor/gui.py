@@ -32,7 +32,7 @@ from .card_selector import CardSelector
 from .config_store import LayeredConfig, user_config_path
 from .config_tab import ConfigTab
 from .errors import PreflopAdvisorError
-from .hand_review import NodeMatcher, ReviewedDecision
+from .hand_review import NodeMatcher, ReviewedDecision, ReviewedTrainingSource
 from .hand_review_panel import HandReviewPanel
 from .history import TrainingHistory, default_path
 from .import_dialog import ImportWizard
@@ -443,12 +443,15 @@ class MainWindow(QMainWindow):
             )
             self.tabs.setCurrentWidget(self.trainer)
             return
-        source_ids = provenance if isinstance(provenance, list) else []
+        reviewed_source = provenance if isinstance(provenance, ReviewedTrainingSource) else None
+        source_ids = list(reviewed_source.source_ids) if reviewed_source else []
+        if reviewed_source is None and isinstance(provenance, list):
+            source_ids = provenance
         if len(spots) == 1:
             source_id = source_ids[0] if source_ids and isinstance(source_ids[0], str) else None
-            self.trainer.train_spot(spots[0], source_decision_id=source_id)
+            self.trainer.train_spot(spots[0], source_decision_id=source_id, reviewed_source=reviewed_source)
         else:
-            self.trainer.train_spots(spots, source_decision_ids=source_ids)
+            self.trainer.train_spots(spots, source_decision_ids=source_ids, reviewed_source=reviewed_source)
         self.tabs.setCurrentWidget(self.trainer)
 
     def replay_exact_decision(self, reviewed: ReviewedDecision, simulation: str = "") -> None:
