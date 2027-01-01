@@ -452,6 +452,10 @@ The serving connection also checks that identity before reading. Physical card
 combinations are compared independently of card order. Duplicate combinations,
 impossible repeated cards and mixtures of class rows with physical rows for the
 same class are refused for scoring and frequency reference use.
+Reviewed CSV exercises retain a local identity derived from the source index,
+location and simulation settings. Reopening or continuing the reviewed queue
+requires the same identity. A changed CSV must be reviewed again. This local
+identity does not certify the export or establish a producer publication.
 
 Measure cold builds, warm reopens and checksum cost using an isolated synthetic
 table with `python scripts/benchmark_csv_cache.py --rows 100000 --repetitions 5`.

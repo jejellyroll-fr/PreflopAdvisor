@@ -43,6 +43,7 @@ from .hand_review import Match, RealDecision, ReviewedDecision, ReviewedTraining
 from .history import HistoryFilter, TrainingAnswer, TrainingHistory, canonical_hand_key
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
+from .paths import SOURCE_CSV
 from .practice_scoring import brier_loss
 from .practice_study import (
     POLICIES,
@@ -184,6 +185,7 @@ class TrainerPanel(QWidget):
         self.reviewed_training_source_tree: dict[str, Any] | None = None
         self.reviewed_training_tree: dict[str, Any] | None = None
         self.reviewed_training_identity: str | None = None
+        self.reviewed_training_legacy_identity: str | None = None
         self.study_progress: StudyProgress | None = None
         self.study_key: str | None = None
         self.study_generation: PinnedGeneration | None = None
@@ -421,6 +423,7 @@ class TrainerPanel(QWidget):
         self.reviewed_training_source_tree = None
         self.reviewed_training_tree = None
         self.reviewed_training_identity = None
+        self.reviewed_training_legacy_identity = None
 
     def reject_reviewed_training(self, reason: str) -> bool:
         """Clear any previous queue so a failed start cannot resume with stale provenance."""
@@ -454,9 +457,17 @@ class TrainerPanel(QWidget):
         identity = generation.identity if generation is not None else None
         if identity != source.generation_identity:
             return self.reject_reviewed_training("the publication changed. Review the hands again.")
+        if source.legacy_source_identity is not None or str(tree.get("kind", "")).lower() == SOURCE_CSV:
+            try:
+                provider = provider_for(pinned, self.tree_reader_configs)
+            except PreflopAdvisorError as error:
+                return self.reject_reviewed_training(str(error))
+            if not source.legacy_source_identity or getattr(provider, "review_identity", None) != source.legacy_source_identity:
+                return self.reject_reviewed_training("the CSV source changed or was not recorded. Review the hands again.")
         self.reviewed_training_source_tree = dict(tree)
         self.reviewed_training_tree = dict(pinned)
         self.reviewed_training_identity = identity
+        self.reviewed_training_legacy_identity = source.legacy_source_identity
         return True
 
     def train_spot(
@@ -846,11 +857,14 @@ class TrainerPanel(QWidget):
         if identity != reviewed.generation_identity:
             return None, None, "the selected publication changed since this hand was reviewed"
         provider = provider_for(tree, self.tree_reader_configs)
+        if getattr(provider, "review_identity", None) != reviewed.legacy_source_identity:
+            return None, None, "the CSV source changed or was not recorded. Review the hands again."
         metadata = provider.metadata()
         context_error = self.replay_economic_context_error(decision, metadata)
         if context_error:
             return None, None, context_error
         self.note_simulation(tree)
+        TrainerPanel.note_provider_identity(self, provider)
         self.chips_per_bb = metadata.chips_per_bb
         self.stack = metadata.stack_bb
         self.game = metadata.game
@@ -977,8 +991,14 @@ class TrainerPanel(QWidget):
         """
         tree, _ = pin_monker_tree(tree)
         provider = provider_for(tree, self.tree_reader_configs)
+        legacy_identity = getattr(self, "reviewed_training_legacy_identity", None)
+        if legacy_identity is not None and (
+            getattr(provider, "review_identity", None) != legacy_identity
+        ):
+            raise GenerationError("Reviewed training paused: the CSV source changed. Review the hands again.")
         metadata = provider.metadata()
         self.note_simulation(tree)
+        TrainerPanel.note_provider_identity(self, provider)
         cards = CARDS_PER_GAME.get(metadata.game.upper(), 4)
         self.offer_spots(list(metadata.seats))
         self.game = metadata.game
@@ -1654,6 +1674,13 @@ class TrainerPanel(QWidget):
     # ------------------------------------------------------------------
     # Answering
     # ------------------------------------------------------------------
+
+    def note_provider_identity(self, provider: StrategyProvider) -> None:
+        """Record a legacy CSV revision without claiming a verified publication."""
+        identity = getattr(provider, "review_identity", None)
+        if isinstance(identity, str) and identity:
+            self.strategy_revision = str(identity)
+            self.identity_status = "unverified"
 
     def note_simulation(self, tree: dict[str, Any]) -> None:
         """Remember what the hands being drilled come from, for the history to file them under.

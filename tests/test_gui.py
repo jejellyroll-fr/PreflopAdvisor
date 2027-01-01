@@ -2191,6 +2191,9 @@ def review(main_window, tmp_path):
             "meta": {"sb_bb": "0.5", "bb_bb": "1", "context": "cash"},
         }
     ]
+    # The reviewed CSV must be the same source the trainer opens. The selector's
+    # pre-existing tree can point to a different folder under the same test key.
+    main_window.trainer.tree_source = lambda: panel.trees_source()[0]
     panel.load(str(path))
     return panel
 
@@ -2408,7 +2411,7 @@ def test_retraining_a_batch_keeps_each_source_decision_without_storing_the_file_
     first_source_id = trainer.question_source_decision_id
     assert first_source_id
 
-    trainer.answer(trainer.buttons[0].text())
+    trainer.answer(trainer.question.actions()[0])
 
     stored = trainer.history.answers()[-1]
     assert stored.source == "reviewed"
