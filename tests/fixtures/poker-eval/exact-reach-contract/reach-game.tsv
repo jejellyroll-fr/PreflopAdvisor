@@ -1,0 +1,18 @@
+pe-external-game/v2
+players=2
+root=0
+source_sha256=sha256:02908062b0d23fc6850ab327fb73e599bf772cfb8eedb7a24b89f2e9468a55e1
+tree_sha256=sha256:bda8d6327cb8a7e3a1c664c81f376d66d2b2cae9de1615f27606816b9c39dabb
+range_provenance_sha256=sha256:e8f912f4ec3685c4f6e3fdf7ef84267c875bac1637b28857593115e95f3b619c
+chance_provenance_sha256=sha256:501c2f53a84895a342e28f163b7003cd17f6cdfa28bb0c7f75e1fdf52e03ff02
+hand_card_count=4
+nodes=9
+node	0	decision	1	0	sha256:3a5c7a539a818ada6d3e54c3316fe541a5db9485e4fd61860df8e2ae63483c5c	sha256:3a5c7a539a818ada6d3e54c3316fe541a5db9485e4fd61860df8e2ae63483c5c	fold|call	1,2	0xf00
+node	1	terminal
+node	2	chance	0.25|0.75	3,4
+node	3	decision	2	0	sha256:51a5201efa024dbddeefc58e13bc5f571bf7e2f81dc2feebc2f1d33f747a0461	sha256:51a5201efa024dbddeefc58e13bc5f571bf7e2f81dc2feebc2f1d33f747a0461	fold|call	5,6	0xf000
+node	4	decision	3	0	sha256:51a5201efa024dbddeefc58e13bc5f571bf7e2f81dc2feebc2f1d33f747a0461	sha256:51a5201efa024dbddeefc58e13bc5f571bf7e2f81dc2feebc2f1d33f747a0461	fold|call	7,8	0xf00000
+node	5	terminal
+node	6	terminal
+node	7	terminal
+node	8	terminal
