@@ -57,6 +57,4 @@ def test_range_inventory_uses_path_stat_instead_of_cached_directory_entry(tmp_pa
         stat=lambda: different_handle_stat(path.stat()),
     )
     monkeypatch.setattr(sqlite_store.os, "scandir", lambda _: nullcontext([entry]))
-    assert sqlite_store._range_versions(str(tmp_path), ".rng") == {
-        path.name: file_identity.stat_version(path.stat())
-    }
+    assert sqlite_store._range_versions(str(tmp_path), ".rng") == {path.name: file_identity.stat_version(path.stat())}
