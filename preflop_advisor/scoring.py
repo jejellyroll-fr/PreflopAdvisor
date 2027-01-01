@@ -68,19 +68,15 @@ def _bound_declaration_issue(results: Sequence[StrategyResult], chips_per_bb: fl
     bounds = [result.ev_uncertainty for result in results]
     if any(bound is not None and (not math.isfinite(bound) or bound < 0) for bound in bounds):
         return "invalid_ev_uncertainty"
-    if any(bound is not None for bound in bounds):
-        if any(bound is None for bound in bounds):
-            return "incomplete_ev_uncertainty"
-        if chips_per_bb is None:
-            return "ev_uncertainty_unit_unverified"
-    return ""
-
-
-def _uncertainty_issue(results: Sequence[StrategyResult], chips_per_bb: float) -> str:
-    """Abstain when declared absolute EV bounds cannot support a stable grade."""
-    if not any(result.ev_uncertainty for result in results):
+    if all(bound is None for bound in bounds):
         return ""
-    intervals: list[tuple[float, float, float]] = []
+    if any(bound is None for bound in bounds):
+        return "incomplete_ev_uncertainty"
+    return "ev_uncertainty_unit_unverified" if chips_per_bb is None else ""
+
+
+def _ev_intervals(results: Sequence[StrategyResult], chips_per_bb: float) -> list[tuple[float, float, float]] | str:
+    intervals = []
     for result in results:
         if result.ev is None:
             return "incomplete_or_nonfinite_ev"
@@ -90,17 +86,32 @@ def _uncertainty_issue(results: Sequence[StrategyResult], chips_per_bb: float) -
         if not math.isfinite(low) or not math.isfinite(high):
             return "nonfinite_ev_uncertainty"
         intervals.append((center, low, high))
+    return intervals
+
+
+def _uncertainty_issue(results: Sequence[StrategyResult], chips_per_bb: float) -> str:
+    """Abstain when declared absolute EV bounds cannot support a stable grade."""
+    if not any(result.ev_uncertainty for result in results):
+        return ""
+    intervals = _ev_intervals(results, chips_per_bb)
+    if isinstance(intervals, str):
+        return intervals
     best = max(range(len(intervals)), key=lambda index: intervals[index][0])
     _, best_low, best_high = intervals[best]
     for index, (_, low, high) in enumerate(intervals):
-        if index == best:
-            continue
-        if best_low <= high and (results[best].ev_uncertainty or results[index].ev_uncertainty):
-            return "uncertain_ev_ordering"
-        issue = _grade_interval_issue(best_low - high, best_high - low)
-        if issue:
-            return issue
+        if index != best:
+            issue = _comparison_interval_issue(results, best, index, best_low, best_high, low, high)
+            if issue:
+                return issue
     return ""
+
+
+def _comparison_interval_issue(
+    results: Sequence[StrategyResult], best: int, index: int, best_low: float, best_high: float, low: float, high: float
+) -> str:
+    if best_low <= high and (results[best].ev_uncertainty or results[index].ev_uncertainty):
+        return "uncertain_ev_ordering"
+    return _grade_interval_issue(best_low - high, best_high - low)
 
 
 def _grade_interval_issue(low: float, high: float) -> str:
