@@ -136,15 +136,21 @@ class ReachReport:
             "certified": False,
         }
         if reference is not None:
-            baseline = self.rows[_source_index(reference, len(self.rows))]
-            if baseline["exposure"] <= 0:
-                raise ValueError("comparison reference must have positive exposure")
-            changes = []
-            for index in _checked_rows(selected, cancelled):
-                deltas = self.reference_deltas(index, reference)
-                changes.append({"id": self.rows[index]["id"], "action_deltas_pp": dict(deltas) if deltas else None})
-            document["comparison"] = {"reference_row": baseline, "selected_changes": changes}
+            document["comparison"] = self._selection_comparison(selected, reference, cancelled)
+
         return document
+
+    def _selection_comparison(
+        self, selected: list[int], reference: int, cancelled: Callable[[], bool]
+    ) -> dict[str, Any]:
+        baseline = self.rows[_source_index(reference, len(self.rows))]
+        if baseline["exposure"] <= 0:
+            raise ValueError("comparison reference must have positive exposure")
+        changes = []
+        for index in _checked_rows(selected, cancelled):
+            deltas = self.reference_deltas(index, reference)
+            changes.append({"id": self.rows[index]["id"], "action_deltas_pp": dict(deltas) if deltas else None})
+        return {"reference_row": baseline, "selected_changes": changes}
 
 
 def _weighted_frequencies(
