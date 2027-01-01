@@ -1067,8 +1067,9 @@ class TrainingHistory:
             f"""
             WITH ranked AS (
                 SELECT a.*, ROW_NUMBER() OVER (
-                    PARTITION BY a.simulation, a.simulation_id, a.game, a.stack_bb,
-                        a.table_size, a.ante_bb, a.chips_per_bb, a.grading_version,
+                    PARTITION BY a.simulation_id,
+                        CASE WHEN NULLIF(a.simulation_id, '') IS NULL THEN a.simulation ELSE '' END,
+                        a.game, a.stack_bb, a.table_size, a.ante_bb, a.chips_per_bb, a.grading_version,
                         a.strategy_revision, a.economic_context_id, a.node_id, a.hand_key
                     ORDER BY a.answered_at, a.id
                 ) AS attempt
