@@ -1,0 +1,105 @@
+"""Observed-error practice stays within verified generations and separates attempts."""
+from dataclasses import replace
+
+import pytest
+
+from preflop_advisor.history import HistoryFilter, TrainingAnswer, TrainingHistory
+from preflop_advisor.observed_practice import error_kind, observed_nodes
+from preflop_advisor.published_explorer import published_explorer
+from preflop_advisor.scoring import SCORING_VERSION
+from preflop_advisor.strategy import provider_for
+from preflop_advisor.strategy_generation import pin_current_generation, verify_generation
+from preflop_advisor.trainer import Spot
+from preflop_advisor.trainer_panel import TrainerPanel
+
+from .publication_fixtures import setup_source
+from .reference_publication_fixture import publish_reference_fixture
+
+
+@pytest.mark.parametrize(("chosen", "best", "expected"), [
+    ("Fold", "RaisePot", "passive"), ("RaisePot", "Call", "aggressive"),
+    ("Raise75", "Raise100", "sizing"), ("Call", "Call", None),
+    ("mystery", "Raise", None),
+])
+def test_error_categories(chosen, best, expected):
+    assert error_kind(chosen, best) == expected
+
+
+def answer(**changes):
+    base = TrainingAnswer(
+        hero="SB", line=[], hand="AhKs4h3s", chosen="Fold", best="RaisePot",
+        ev_loss=0.3, verdict="Mistake", simulation="table", simulation_id="table",
+        game="PLO", stack_bb=100, table_size=2, ante_bb=0, strategy_revision="generation-a",
+        economic_context_id="context-a", identity_status="verified",
+    )
+    return replace(base, **changes)
+
+
+def scope(**changes):
+    base = HistoryFilter(
+        simulation_id="table", game="PLO", stack_bb=100, table_size=2, ante_bb=0,
+        grading_version=SCORING_VERSION, strategy_revision="generation-a",
+        economic_context_id="context-a", identity_status="verified",
+    )
+    return replace(base, **changes)
+
+
+def test_scopes_errors_and_preserves_first_attempt_order(tmp_path):
+    with TrainingHistory(str(tmp_path / "history.db")) as history:
+        history.record(answer(chosen="RaisePot", best="RaisePot", ev_loss=0, verdict="Correct"))
+        history.record(answer())
+        history.record(answer(hand="AcQd4c3d", chosen="Raise75", best="Raise100"))
+        history.record(answer(hand="AsQh5s4h", chosen="RaisePot", best="Call"))
+        history.record(answer(strategy_revision="generation-b"))
+        history.record(answer(economic_context_id="context-b"))
+        history.record(answer(identity_status="unverified"))
+        history.record(answer(simulation_id="other"))
+        assert not observed_nodes(history, scope(identity_status="unverified"), "all", "all")
+        assert not observed_nodes(history, scope(strategy_revision=None), "all", "all")
+        passive = observed_nodes(history, scope(), "passive", "repeat")
+        assert list(passive) == ["SB:"]
+        assert passive["SB:"].first_errors == 0
+        assert passive["SB:"].repeat_errors == 1
+        assert passive["SB:"].total_loss == pytest.approx(0.3)
+        assert not observed_nodes(history, scope(), "passive", "first")
+        assert observed_nodes(history, scope(), "sizing", "all")["SB:"].first_errors == 1
+        assert observed_nodes(history, scope(), "aggressive", "all")["SB:"].first_errors == 1
+
+
+@pytest.mark.parametrize("database", ["yes", "no"])
+def test_trainer_samples_only_matching_verified_nodes(tmp_path, tree_configs, output_configs, qtbot, monkeypatch, database):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish_reference_fixture(source, repository)
+    generation = pin_current_generation(repository)
+    tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
+    preview = published_explorer(generation, verify_generation(generation.directory), tree_configs)
+    configs = dict(preview.configs) | {"usedatabase": database}
+    with TrainingHistory(str(tmp_path / "history.db")) as history:
+        panel = TrainerPanel(lambda: tree, configs, output_configs, history)
+        qtbot.addWidget(panel)
+        pinned = preview.tree | {"table_key": "table"}
+        panel.note_simulation(pinned)
+        assert panel.identity_status == "verified"
+        panel.game, panel.stack, panel.seats, panel.ante = "PLO", 100, ["SB", "BB"], 0
+        history.record(answer(strategy_revision=generation.identity, economic_context_id=generation.context_id))
+        panel.sampling_choice.setCurrentIndex(panel.sampling_choice.findData("observed-errors"))
+        provider = provider_for(pinned, configs)
+        spots = [Spot("SB", "SB", []), Spot("BB", "BB", [])]
+        monkeypatch.setattr(panel, "chosen_spots", lambda _seats: spots)
+        question = panel.draw(pinned)
+        assert question is not None
+        assert question.spot.hero == "SB"
+        assert "1 first" in panel.selection_reason
+        assert panel.exercise_mode == "observed-error-practice"
+        panel.error_filter.setCurrentIndex(panel.error_filter.findData("aggressive"))
+        assert panel.draw_observed_error(provider, spots, 4) is None
+        panel.error_filter.setCurrentIndex(panel.error_filter.findData("passive"))
+        panel.attempt_filter.setCurrentIndex(panel.attempt_filter.findData("repeat"))
+        assert panel.draw_observed_error(provider, spots, 4) is None
+        with monkeypatch.context() as patch:
+            patch.setattr(provider, "generation", None)
+            assert panel.draw_observed_error(provider, spots, 4) is None
+        panel.note_simulation(tree)
+        assert panel.identity_status == "unverified"
+        assert panel.draw_observed_error(provider, spots, 4) is None

@@ -42,6 +42,7 @@ from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_s
 from .hand_review import Match, RealDecision, ReviewedDecision, ReviewedTrainingSource
 from .history import HistoryFilter, TrainingAnswer, TrainingHistory, canonical_hand_key
 from .history_dialog import HistoryDialog
+from .observed_practice import ATTEMPT_LABELS, ERROR_LABELS, AttemptKind, ErrorKind, observed_nodes
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .paths import SOURCE_CSV, SOURCE_MKR, SOURCE_MONKER, names_simulation_file
 from .practice_scoring import brier_loss
@@ -233,6 +234,7 @@ class TrainerPanel(QWidget):
         self.sampling_choice = QComboBox()
         for mode in sampler.MODES:
             self.sampling_choice.addItem(sampler.MODE_LABELS[mode], mode)
+        self.sampling_choice.addItem("Observed errors · preflop", "observed-errors")
         self.sampling_choice.setToolTip(
             "Random draws whatever comes; the other modes weigh the candidates by how close\n"
             "the decision is, how mixed it is, or what the history says about it.\n"
@@ -267,6 +269,18 @@ class TrainerPanel(QWidget):
         filters.addWidget(self.class_filter)
         filters.addWidget(self.native_feature_filter)
         filters.addWidget(self.native_feature_status)
+        self.error_filter = QComboBox()
+        for error_value, error_label in ERROR_LABELS.items():
+            self.error_filter.addItem(error_label, error_value)
+        self.attempt_filter = QComboBox()
+        for attempt_value, attempt_label in ATTEMPT_LABELS.items():
+            self.attempt_filter.addItem(attempt_label, attempt_value)
+        self.error_filter.setToolTip("Restrict to recorded EV errors in the selected source generation.")
+        self.attempt_filter.setToolTip("First and repeat answers are counted separately for each hand and node.")
+        self.error_filter.hide()
+        self.attempt_filter.hide()
+        filters.addWidget(self.error_filter)
+        filters.addWidget(self.attempt_filter)
         filters.addWidget(self.mixed_filter)
         filters.addWidget(QLabel("Min freq:"))
         filters.addWidget(self.frequency_filter)
@@ -418,6 +432,10 @@ class TrainerPanel(QWidget):
     def on_sampling_changed(self, _index: int) -> None:
         """Read the chosen mode. The next deal already uses it."""
         self.sampling = self.sampling_choice.currentData() or sampler.MODES[0]
+        self.error_filter.setVisible(self.sampling == "observed-errors")
+        self.attempt_filter.setVisible(self.sampling == "observed-errors")
+        if self.exercise_mode == "observed-error-practice" and self.sampling != "observed-errors":
+            self.exercise_mode = "node-practice"
 
     def pool_size(self) -> int:
         """How many candidates to gather before choosing one.
@@ -1093,6 +1111,8 @@ class TrainerPanel(QWidget):
                 self.selection_reason = "Delayed blind assessment item"
             self.pending_study_item_id = item_id if question is not None else None
             return question
+        if self.sampling == "observed-errors" and self.pinned_spot is None and not self.session_spots:
+            return self.draw_observed_error(provider, spots, cards)
         pool = list(self.candidates(provider, spots, cards, self.pool_size()))
         if not pool:
             logger.warning("No spot of %s answered", tree.get("folder"))
@@ -1100,10 +1120,60 @@ class TrainerPanel(QWidget):
         # The record is read only for the modes that weigh it. It is a GROUP BY over every
         # answer ever given, and the plain draw -- what the trainer has always done, and
         # what a session starts on -- never looks at it.
-        record = self.track_record() if sampler.reads_history(self.sampling) else None
-        selected = sampler.pick(pool, self.sampling, self.chips_per_bb, record, self.rng)
+        # A pinned or reviewed queue already defines its own selection.
+        mode = "random" if self.sampling == "observed-errors" else self.sampling
+        record = self.track_record() if sampler.reads_history(mode) else None
+        selected = sampler.pick(pool, mode, self.chips_per_bb, record, self.rng)
         self.selection_reason = (
-            "" if selected is None else sampler.explain_weighting(self.sampling, selected, self.chips_per_bb, record)
+            "" if selected is None else sampler.explain_weighting(mode, selected, self.chips_per_bb, record)
+        )
+        return selected
+
+    def draw_observed_error(self, provider: StrategyProvider, spots: list[Spot], cards: int) -> Question | None:
+        """Resample a gradeable hand at a node with matching, verified historical errors."""
+        generation = getattr(provider, "generation", None)
+        if (
+            not isinstance(generation, PinnedGeneration)
+            or not generation.economic_eligible
+            or generation.identity != self.strategy_revision
+            or generation.context_id != self.economic_context_id
+        ):
+            return None
+        scope = HistoryFilter(
+            simulation_id=self.simulation_id or None,
+            game=self.game or None,
+            stack_bb=self.stack,
+            table_size=len(self.seats) or None,
+            ante_bb=self.ante,
+            grading_version=SCORING_VERSION,
+            strategy_revision=self.strategy_revision,
+            economic_context_id=self.economic_context_id,
+            identity_status=self.identity_status,
+        )
+        nodes = observed_nodes(
+            self.history, scope, cast(ErrorKind, self.error_filter.currentData()),
+            cast(AttemptKind, self.attempt_filter.currentData()),
+        )
+        eligible = []
+        for spot in spots:
+            node = provider.resolve(node_for(spot.hero, spot.line))
+            if node is not None and node_identity(node) in nodes:
+                eligible.append(spot)
+        self.rng.shuffle(eligible)
+        pool = [
+            question for question in self.candidates(provider, eligible, cards, self.pool_size())
+            if self.gradable(question.results, question.legal_actions)
+        ]
+        if not pool:
+            return None
+        selected = self.rng.choice(pool)
+        node = selected.node or node_for(selected.spot.hero, selected.spot.line)
+        evidence = nodes[node_identity(node)]
+        self.exercise_mode = "observed-error-practice"
+        self.selection_reason = (
+            f"Observed errors · {evidence.first_errors} first and {evidence.repeat_errors} repeat answers "
+            f"at this node in the selected generation · {evidence.total_loss:.2f} bb recorded loss. "
+            "A new hand is sampled at the node."
         )
         return selected
 
@@ -1661,6 +1731,8 @@ class TrainerPanel(QWidget):
 
     def nothing_to_ask(self) -> str:
         """Why no question came back, in the terms the player chose."""
+        if self.sampling == "observed-errors":
+            return "No gradeable preflop node matches the observed errors for this source generation and filters."
         if self.filter.active():
             return f"Nothing matches {self.filter.describe()}; widen the filters or pick another tree."
         chosen = self.spot_choice.currentText()
@@ -1719,6 +1791,14 @@ class TrainerPanel(QWidget):
         self.strategy_revision = str(revision) if revision else None
         self.economic_context_id = str(economic_context) if economic_context else None
         declared_status = str(tree.get("identity_status", "")).lower()
+        generation = tree.get("_pinned_generation")
+        if (
+            isinstance(generation, PinnedGeneration)
+            and generation.economic_eligible
+            and self.strategy_revision == generation.identity
+            and self.economic_context_id == generation.context_id
+        ):
+            declared_status = "verified"
         self.identity_status = (
             "verified"
             if self.strategy_revision
