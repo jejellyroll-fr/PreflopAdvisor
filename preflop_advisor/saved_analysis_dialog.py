@@ -54,7 +54,7 @@ from .saved_configuration_dialog import SavedConfigurationDialog
 from .saved_native_checkpoint import saved_from_checkpoint
 from .saved_native_turn import saved_from_native_turn
 from .settings import ConfigSource
-from .strategy_generation import MANIFEST_NAME, pin_saved_generation
+from .strategy_generation import MANIFEST_NAME, pin_saved_generation, saved_generation_manifest
 from .trainer import Spot
 from .trainer_panel import TrainerPanel
 
@@ -150,6 +150,7 @@ class AnalysisIndexJob(QThread):
         tree_reader_configs: ConfigSource | None = None,
         native_manifest: str | None = None,
         native_digest: str | None = None,
+        relocate_generation: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.path = path
@@ -158,6 +159,7 @@ class AnalysisIndexJob(QThread):
         self.tree_reader_configs = tree_reader_configs
         self.native_manifest = native_manifest
         self.native_digest = native_digest
+        self.relocate_generation = relocate_generation
 
     def run(self) -> None:
         try:
@@ -227,6 +229,8 @@ class AnalysisIndexJob(QThread):
                 self._complete(self.explore_target, explorer)
             return True
         path = Path(self.path)
+        if self.relocate_generation is not None and path.is_dir() and not (path / MANIFEST_NAME).is_file():
+            path = saved_generation_manifest(path, self.relocate_generation)
         if path.is_dir() or path.name == MANIFEST_NAME:
             entry = saved_from_publication(path, cancelled=self.isInterruptionRequested)
             if not self.isInterruptionRequested():
@@ -554,6 +558,11 @@ class SavedAnalysisDialog(QDialog):
             tree_reader_configs=self.tree_reader_configs,
             native_manifest=native_manifest,
             native_digest=native_digest,
+            relocate_generation=(
+                str(target.evidence["Generation"])
+                if operation == "relocate" and target is not None and target.kind == "published strategy generation"
+                else None
+            ),
         )
         self.job.completed.connect(self.scan_completed)
         self.job.failed.connect(self.scan_failed)
