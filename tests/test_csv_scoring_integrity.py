@@ -7,9 +7,9 @@ from preflop_advisor.analytics import StrategySurvey
 from preflop_advisor.csv_format import parse_frequency
 from preflop_advisor.node_explorer import NodeExplorer
 from preflop_advisor.sampler import difficulty
-from preflop_advisor.scoring import score_choice
+from preflop_advisor.scoring import distribution_issue, score_choice
 from preflop_advisor.strategy import Node, read_strategy
-from preflop_advisor.trainer import Spot, gradable, grade
+from preflop_advisor.trainer import Question, Spot, gradable, grade
 from preflop_advisor.tree_reader import TreeReader
 
 from .test_csv_strategy import READER, provider_for, tree_of, write_table
@@ -78,6 +78,23 @@ def test_missing_or_duplicate_source_actions_cannot_be_graded(tmp_path, rows):
         grade(results, "Call", 100, legal_actions=("Call", "Fold"))
 
 
+def test_complete_average_cannot_be_used_as_a_frequency_reference_when_source_is_incomplete(tmp_path):
+    results, score = _score(
+        tmp_path,
+        [
+            _row(HAND, "call", "100%", "1"),
+            _row(HAND, "fold", "0%", "0"),
+            _row(OTHER_COMBO, "call", "100%", "1"),
+        ],
+    )
+    assert sum(result.frequency for result in results) == 1
+    assert not score.eligible
+    reason = distribution_issue(results, ("Call", "Fold"))
+    assert reason == "csv_source_hand_incomplete_legal_actions"
+    question = Question(Spot("SB", "SB", []), HAND, results, legal_actions=("Call", "Fold"))
+    assert trainer_panel.TrainerPanel.target_frequencies(question) is None
+
+
 def test_complete_source_combos_remain_scoreable(tmp_path):
     _, score = _score(
         tmp_path,
@@ -105,7 +122,7 @@ def test_invalid_percentage_frequencies_are_refused(value):
 def test_one_percent_is_not_a_complete_single_action_distribution(tmp_path):
     _, score = _score(tmp_path, [_row(HAND, "call", "1%", "1")])
     assert not score.eligible
-    assert score.reason == "incomplete_frequency_distribution"
+    assert score.reason == "csv_source_hand_incomplete_frequency_distribution"
 
 
 def test_small_explicit_percentages_remain_scoreable_when_complete(tmp_path):
