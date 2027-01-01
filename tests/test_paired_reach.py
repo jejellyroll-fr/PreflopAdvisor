@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel
+from PySide6.QtWidgets import QDialog, QTextEdit
 
 from preflop_advisor.paired_reach import load_paired_reach, paired_policy_deltas, paired_policy_distance
 from preflop_advisor.paired_reach_dialog import (
@@ -110,6 +111,61 @@ def test_dialog_filters_and_inspects_paired_rows(qtbot):
     assert "frequency" in dialog.detail.toPlainText()
     dialog.search.setText("no such board")
     assert dialog.proxy.rowCount() == 0
+
+
+def test_inspection_verifies_source_and_preserves_selection(tmp_path, qtbot, monkeypatch):
+    source = tmp_path / "source.json"
+    source.write_bytes(GOLDEN.read_bytes())
+    dialog = PairedReachDialog(None)
+    qtbot.addWidget(dialog)
+    dialog.load(str(source))
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    assert dialog.proxy is not None
+    dialog.table.sortByColumn(4, __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.SortOrder.DescendingOrder)
+    index = dialog.proxy.index(0, 0)
+    dialog.table.selectionModel().select(
+        index, QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+    )
+    selected = dialog.selected_indices()
+    opened = []
+
+    def show_inspection(window):
+        opened.append(window.findChild(QTextEdit).toPlainText())
+
+    monkeypatch.setattr(QDialog, "exec", show_inspection)
+    dialog.inspect_selected()
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    assert len(opened) == 1
+    assert opened[0] == paired_decision_detail(dialog.report, selected[0])
+    assert dialog.selected_indices() == selected
+
+    source.write_text("changed", encoding="utf-8")
+    dialog.inspect_selected()
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    assert len(opened) == 1
+    assert "Source changed" in dialog.status.text()
+    assert dialog.selected_indices() == selected
+
+
+def test_paired_source_verification_tracks_symlinks_and_cancellation(tmp_path):
+    original = tmp_path / "original.json"
+    other = tmp_path / "other.json"
+    selected = tmp_path / "selected.json"
+    original.write_bytes(GOLDEN.read_bytes())
+    other.write_bytes(GOLDEN.read_bytes())
+    try:
+        selected.symlink_to(original)
+    except OSError:
+        pytest.skip("Symlinks unavailable")
+    report = load_paired_reach(selected)
+    assert report.unchanged()
+    with pytest.raises(InterruptedError):
+        report.unchanged(lambda: True)
+    selected.unlink()
+    selected.symlink_to(other)
+    assert not report.unchanged()
+    with pytest.raises(ValueError, match="Source changed"):
+        write_paired_selection(report, str(tmp_path / "export.json"), [0], lambda: False)
 
 
 def test_cancelled_load_and_invalid_replacement_clear_previous_report(qtbot, tmp_path):

@@ -29,3 +29,8 @@ python3 -m research.runout_strategy_reports.paired input-missing-policy.json > o
 ```
 
 The missing-pair fixture was generated from [poker-eval commit d21b165](https://github.com/jejellyroll-fr/poker-eval/commit/d21b16587556fcb1420260fde0c1307c9bdada8b) using the supplied `input-missing-pair.json` and `--reference baseline`. The scenario omits the second decision.
+
+The table shows the loaded snapshot. Use **Inspect selected…** to verify the source
+bytes and selected location before opening a read-only decision. A changed or
+missing source requires reopening the report. Verification runs in the
+background and can be cancelled. Exports perform the same source check.
