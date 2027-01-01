@@ -32,26 +32,31 @@ class PairedReachReport:
         try:
             if selected.resolve(strict=True) != self.path:
                 return False
-            digest = hashlib.sha256()
-            total = 0
-            with self.path.open("rb") as source:
-                while True:
-                    if cancelled():
-                        raise InterruptedError()
-                    chunk = source.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > MAX_BYTES:
-                        return False
-                    digest.update(chunk)
-            if cancelled():
-                raise InterruptedError()
-            return digest.hexdigest() == self.sha256 and selected.resolve(strict=True) == self.path
+            digest = _report_digest(self.path, cancelled)
+            return digest == self.sha256 and selected.resolve(strict=True) == self.path
         except InterruptedError:
             raise
         except OSError:
             return False
+
+
+def _report_digest(path: Path, cancelled: Callable[[], bool]) -> str | None:
+    digest = hashlib.sha256()
+    total = 0
+    with path.open("rb") as source:
+        while True:
+            if cancelled():
+                raise InterruptedError()
+            chunk = source.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_BYTES:
+                return None
+            digest.update(chunk)
+    if cancelled():
+        raise InterruptedError()
+    return digest.hexdigest()
 
 
 def paired_policy_deltas(row: dict[str, Any]) -> tuple[float, ...] | None:
