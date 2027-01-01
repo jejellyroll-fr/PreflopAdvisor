@@ -86,10 +86,11 @@ def test_filter_options_are_cancellable_and_preserve_exact_keys():
     checks = iter((False, True))
     with pytest.raises(InterruptedError):
         _filter_options(report, lambda: next(checks))
-    lines, textures = _filter_options(report, lambda: False)
+    lines, textures, families = _filter_options(report, lambda: False)
     assert len(lines) == 1
     assert json.loads(lines[0][1]) == report.rows[0]["identity"]["prefix"]
     assert textures == sorted({tag for row in report.rows for tag in row["textures"]})
+    assert len(families) == 2
 
 
 def test_loading_prepares_filter_options_off_the_ui_thread(qtbot, monkeypatch):
@@ -916,3 +917,39 @@ def test_export_and_inspection_cannot_overlap(qtbot, monkeypatch):
         release.set()
         qtbot.waitUntil(lambda: dialog.inspect_job is None, timeout=5000)
     assert dialog.open_button.isEnabled() and dialog.export.isEnabled()
+
+
+def test_flop_family_ignores_card_order_and_suit_names():
+    from preflop_advisor.reach_report import flop_family
+
+    assert flop_family([12, 11, 24]) == flop_family([37, 25, 24])
+    assert flop_family([12, 11, 24]) != flop_family([12, 11, 10])
+    assert flop_family([12, 25, 11]) != flop_family([12, 25, 37])
+    assert flop_family([12, 11, 24, 0]) == flop_family([12, 11, 24])
+
+
+def test_flop_family_filter_preserves_independent_job_identity(tmp_path, qtbot):
+    from preflop_advisor.reach_report import flop_family
+
+    data = document()
+    path = write_report(tmp_path, data)
+    dialog = ReachReportDialog(None, str(path))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert dialog.family.isEnabled()
+    family = flop_family(data["rows"][1]["identity"]["board"])
+    dialog.family.setCurrentIndex(dialog.family.findData(family))
+    assert dialog.proxy is not None and dialog.proxy.rowCount() == 1
+    source = dialog.proxy.mapToSource(dialog.proxy.index(0, 0)).row()
+    assert dialog.report.rows[source]["id"] == "b"
+
+    data["mode"] = "next_card"
+    for index, row in enumerate(data["rows"]):
+        row["identity"].update(tree="same", generation="same", street="turn", board=[0, 1, 2, 4 + index])
+        row["id"] = 4 + index
+    path = write_report(tmp_path, data)
+    dialog.load(str(path))
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert not dialog.family.isEnabled()
+    assert dialog.family.currentData() == ""
+    assert dialog.proxy is not None and dialog.proxy.rowCount() == 2

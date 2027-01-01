@@ -35,14 +35,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .reach_report import ReachReport, ReachSummary, board_changes, load_reach_report
+from .reach_report import ReachReport, ReachSummary, board_changes, flop_family, load_reach_report
 from .strategy_generation import require_output_outside_publications
 
 DISPLAY = Qt.ItemDataRole.DisplayRole
 SORT = Qt.ItemDataRole.UserRole
 BACKGROUND_SUMMARY_ROWS = 1000
 MAX_INSPECTION_CHARACTERS = 100_000
-FilterOptions = tuple[list[tuple[str, str]], list[str]]
+FilterOptions = tuple[list[tuple[str, str]], list[str], list[str]]
 HEADERS = (
     "Target",
     "Board",
@@ -77,6 +77,7 @@ def _filter_options(report: ReachReport, cancelled: Callable[[], bool]) -> Filte
     """Prepare exact line and texture choices in the cancellable loading worker."""
     lines: dict[str, str] = {}
     textures: set[str] = set()
+    families: set[str] = set()
     for row in report.rows:
         if cancelled():
             raise InterruptedError()
@@ -85,9 +86,11 @@ def _filter_options(report: ReachReport, cancelled: Callable[[], bool]) -> Filte
         if key not in lines:
             lines[key] = _line(identity)
         textures.update(row["textures"])
+        if report.document["mode"] == "flop_jobs":
+            families.add(flop_family(identity["board"]))
     if cancelled():
         raise InterruptedError()
-    return sorted((label, key) for key, label in lines.items()), sorted(textures)
+    return sorted((label, key) for key, label in lines.items()), sorted(textures), sorted(families)
 
 
 def _frequency_text(values: tuple[tuple[str, float], ...] | None) -> str:
@@ -179,6 +182,7 @@ class ReachFilter(QSortFilterProxyModel):
         self.change = ""
         self.line = ""
         self.texture = ""
+        self.family = ""
         self.search = ""
         self.setSortRole(SORT)
 
@@ -195,6 +199,8 @@ class ReachFilter(QSortFilterProxyModel):
         if self.line and _line_key(identity) != self.line:
             return False
         if self.texture and self.texture not in record["textures"]:
+            return False
+        if self.family and flop_family(identity["board"]) != self.family:
             return False
         if not self.change and not self.search:
             return True
@@ -508,9 +514,13 @@ class ReachReportDialog(QDialog):
         self.line.addItem("Any line", "")
         self.texture = QComboBox()
         self.texture.addItem("Any declared texture", "")
+        self.family = QComboBox()
+        self.family.addItem("Any flop family", "")
+        self.family.setToolTip("Independent flop jobs grouped by ranks and suit pattern, ignoring suit names.")
+        self.family.setEnabled(False)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter line or declared texture")
-        for widget in (self.actor, self.street, self.change, self.line, self.texture, self.search):
+        for widget in (self.actor, self.street, self.change, self.line, self.texture, self.family, self.search):
             filters.addWidget(widget)
         layout.addLayout(filters)
 
@@ -532,7 +542,7 @@ class ReachReportDialog(QDialog):
         self.status = QLabel("Read only. No training or continuation is inferred.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        for widget in (self.actor, self.street, self.change, self.line, self.texture):
+        for widget in (self.actor, self.street, self.change, self.line, self.texture, self.family):
             widget.currentIndexChanged.connect(self.filter_changed)
         self.search.textChanged.connect(self.filter_changed)
 
@@ -682,16 +692,18 @@ class ReachReportDialog(QDialog):
         self.proxy.change = "" if self.change.currentIndex() == 0 else self.change.currentText()
         self.proxy.line = self.line.currentData() or ""
         self.proxy.texture = self.texture.currentData() or ""
+        self.proxy.family = self.family.currentData() or ""
         self.proxy.search = self.search.text()
         self.proxy.update()
         self._show_impact_summary(self.selected_indices())
 
     def _set_filter_options(self, options: FilterOptions) -> None:
         """Install the choices prepared by the loading worker."""
-        lines, textures = options
+        lines, textures, families = options
         for combo, default, choices in (
             (self.line, "Any line", lines),
             (self.texture, "Any declared texture", [(label, label) for label in textures]),
+            (self.family, "Any flop family", [(label, label) for label in families]),
         ):
             combo.blockSignals(True)
             try:
@@ -699,6 +711,8 @@ class ReachReportDialog(QDialog):
                 combo.addItem(default, "")
                 for label, key in choices:
                     combo.addItem(label, key)
+                if combo is self.family:
+                    combo.setEnabled(bool(families))
             finally:
                 combo.blockSignals(False)
 
