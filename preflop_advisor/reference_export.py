@@ -33,6 +33,37 @@ def row_reference(manifest_digest: str, hand_id: int | str, action_index: int) -
 
 
 @dataclass(frozen=True)
+class ReferenceSource:
+    """Local bytes used to construct a reference, never included in the response."""
+
+    path: Path
+    size: int
+    sha256: str
+
+    def check_available(self, cancelled: Callable[[], bool] | None = None) -> None:
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with self.path.open("rb") as source:
+                while True:
+                    if cancelled is not None and cancelled():
+                        raise InterruptedError("frequency reference export cancelled")
+                    chunk = source.read(min(1024 * 1024, self.size + 1 - size))
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > self.size:
+                        break
+                    digest.update(chunk)
+        except InterruptedError:
+            raise
+        except OSError as error:
+            raise ValueError("FPDB source unavailable. Reimport the opportunity export.") from error
+        if size != self.size or digest.hexdigest() != self.sha256:
+            raise ValueError("FPDB source changed. Reimport the opportunity export.")
+
+
+@dataclass(frozen=True)
 class ReferenceSnapshot:
     """A response captured with the review, retaining its publication handles."""
 
@@ -41,8 +72,11 @@ class ReferenceSnapshot:
     generations: tuple[PinnedGeneration, ...]
     action_files: tuple[tuple[PinnedGeneration, tuple[str, ...]], ...] = ()
     source_paths: tuple[Path, ...] = field(default=(), repr=False, compare=False)
+    source_files: tuple[ReferenceSource, ...] = field(default=(), repr=False, compare=False)
 
-    def check_available(self) -> None:
+    def check_available(self, cancelled: Callable[[], bool] | None = None) -> None:
+        for source in self.source_files:
+            source.check_available(cancelled)
         for generation in self.generations:
             generation.check_available()
         for generation, names in self.action_files:
@@ -76,6 +110,7 @@ def reference_snapshot(
     *,
     source_hand_ids: Mapping[tuple[str, int], int | str] | None = None,
     source_paths: Sequence[Path] = (),
+    source_files: Sequence[ReferenceSource] = (),
     cancelled: Callable[[], bool] | None = None,
 ) -> ReferenceSnapshot:
     def check_cancelled() -> None:
@@ -111,8 +146,9 @@ def reference_snapshot(
         generations,
         tuple((generation, names) for (_, names), generation in action_files.items()),
         protected,
+        tuple(source_files),
     )
-    snapshot.check_available()
+    snapshot.check_available(cancelled)
     check_cancelled()
     return snapshot
 
@@ -324,7 +360,7 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
             raise InterruptedError("frequency reference export cancelled")
 
     check_cancelled()
-    snapshot.check_available()
+    snapshot.check_available(cancelled)
     check_cancelled()
     destination = Path(path)
     _check_reference_destination(snapshot, destination)
@@ -338,7 +374,7 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
                 output.write(chunk)
             output.write("\n")
         check_cancelled()
-        snapshot.check_available()
+        snapshot.check_available(cancelled)
         check_cancelled()
         _check_reference_destination(snapshot, destination)
         os.replace(temporary, destination)

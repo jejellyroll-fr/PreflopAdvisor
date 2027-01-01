@@ -314,7 +314,7 @@ def test_reference_checks_cancellation_after_final_generation_check(tmp_path, mo
     output.write_text("previous", encoding="utf-8")
     checks = 0
 
-    def check_available(_snapshot):
+    def check_available(_snapshot, cancelled=None):
         nonlocal checks
         checks += 1
 

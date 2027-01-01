@@ -21,7 +21,7 @@ from .hand_review import (
     parse_document,
     review,
 )
-from .reference_export import ReferenceSnapshot, reference_snapshot
+from .reference_export import ReferenceSnapshot, ReferenceSource, reference_snapshot
 
 SCHEMA = "fpdb-3.preflop-opportunities"
 KIND = "observed_preflop_opportunities"
@@ -132,6 +132,11 @@ def _read_bounded_bytes(path: Path, cancelled: Callable[[], bool] | None) -> byt
 
 
 def _read_json(path: Path, cancelled: Callable[[], bool] | None = None) -> dict[str, Any]:
+    value, _ = _read_json_with_source(path, cancelled)
+    return value
+
+
+def _read_json_with_source(path: Path, cancelled: Callable[[], bool] | None) -> tuple[dict[str, Any], ReferenceSource]:
     raw = _read_bounded_bytes(path, cancelled)
     try:
         value = json.loads(
@@ -143,7 +148,7 @@ def _read_json(path: Path, cancelled: Callable[[], bool] | None = None) -> dict[
         raise ValueError(f"{path.name} is not valid UTF-8 JSON: {error}") from error
     if not isinstance(value, dict):
         raise TypeError(f"{path.name} must contain a JSON object")
-    return value
+    return value, ReferenceSource(path.absolute(), len(raw), hashlib.sha256(raw).hexdigest())
 
 
 def _nonnegative_int(value: Any, name: str) -> int:
@@ -420,8 +425,8 @@ def load_opportunities(
     manifest_path = document_path.with_name("manifest.json")
     if document_path.name != "opportunities.json":
         raise ValueError("choose the FPDB opportunities.json file; manifest.json must be beside it")
-    document = _read_json(document_path, cancelled)
-    manifest = _read_json(manifest_path, cancelled)
+    document, document_source = _read_json_with_source(document_path, cancelled)
+    manifest, manifest_source = _read_json_with_source(manifest_path, cancelled)
     total = len(document.get("decisions", []))
     rows = _validate(document, manifest, cancelled, progress)
     for generation in generations_of(matcher):
@@ -429,8 +434,13 @@ def load_opportunities(
     reviewed, spots = _review_rows(rows, matcher, total, cancelled, progress)
     source_hand_ids = {(str(row["hand_id"]), row["action_index"]): row["hand_id"] for row in document["decisions"]}
     reference = reference_snapshot(
-        manifest, reviewed, matcher, source_hand_ids=source_hand_ids,
-        source_paths=(document_path, manifest_path), cancelled=cancelled,
+        manifest,
+        reviewed,
+        matcher,
+        source_hand_ids=source_hand_ids,
+        source_paths=(document_path, manifest_path),
+        source_files=(document_source, manifest_source),
+        cancelled=cancelled,
     )
     if cancelled is not None and cancelled():
         raise InterruptedError("opportunity import cancelled")

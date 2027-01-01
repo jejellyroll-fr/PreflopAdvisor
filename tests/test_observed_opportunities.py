@@ -122,6 +122,46 @@ def test_reference_export_cannot_replace_its_fpdb_inputs(tmp_path) -> None:
     assert str(tmp_path) not in output.read_text()
 
 
+@pytest.mark.parametrize("name", ["opportunities.json", "manifest.json"])
+@pytest.mark.parametrize("change_during_write", [False, True])
+def test_reference_rejects_changed_fpdb_inputs_atomically(tmp_path, monkeypatch, name, change_during_write):
+    path = write_export(tmp_path, export_payload())
+    report = load_opportunities(path, NodeMatcher([]))
+    assert report.reference is not None
+    source = tmp_path / name
+    output = tmp_path / "reference.json"
+    output.write_text("previous", encoding="utf-8")
+
+    def change_source():
+        source.write_bytes(source.read_bytes() + b" ")
+
+    if change_during_write:
+        original = json.JSONEncoder.iterencode
+
+        def encode(self, *args, **kwargs):
+            change_source()
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(json.JSONEncoder, "iterencode", encode)
+    else:
+        change_source()
+    with pytest.raises(ValueError, match="FPDB source changed"):
+        write_reference(report.reference, output)
+    assert output.read_text(encoding="utf-8") == "previous"
+
+
+def test_reference_rejects_missing_fpdb_input_and_honors_cancellation(tmp_path):
+    path = write_export(tmp_path, export_payload())
+    report = load_opportunities(path, NodeMatcher([]))
+    assert report.reference is not None
+    with pytest.raises(InterruptedError):
+        report.reference.check_available(lambda: True)
+    (tmp_path / "manifest.json").unlink()
+    with pytest.raises(ValueError, match="FPDB source unavailable"):
+        write_reference(report.reference, tmp_path / "reference.json")
+    assert not (tmp_path / "reference.json").exists()
+
+
 def test_export_refuses_a_document_that_does_not_match_the_manifest(tmp_path) -> None:
     document = export_payload()
     path = write_export(tmp_path, document)
