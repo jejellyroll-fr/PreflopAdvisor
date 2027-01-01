@@ -474,6 +474,7 @@ class RowProblem:
     fatal: bool = False
     #: The affected node, when the row identifies one reliably.
     node: str | None = None
+    hand: str | None = None
 
     def __str__(self) -> str:
         return f"{self.file}:{self.line}: {self.message}"
@@ -546,7 +547,14 @@ def read_rows(
             parsed = _read_row(row, mapping, chips_per_bb, ev_unit)
         except ValueError as error:
             problems.append(
-                RowProblem(file=file, line=line, message=str(error), fatal=strict, node=_problem_node(row, mapping))
+                RowProblem(
+                    file=file,
+                    line=line,
+                    message=str(error),
+                    fatal=strict,
+                    node=_problem_node(row, mapping),
+                    hand=str(cell_of(row, mapping, "hand") or "").strip() or None,
+                )
             )
             continue
         accepted.append(parsed)

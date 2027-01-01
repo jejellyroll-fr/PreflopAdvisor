@@ -130,6 +130,8 @@ class StrategyResult:
     #: A source can expose values for inspection without establishing that its
     #: export is complete enough for an economic comparison.
     economic_refusal: str | None = None
+    #: A source integrity failure also makes the displayed distribution unavailable.
+    source_issue: str | None = None
 
 
 #: A node that exists but holds nothing for the hand asked: the read paths return exactly
@@ -171,7 +173,9 @@ class StrategyRead:
 def read_strategy(provider: StrategyProvider, node: Node, hand: str) -> StrategyRead:
     """Read a decision and capture the provider's diagnostic on the same thread."""
     results = provider.strategy(node, hand)
-    diagnostic = getattr(provider, "last_diagnostic", None)
+    diagnostic = getattr(provider, "last_diagnostic", None) or next(
+        (result.source_issue for result in results if result.source_issue), None
+    )
     return StrategyRead(() if diagnostic else results, diagnostic)
 
 

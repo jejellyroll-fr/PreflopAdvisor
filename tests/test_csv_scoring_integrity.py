@@ -2,13 +2,17 @@
 
 import pytest
 
+from preflop_advisor import trainer_panel
+from preflop_advisor.analytics import StrategySurvey
 from preflop_advisor.csv_format import parse_frequency
+from preflop_advisor.node_explorer import NodeExplorer
 from preflop_advisor.sampler import difficulty
 from preflop_advisor.scoring import score_choice
-from preflop_advisor.strategy import Node
-from preflop_advisor.trainer import gradable, grade
+from preflop_advisor.strategy import Node, read_strategy
+from preflop_advisor.trainer import Spot, gradable, grade
+from preflop_advisor.tree_reader import TreeReader
 
-from .test_csv_strategy import provider_for, write_table
+from .test_csv_strategy import READER, provider_for, tree_of, write_table
 
 NODE = Node("SB", [])
 HAND = "AhKs4h3s"
@@ -24,6 +28,15 @@ def _score(folder, rows):
     provider = provider_for(folder)
     results = provider.strategy(NODE, HAND)
     return results, score_choice(results, "Call", 100, legal_actions=provider.legal_actions(NODE))
+
+
+def test_rejected_only_hand_reports_refusal_without_inventing_rows(tmp_path):
+    write_table(tmp_path, rows=[_row(HAND, "call", "100%", "1"), _row(OTHER_COMBO, "fold", "101%", "0")])
+    provider = provider_for(tmp_path)
+    refused = read_strategy(provider, NODE, OTHER_COMBO)
+    assert not refused.results and refused.diagnostic.startswith("csv_source_row_unreadable:")
+    absent = read_strategy(provider, NODE, "2c3c4c5c")
+    assert not absent.results and absent.diagnostic is None
 
 
 def test_missing_ev_in_one_combo_is_not_averaged_away(tmp_path):
@@ -139,3 +152,48 @@ def test_rejected_row_is_scoped_to_its_nonroot_node(tmp_path):
     node = Node("BB", [("SB", "Raise2.5bb")])
     results = provider.strategy(node, HAND)
     assert results and results[0].economic_refusal.startswith("csv_source_row_unreadable:")
+
+
+@pytest.mark.parametrize("bad", ["missing", "duplicate", "unreadable"])
+def test_advisor_hides_refused_csv_distributions(tmp_path, bad):
+    rows = [_row(HAND, "call", "60", "1"), _row(HAND, "fold", "40", "0")]
+    if bad == "missing":
+        rows += [_row(OTHER_COMBO, "call", "100", "1")]
+    elif bad == "duplicate":
+        rows += [_row(OTHER_COMBO, "call", "60", "1"), _row(OTHER_COMBO, "call", "40", "1")]
+    else:
+        rows += [_row(OTHER_COMBO, "call", "bad", "1")]
+    write_table(tmp_path, rows=rows)
+    reader = TreeReader(HAND, "SB", tree_of(tmp_path), READER)
+    result = reader.node_results([], "SB")
+    assert not result
+    assert result.diagnostic and result.diagnostic.startswith("csv_source_")
+    grid = reader.get_results()
+    assert grid[1][0]["Diagnostic"] == result.diagnostic
+    explorer = NodeExplorer(reader.provider)
+    view = explorer.describe(NODE, HAND)
+    assert not view.gradable
+    assert all(action.frequency is None and action.ev_bb is None for action in view.actions)
+    assert any(result.diagnostic in note for note in view.notes)
+    reading = StrategySurvey(explorer).read(NODE)
+    assert not reading.graded and not reading.mix and reading.diagnostic
+
+
+def test_advisor_keeps_complete_csv_distributions_visible(tmp_path):
+    write_table(tmp_path, rows=[_row(HAND, "call", "60", "1"), _row(HAND, "fold", "40", "0")])
+    result = TreeReader(HAND, "SB", tree_of(tmp_path), READER).node_results([], "SB")
+    assert len(result) == 2
+    assert not result.diagnostic
+
+
+def test_trainer_does_not_deal_a_refused_csv_distribution(tmp_path, qtbot, output_configs, monkeypatch):
+    write_table(tmp_path, rows=[_row(HAND, "call", "60", "1"), _row(HAND, "fold", "20", "0")])
+    tree = tree_of(tmp_path)
+    panel = trainer_panel.TrainerPanel(lambda: tree, READER, output_configs)
+    qtbot.addWidget(panel)
+    panel.pinned_spot = Spot("SB first in", "SB", [])
+    monkeypatch.setattr(trainer_panel, "deal", lambda *_: HAND)
+    panel.next_hand()
+    assert panel.question is None
+    assert panel.session.hands == 0
+    assert "csv_source_" in panel.spot_label.text()
