@@ -101,7 +101,7 @@ def test_reviewed_queue_keeps_the_loaded_native_snapshot(tmp_path, qtbot, monkey
     qtbot.addWidget(panel)
     try:
         assert panel.prepare_reviewed_training(source)
-        pinned = panel.reviewed_native_provider
+        pinned = panel.reviewed_legacy_provider
         assert pinned is not None
         write_mkr(path, saved_run(iterations=java_long(2_000_000)))
 
@@ -110,8 +110,8 @@ def test_reviewed_queue_keeps_the_loaded_native_snapshot(tmp_path, qtbot, monkey
 
         monkeypatch.setattr(trainer_panel, "provider_for", unexpected_reopen)
         panel.draw(dict(tree))
-        assert panel.reviewed_native_provider is pinned
+        assert panel.reviewed_legacy_provider is pinned
         panel.clear_reviewed_training()
-        assert panel.reviewed_native_provider is None
+        assert panel.reviewed_legacy_provider is None
     finally:
         panel.close()

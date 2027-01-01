@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from preflop_advisor.hand_review import ReviewedTrainingSource, review
 from preflop_advisor.simulation_catalog import Rake
-from preflop_advisor.strategy import provider_for
+from preflop_advisor.strategy import node_for, provider_for
 from preflop_advisor.trainer_panel import TrainerPanel
 
 from .test_csv_strategy import tree_of, write_table
@@ -45,9 +45,18 @@ def test_csv_review_and_training_refuse_changed_source(tmp_path, tree_configs, q
         assert panel.identity_status == "unverified"
         assert panel.prepare_reviewed_training(source)
         write_table(tmp_path, rows=[rows[0][:4] + ("50",) + rows[0][5:], rows[1][:4] + ("50",) + rows[1][5:], rows[2]])
+        pinned = panel.reviewed_legacy_provider
+        assert pinned is not None
+        node = node_for("SB", ())
+        original_strategy = pinned.strategy(node, "AhKs4h3s")
+        # A separate reader may rebuild the shared index after the source changes.
+        current = provider_for(tree, tree_configs)
+        assert current.review_identity != pinned.review_identity
+        assert pinned.strategy(node, "AhKs4h3s") == original_strategy
+        assert current.strategy(node, "AhKs4h3s") != original_strategy
         panel.next_hand()
-        assert panel.question is None
-        assert "source changed" in panel.spot_label.text()
+        assert panel.reviewed_legacy_provider is pinned
+        assert panel.strategy_revision == source.legacy_source_identity
         assert not panel.prepare_reviewed_training(source)
         assert not panel.replay_decision(reviewed)
         assert "source changed" in panel.spot_label.text()
