@@ -35,6 +35,23 @@ def exact_showdowns(
     hero: tuple[str, ...], villain: tuple[str, ...], *, board: tuple[str, ...] = (), dead: tuple[str, ...] = ()
 ) -> ShowdownCounts:
     """Enumerate legal boards using exactly two private and three public cards."""
+    public = _validate_holdings(hero, villain, board, dead)
+    ranks = _triple_ranks(hero, villain, board, public)
+    remaining = tuple(card for card in public if card not in board)
+    order = {card: index for index, card in enumerate(public)}
+    wins = ties = losses = 0
+    for runout in combinations(remaining, 5 - len(board)):
+        final_board = sorted((*board, *runout), key=order.__getitem__)
+        first, second = _board_ranks(final_board, ranks)
+        wins += first > second
+        ties += first == second
+        losses += first < second
+    return ShowdownCounts(wins, ties, losses)
+
+
+def _validate_holdings(
+    hero: tuple[str, ...], villain: tuple[str, ...], board: tuple[str, ...], dead: tuple[str, ...]
+) -> tuple[str, ...]:
     cards = (*hero, *villain, *board, *dead)
     if len(hero) != 4 or len(villain) != 4 or len(board) > 5:
         raise ValueError("Expected two four-card holdings and at most five board cards")
@@ -43,28 +60,30 @@ def exact_showdowns(
     public = tuple(card for card in DECK if card not in (*hero, *villain, *dead))
     if len(public) < 5:
         raise ValueError("Not enough cards to complete the board")
-    # Each public triple is evaluated once per holding. A five-card board can
-    # then be scored by its ten triples without repeating five-card evaluation.
-    holes = tuple(combinations(hero, 2)), tuple(combinations(villain, 2))
-    ranks = {
-        triple: tuple(max(_five((*hole, *triple)) for hole in holding) for holding in holes)
+    return public
+
+
+TripleRanks = dict[tuple[str, ...], tuple[tuple[int, ...], tuple[int, ...]]]
+
+
+def _triple_ranks(
+    hero: tuple[str, ...], villain: tuple[str, ...], board: tuple[str, ...], public: tuple[str, ...]
+) -> TripleRanks:
+    # Each public triple is evaluated once per holding.
+    hero_holes, villain_holes = tuple(combinations(hero, 2)), tuple(combinations(villain, 2))
+    return {
+        triple: (
+            max(_five((*hole, *triple)) for hole in hero_holes),
+            max(_five((*hole, *triple)) for hole in villain_holes),
+        )
         for triple in combinations(public, 3)
         if sum(card not in board for card in triple) <= 5 - len(board)
     }
-    remaining = tuple(card for card in public if card not in board)
-    order = {card: index for index, card in enumerate(public)}
-    wins = ties = losses = 0
-    for runout in combinations(remaining, 5 - len(board)):
-        final_board = sorted((*board, *runout), key=order.__getitem__)
-        first: tuple[int, ...] = ()
-        second: tuple[int, ...] = ()
-        for triple in combinations(final_board, 3):
-            left, right = ranks[triple]
-            first, second = max(first, left), max(second, right)
-        wins += first > second
-        ties += first == second
-        losses += first < second
-    return ShowdownCounts(wins, ties, losses)
+
+
+def _board_ranks(board: list[str], ranks: TripleRanks) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    pairs = [ranks[triple] for triple in combinations(board, 3)]
+    return max(pair[0] for pair in pairs), max(pair[1] for pair in pairs)
 
 
 def _parse_cards(value: str) -> tuple[str, ...]:
