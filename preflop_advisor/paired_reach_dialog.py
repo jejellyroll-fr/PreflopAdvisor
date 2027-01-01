@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from .paired_reach import PairedReachReport, load_paired_reach, paired_policy_deltas, paired_policy_distance
-from .reach_report import _read_report_bytes, board_changes
+from .reach_report import board_changes
 from .reach_report_dialog import _board, _line
 from .strategy_generation import require_output_outside_publications
 
@@ -207,9 +207,8 @@ def _check_destination(report: PairedReachReport, destination: Path) -> None:
 
 
 def _verify_source(report: PairedReachReport, cancelled: Callable[[], bool]) -> None:
-    _, digest = _read_report_bytes(report.path, cancelled)
-    if digest != report.sha256:
-        raise ValueError("Source changed. Reopen the report before exporting.")
+    if not report.unchanged(cancelled):
+        raise ValueError("Source changed. Reopen the report before continuing.")
 
 
 def _selected_rows(
@@ -273,6 +272,7 @@ class PairedJob(QThread):
     loaded = Signal(object)
     failed = Signal(str)
     saved = Signal()
+    verified = Signal()
 
     def __init__(
         self,
@@ -282,14 +282,20 @@ class PairedJob(QThread):
         indices: list[int] | None = None,
         *,
         expected_sha256: str | None = None,
+        inspect: bool = False,
     ) -> None:
         super().__init__(parent)
         self.path, self.report, self.indices = path, report, indices or []
         self.expected_sha256 = expected_sha256
+        self.inspect = inspect
 
     def run(self) -> None:
         try:
-            if self.report is None:
+            if self.inspect and self.report is not None:
+                _verify_source(self.report, self.isInterruptionRequested)
+                if not self.isInterruptionRequested():
+                    self.verified.emit()
+            elif self.report is None:
                 result = load_paired_reach(self.path, self.isInterruptionRequested)
                 if self.expected_sha256 is not None and result.sha256 != self.expected_sha256:
                     raise ValueError("Source changed since it was indexed. Rescan to index the new version.")
@@ -354,6 +360,7 @@ class PairedReachDialog(QDialog):
         self.family: tuple[Any, ...] | None = None
         self.previous_filters: tuple[int, str, int, int] | None = None
         self.focused_index: int | None = None
+        self._inspect_target: tuple[PairedReachReport, int] | None = None
         layout = QVBoxLayout(self)
         buttons = QHBoxLayout()
         self.open_button = QPushButton("Open paired report…")
@@ -364,7 +371,10 @@ class PairedReachDialog(QDialog):
         self.export = QPushButton("Export selected…")
         self.export.setEnabled(False)
         self.export.clicked.connect(self.export_selected)
-        for button in (self.open_button, self.cancel, self.export):
+        self.inspect = QPushButton("Inspect selected…")
+        self.inspect.setEnabled(False)
+        self.inspect.clicked.connect(self.inspect_selected)
+        for button in (self.open_button, self.cancel, self.inspect, self.export):
             buttons.addWidget(button)
         layout.addLayout(buttons)
         self.summary = QLabel("No report loaded.")
@@ -446,10 +456,12 @@ class PairedReachDialog(QDialog):
         self.job = job
         self.open_button.setEnabled(False)
         self.export.setEnabled(False)
+        self.inspect.setEnabled(False)
         self.cancel.setEnabled(True)
         job.loaded.connect(self.loaded)
         job.failed.connect(self.failed)
         job.saved.connect(lambda: self.status.setText("Selected evidence exported."))
+        job.verified.connect(self.inspect_verified)
         job.finished.connect(self.job_finished)
         job.start()
 
@@ -457,7 +469,9 @@ class PairedReachDialog(QDialog):
         if self.job is None or self.job.isInterruptionRequested():
             return
         self.report = report
-        self.status.setText("Descriptive only. Reported locks and EVs are not independently certified.")
+        self.status.setText(
+            "Loaded snapshot · Descriptive only. Reported locks and EVs are not independently certified."
+        )
         self.model = PairedModel(report, self)
         self.proxy = PairedFilter(self)
         self.proxy.setSourceModel(self.model)
@@ -477,6 +491,7 @@ class PairedReachDialog(QDialog):
     def selection_changed(self, *_: Any) -> None:
         indices = self.selected_indices()
         self.export.setEnabled(bool(indices) and self.job is None)
+        self.inspect.setEnabled(len(indices) == 1 and self.job is None)
         self.focus.setEnabled(len(indices) == 1 and self.family is None and self.job is None)
         self.refresh_detail()
 
@@ -561,6 +576,35 @@ class PairedReachDialog(QDialog):
         if path:
             self.start_job(PairedJob(self, path, self.report, indices))
 
+    def inspect_selected(self) -> None:
+        indices = self.selected_indices()
+        if self.report is None or len(indices) != 1 or self.job is not None:
+            return
+        self._inspect_target = self.report, indices[0]
+        self.status.setText("Verifying source before inspection…")
+        self.start_job(PairedJob(self, "", self.report, inspect=True))
+
+    def inspect_verified(self) -> None:
+        target = self._inspect_target
+        if self.job is None or self.job.isInterruptionRequested() or target is None:
+            return
+        report, index = target
+        if report is self.report:
+            self.status.setText(f"Source verified · SHA-256 {report.sha256}")
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Verified paired decision · read only")
+            dialog.resize(720, 480)
+            layout = QVBoxLayout(dialog)
+            detail = QTextEdit()
+            detail.setReadOnly(True)
+            detail.setPlainText(paired_decision_detail(report, index))
+            layout.addWidget(detail)
+            close = QPushButton("Close")
+            close.clicked.connect(dialog.accept)
+            layout.addWidget(close)
+            dialog.exec()
+            self.table.setFocus()
+
     def failed(self, reason: str) -> None:
         self.status.setText(reason)
         if self.report is None:
@@ -582,6 +626,8 @@ class PairedReachDialog(QDialog):
         self.open_button.setEnabled(True)
         self.cancel.setEnabled(False)
         self.export.setEnabled(bool(self.selected_indices()))
+        self.inspect.setEnabled(len(self.selected_indices()) == 1)
+        self._inspect_target = None
 
     def reject(self) -> None:
         if self.job:

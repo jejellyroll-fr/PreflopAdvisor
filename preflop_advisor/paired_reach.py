@@ -4,6 +4,7 @@ from __future__ import annotations
 
 # JSON field type errors are invalid documents.
 # ruff: noqa: TRY004
+import hashlib
 import json
 import math
 from collections.abc import Callable
@@ -11,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .reach_report import _cards, _is_finite_number, _number, _read_report_bytes, _same_mass, _validate_ev
+from .reach_report import MAX_BYTES, _cards, _is_finite_number, _number, _read_report_bytes, _same_mass, _validate_ev
 
 SCHEMA = "pe-paired-reach/v1"
 WEIGHT = "board chance * conditional decision reach * exact bet probability"
@@ -23,6 +24,39 @@ class PairedReachReport:
     sha256: str
     document: dict[str, Any]
     rows: tuple[dict[str, Any], ...]
+    selected_path: Path | None = None
+
+    def unchanged(self, cancelled: Callable[[], bool] = lambda: False) -> bool:
+        """Check the selected location and bytes without loading the report again."""
+        selected = self.selected_path or self.path
+        try:
+            if selected.resolve(strict=True) != self.path:
+                return False
+            digest = _report_digest(self.path, cancelled)
+            return digest == self.sha256 and selected.resolve(strict=True) == self.path
+        except InterruptedError:
+            raise
+        except OSError:
+            return False
+
+
+def _report_digest(path: Path, cancelled: Callable[[], bool]) -> str | None:
+    digest = hashlib.sha256()
+    total = 0
+    with path.open("rb") as source:
+        while True:
+            if cancelled():
+                raise InterruptedError()
+            chunk = source.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_BYTES:
+                return None
+            digest.update(chunk)
+    if cancelled():
+        raise InterruptedError()
+    return digest.hexdigest()
 
 
 def paired_policy_deltas(row: dict[str, Any]) -> tuple[float, ...] | None:
@@ -370,7 +404,8 @@ def _check_warnings(document: dict[str, Any], missing: set[str], missing_policy:
 
 def load_paired_reach(path: str | Path, cancelled: Callable[[], bool] = lambda: False) -> PairedReachReport:
     """Validate both studies independently; no solver enforcement is inferred."""
-    resolved = Path(path).resolve()
+    selected = Path(path).absolute()
+    resolved = selected.resolve(strict=True)
     raw, digest = _read_report_bytes(resolved, cancelled)
     document = json.loads(raw, object_pairs_hook=_unique, parse_constant=_invalid_constant)
     _check_header(document)
@@ -386,4 +421,6 @@ def load_paired_reach(path: str | Path, cancelled: Callable[[], bool] = lambda: 
     if document["baseline"]["tree"] != document["scenario"]["tree"]:
         raise ValueError("paired tree identities differ")
     _check_common_reference(document, rows, cancelled)
-    return PairedReachReport(resolved, digest, document, tuple(rows))
+    if selected.resolve(strict=True) != resolved:
+        raise ValueError("Report location changed while loading.")
+    return PairedReachReport(resolved, digest, document, tuple(rows), selected)
