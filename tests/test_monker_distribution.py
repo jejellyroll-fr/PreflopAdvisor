@@ -529,3 +529,31 @@ def test_manifest_changed_during_verification_cannot_be_pinned(tmp_path, monkeyp
     )
     with pytest.raises(GenerationError, match="changed while verifying"):
         resolve(repository)
+
+
+def test_cancelled_distribution_verification_is_never_cached(tmp_path, monkeypatch):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    generation = current_generation(repository)
+    monkeypatch.setattr(strategy_generation, "_VALIDATED_DISTRIBUTIONS", OrderedDict())
+    with pytest.raises(InterruptedError):
+        strategy_generation.verify_generation(generation, cancelled=lambda: True)
+    assert not strategy_generation._VALIDATED_DISTRIBUTIONS
+
+
+def test_sql_validation_can_be_interrupted():
+    import sqlite3
+
+    from preflop_advisor.monker_distribution import _cancellable_sql
+
+    connection = sqlite3.connect(":memory:")
+    checks = iter((False, True, True))
+    try:
+        with pytest.raises(InterruptedError), _cancellable_sql(connection, lambda: next(checks, True)):
+            connection.execute(
+                "WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<1000000) SELECT sum(x) FROM n"
+            ).fetchone()
+        assert connection.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        connection.close()

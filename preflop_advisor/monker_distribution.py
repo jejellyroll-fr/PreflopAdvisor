@@ -11,6 +11,7 @@ import re
 import sqlite3
 import tempfile
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
@@ -152,6 +153,25 @@ def _rows(path: Path, expected_digest: str, cancelled: Callable[[], bool] | None
         raise DistributionError(f"{path.name}: action bytes differ from the declared digest")
 
 
+@contextmanager
+def _cancellable_sql(connection: sqlite3.Connection, cancelled: Callable[[], bool] | None) -> Iterator[None]:
+    """Interrupt long SQLite statements when the caller cancels."""
+    if cancelled:
+        connection.set_progress_handler(lambda: int(cancelled()), 1000)
+    try:
+        if cancelled and cancelled():
+            raise InterruptedError("Generation verification cancelled")
+        yield
+        if cancelled and cancelled():
+            raise InterruptedError("Generation verification cancelled")
+    except sqlite3.OperationalError as error:
+        if cancelled and cancelled():
+            raise InterruptedError("Generation verification cancelled") from error
+        raise
+    finally:
+        connection.set_progress_handler(None, 0)
+
+
 def validate_distributions(
     root: Path, declaration: dict[str, Any], hand_size: int, cancelled: Callable[[], bool] | None = None
 ) -> None:
@@ -159,24 +179,35 @@ def validate_distributions(
     with tempfile.TemporaryDirectory(prefix="monker-validation-") as directory:
         connection = sqlite3.connect(str(Path(directory) / "validation.sqlite"))
         try:
-            connection.execute(
-                "CREATE TABLE rows (hand TEXT, action INTEGER, frequency REAL, PRIMARY KEY(hand, action)) WITHOUT ROWID"
-            )
-            for prefix, names in declaration["nodes"].items():
-                connection.execute("DELETE FROM rows")
-                for action, name in enumerate(names):
-                    _index_action(connection, root / name, action, hand_size, declaration["files"][name], cancelled)
-                bad = connection.execute(
-                    "SELECT hand, COUNT(*), SUM(frequency) FROM rows GROUP BY hand "
-                    "HAVING COUNT(*) != ? OR SUM(frequency) < ? OR SUM(frequency) > ? LIMIT 1",
-                    (len(names), 1 - DISTRIBUTION_TOLERANCE, 1 + DISTRIBUTION_TOLERANCE),
-                ).fetchone()
-                if bad:
-                    raise DistributionError(
-                        f"node {prefix!r}, hand {bad[0]}: {bad[1]} of {len(names)} actions, frequency sum {bad[2]}"
-                    )
+            with _cancellable_sql(connection, cancelled):
+                _validate_index(connection, root, declaration, hand_size, cancelled)
         finally:
             connection.close()
+
+
+def _validate_index(
+    connection: sqlite3.Connection,
+    root: Path,
+    declaration: dict[str, Any],
+    hand_size: int,
+    cancelled: Callable[[], bool] | None,
+) -> None:
+    connection.execute(
+        "CREATE TABLE rows (hand TEXT, action INTEGER, frequency REAL, PRIMARY KEY(hand, action)) WITHOUT ROWID"
+    )
+    for prefix, names in declaration["nodes"].items():
+        connection.execute("DELETE FROM rows")
+        for action, name in enumerate(names):
+            _index_action(connection, root / name, action, hand_size, declaration["files"][name], cancelled)
+        bad = connection.execute(
+            "SELECT hand, COUNT(*), SUM(frequency) FROM rows GROUP BY hand "
+            "HAVING COUNT(*) != ? OR SUM(frequency) < ? OR SUM(frequency) > ? LIMIT 1",
+            (len(names), 1 - DISTRIBUTION_TOLERANCE, 1 + DISTRIBUTION_TOLERANCE),
+        ).fetchone()
+        if bad:
+            raise DistributionError(
+                f"node {prefix!r}, hand {bad[0]}: {bad[1]} of {len(names)} actions, frequency sum {bad[2]}"
+            )
 
 
 def _index_action(
