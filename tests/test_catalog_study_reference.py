@@ -4,23 +4,46 @@ import json
 from dataclasses import replace
 
 import pytest
+from PySide6.QtWidgets import QWidget
 
 from preflop_advisor import sqlite_store
+from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.hand_review import review
 from preflop_advisor.history import TrainingHistory
 from preflop_advisor.practice_study import StudyCandidate
 from preflop_advisor.published_explorer import published_explorer
 from preflop_advisor.reference_export import reference_snapshot, write_reference
-from preflop_advisor.saved_analysis_catalog import saved_from_publication
+from preflop_advisor.saved_analysis_catalog import save_analysis, saved_analyses, saved_from_publication
+from preflop_advisor.saved_analysis_dialog import AnalysisIndexJob
 from preflop_advisor.simulation_catalog import Rake
 from preflop_advisor.strategy import node_for, provider_for
-from preflop_advisor.strategy_generation import _context_id, pin_saved_generation, publish_generation
+from preflop_advisor.strategy_generation import GenerationError, _context_id, pin_saved_generation, publish_generation
 from preflop_advisor.trainer_panel import TrainerPanel
 
 from .conftest import REFERENCE_HAND
 from .publication_fixtures import PROVENANCE, declaration, setup_source
 from .reference_publication_fixture import REFERENCE_RAKE
 from .test_hand_review import act, hand_of, matcher_over
+
+
+def open_saved_selection(qtbot, parent, entry, configs):
+    job = AnalysisIndexJob(entry.path, parent, explore_target=entry, tree_reader_configs=configs)
+    with qtbot.waitSignal(job.completed, timeout=10000) as completed:
+        job.start()
+    qtbot.waitUntil(lambda: not job.isRunning(), timeout=10000)
+    job.deleteLater()
+    selected, preview = completed.args
+    assert selected == entry
+    return preview
+
+
+def assert_saved_selection_unavailable(qtbot, parent, entry, configs):
+    job = AnalysisIndexJob(entry.path, parent, explore_target=entry, tree_reader_configs=configs)
+    with qtbot.waitSignal(job.failed, timeout=10000) as failed:
+        job.start()
+    qtbot.waitUntil(lambda: not job.isRunning(), timeout=10000)
+    job.deleteLater()
+    assert failed.args[0]
 
 
 @pytest.mark.parametrize("database", ["yes", "no"])
@@ -45,8 +68,13 @@ def test_saved_selection_stays_pinned_across_review_export_and_study(
 
     publish()
     saved = saved_from_publication(repository)
-    generation, manifest = pin_saved_generation(saved.path, saved.artifact_sha256)
-    selection = published_explorer(generation, manifest, tree_configs)
+    preset, user = tmp_path / "preset.ini", tmp_path / "user.ini"
+    save_analysis(LayeredConfig(preset, user), saved)
+    (saved,) = saved_analyses(LayeredConfig(preset, user))
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    selection = open_saved_selection(qtbot, parent, saved, tree_configs)
+    generation = selection.tree["_pinned_generation"]
     configs = selection.configs | {"usedatabase": database}
     provider = provider_for(selection.tree, configs)
     matcher = matcher_over(provider)
@@ -92,7 +120,9 @@ def test_saved_selection_stays_pinned_across_review_export_and_study(
         new_generation, new_manifest = pin_saved_generation(newer.path, newer.artifact_sha256)
         new_selection = published_explorer(new_generation, new_manifest, tree_configs)
         assert provider_for(new_selection.tree, configs).strategy(node_for("SB", []), REFERENCE_HAND) != original
-        assert pin_saved_generation(saved.path, saved.artifact_sha256)[0].identity == generation.identity
+        reopened_selection = open_saved_selection(qtbot, parent, saved, tree_configs)
+        assert reopened_selection.tree["_pinned_generation"].identity == generation.identity
+        assert provider_for(reopened_selection.tree, configs).strategy(node_for("SB", []), REFERENCE_HAND) == original
         history.close()
         reopened = TrainingHistory(str(tmp_path / "history.db"))
         reopened.open()
@@ -111,6 +141,23 @@ def test_saved_selection_stays_pinned_across_review_export_and_study(
                 assert restored.study_generation.identity == (generation if same_study else new_generation).identity
         finally:
             reopened.close()
+
+        output = tmp_path / "response.json"
+        previous = output.read_bytes()
+        manifest_path = generation.directory / "generation.json"
+        original_manifest = manifest_path.read_bytes()
+        manifest_path.write_bytes(original_manifest + b" ")
+        assert_saved_selection_unavailable(qtbot, parent, saved, tree_configs)
+        with pytest.raises(GenerationError, match="manifest changed"):
+            write_reference(snapshot, output)
+        assert output.read_bytes() == previous
+
+        manifest_path.write_bytes(original_manifest)
+        generation.directory.rename(generation.directory.with_name("moved-generation"))
+        assert_saved_selection_unavailable(qtbot, parent, saved, tree_configs)
+        with pytest.raises(GenerationError, match="unavailable"):
+            write_reference(snapshot, output)
+        assert output.read_bytes() == previous
     finally:
         history.close()
         sqlite_store.clear_stores()
