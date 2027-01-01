@@ -559,7 +559,7 @@ class SavedAnalysisDialog(QDialog):
             native_manifest=native_manifest,
             native_digest=native_digest,
             relocate_generation=(
-                Path(target.path).parent.name
+                str(target.evidence["Generation"])
                 if operation == "relocate" and target is not None and target.kind == "published strategy generation"
                 else None
             ),
