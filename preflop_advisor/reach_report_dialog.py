@@ -673,7 +673,13 @@ class ReachReportDialog(QDialog):
 
     def inspect_row(self, index: QModelIndex) -> None:
         """Map the activated view index back to the pinned report before opening it."""
-        if self.report is None or self.proxy is None or not index.isValid() or self.inspect_job is not None or self.export_job is not None:
+        if (
+            self.report is None
+            or self.proxy is None
+            or not index.isValid()
+            or self.inspect_job is not None
+            or self.export_job is not None
+        ):
             return
         source = self.proxy.mapToSource(index)
         if not source.isValid():
@@ -736,7 +742,13 @@ class ReachReportDialog(QDialog):
 
     def export_selected(self) -> None:
         indices = self.selected_indices()
-        if self.report is None or not indices or self.export_job is not None or self.job is not None or self.inspect_job is not None:
+        if (
+            self.report is None
+            or not indices
+            or self.export_job is not None
+            or self.job is not None
+            or self.inspect_job is not None
+        ):
             return
         path, _ = QFileDialog.getSaveFileName(self, "Export selected rows", "reach-selection.json", "JSON (*.json)")
         if not path:
