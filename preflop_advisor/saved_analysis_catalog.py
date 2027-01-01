@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .config_store import LayeredConfig
+from .file_identity import read_is_current
 from .native_pilot import native_pilot_evidence
 from .paired_reach import PairedReachReport
 from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
@@ -331,6 +332,7 @@ def _verified_location(
 ) -> os.stat_result:
     """Bind location metadata to the validated bytes, even if the file was replaced."""
     digest = hashlib.sha256()
+    path_before = path.stat()
     with path.open("rb") as source:
         before = os.fstat(source.fileno())
         if before.st_size > max_bytes:
@@ -349,11 +351,10 @@ def _verified_location(
         after = os.fstat(source.fileno())
     if (
         digest.hexdigest() != expected_digest
-        or _file_version(before) != _file_version(after)
-        or _file_version(after) != _file_version(path.stat())
+        or not read_is_current(path, path_before, before, after, digest.hexdigest(), cancelled)
     ):
         raise ValueError("Analysis file changed during indexing; rescan the file")
-    return after
+    return path_before
 
 
 def saved_from_inspection(
