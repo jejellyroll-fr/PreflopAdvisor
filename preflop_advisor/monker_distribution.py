@@ -207,6 +207,7 @@ def _validate_index(
         if bad:
             raise DistributionError(
                 f"node {prefix!r}, hand {bad[0]}: {bad[1]} of {len(names)} actions, frequency sum {bad[2]}"
+                f" (files={','.join(names)})"
             )
 
 

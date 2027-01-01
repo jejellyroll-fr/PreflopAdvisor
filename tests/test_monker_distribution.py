@@ -92,6 +92,39 @@ def test_declaration_rejects_mixed_ev_generation_and_missing_actions(tmp_path):
         publish(source, tmp_path / "published", complete)
 
 
+@pytest.mark.parametrize("use_database", ["yes", "no"])
+@pytest.mark.parametrize(
+    ("old_values", "new_values"),
+    [
+        (("0.25;-100", "0.75;1500"), ("0.67;-1", "0.33;12")),
+        (("0.67;-1", "0.33;12"), ("0.67;-100", "0.33;100")),
+    ],
+)
+def test_partial_replacement_cannot_publish_or_change_pinned_reads(
+    tmp_path, tree_configs, use_database, old_values, new_values
+):
+    source = setup_source(tmp_path, *old_values)
+    repository = tmp_path / "published"
+    complete = declaration(source)
+    previous = publish(source, repository, complete)
+    configs = {**dict(tree_configs), "UseDatabase": use_database}
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    before = provider.processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True)
+    assert before
+
+    (source / "2.rng").write_text(f"(3K)(4A)\n{new_values[1]}\n", encoding="utf-8")
+    with pytest.raises(GenerationError, match="inventory"):
+        publish(source, repository, complete)
+    assert current_generation(repository).name == previous
+    assert provider.processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == before
+
+    (source / "0.rng").write_text(f"(3K)(4A)\n{new_values[0]}\n", encoding="utf-8")
+    assert publish(source, repository, declaration(source)) != previous
+    assert provider.processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) == before
+    refreshed = provider_for({"plrs": 2, "folder": str(repository)}, configs)
+    assert refreshed.processor.get_results(REFERENCE_HAND, [], "SB", require_complete=True) != before
+
+
 def test_imported_manifest_cannot_bless_an_invalid_distribution(tmp_path):
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
@@ -106,8 +139,12 @@ def test_imported_manifest_cannot_bless_an_invalid_distribution(tmp_path):
     entry = next(row for row in manifest["files"] if row["path"] == action.name)
     entry.update(sha256=digest, size=action.stat().st_size)
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    with pytest.raises(GenerationError, match="frequency sum"):
+    with pytest.raises(GenerationError, match="frequency sum") as error:
         pin_current_generation(repository)
+    diagnostic = str(error.value)
+    assert f"source={PROVENANCE['source']}" in diagnostic
+    assert f"generation={generation.name}" in diagnostic
+    assert "files=0.rng,2.rng" in diagnostic
 
 
 def test_distribution_validation_is_cached_by_content_and_preserves_line_endings(tmp_path, monkeypatch):
