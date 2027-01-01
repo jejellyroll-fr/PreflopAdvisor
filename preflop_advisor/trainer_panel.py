@@ -777,7 +777,10 @@ class TrainerPanel(QWidget):
         self, reviewed: ReviewedDecision, decision: RealDecision, match: Match, hand: str, tree: dict[str, Any]
     ) -> tuple[Question | None, Spot | None, str]:
         """Read the selected provider and validate a replay against its current strategy."""
-        tree, _ = pin_monker_tree(tree)
+        tree, generation = pin_monker_tree(tree)
+        identity = generation.identity if generation is not None else None
+        if identity != reviewed.generation_identity:
+            return None, None, "the selected publication changed since this hand was reviewed"
         provider = provider_for(tree, self.tree_reader_configs)
         metadata = provider.metadata()
         context_error = self.replay_economic_context_error(decision, metadata)
