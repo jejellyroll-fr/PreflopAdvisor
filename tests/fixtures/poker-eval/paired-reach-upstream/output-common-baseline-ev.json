@@ -1,0 +1,404 @@
+{
+  "averaging": "own-reach",
+  "baseline": {
+    "attempted_lock_exposure": 0.0,
+    "conditional_action_ev": [
+      -0.2,
+      2.8000000000000003,
+      3.8000000000000003
+    ],
+    "enforced_lock_exposure": 0.0,
+    "excluded_lock_exposure": 0.0,
+    "excluded_locks": [],
+    "exposure": 0.5,
+    "frequencies": [
+      0.8,
+      0.19999999999999998,
+      0.0
+    ],
+    "generation": "baseline",
+    "policy_exposure": 0.5,
+    "root_ev": null,
+    "root_ev_source": null,
+    "tree": "synthetic-river-tree"
+  },
+  "certified": false,
+  "common_reference": {
+    "baseline": {
+      "conditional_action_ev": [
+        -0.2,
+        2.8000000000000003,
+        3.8000000000000003
+      ],
+      "frequencies": [
+        0.8,
+        0.19999999999999998,
+        0.0
+      ]
+    },
+    "complete": true,
+    "matched_exposure": 0.5,
+    "reference": "baseline",
+    "reference_exposure": 0.5,
+    "scenario": {
+      "conditional_action_ev": [
+        2.8000000000000003,
+        4.8,
+        6.800000000000001
+      ],
+      "frequencies": [
+        0.12000000000000002,
+        0.8800000000000001,
+        0.0
+      ]
+    },
+    "scope": "matched policies under reference exposure"
+  },
+  "missing_pairs": [],
+  "rows": [
+    {
+      "baseline": {
+        "bet_probability": 1,
+        "chance": 0.2,
+        "ev": [
+          -1,
+          2,
+          3
+        ],
+        "frequencies": [
+          0.4,
+          0.6,
+          0
+        ],
+        "key": {
+          "actions": [
+            "fold",
+            "call",
+            "raise:pot"
+          ],
+          "actor": 0,
+          "board": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "prefix": [
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "bet:pot"
+            ]
+          ]
+        },
+        "lock": "none",
+        "reach": 0.5,
+        "reason": null
+      },
+      "key": {
+        "actions": [
+          "fold",
+          "call",
+          "raise:pot"
+        ],
+        "actor": 0,
+        "board": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "prefix": [
+          [
+            0,
+            "check"
+          ],
+          [
+            1,
+            "check"
+          ],
+          [
+            0,
+            "check"
+          ],
+          [
+            1,
+            "check"
+          ],
+          [
+            0,
+            "check"
+          ],
+          [
+            1,
+            "bet:pot"
+          ]
+        ]
+      },
+      "scenario": {
+        "bet_probability": 1,
+        "chance": 0.2,
+        "ev": [
+          2,
+          4,
+          6
+        ],
+        "frequencies": [
+          0.2,
+          0.8,
+          0
+        ],
+        "key": {
+          "actions": [
+            "fold",
+            "call",
+            "raise:pot"
+          ],
+          "actor": 0,
+          "board": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "prefix": [
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "bet:pot"
+            ]
+          ]
+        },
+        "lock": "enforced",
+        "reach": 0.1,
+        "reason": null
+      }
+    },
+    {
+      "baseline": {
+        "bet_probability": 1,
+        "chance": 0.8,
+        "ev": [
+          0,
+          3,
+          4
+        ],
+        "frequencies": [
+          0.9,
+          0.09999999999999998,
+          0
+        ],
+        "key": {
+          "actions": [
+            "fold",
+            "call",
+            "raise:pot"
+          ],
+          "actor": 0,
+          "board": [
+            0,
+            1,
+            2,
+            3,
+            5
+          ],
+          "prefix": [
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "bet:pot"
+            ]
+          ]
+        },
+        "lock": "none",
+        "reach": 0.5,
+        "reason": null
+      },
+      "key": {
+        "actions": [
+          "fold",
+          "call",
+          "raise:pot"
+        ],
+        "actor": 0,
+        "board": [
+          0,
+          1,
+          2,
+          3,
+          5
+        ],
+        "prefix": [
+          [
+            0,
+            "check"
+          ],
+          [
+            1,
+            "check"
+          ],
+          [
+            0,
+            "check"
+          ],
+          [
+            1,
+            "check"
+          ],
+          [
+            0,
+            "check"
+          ],
+          [
+            1,
+            "bet:pot"
+          ]
+        ]
+      },
+      "scenario": {
+        "bet_probability": 1,
+        "chance": 0.8,
+        "ev": [
+          3,
+          5,
+          7
+        ],
+        "frequencies": [
+          0.1,
+          0.9,
+          0
+        ],
+        "key": {
+          "actions": [
+            "fold",
+            "call",
+            "raise:pot"
+          ],
+          "actor": 0,
+          "board": [
+            0,
+            1,
+            2,
+            3,
+            5
+          ],
+          "prefix": [
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "bet:pot"
+            ]
+          ]
+        },
+        "lock": "enforced",
+        "reach": 0.9,
+        "reason": null
+      }
+    }
+  ],
+  "scenario": {
+    "attempted_lock_exposure": 0.7400000000000001,
+    "conditional_action_ev": [
+      2.972972972972973,
+      4.972972972972973,
+      6.972972972972974
+    ],
+    "enforced_lock_exposure": 0.7400000000000001,
+    "excluded_lock_exposure": 0.0,
+    "excluded_locks": [],
+    "exposure": 0.7400000000000001,
+    "frequencies": [
+      0.10270270270270271,
+      0.8972972972972973,
+      0.0
+    ],
+    "generation": "locked",
+    "policy_exposure": 0.7400000000000001,
+    "root_ev": null,
+    "root_ev_source": null,
+    "tree": "synthetic-river-tree"
+  },
+  "schema": "pe-paired-reach/v1",
+  "utility": "bb",
+  "warnings": [],
+  "weight_definition": "board chance * conditional decision reach * exact bet probability"
+}
