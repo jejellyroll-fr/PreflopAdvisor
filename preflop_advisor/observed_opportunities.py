@@ -180,7 +180,9 @@ def _validate_selection(document: Mapping[str, Any]) -> tuple[Mapping[str, Any],
     if not isinstance(selection, Mapping) or selection.get("method") != "all_eligible":
         raise ValueError("only the all_eligible observed-opportunity selection is supported")
     spots = selection.get("spots")
-    if not isinstance(spots, list) or not spots or any(spot not in SUPPORTED_SPOTS for spot in spots):
+    if not isinstance(spots, list) or not spots or any(
+        not isinstance(spot, str) or spot not in SUPPORTED_SPOTS for spot in spots
+    ):
         raise ValueError("the export contains no supported spots or names an unsupported spot")
     if len(set(spots)) != len(spots):
         raise ValueError("selection.spots must not contain duplicates")
@@ -251,6 +253,8 @@ def _validate_manifest(
     coverage: Mapping[str, Any],
     counts: Mapping[str, int],
 ) -> Mapping[str, Any]:
+    if type(manifest.get("schema_version")) is not int:
+        raise ValueError("unsupported FPDB opportunity manifest version")
     manifest_hash = manifest.get("content_hash")
     canonical = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
     expected_hash = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -395,7 +399,12 @@ def _validate(
     cancelled: Callable[[], bool] | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> tuple[dict[str, Any], ...]:
-    if document.get("schema") != SCHEMA or document.get("kind") != KIND or document.get("schema_version") != VERSION:
+    if (
+        document.get("schema") != SCHEMA
+        or document.get("kind") != KIND
+        or type(document.get("schema_version")) is not int
+        or document.get("schema_version") != VERSION
+    ):
         raise ValueError("unsupported FPDB opportunity export schema, kind or version")
     selection, spots = _validate_selection(document)
     coverage, counts, rows = _validate_coverage(document)
