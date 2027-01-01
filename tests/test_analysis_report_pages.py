@@ -105,8 +105,10 @@ def test_cancel_page_keeps_current_rows(qtbot, tmp_path, monkeypatch):
 
 
 def test_selected_row_exposes_reach_mapping_and_conditional_ev(qtbot, tmp_path, monkeypatch):
-    rows = [exact_reach_row(0, "0x000000000000000f", 0.25, [0.1, 0.2, 0.7], with_ev=True),
-            exact_reach_row(1, "0x00000000000000f0", 0, [0.5, 0.2, 0.3], with_ev=True)]
+    rows = [
+        exact_reach_row(0, "0x000000000000000f", 0.25, [0.1, 0.2, 0.7], with_ev=True),
+        exact_reach_row(1, "0x00000000000000f0", 0, [0.5, 0.2, 0.3], with_ev=True),
+    ]
     path = write_rows(tmp_path, rows)
     config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
     catalog = SavedAnalysisDialog(config, None)
