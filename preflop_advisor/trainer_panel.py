@@ -68,6 +68,7 @@ from .strategy import (
     review_source_identity,
 )
 from .strategy_generation import GenerationError, PinnedGeneration, pin_monker_tree
+from .strategy_knowledge_dialog import open_strategy_knowledge
 from .table_state import table_state
 from .trainer import Question, Session, Spot, Verdict, deal, gradable, grade, hand_for_key
 from .trainer_filters import FilterOptions, TrainerFilter, filtered_spots
@@ -380,6 +381,10 @@ class TrainerPanel(QWidget):
         self.start_study_button = QPushButton("Start / resume selected arm")
         self.start_study_button.clicked.connect(self.start_study)
         study_controls.addWidget(self.start_study_button)
+        self.knowledge_button = QPushButton("Open strategy knowledge examples…")
+        self.knowledge_button.setToolTip("Verify a local PLO4 bundle and compare its evidence-linked examples.")
+        self.knowledge_button.clicked.connect(lambda: open_strategy_knowledge(self.study_dialog))
+        study_controls.addWidget(self.knowledge_button)
         self.study_status_label = QLabel("")
         self.study_status_label.setWordWrap(True)
         study_controls.addWidget(self.study_status_label, stretch=1)
