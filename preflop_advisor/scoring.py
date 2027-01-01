@@ -49,13 +49,66 @@ def strategy_issue(
             return result.economic_refusal
     if any(result.ev is None or not math.isfinite(result.ev) for result in results):
         return "incomplete_or_nonfinite_ev"
+    uncertainty = _bound_declaration_issue(results, chips_per_bb)
+    if uncertainty:
+        return uncertainty
     if chips_per_bb is not None:
         values = [result.ev / chips_per_bb for result in results if result.ev is not None]
         if not all(math.isfinite(value) for value in values):
             return "nonfinite_normalized_ev"
         if not math.isfinite(max(values) - min(values)):
             return "nonfinite_ev_loss"
+        issue = _uncertainty_issue(results, chips_per_bb)
+        if issue:
+            return issue
     return ""
+
+
+def _bound_declaration_issue(results: Sequence[StrategyResult], chips_per_bb: float | None) -> str:
+    bounds = [result.ev_uncertainty for result in results]
+    if any(bound is not None and (not math.isfinite(bound) or bound < 0) for bound in bounds):
+        return "invalid_ev_uncertainty"
+    if any(bound is not None for bound in bounds):
+        if any(bound is None for bound in bounds):
+            return "incomplete_ev_uncertainty"
+        if chips_per_bb is None:
+            return "ev_uncertainty_unit_unverified"
+    return ""
+
+
+def _uncertainty_issue(results: Sequence[StrategyResult], chips_per_bb: float) -> str:
+    """Abstain when declared absolute EV bounds cannot support a stable grade."""
+    if not any(result.ev_uncertainty for result in results):
+        return ""
+    intervals: list[tuple[float, float, float]] = []
+    for result in results:
+        if result.ev is None:
+            return "incomplete_or_nonfinite_ev"
+        center = result.ev / chips_per_bb
+        radius = (result.ev_uncertainty or 0) / chips_per_bb
+        low, high = center - radius, center + radius
+        if not math.isfinite(low) or not math.isfinite(high):
+            return "nonfinite_ev_uncertainty"
+        intervals.append((center, low, high))
+    best = max(range(len(intervals)), key=lambda index: intervals[index][0])
+    _, best_low, best_high = intervals[best]
+    for index, (_, low, high) in enumerate(intervals):
+        if index == best:
+            continue
+        if best_low <= high and (results[best].ev_uncertainty or results[index].ev_uncertainty):
+            return "uncertain_ev_ordering"
+        issue = _grade_interval_issue(best_low - high, best_high - low)
+        if issue:
+            return issue
+    return ""
+
+
+def _grade_interval_issue(low: float, high: float) -> str:
+    if not math.isfinite(low) or not math.isfinite(high):
+        return "nonfinite_ev_uncertainty"
+    lower = round(max(0.0, low), EV_LOSS_DECIMALS)
+    upper = round(max(0.0, high), EV_LOSS_DECIMALS)
+    return "uncertain_ev_grade" if any(lower <= limit < upper for limit, _ in DEFAULT_THRESHOLDS) else ""
 
 
 def distribution_issue(results: Sequence[StrategyResult], legal_actions: Sequence[str] | None = None) -> str:
