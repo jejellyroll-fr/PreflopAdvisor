@@ -52,17 +52,11 @@ def _comparison(action: dict[str, Any], expected: float, scale: float) -> PilotC
     return PilotComparison(action["descriptor"], expected, float(observed), tolerance)
 
 
-def preflop_pilot_evidence(report: PreflopEVDiagnostics) -> PreflopPilotEvidence | None:
-    """Compare only the byte-identical sample with its independently enumerated game.
-
-    The known game has two fixed holdings, 50 bb stacks and a 50/50
-    fold/call response to the shove. This evidence does not verify general
-    decision identity, solver convergence or realization reach.
-    """
+def _matches_sample(report: PreflopEVDiagnostics) -> bool:
     if report.sha256 != ARTIFACT_SHA256 or report.row_count != 2 or len(report.preview) != 2:
-        return None
+        return False
     if report.manifest.get("game") != "plo4" or report.manifest.get("players") != 2:
-        return None
+        return False
     root, facing = report.preview
     expected_rows = (
         (root, "QdKdAhAs", ("fold", "all-in"), (1.5, 1.0)),
@@ -76,9 +70,20 @@ def preflop_pilot_evidence(report: PreflopEVDiagnostics) -> PreflopPilotEvidence
             or tuple(a.get("probability") for a in row["actions"]) != (0.5, 0.5)
             or any(a.get("samples") != 128 for a in row["actions"])
         ):
-            return None
-    if root["actions"][0].get("ev_bb") != -0.5 or facing["actions"][0].get("ev_bb") != -1:
+            return False
+    return bool(root["actions"][0].get("ev_bb") == -0.5 and facing["actions"][0].get("ev_bb") == -1)
+
+
+def preflop_pilot_evidence(report: PreflopEVDiagnostics) -> PreflopPilotEvidence | None:
+    """Compare only the byte-identical sample with its independently enumerated game.
+
+    The known game has two fixed holdings, 50 bb stacks and a 50/50
+    fold/call response to the shove. This evidence does not verify general
+    decision identity, solver convergence or realization reach.
+    """
+    if not _matches_sample(report):
         return None
+    root, facing = report.preview
     expected = (
         (root["actions"][1], (1 + 100 * EQUITY - 50) / 2, 50),
         (facing["actions"][1], 100 * (1 - EQUITY) - 50, 100),
