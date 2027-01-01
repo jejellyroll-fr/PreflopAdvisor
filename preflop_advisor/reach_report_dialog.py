@@ -41,6 +41,7 @@ from .strategy_generation import require_output_outside_publications
 DISPLAY = Qt.ItemDataRole.DisplayRole
 SORT = Qt.ItemDataRole.UserRole
 BACKGROUND_SUMMARY_ROWS = 1000
+MAX_INSPECTION_CHARACTERS = 100_000
 FilterOptions = tuple[list[tuple[str, str]], list[str]]
 HEADERS = (
     "Target",
@@ -253,13 +254,48 @@ class ReachRowDialog(QDialog):
         layout.addWidget(self.raw_toggle)
         self.details = QTextEdit()
         self.details.setReadOnly(True)
-        self.details.setPlainText(json.dumps(report.selection([source_row]), indent=2, ensure_ascii=False))
         self.details.hide()
-        self.raw_toggle.toggled.connect(self.details.setVisible)
+        self._inspection_report = report
+        self._inspection_row = source_row
+        self._details_loaded = False
+        self.raw_toggle.toggled.connect(self._show_source_details)
         layout.addWidget(self.details)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _show_source_details(self, visible: bool) -> None:
+        if visible and not self._details_loaded:
+            report = self._inspection_report
+            fields = (
+                "schema",
+                "mode",
+                "chance_model",
+                "weight_definition",
+                "expected_mass",
+                "completed_mass",
+                "censored_mass",
+                "excluded_mass",
+            )
+            document = {
+                "schema": "preflop-reach-inspection/v1",
+                "source_sha256": report.sha256,
+                "report_context": {key: report.document.get(key) for key in fields},
+                "rows": [report.rows[self._inspection_row]],
+                "certified": False,
+            }
+            encoder = json.JSONEncoder(indent=2, ensure_ascii=False, allow_nan=False)
+            chunks: list[str] = []
+            size = 0
+            for chunk in encoder.iterencode(document):
+                size += len(chunk)
+                if size > MAX_INSPECTION_CHARACTERS:
+                    chunks.append("\n[Preview truncated. Export the selected row for the full data.]")
+                    break
+                chunks.append(chunk)
+            self.details.setPlainText("".join(chunks))
+            self._details_loaded = True
+        self.details.setVisible(visible)
 
     def _add_decision_context(self, layout: QVBoxLayout, report: ReachReport, row: dict[str, Any]) -> None:
         identity = row["identity"]
