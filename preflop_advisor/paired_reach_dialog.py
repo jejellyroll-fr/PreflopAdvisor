@@ -168,6 +168,21 @@ class PairedFilters:
     family: tuple[Any, ...] | None = None
     distance: float | None = None
 
+    def _matches_distance(self, record: dict[str, Any]) -> bool:
+        if self.distance is None:
+            return True
+        distance = paired_policy_distance(record)
+        if self.distance < 0:
+            return distance is None
+        return distance is not None and distance + 1e-12 >= self.distance
+
+    def _matches_search(self, record: dict[str, Any]) -> bool:
+        terms = self.search.casefold().split()
+        if not terms:
+            return True
+        text = " ".join(str(value) for value in _cells(record)).casefold()
+        return all(term in text for term in terms)
+
     def matches(self, record: dict[str, Any]) -> bool:
         key = record["key"]
         if self.actor is not None and key["actor"] != self.actor:
@@ -176,17 +191,7 @@ class PairedFilters:
             return False
         if self.change and self.change not in board_changes(key["board"]):
             return False
-        if self.distance is not None:
-            distance = paired_policy_distance(record)
-            if self.distance < 0 and distance is not None:
-                return False
-            if self.distance >= 0 and (distance is None or distance + 1e-12 < self.distance):
-                return False
-        terms = self.search.casefold().split()
-        if terms:
-            text = " ".join(str(value) for value in _cells(record)).casefold()
-            return all(term in text for term in terms)
-        return True
+        return self._matches_distance(record) and self._matches_search(record)
 
     def indices(self, report: PairedReachReport, cancelled: Callable[[], bool]) -> list[int]:
         result = []
