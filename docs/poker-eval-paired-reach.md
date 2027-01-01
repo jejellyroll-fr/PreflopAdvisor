@@ -34,3 +34,13 @@ The table shows the loaded snapshot. Use **Inspect selected…** to verify the s
 bytes and selected location before opening a read-only decision. A changed or
 missing source requires reopening the report. Verification runs in the
 background and can be cancelled. Exports perform the same source check.
+
+## Selected decisions
+
+Select rows and choose **Summarize selected…** to calculate frequencies and
+conditional EVs for those decisions. Each study uses its own exposure. EV
+coverage is reported against policy exposure, and missing EVs are excluded
+from the EV mean. When a common reference is supplied, the viewer also
+reports the matched subset using the same weights for both policies.
+The export includes this selected summary separately from the full-report
+assumptions. Calculation and source verification can be cancelled.
