@@ -66,13 +66,18 @@ def strategy_issue(
 
 def _bound_declaration_issue(results: Sequence[StrategyResult], chips_per_bb: float | None) -> str:
     bounds = [result.ev_uncertainty for result in results]
-    if any(bound is not None and (not math.isfinite(bound) or bound < 0) for bound in bounds):
+    if not all(_valid_bound(bound) for bound in bounds):
         return "invalid_ev_uncertainty"
-    if all(bound is None for bound in bounds):
-        return ""
-    if any(bound is None for bound in bounds):
+    supplied = sum(bound is not None for bound in bounds)
+    if 0 < supplied < len(bounds):
         return "incomplete_ev_uncertainty"
-    return "ev_uncertainty_unit_unverified" if chips_per_bb is None else ""
+    if supplied and chips_per_bb is None:
+        return "ev_uncertainty_unit_unverified"
+    return ""
+
+
+def _valid_bound(bound: float | None) -> bool:
+    return bound is None or (math.isfinite(bound) and bound >= 0)
 
 
 def _ev_intervals(results: Sequence[StrategyResult], chips_per_bb: float) -> list[tuple[float, float, float]] | str:
