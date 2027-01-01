@@ -630,6 +630,10 @@ def _validate_baseline_presentations(progress: StudyProgress) -> None:
     expected = progress.baseline_order()[: len(progress.baseline_results)]
     if set(expected) != set(progress.baseline_results):
         raise ValueError("Baseline responses differ from the seeded order")
+    _validate_baseline_order(progress, expected)
+
+
+def _validate_baseline_order(progress: StudyProgress, expected: tuple[str, ...]) -> None:
     answered = [row for row in progress.presentations if row.phase == "baseline" and row.answered_at is not None]
     if tuple(row.item_id for row in answered) != expected:
         raise ValueError("Baseline presentations differ from the seeded order")
