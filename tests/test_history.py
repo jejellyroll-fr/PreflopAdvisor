@@ -114,6 +114,14 @@ def test_attempt_summary_separates_repeats_and_revisions_before_period_filter(hi
     assert recent.first_mean_loss == pytest.approx(0.4)
 
 
+def test_first_answer_is_shared_across_practice_modes_and_source_decisions(history):
+    context = {"identity_status": "verified", "strategy_revision": "generation-a", "economic_context_id": "context-a"}
+    for mode, source in (("node", "a"), ("replay", "b"), ("node", "c")):
+        history.record(answer(exercise_mode=mode, source_decision_id=source, **context))
+    summary = history.attempt_summary()
+    assert (summary.first_answers, summary.repeat_answers) == (1, 2)
+
+
 def test_a_verdict_the_grader_cannot_produce_is_refused(history):
     with pytest.raises(ValueError, match="not one of"):
         history.record(answer(verdict="Almost"))
