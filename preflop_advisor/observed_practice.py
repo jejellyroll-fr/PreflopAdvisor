@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from sqlite3 import Row
 from typing import Literal
 
@@ -73,50 +73,8 @@ def _collect_nodes(rows: Iterable[Row], kind: ErrorKind, attempt: AttemptKind) -
     return result
 
 
-def observed_nodes(
-    history: TrainingHistory | None,
-    scope: HistoryFilter,
-    kind: ErrorKind,
-    attempt: AttemptKind,
-) -> dict[str, ObservedNode]:
-    """Return only verified errors from this exact source and economic context.
-
-    Attempt ordering is computed before filtering by error kind so a later mistake
-    is never relabeled as a first answer.
-    """
-    if (
-        history is None
-        or scope.identity_status != "verified"
-        or not scope.simulation_id
-        or not scope.strategy_revision
-        or not scope.economic_context_id
-    ):
-        return {}
-    if kind not in ERROR_LABELS or attempt not in ATTEMPT_LABELS:
-        raise ValueError("Unknown observed practice filter")
-    # All values are bound parameters. Attempt ordering precedes the optional filters.
-    parameters = {
-        "simulation_id": scope.simulation_id,
-        "strategy_revision": scope.strategy_revision,
-        "economic_context_id": scope.economic_context_id,
-        "identity_status": scope.identity_status,
-        "since": scope.since,
-        "until": scope.until,
-        "simulation": scope.simulation,
-        "session_id": scope.session_id,
-        "verdict": scope.verdict,
-        "source": scope.source,
-        "game": scope.game,
-        "stack_bb": scope.stack_bb,
-        "table_size": scope.table_size,
-        "ante_bb": scope.ante_bb,
-        "grading_version": scope.grading_version,
-        "exercise_mode": scope.exercise_mode,
-        "source_decision_id": scope.source_decision_id,
-        "hand_feature_taxonomy": scope.hand_feature_taxonomy,
-    }
-    rows = history.connection.execute(
-        """
+# Optional scope filters use bound parameters after attempt ordering.
+OBSERVED_QUERY = """
         WITH ranked AS (
             SELECT a.*, ROW_NUMBER() OVER (
                 PARTITION BY a.simulation_id, a.game, a.stack_bb,
@@ -145,7 +103,23 @@ def observed_nodes(
           AND (:exercise_mode IS NULL OR a.exercise_mode = :exercise_mode)
           AND (:source_decision_id IS NULL OR a.source_decision_id = :source_decision_id)
           AND (:hand_feature_taxonomy IS NULL OR a.hand_feature_taxonomy = :hand_feature_taxonomy)
-        """,
-        parameters,
-    )
+        """
+
+
+def observed_nodes(
+    history: TrainingHistory | None,
+    scope: HistoryFilter,
+    kind: ErrorKind,
+    attempt: AttemptKind,
+) -> dict[str, ObservedNode]:
+    """Return only verified errors from this exact source and economic context.
+
+    Attempt ordering is computed before filtering by error kind so a later mistake
+    is never relabeled as a first answer.
+    """
+    if history is None or not _eligible_scope(scope):
+        return {}
+    if kind not in ERROR_LABELS or attempt not in ATTEMPT_LABELS:
+        raise ValueError("Unknown observed practice filter")
+    rows = history.connection.execute(OBSERVED_QUERY, asdict(scope))
     return _collect_nodes(rows, kind, attempt)

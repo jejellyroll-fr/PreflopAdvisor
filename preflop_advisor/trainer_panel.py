@@ -1133,26 +1133,9 @@ class TrainerPanel(QWidget):
     def draw_observed_error(self, provider: StrategyProvider, spots: list[Spot], cards: int) -> Question | None:
         """Resample a gradeable hand at a node with matching, verified historical errors."""
         self.observed_empty_reason = ""
-        generation = getattr(provider, "generation", None)
-        if (
-            not isinstance(generation, PinnedGeneration)
-            or not generation.economic_eligible
-            or generation.identity != self.strategy_revision
-            or generation.context_id != self.economic_context_id
-        ):
-            self.observed_empty_reason = "Observed errors require a verified, economically eligible pinned generation."
+        scope = self.observed_scope(provider)
+        if scope is None:
             return None
-        scope = HistoryFilter(
-            simulation_id=self.simulation_id or None,
-            game=self.game or None,
-            stack_bb=self.stack,
-            table_size=len(self.seats) or None,
-            ante_bb=self.ante,
-            grading_version=SCORING_VERSION,
-            strategy_revision=self.strategy_revision,
-            economic_context_id=self.economic_context_id,
-            identity_status=self.identity_status,
-        )
         nodes = observed_nodes(
             self.history,
             scope,
@@ -1182,6 +1165,29 @@ class TrainerPanel(QWidget):
             f"A new hand is sampled at the node. {skipped} matching nodes skipped without a gradeable hand."
         )
         return selected
+
+    def observed_scope(self, provider: StrategyProvider) -> HistoryFilter | None:
+        """Require the selected verified generation before reading history."""
+        generation = getattr(provider, "generation", None)
+        if (
+            not isinstance(generation, PinnedGeneration)
+            or not generation.economic_eligible
+            or generation.identity != self.strategy_revision
+            or generation.context_id != self.economic_context_id
+        ):
+            self.observed_empty_reason = "Observed errors require a verified, economically eligible pinned generation."
+            return None
+        return HistoryFilter(
+            simulation_id=self.simulation_id or None,
+            game=self.game or None,
+            stack_bb=self.stack,
+            table_size=len(self.seats) or None,
+            ante_bb=self.ante,
+            grading_version=SCORING_VERSION,
+            strategy_revision=self.strategy_revision,
+            economic_context_id=self.economic_context_id,
+            identity_status=self.identity_status,
+        )
 
     def observed_pool(
         self, provider: StrategyProvider, spots: list[Spot], cards: int, nodes: dict[str, ObservedNode]
