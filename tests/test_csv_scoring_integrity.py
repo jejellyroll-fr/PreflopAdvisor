@@ -214,3 +214,40 @@ def test_trainer_does_not_deal_a_refused_csv_distribution(tmp_path, qtbot, outpu
     assert panel.question is None
     assert panel.session.hands == 0
     assert "csv_source_" in panel.spot_label.text()
+
+
+def test_reordered_physical_combo_is_not_counted_twice(tmp_path):
+    results, score = _score(
+        tmp_path,
+        [
+            _row(HAND, "call", "60", "1"),
+            _row(HAND, "fold", "40", "0"),
+            _row("3s4hKsAh", "call", "40", "2"),
+            _row("3s4hKsAh", "fold", "60", "0"),
+        ],
+    )
+    assert not score.eligible
+    assert distribution_issue(results, ("Call", "Fold")) == "csv_source_hand_duplicate_actions"
+
+
+def test_class_and_physical_rows_cannot_be_averaged_together(tmp_path):
+    results, score = _score(
+        tmp_path,
+        [
+            _row(HAND, "call", "60", "1"),
+            _row(HAND, "fold", "40", "0"),
+            _row("(3K)(4A)", "call", "40", "2"),
+            _row("(3K)(4A)", "fold", "60", "0"),
+        ],
+    )
+    assert not score.eligible
+    assert distribution_issue(results, ("Call", "Fold")) == "csv_source_hand_mixed_identity"
+
+
+def test_impossible_physical_combo_is_not_scored(tmp_path):
+    write_table(tmp_path, rows=[_row("AhAh4h3s", "call", "60", "1"), _row("AhAh4h3s", "fold", "40", "0")])
+    provider = provider_for(tmp_path)
+    results = provider.strategy(NODE, "AhAh4h3s")
+    score = score_choice(results, "Call", 100, legal_actions=provider.legal_actions(NODE))
+    assert results and not score.eligible
+    assert score.reason == "csv_source_hand_duplicate_cards"
