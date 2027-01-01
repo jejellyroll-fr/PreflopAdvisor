@@ -16,11 +16,12 @@ from preflop_advisor.trainer_panel import TrainerPanel
 from .publication_fixtures import PROVENANCE, declaration, setup_source
 
 
+@pytest.mark.parametrize("game", ["PLO4", "PLO8"])
 @pytest.mark.parametrize("complete", [False, True])
-def test_catalogue_practice_uses_selected_generation(tmp_path, tree_configs, qtbot, monkeypatch, complete):
+def test_catalogue_practice_uses_selected_generation(tmp_path, tree_configs, qtbot, monkeypatch, complete, game):
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
-    context = {"game": "PLO4", "seat_order": ["SB", "BB"], "stack_bb": 100, "chips_per_bb": 2000, "ante_bb": 0}
+    context = {"game": game, "seat_order": ["SB", "BB"], "stack_bb": 100, "chips_per_bb": 2000, "ante_bb": 0}
     completion = declaration(source) | {"context_id": _context_id(context)} if complete else None
     publish_generation(source, repository, context=context, provenance=PROVENANCE, completion=completion)
     saved = saved_from_publication(repository)
@@ -45,7 +46,7 @@ def test_catalogue_practice_uses_selected_generation(tmp_path, tree_configs, qtb
     def execute(window):
         if window.windowTitle() == "Published strategy Explorer":
             explorer = window.findChild(NodeExplorerPanel)
-            assert explorer is not None and explorer.read_only is not complete
+            assert explorer is not None and explorer.read_only is not (complete and game != "PLO8")
             explorer.trainRequested.emit(spot)
         else:
             assert window.windowTitle() == "Published strategy practice"
@@ -60,6 +61,9 @@ def test_catalogue_practice_uses_selected_generation(tmp_path, tree_configs, qtb
     monkeypatch.setattr(QDialog, "exec", execute)
     try:
         dialog.show_published_explorer(preview)
-        assert len(opened) == int(complete)
+        assert len(opened) == int(complete and game != "PLO8")
+        if game == "PLO8":
+            dialog.show_published_practice(preview, spot)
+            assert not opened
     finally:
         history.close()

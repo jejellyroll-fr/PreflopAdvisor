@@ -142,7 +142,11 @@ class SavedAnalysis:
             return "Select a published strategy generation."
         availability = self.evidence.get("Explorer availability")
         if availability not in {EXPLORER_AVAILABLE, LEGACY_EXPLORER_AVAILABLE}:
-            return str(availability) if availability else "Rescan to verify Explorer context."
+            return (
+                f"Rescan to verify Explorer context: {availability}"
+                if availability
+                else "Rescan to verify Explorer context."
+            )
         status = self.location_status
         if status != "available":
             return f"Publication location {status}. Rescan or relocate to verify it."
