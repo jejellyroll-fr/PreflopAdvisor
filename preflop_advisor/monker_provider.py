@@ -151,15 +151,7 @@ class MonkerRangeProvider:
             if expected is None or before != expected:
                 raise GenerationError("Monker folder changed before review. Reopen the simulation.")
             snapshot = tempfile.TemporaryDirectory(prefix="preflop-monker-review-")
-            digest = hashlib.sha256()
-            names = sorted(self.processor._file_names)
-            for name in names:
-                file_digest = hashlib.sha256()
-                with (folder / name).open("rb") as source, (Path(snapshot.name) / name).open("xb") as target:
-                    for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                        file_digest.update(chunk)
-                        target.write(chunk)
-                digest.update(repr((name, file_digest.hexdigest())).encode("utf-8") + b"\n")
+            digest = self._copy_review_files(folder, Path(snapshot.name))
             if sqlite_store.tree_fingerprint(str(folder), self.processor.ending) != before:
                 raise GenerationError("Monker folder changed while identifying it. Review the hands again.")
             # Read the exact bytes that were hashed. A live folder can be
@@ -195,6 +187,18 @@ class MonkerRangeProvider:
         self._review_fingerprint = before
         self.review_identity = "legacy-monker:" + identity
         return self.review_identity
+
+    def _copy_review_files(self, folder: Path, destination: Path) -> Any:
+        """Copy the selected range files and hash the exact bytes used for review."""
+        digest = hashlib.sha256()
+        for name in sorted(self.processor._file_names):
+            file_digest = hashlib.sha256()
+            with (folder / name).open("rb") as source, (destination / name).open("xb") as target:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    file_digest.update(chunk)
+                    target.write(chunk)
+            digest.update(repr((name, file_digest.hexdigest())).encode("utf-8") + b"\n")
+        return digest
 
     @property
     def last_diagnostic(self) -> str | None:
