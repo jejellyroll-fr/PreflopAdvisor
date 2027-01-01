@@ -41,6 +41,7 @@ from .strategy_generation import require_output_outside_publications
 DISPLAY = Qt.ItemDataRole.DisplayRole
 SORT = Qt.ItemDataRole.UserRole
 BACKGROUND_SUMMARY_ROWS = 1000
+FilterOptions = tuple[list[tuple[str, str]], list[str]]
 HEADERS = (
     "Target",
     "Board",
@@ -69,6 +70,23 @@ def _line(identity: dict[str, Any]) -> str:
 
 def _line_key(identity: dict[str, Any]) -> str:
     return json.dumps(identity["prefix"], separators=(",", ":"), ensure_ascii=False)
+
+
+def _filter_options(report: ReachReport, cancelled: Callable[[], bool]) -> FilterOptions:
+    """Prepare exact line and texture choices in the cancellable loading worker."""
+    lines: dict[str, str] = {}
+    textures: set[str] = set()
+    for row in report.rows:
+        if cancelled():
+            raise InterruptedError()
+        identity = row["identity"]
+        key = _line_key(identity)
+        if key not in lines:
+            lines[key] = _line(identity)
+        textures.update(row["textures"])
+    if cancelled():
+        raise InterruptedError()
+    return sorted((label, key) for key, label in lines.items()), sorted(textures)
 
 
 def _frequency_text(values: tuple[tuple[str, float], ...] | None) -> str:
@@ -280,7 +298,7 @@ class ReachRowDialog(QDialog):
 
 
 class ReachLoadJob(QThread):
-    loaded = Signal(object)
+    loaded = Signal(object, object)
     failed = Signal(str)
 
     def __init__(self, path: str, parent: QWidget) -> None:
@@ -291,8 +309,9 @@ class ReachLoadJob(QThread):
         try:
             report = load_reach_report(self.path, self.isInterruptionRequested)
             report.prepare_summary(self.isInterruptionRequested)
+            options = _filter_options(report, self.isInterruptionRequested)
             if not self.isInterruptionRequested():
-                self.loaded.emit(report)
+                self.loaded.emit(report, options)
         except InterruptedError:
             pass
         except (OSError, ValueError, TypeError, KeyError) as error:
@@ -494,7 +513,7 @@ class ReachReportDialog(QDialog):
         self.job.finished.connect(self.load_finished)
         self.job.start()
 
-    def loaded(self, report: ReachReport) -> None:
+    def loaded(self, report: ReachReport, options: FilterOptions) -> None:
         if self.job is None or self.job.isInterruptionRequested():
             return
         if self.expected_sha256 and self.expected_sha256 != report.sha256:
@@ -502,7 +521,7 @@ class ReachReportDialog(QDialog):
             return
         old_model, old_proxy = self.model, self.proxy
         self.report = report
-        self._set_filter_options(report)
+        self._set_filter_options(options)
         self.coverage.setEnabled(True)
         self.model = ReachModel(report, self)
         self.proxy = ReachFilter(self)
@@ -610,19 +629,18 @@ class ReachReportDialog(QDialog):
         self.proxy.update()
         self._show_impact_summary(self.selected_indices())
 
-    def _set_filter_options(self, report: ReachReport) -> None:
-        """List exact line identities and producer-declared texture labels for this report."""
-        lines = {_line_key(row["identity"]): _line(row["identity"]) for row in report.rows}
-        textures = {texture for row in report.rows for texture in row["textures"]}
-        for combo, default, options in (
-            (self.line, "Any line", sorted((label, key) for key, label in lines.items())),
-            (self.texture, "Any declared texture", [(label, label) for label in sorted(textures)]),
+    def _set_filter_options(self, options: FilterOptions) -> None:
+        """Install the choices prepared by the loading worker."""
+        lines, textures = options
+        for combo, default, choices in (
+            (self.line, "Any line", lines),
+            (self.texture, "Any declared texture", [(label, label) for label in textures]),
         ):
             combo.blockSignals(True)
             try:
                 combo.clear()
                 combo.addItem(default, "")
-                for label, key in options:
+                for label, key in choices:
                     combo.addItem(label, key)
             finally:
                 combo.blockSignals(False)
