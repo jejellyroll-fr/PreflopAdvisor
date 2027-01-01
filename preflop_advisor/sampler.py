@@ -57,7 +57,7 @@ import logging
 import math
 import random
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .scoring import strategy_issue
@@ -70,8 +70,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: The modes, in the order the bar offers them: the plain draw first, then the two
-#: readings of the solver's own frequencies, then the two that read the history.
-MODES = ("random", "frequency", "close", "mixed", "weakness", "rare")
+#: readings of the solver's own frequencies, then the modes that read the history.
+MODES = ("random", "frequency", "close", "mixed", "weakness", "rare", "frequency-recall")
 #: How each mode is named on screen.
 MODE_LABELS: dict[str, str] = {
     "random": "Random",
@@ -80,12 +80,13 @@ MODE_LABELS: dict[str, str] = {
     "mixed": "Mixed strategies",
     "weakness": "Weakest spots",
     "rare": "Least trained",
+    "frequency-recall": "Frequency recall weaknesses",
 }
 #: The modes that read the history at all. The rest weigh candidates from the strategy
 #: alone, which is what lets a caller skip reading the record for them -- the trainer does,
 #: because the record is a GROUP BY over every answer ever given and the default mode has
 #: never needed one.
-HISTORY_MODES = ("weakness", "rare")
+HISTORY_MODES = ("weakness", "rare", "frequency-recall")
 #: How much EV a second action may give up and still be worth considering, in big blinds.
 VIABLE_GAP_BB = 0.10
 #: What share of the time the solver has to take an action for it to count as played.
@@ -186,6 +187,7 @@ class TrackRecord:
     #: The grouping the keys are spelled in, remembered so a weight is read under the
     #: same grouping the answer was filed under.
     by: str = "node"
+    frequency_scores: dict[str, tuple[int, float]] = field(default_factory=dict)
 
     @classmethod
     def of(
@@ -193,6 +195,8 @@ class TrackRecord:
         history: object | None,
         by: str = "node",
         filters: HistoryFilter | None = None,
+        *,
+        include_frequency: bool = False,
     ) -> TrackRecord | None:
         """Read a history's record by one grouping, or ``None`` when there is no history.
 
@@ -204,10 +208,14 @@ class TrackRecord:
         if history is None:
             return None
         tally = history.tally(by, filters)  # type: ignore[attr-defined]
+        frequency = {}
+        if include_frequency and by == "node" and filters is not None:
+            frequency = history.frequency_brier_by_node(filters)  # type: ignore[attr-defined]
         return cls(
             losses={key: entry.per_hand for key, entry in tally.items()},
             hands={key: entry.hands for key, entry in tally.items()},
             by=by,
+            frequency_scores=frequency,
         )
 
     def key_of(self, question: Question) -> str:
@@ -217,7 +225,7 @@ class TrackRecord:
         weight is looked up under exactly the key the answer was filed under.
         """
         if self.by == "node":
-            return node_identity(node_for(question.spot.hero, list(question.spot.line)))
+            return node_identity(question.node or node_for(question.spot.hero, list(question.spot.line)))
         if self.by == "position":
             return question.spot.hero
         if self.by == "family":
@@ -288,11 +296,16 @@ def explain_weighting(
 
 def _explain_history_weighting(mode: str, question: Question, record: TrackRecord | None) -> str:
     if record is None:
-        label = "Weakness" if mode == "weakness" else "Least-trained"
+        label = {"weakness": "Weakness", "rare": "Least-trained", "frequency-recall": "Frequency recall"}[mode]
         return f"{label} weighting: no history is available, so candidates receive equal weight."
 
     key = record.key_of(question)
     hands = record.hands.get(key, 0)
+    if mode == "frequency-recall":
+        score = record.frequency_scores.get(key)
+        if score is None:
+            return f"Frequency recall: {key} has no verified estimates; it retains an exploration weight."
+        return f"Frequency recall: {key} averaged Brier loss {score[1]:.3f} across {score[0]} estimates."
     if mode == "weakness":
         loss = record.losses.get(key)
         if loss is None:
@@ -330,13 +343,16 @@ def _weight_of(mode: str, question: Question, chips_per_bb: float, record: Track
         # 2% is not a second opinion, it is the tail of a rounding error.
         return measured.spread + (1.0 if measured.played >= 2 else 0.0)
 
-    # The two history-aware modes. Without a history both weigh everything the same,
+    # History-aware modes weigh everything the same without a history,
     # which is what makes them degrade into the random mode rather than into nothing.
     if record is None:
         return 1.0
     key = record.key_of(question)
     if mode == "weakness":
         return 1.0 + max(0.0, record.losses.get(key, WEAKNESS_FLOOR))
+    if mode == "frequency-recall":
+        score = record.frequency_scores.get(key)
+        return 1.0 + (max(0.0, score[1]) if score is not None else WEAKNESS_FLOOR)
     return 1.0 / (1 + record.hands.get(key, 0))
 
 
