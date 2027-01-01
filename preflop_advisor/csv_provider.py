@@ -587,6 +587,7 @@ class CsvIndex:
                 frequency=float(row["frequency"]),
                 ev=None if row["ev"] is None else float(row["ev"]),
                 economic_refusal=refusal or None,
+                source_issue=refusal or None,
             )
             for row in rows
         )

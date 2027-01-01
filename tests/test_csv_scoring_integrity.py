@@ -7,8 +7,9 @@ from preflop_advisor.sampler import difficulty
 from preflop_advisor.scoring import score_choice
 from preflop_advisor.strategy import Node
 from preflop_advisor.trainer import gradable, grade
+from preflop_advisor.tree_reader import TreeReader
 
-from .test_csv_strategy import provider_for, write_table
+from .test_csv_strategy import READER, provider_for, tree_of, write_table
 
 NODE = Node("SB", [])
 HAND = "AhKs4h3s"
@@ -139,3 +140,28 @@ def test_rejected_row_is_scoped_to_its_nonroot_node(tmp_path):
     node = Node("BB", [("SB", "Raise2.5bb")])
     results = provider.strategy(node, HAND)
     assert results and results[0].economic_refusal.startswith("csv_source_row_unreadable:")
+
+
+@pytest.mark.parametrize("bad", ["missing", "duplicate", "unreadable"])
+def test_advisor_hides_refused_csv_distributions(tmp_path, bad):
+    rows = [_row(HAND, "call", "60", "1"), _row(HAND, "fold", "40", "0")]
+    if bad == "missing":
+        rows += [_row(OTHER_COMBO, "call", "100", "1")]
+    elif bad == "duplicate":
+        rows += [_row(OTHER_COMBO, "call", "60", "1"), _row(OTHER_COMBO, "call", "40", "1")]
+    else:
+        rows += [_row(OTHER_COMBO, "call", "bad", "1")]
+    write_table(tmp_path, rows=rows)
+    reader = TreeReader(HAND, "SB", tree_of(tmp_path), READER)
+    result = reader.node_results([], "SB")
+    assert not result
+    assert result.diagnostic and result.diagnostic.startswith("csv_source_")
+    grid = reader.get_results()
+    assert grid[1][0]["Diagnostic"] == result.diagnostic
+
+
+def test_advisor_keeps_complete_csv_distributions_visible(tmp_path):
+    write_table(tmp_path, rows=[_row(HAND, "call", "60", "1"), _row(HAND, "fold", "40", "0")])
+    result = TreeReader(HAND, "SB", tree_of(tmp_path), READER).node_results([], "SB")
+    assert len(result) == 2
+    assert not result.diagnostic
