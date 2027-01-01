@@ -428,11 +428,15 @@ class SavedAnalysisDialog(QDialog):
         self.explore.setToolTip(
             "Explorer configuration unavailable."
             if self.tree_reader_configs is None
-            else reason or "Open the selected published generation read only."
+            else reason or "Open the selected published generation in Explorer."
         )
 
     def open_explorer(self) -> None:
         entry = self.selected()
+        self.selection_changed()
+        if entry and entry.explorer_unavailable_reason:
+            self.status.setText(entry.explorer_unavailable_reason)
+            return
         if entry and self.tree_reader_configs is not None and entry.explorer_unavailable_reason is None:
             self.start_scan(entry.path, "explore", entry)
 

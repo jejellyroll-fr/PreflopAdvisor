@@ -17,7 +17,7 @@ from .paired_reach import PairedReachReport
 from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
 from .preflop_ev_diagnostics import MAX_BYTES as MAX_PREFLOP_EV_BYTES
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
-from .published_explorer import EXPLORER_AVAILABLE, explorer_availability
+from .published_explorer import EXPLORER_AVAILABLE, LEGACY_EXPLORER_AVAILABLE, explorer_availability
 from .reach_report import MAX_BYTES, ReachReport
 from .strategy_generation import (
     MANIFEST_NAME,
@@ -138,7 +138,7 @@ class SavedAnalysis:
         if self.kind != "published strategy generation":
             return "Select a published strategy generation."
         availability = self.evidence.get("Explorer availability")
-        if availability != EXPLORER_AVAILABLE:
+        if availability not in {EXPLORER_AVAILABLE, LEGACY_EXPLORER_AVAILABLE}:
             return str(availability) if availability else "Rescan to verify Explorer context."
         status = self.location_status
         if status != "available":

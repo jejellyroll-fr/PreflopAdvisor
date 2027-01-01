@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from .settings import ConfigSource, normalize
-from .strategy_generation import PinnedGeneration
+from .strategy_generation import PinnedGeneration, publication_source_complete
 
-EXPLORER_AVAILABLE = "Available (read only)"
+EXPLORER_AVAILABLE = "Available"
+LEGACY_EXPLORER_AVAILABLE = "Available (read only)"
 
 
 @dataclass(frozen=True)
@@ -47,16 +48,23 @@ def _declared_table(manifest: dict[str, Any]) -> tuple[str, list[str]]:
 
 def _positive_dimension(context: dict[str, Any], name: str) -> float:
     value = context.get(name)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+    if not _finite_number(value) or value <= 0:
         raise ValueError(f"Explorer requires a positive declared {name}.")
     return float(value)
 
 
+def _finite_number(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _declared_ante(context: dict[str, Any]) -> float | None:
     ante = context.get("ante_bb")
-    if ante is not None and (
-        isinstance(ante, bool) or not isinstance(ante, (int, float)) or not math.isfinite(ante) or ante < 0
-    ):
+    if ante is not None and (not _finite_number(ante) or ante < 0):
         raise ValueError("Declared ante_bb must be a nonnegative number.")
     return ante
 
@@ -65,6 +73,13 @@ def _explorer_context(manifest: dict[str, Any]) -> tuple[str, list[str], float, 
     """Validate the same declared context for indexing and opening."""
     game, seats = _declared_table(manifest)
     context = manifest["context"]
+    files = (
+        manifest["distribution_contract"]["files"]
+        if publication_source_complete(manifest)
+        else (item["path"] for item in manifest["files"])
+    )
+    if not any("/" not in name and name.endswith(".rng") and len(name) > 4 for name in files):
+        raise ValueError("Explorer requires range files at the publication root.")
     stack = _positive_dimension(context, "stack_bb")
     chips = _positive_dimension(context, "chips_per_bb")
     ante = _declared_ante(context)

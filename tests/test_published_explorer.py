@@ -73,6 +73,25 @@ def test_explorer_refuses_incomplete_context(publication, changes, tree_configs)
         published_explorer(generation, manifest, tree_configs)
 
 
+@pytest.mark.parametrize("field", ["stack_bb", "chips_per_bb", "ante_bb"])
+def test_oversized_context_numbers_leave_publication_inspectable(publication, field):
+    source, repository, context = publication
+    publish(source, repository, context | {field: 10**400})
+    entry = saved_from_publication(repository)
+    assert str(entry.evidence["Explorer availability"]).startswith("Unavailable:")
+    assert entry.location_status == "available"
+
+
+def test_nested_range_files_do_not_enable_explorer(tmp_path):
+    source = tmp_path / "source"
+    (source / "nested").mkdir(parents=True)
+    (source / "nested" / "0.rng").write_text("(3K)(4A)\n1;-100\n", encoding="utf-8")
+    repository = tmp_path / "repository"
+    publish(source, repository, {"game": "PLO4", "seat_order": ["SB", "BB"], "stack_bb": 100, "chips_per_bb": 100})
+    entry = saved_from_publication(repository)
+    assert "range files at the publication root" in str(entry.evidence["Explorer availability"])
+
+
 def test_saved_pin_rejects_wrong_digest_and_cancellation(publication):
     _, repository, _ = publication
     entry = saved_from_publication(repository)
