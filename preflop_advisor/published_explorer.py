@@ -32,7 +32,7 @@ def _declared_table(manifest: dict[str, Any]) -> tuple[str, list[str]]:
         raise ValueError("This publication is not a Monker range export.")
     declared_game = context.get("game")
     game = (
-        {"PLO4": "PLO", "PLO": "PLO", "PLO5": "PLO5", "NL": "NL"}.get(declared_game)
+        {"PLO4": "PLO", "PLO": "PLO", "PLO8": "PLO8", "PLO5": "PLO5", "NL": "NL"}.get(declared_game)
         if isinstance(declared_game, str)
         else None
     )
