@@ -156,10 +156,14 @@ class AnalysisPreviewDialog(QDialog):
         inspection = self.preview.inspection
         busy = self.job is not None
         self.previous.setEnabled(inspection is not None and self.page_start > 0 and not busy)
-        self.next.setEnabled(inspection is not None and self.page_start + PREVIEW_ROWS < inspection.row_count and not busy)
+        self.next.setEnabled(
+            inspection is not None and self.page_start + PREVIEW_ROWS < inspection.row_count and not busy
+        )
         self.cancel.setEnabled(busy)
         total = inspection.row_count if inspection else len(self.preview.rows)
-        self.page_status.setText(f"Rows {self.page_start + 1 if total else 0}–{min(self.page_start + PREVIEW_ROWS, total)} of {total}")
+        self.page_status.setText(
+            f"Rows {self.page_start + 1 if total else 0}–{min(self.page_start + PREVIEW_ROWS, total)} of {total}"
+        )
 
     def _load_page(self, start: int) -> None:
         if self.job or self.preview.inspection is None or start not in self.offsets:

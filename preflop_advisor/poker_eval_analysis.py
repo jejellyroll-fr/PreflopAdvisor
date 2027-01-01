@@ -186,7 +186,11 @@ def _snapshot_row(raw: bytes, line_number: int) -> AnalysisRow:
 
 
 def _read_analysis_page(
-    snapshot: _AnalysisSnapshot, start: int, offset: int, limit: int, total: int,
+    snapshot: _AnalysisSnapshot,
+    start: int,
+    offset: int,
+    limit: int,
+    total: int,
     cancelled: Callable[[], bool] | None,
 ) -> AnalysisPage:
     rows: list[AnalysisRow] = []
