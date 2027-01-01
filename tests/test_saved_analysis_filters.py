@@ -19,6 +19,32 @@ from .test_poker_eval_analysis import row, write_rows
 from .test_reach_report import GOLDEN
 
 
+def test_refresh_preserves_selected_artifact_or_clears_it_when_filtered(tmp_path, qtbot):
+    entry = saved_from_inspection(inspect_analysis_jsonl(write_rows(tmp_path, [row(0)])))
+    other = replace(entry, path=str(tmp_path / "other.jsonl"))
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    save_analysis(config, entry)
+    save_analysis(config, other)
+    dialog = SavedAnalysisDialog(config, None)
+    qtbot.addWidget(dialog)
+    dialog.table.sortItems(5)
+    for index in range(dialog.table.rowCount()):
+        dialog.table.selectRow(index)
+        if dialog.selected().key == other.key:
+            break
+    assert dialog.selected().key == other.key
+
+    save_analysis(config, replace(entry, path=str(tmp_path / "another.jsonl")))
+    dialog.refresh()
+    assert dialog.selected().key == other.key
+    assert dialog.details.toPlainText() == dialog.selected().details()
+
+    dialog.search.setText("another.jsonl")
+    assert dialog.selected() is None
+    assert not dialog.details.toPlainText()
+    assert not dialog.explore.isEnabled()
+
+
 def test_reach_filters_match_one_context_and_survive_restart(tmp_path, qtbot):
     entry = saved_from_reach(load_reach_report(GOLDEN))
     first, second = entry.contexts
