@@ -209,6 +209,14 @@ class MonkerRangeProvider:
             return False
         return self._holds(resolved.hero, list(resolved.path))
 
+    def publication_action_files(self, node: Node) -> tuple[str, ...]:
+        """Return the action files used to read this decision from the publication."""
+        resolved = self.resolve(node)
+        if resolved is None:
+            return ()
+        sequences = self.processor.action_sequences_at(list(resolved.path), resolved.hero)
+        return tuple(self.processor.get_filename(sequence) for sequence in sequences)
+
     def strategy(self, node: Node, hand: str) -> tuple[StrategyResult, ...]:
         """The node's whole strategy for one hand, in the model's own terms.
 
@@ -235,9 +243,7 @@ class MonkerRangeProvider:
         def node_issue() -> str:
             if generation is None:
                 return ""
-            sequences = self.processor.action_sequences_at(line, resolved.hero)
-            names = [self.processor.get_filename(sequence) for sequence in sequences]
-            return generation.node_issue(names)
+            return generation.node_issue(list(self.publication_action_files(node)))
 
         def context() -> str:
             return (

@@ -30,6 +30,52 @@ def publish_with_rake(source, repository):
 
 
 @pytest.mark.parametrize("database", ["yes", "no"])
+@pytest.mark.parametrize("change_at", ["before", "during"])
+def test_reference_rejects_changed_published_action_before_replacing_output(
+    tmp_path, tree_configs, database, change_at, monkeypatch
+):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    context = CONTEXT | {"rake": {"percent": 5.0, "cap": 3.0, "cap_unit": "bb", "profile": "test"}}
+    completion = declaration(source) | {"context_id": _context_id(context)}
+    publish_generation(source, repository, context=context, provenance=PROVENANCE, completion=completion)
+    tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
+    pinned_tree, generation = pin_monker_tree(tree)
+    assert generation is not None
+    provider = provider_for(pinned_tree, dict(tree_configs) | {"usedatabase": database})
+    matcher = matcher_over(provider)
+    entry = matcher.catalog.entries[0]
+    matcher.catalog.entries[0] = replace(entry, meta=replace(entry.meta, rake=Rake(5.0, 3.0, "bb", "test")))
+    rake = {"rake_percent": 5.0, "rake_cap": 3.0, "rake_cap_unit": "bb", "rake_profile": "test"}
+    reviewed = review(hand_of(act("SB", "Fold"), **rake).decisions(), matcher)
+    snapshot = reference_snapshot({"content_hash": "sha256:" + "a" * 64}, reviewed, matcher)
+    assert snapshot.rows[0]["frequency_eligible"], reviewed[0].match.note
+    output = tmp_path / "reference.json"
+    write_reference(snapshot, output)
+    previous = output.read_bytes()
+
+    def change_action():
+        (generation.directory / "0.rng").write_text("changed after review", encoding="utf-8")
+
+    if change_at == "before":
+        change_action()
+    else:
+        original_document = type(snapshot).document
+
+        def changing_document(self):
+            change_action()
+            return original_document(self)
+
+        monkeypatch.setattr(type(snapshot), "document", changing_document)
+    try:
+        with pytest.raises(GenerationError, match="action file changed"):
+            write_reference(snapshot, output)
+        assert output.read_bytes() == previous
+    finally:
+        sqlite_store.clear_stores()
+
+
+@pytest.mark.parametrize("database", ["yes", "no"])
 @pytest.mark.parametrize("eviction", ["clear", "concurrent_forget"])
 def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_configs, database, eviction):
     source = setup_source(tmp_path)
