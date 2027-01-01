@@ -320,6 +320,26 @@ def _summary(name: str, study: dict[str, Any]) -> str:
     )
 
 
+def _common_summary(common: dict[str, Any] | None, unit: str) -> str:
+    if common is None:
+        return "Common-reference comparison unavailable."
+    scope = "complete" if common["complete"] else "matched subset only"
+    lines = [
+        (
+            f"Common reference {common['reference']} · {scope} · "
+            f"matched exposure {common['matched_exposure']:.6g} / {common['reference_exposure']:.6g}"
+        )
+    ]
+    for name in ("baseline", "scenario"):
+        study = common[name]
+        frequencies = study["frequencies"]
+        values = "Unavailable" if frequencies is None else " / ".join(f"{p:.1%}" for p in frequencies)
+        evs = study.get("conditional_action_ev")
+        ev = "Unavailable" if evs is None else " / ".join(f"{value:.6g} {unit}" for value in evs)
+        lines.append(f"{name.title()} at common exposure · frequencies {values} · conditional EVs {ev}")
+    return "\n".join(lines)
+
+
 class PairedReachDialog(QDialog):
     """Inspect reported baseline and scenario evidence without enabling grading."""
 
@@ -450,7 +470,8 @@ class PairedReachDialog(QDialog):
         self.summary.setText(
             f"All supplied rows · {doc['utility']} · {doc['averaging']} · actions {', '.join(actions) or 'unknown'}\n"
             f"{_summary('Baseline', doc['baseline'])}\n{_summary('Scenario', doc['scenario'])}\n"
-            f"Warnings: {', '.join(doc['warnings']) or 'none'}"
+            f"Warnings: {', '.join(doc['warnings']) or 'none'}\n"
+            f"{_common_summary(doc.get('common_reference'), doc['utility'])}"
         )
 
     def selection_changed(self, *_: Any) -> None:
