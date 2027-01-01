@@ -1933,6 +1933,8 @@ class TrainerPanel(QWidget):
     @staticmethod
     def target_frequencies(question: Question) -> dict[str, float] | None:
         """Use a target only if it is a complete probability vector over legal actions."""
+        if distribution_issue(question.results, question.legal_actions or None):
+            return None
         frequencies = {result.action: result.frequency for result in question.results}
         try:
             brier_loss(frequencies, frequencies)

@@ -131,6 +131,11 @@ def distribution_issue(results: Sequence[StrategyResult], legal_actions: Sequenc
     """Check a complete frequency vector independently of EV availability."""
     if not results:
         return "no_actions"
+    # An aggregate may sum to one even when an underlying source hand was
+    # incomplete. Preserve the source's refusal before inspecting the average.
+    for result in results:
+        if result.source_issue:
+            return result.source_issue
     return _action_set_issue(results, legal_actions) or _frequency_issue(results)
 
 
