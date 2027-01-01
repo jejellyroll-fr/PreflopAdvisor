@@ -42,7 +42,8 @@ import shutil
 import sqlite3
 import tempfile
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
@@ -264,6 +265,17 @@ def path_of(text: str) -> tuple[tuple[str, str], ...]:
     return tuple(steps)
 
 
+@contextmanager
+def csv_build_lock(cache: Path) -> Iterator[None]:
+    """Coordinate cache builders across processes without locking any reader index."""
+    with closing(sqlite3.connect(cache / "build.lock", timeout=30.0)) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        finally:
+            lock.rollback()
+
+
 class CsvIndex:
     """The index of one folder of strategy tables: built once, then read per node.
 
@@ -319,21 +331,12 @@ class CsvIndex:
         found = False
         if not rebuild and self._connection is not None and self._connection_matches(wanted):
             found = True
-        elif not rebuild and cache.is_dir():
-            for candidate in sorted(cache.glob("*.db")):
-                self.db_path = str(candidate)
-                if self._stored_fingerprint() == wanted:
-                    found = True
-                    break
-        rebuilt = not found
-        if rebuilt:
-            try:
-                cache.mkdir(parents=True, exist_ok=True)
-            except OSError as error:
-                raise CsvImportError(f"Could not create CSV cache {cache}: {error}") from error
-            self.db_path = str(cache / (uuid.uuid4().hex + ".db"))
-            self._build(files, wanted)
-        elif self._connection is not None and self.db_path != current:
+        elif not rebuild:
+            found = self._cached_index(cache, wanted)
+        rebuilt = False
+        if not found:
+            rebuilt = self._build_or_reuse_index(cache, files, wanted, rebuild)
+        if self._connection is not None and self.db_path != current:
             self.close()
         # Another importer can replace the shared index after the fingerprint
         # check or build. Verify the connection itself before using any rows.
@@ -355,6 +358,31 @@ class CsvIndex:
                 + (report.diagnostics() or "no rows and no complete column mapping")
             )
         return report
+
+    def _cached_index(self, cache: Path, wanted: str) -> bool:
+        """Select a complete immutable index for this source identity."""
+        if not cache.is_dir():
+            return False
+        for candidate in sorted(cache.glob("*.db")):
+            self.db_path = str(candidate)
+            if self._stored_fingerprint() == wanted:
+                return True
+        return False
+
+    def _build_or_reuse_index(self, cache: Path, files: Sequence[str], wanted: str, rebuild: bool) -> bool:
+        """Serialize builders for one identity, checking again after acquiring the lock."""
+        try:
+            cache.mkdir(parents=True, exist_ok=True)
+            with csv_build_lock(cache):
+                if not rebuild and self._cached_index(cache, wanted):
+                    if fingerprint(csv_files(self.folder), self.declared, self.chips_per_bb, self.ev_unit) != wanted:
+                        raise CsvImportError("CSV sources changed while waiting for the index. Retry the import.")
+                    return False
+                self.db_path = str(cache / (uuid.uuid4().hex + ".db"))
+                self._build(files, wanted)
+                return True
+        except (OSError, sqlite3.Error) as error:
+            raise CsvImportError(f"Could not lock CSV cache {cache}: {error}. Retry the import.") from error
 
     def _connect(self) -> None:
         """Open the finished index for reading."""
