@@ -86,7 +86,7 @@ def test_trainer_samples_only_matching_verified_nodes(tmp_path, tree_configs, ou
         panel.sampling_choice.setCurrentIndex(panel.sampling_choice.findData("observed-errors"))
         provider = provider_for(pinned, configs)
         spots = [Spot("SB", "SB", []), Spot("BB", "BB", [])]
-        monkeypatch.setattr(panel, "chosen_spots", lambda _seats: spots)
+        monkeypatch.setattr(panel, "chosen_spots", lambda _seats: list(spots))
         question = panel.draw(pinned)
         assert question is not None
         assert question.spot.hero == "SB"
