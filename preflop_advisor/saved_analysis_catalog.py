@@ -645,6 +645,11 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
         evidence={
             **_publication_inventory_evidence(manifest, cancelled),
             "Generation": manifest["generation_id"],
+            **(
+                {"Producer generation": str(manifest["context"]["generation"])}
+                if manifest["context"].get("generation") is not None
+                else {}
+            ),
             "Source": str(manifest["provenance"]["source"]),
             "Source completion": (
                 "game-card-count-unverified"

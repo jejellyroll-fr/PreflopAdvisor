@@ -6,6 +6,15 @@ from preflop_advisor.strategy_generation import _context_id, publish_generation
 from .publication_fixtures import CONTEXT, PROVENANCE, declaration, setup_source
 
 
+def test_producer_generation_is_preserved(tmp_path):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish_generation(source, repository, context=CONTEXT | {"generation": "producer-v1"}, provenance=PROVENANCE)
+    entry = saved_from_publication(repository)
+    assert entry.filter_value("evidence:Producer generation") == "producer-v1"
+    assert entry.filter_value("dimension:generation") == entry.evidence["Generation"]
+
+
 def test_inventory_identity_tracks_source_bytes_not_generation(tmp_path):
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
