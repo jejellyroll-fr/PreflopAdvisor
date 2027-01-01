@@ -439,7 +439,9 @@ class SelectGenerationJob(AnalysisIndexJob):
                 raise ValueError("Publication location changed. Rescan before selecting it.")
             generation = Path(self.entry.path).parent.name
             select_generation(
-                repository, generation, expected_manifest_digest=self.entry.artifact_sha256,
+                repository,
+                generation,
+                expected_manifest_digest=self.entry.artifact_sha256,
                 cancelled=self.isInterruptionRequested,
             )
             self.committed = True
@@ -660,10 +662,12 @@ class SavedAnalysisDialog(QDialog):
         if self.job is not None or entry is None or repository is None:
             return
         answer = QMessageBox.question(
-            self, "Select current generation",
+            self,
+            "Select current generation",
             f"Select generation {Path(entry.path).parent.name} as CURRENT in {repository}?\n"
             "Future readers will use this generation. Existing pinned readers remain unchanged.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
