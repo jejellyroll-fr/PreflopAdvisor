@@ -17,8 +17,10 @@ from preflop_advisor.paired_reach_dialog import (
 SOURCE = Path(__file__).parent / "fixtures/poker-eval/paired-reach-upstream/output-common-baseline-ev.json"
 
 
-@pytest.mark.parametrize("actor,search,distance", [(None, "", None), (0, "", None), (1, "", 0.1),
-                                                     (None, "missing board", None), (None, "", -1.0)])
+@pytest.mark.parametrize(
+    "actor,search,distance",
+    [(None, "", None), (0, "", None), (1, "", 0.1), (None, "missing board", None), (None, "", -1.0)],
+)
 def test_filtered_summary_matches_proxy_and_export(qtbot, tmp_path, actor, search, distance):
     dialog = PairedReachDialog(None)
     qtbot.addWidget(dialog)

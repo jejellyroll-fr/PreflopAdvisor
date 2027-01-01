@@ -343,8 +343,13 @@ class PairedJob(QThread):
 class PairedSummaryJob(PairedJob):
     summarized = Signal(object)
 
-    def __init__(self, parent: QWidget, report: PairedReachReport, indices: list[int] | None = None,
-                 filters: PairedFilters | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        report: PairedReachReport,
+        indices: list[int] | None = None,
+        filters: PairedFilters | None = None,
+    ) -> None:
         super().__init__(parent, "", report, indices)
         self.filters = filters
 
@@ -492,8 +497,15 @@ class PairedReachDialog(QDialog):
         self.export_filtered = QPushButton("Export filtered…")
         self.export_filtered.setEnabled(False)
         self.export_filtered.clicked.connect(self.export_filtered_rows)
-        for button in (self.open_button, self.cancel, self.inspect, self.summarize, self.export,
-                       self.summarize_filtered, self.export_filtered):
+        for button in (
+            self.open_button,
+            self.cancel,
+            self.inspect,
+            self.summarize,
+            self.export,
+            self.summarize_filtered,
+            self.export_filtered,
+        ):
             buttons.addWidget(button)
         layout.addLayout(buttons)
         self.summary = QLabel("No report loaded.")
