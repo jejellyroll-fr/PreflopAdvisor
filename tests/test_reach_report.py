@@ -845,3 +845,44 @@ def test_covered_decision_displays_actions_and_evidence(qtbot, with_ev):
     assert json.loads(dialog.details.toPlainText())["rows"] == [row]
     dialog.raw_toggle.click()
     assert dialog.details.isHidden()
+
+
+def test_report_rejects_retargeted_selected_symlink(tmp_path):
+    original = write_report(tmp_path, document())
+    other = tmp_path / "other.json"
+    other.write_bytes(original.read_bytes())
+    selected = tmp_path / "selected.json"
+    selected.symlink_to(original)
+    report = load_reach_report(selected)
+    assert report.unchanged()
+    selected.unlink()
+    selected.symlink_to(other)
+    assert not report.unchanged()
+
+
+def test_export_and_inspection_cannot_overlap(qtbot, monkeypatch):
+    started, release = Event(), Event()
+
+    def verify(_report, _cancelled):
+        started.set()
+        assert release.wait(timeout=5)
+        return False
+
+    from preflop_advisor.reach_report import ReachReport
+
+    monkeypatch.setattr(ReachReport, "unchanged", verify)
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.job is None and dialog.proxy is not None, timeout=5000)
+    dialog.table.selectRow(0)
+    try:
+        dialog.inspect_selected()
+        qtbot.waitUntil(started.is_set, timeout=5000)
+        assert not dialog.open_button.isEnabled()
+        assert not dialog.export.isEnabled()
+        dialog.export_selected()
+        assert dialog.export_job is None
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: dialog.inspect_job is None, timeout=5000)
+    assert dialog.open_button.isEnabled() and dialog.export.isEnabled()

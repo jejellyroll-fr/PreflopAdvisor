@@ -673,7 +673,7 @@ class ReachReportDialog(QDialog):
 
     def inspect_row(self, index: QModelIndex) -> None:
         """Map the activated view index back to the pinned report before opening it."""
-        if self.report is None or self.proxy is None or not index.isValid() or self.inspect_job is not None:
+        if self.report is None or self.proxy is None or not index.isValid() or self.inspect_job is not None or self.export_job is not None:
             return
         source = self.proxy.mapToSource(index)
         if not source.isValid():
@@ -686,6 +686,7 @@ class ReachReportDialog(QDialog):
         self.inspect_job.finished.connect(self.inspect_finished)
         self.open_button.setEnabled(False)
         self.inspect.setEnabled(False)
+        self.export.setEnabled(False)
         self.status.setText("Verifying source before inspection…")
         self._update_cancel()
         self.inspect_job.start()
@@ -711,8 +712,9 @@ class ReachReportDialog(QDialog):
             self.inspect_job.deleteLater()
             self.inspect_job = None
         self._inspect_target = None
-        self.open_button.setEnabled(True)
-        self.inspect.setEnabled(len(self.selected_indices()) == 1)
+        self.open_button.setEnabled(self.export_job is None and self.job is None)
+        self.inspect.setEnabled(len(self.selected_indices()) == 1 and self.export_job is None)
+        self.export.setEnabled(bool(self.selected_indices()) and self.export_job is None)
         self._update_cancel()
 
     def inspect_selected(self) -> None:
@@ -724,8 +726,8 @@ class ReachReportDialog(QDialog):
     def selection_changed(self, *_: Any) -> None:
         indices = self.selected_indices()
         self._show_impact_summary(indices)
-        self.inspect.setEnabled(len(indices) == 1 and self.inspect_job is None)
-        self.export.setEnabled(bool(indices) and self.export_job is None)
+        self.inspect.setEnabled(len(indices) == 1 and self.inspect_job is None and self.export_job is None)
+        self.export.setEnabled(bool(indices) and self.export_job is None and self.inspect_job is None)
         if self.report and indices:
             row = self.report.rows[indices[0]]
             self.detail.setPlainText(json.dumps(row, indent=2, ensure_ascii=False))
@@ -734,7 +736,7 @@ class ReachReportDialog(QDialog):
 
     def export_selected(self) -> None:
         indices = self.selected_indices()
-        if self.report is None or not indices or self.export_job is not None or self.job is not None:
+        if self.report is None or not indices or self.export_job is not None or self.job is not None or self.inspect_job is not None:
             return
         path, _ = QFileDialog.getSaveFileName(self, "Export selected rows", "reach-selection.json", "JSON (*.json)")
         if not path:
@@ -761,8 +763,9 @@ class ReachReportDialog(QDialog):
                 self.status.setText("Export cancelled.")
             self.export_job.deleteLater()
             self.export_job = None
-        self.open_button.setEnabled(True)
-        self.export.setEnabled(bool(self.selected_indices()))
+        self.open_button.setEnabled(self.inspect_job is None and self.job is None)
+        self.export.setEnabled(bool(self.selected_indices()) and self.inspect_job is None)
+        self.inspect.setEnabled(len(self.selected_indices()) == 1 and self.inspect_job is None)
         self._update_cancel()
 
     def show_coverage(self) -> None:
