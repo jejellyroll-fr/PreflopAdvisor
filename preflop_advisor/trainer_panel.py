@@ -224,7 +224,8 @@ class TrainerPanel(QWidget):
             self.sampling_choice.addItem(sampler.MODE_LABELS[mode], mode)
         self.sampling_choice.setToolTip(
             "Random draws whatever comes; the other modes weigh the candidates by how close\n"
-            "the decision is, how mixed it is, or what the history says about it."
+            "the decision is, how mixed it is, or what the history says about it.\n"
+            "For frequency recall, use Estimate action mix before answering."
         )
         self.sampling_choice.currentIndexChanged.connect(self.on_sampling_changed)
         chooser.addWidget(self.sampling_choice)
@@ -1459,7 +1460,9 @@ class TrainerPanel(QWidget):
             economic_context_id=self.economic_context_id,
             identity_status="verified",
         )
-        return sampler.TrackRecord.of(self.history, filters=filters)
+        return sampler.TrackRecord.of(
+            self.history, filters=filters, include_frequency=self.sampling == "frequency-recall"
+        )
 
     def candidate(self, provider: StrategyProvider, spot: Spot, cards: int) -> Question | None:
         """A question this spot can answer, or ``None`` when the filters leave it nothing.

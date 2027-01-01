@@ -633,6 +633,14 @@ weigh each candidate by what the node's own strategy says about it:
 | `weakness` | `1 + the EV this grouping has cost per hand`, from your history |
 | `rare` | `1 / (1 + times this grouping has been answered)`: what has never come up, comes up next |
 
+For frequency recall, select **Frequency recall weaknesses** and use
+**Estimate action mix…** before answering. The sampler uses one plus the mean
+Brier loss for each node in the selected verified strategy and economic context.
+Nodes without scored estimates retain an exploration weight of 1.25. When
+strategy or context identity is unverified, the mode draws uniformly.
+Frequency recall scores remain separate from EV loss and observed action-mix
+fidelity.
+
 ### Explorer
 
 The catalogue names families of spots; the Explorer reaches the rest. The root is read when
