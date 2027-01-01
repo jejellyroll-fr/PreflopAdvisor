@@ -43,7 +43,7 @@ from .hand_review import Match, RealDecision, ReviewedDecision, ReviewedTraining
 from .history import HistoryFilter, TrainingAnswer, TrainingHistory, canonical_hand_key
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
-from .paths import SOURCE_CSV
+from .paths import SOURCE_CSV, SOURCE_MKR, names_simulation_file
 from .practice_scoring import brier_loss
 from .practice_study import (
     POLICIES,
@@ -186,6 +186,7 @@ class TrainerPanel(QWidget):
         self.reviewed_training_tree: dict[str, Any] | None = None
         self.reviewed_training_identity: str | None = None
         self.reviewed_training_legacy_identity: str | None = None
+        self.reviewed_native_provider: StrategyProvider | None = None
         self.study_progress: StudyProgress | None = None
         self.study_key: str | None = None
         self.study_generation: PinnedGeneration | None = None
@@ -399,7 +400,8 @@ class TrainerPanel(QWidget):
         if tree is None:
             return
         try:
-            provider = provider_for(tree, self.tree_reader_configs)
+            native_provider = self.reviewed_native_provider if tree == self.reviewed_training_source_tree else None
+            provider = native_provider or provider_for(tree, self.tree_reader_configs)
         except PreflopAdvisorError as error:
             logger.debug("No situations to offer: %s", error)
             return
@@ -424,6 +426,7 @@ class TrainerPanel(QWidget):
         self.reviewed_training_tree = None
         self.reviewed_training_identity = None
         self.reviewed_training_legacy_identity = None
+        self.reviewed_native_provider = None
 
     def reject_reviewed_training(self, reason: str) -> bool:
         """Clear any previous queue so a failed start cannot resume with stale provenance."""
@@ -457,13 +460,24 @@ class TrainerPanel(QWidget):
         identity = generation.identity if generation is not None else None
         if identity != source.generation_identity:
             return self.reject_reviewed_training("the publication changed. Review the hands again.")
-        if source.legacy_source_identity is not None or str(tree.get("kind", "")).lower() == SOURCE_CSV:
+        kind = str(tree.get("kind", "")).strip().lower()
+        legacy_file = kind in (SOURCE_CSV, SOURCE_MKR) or (
+            not kind and names_simulation_file(str(tree.get("folder", "")))
+        )
+        if source.legacy_source_identity is not None or legacy_file:
             try:
                 provider = provider_for(pinned, self.tree_reader_configs)
             except PreflopAdvisorError as error:
                 return self.reject_reviewed_training(str(error))
-            if not source.legacy_source_identity or getattr(provider, "review_identity", None) != source.legacy_source_identity:
-                return self.reject_reviewed_training("the CSV source changed or was not recorded. Review the hands again.")
+            if (
+                not source.legacy_source_identity
+                or getattr(provider, "review_identity", None) != source.legacy_source_identity
+            ):
+                return self.reject_reviewed_training("the source changed or was not recorded. Review the hands again.")
+            if kind == SOURCE_MKR or (not kind and names_simulation_file(str(tree.get("folder", "")))):
+                # Native strategies are materialized from a private snapshot. Keep
+                # that reader alive for the queue instead of copying the save per hand.
+                self.reviewed_native_provider = provider
         self.reviewed_training_source_tree = dict(tree)
         self.reviewed_training_tree = dict(pinned)
         self.reviewed_training_identity = identity
@@ -858,7 +872,7 @@ class TrainerPanel(QWidget):
             return None, None, "the selected publication changed since this hand was reviewed"
         provider = provider_for(tree, self.tree_reader_configs)
         if getattr(provider, "review_identity", None) != reviewed.legacy_source_identity:
-            return None, None, "the CSV source changed or was not recorded. Review the hands again."
+            return None, None, "the source changed or was not recorded. Review the hands again."
         metadata = provider.metadata()
         context_error = self.replay_economic_context_error(decision, metadata)
         if context_error:
@@ -990,12 +1004,15 @@ class TrainerPanel(QWidget):
         node for is passed over without dealing at all, since no hand can conjure a file.
         """
         tree, _ = pin_monker_tree(tree)
-        provider = provider_for(tree, self.tree_reader_configs)
+        native_provider = (
+            getattr(self, "reviewed_native_provider", None)
+            if tree == getattr(self, "reviewed_training_tree", None)
+            else None
+        )
+        provider = native_provider or provider_for(tree, self.tree_reader_configs)
         legacy_identity = getattr(self, "reviewed_training_legacy_identity", None)
-        if legacy_identity is not None and (
-            getattr(provider, "review_identity", None) != legacy_identity
-        ):
-            raise GenerationError("Reviewed training paused: the CSV source changed. Review the hands again.")
+        if legacy_identity is not None and (getattr(provider, "review_identity", None) != legacy_identity):
+            raise GenerationError("Reviewed training paused: the source changed. Review the hands again.")
         metadata = provider.metadata()
         self.note_simulation(tree)
         TrainerPanel.note_provider_identity(self, provider)
@@ -1676,7 +1693,7 @@ class TrainerPanel(QWidget):
     # ------------------------------------------------------------------
 
     def note_provider_identity(self, provider: StrategyProvider) -> None:
-        """Record a legacy CSV revision without claiming a verified publication."""
+        """Record a legacy source revision without claiming a verified publication."""
         identity = getattr(provider, "review_identity", None)
         if isinstance(identity, str) and identity:
             self.strategy_revision = str(identity)
