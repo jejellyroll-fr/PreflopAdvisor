@@ -440,7 +440,9 @@ The CSV index binds its cache to the source bytes and column/unit settings when
 opened. A rebuild reads private copies and checks the source inventory again
 before publishing a new index. Builders for the same fingerprint coordinate through a
 separate SQLite lock and reuse the completed index. A busy lock reports a retryable
-error. Index files are immutable and grouped by source
+error. A SHA-256 sidecar verifies each cached database before reuse. Missing or
+modified indexes are rebuilt under a new name without removing active readers' files.
+Index files are immutable and grouped by source
 fingerprint under `preflop-csv.db.cache`. Readers already using an index keep
 their own file open when a new one is published, including on Windows. If the
 sources change during indexing, the previous index is retained and the import
