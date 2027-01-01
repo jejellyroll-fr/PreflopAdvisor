@@ -173,6 +173,10 @@ def test_study_restart_restores_only_the_matching_publication(tmp_path, tree_con
         (source / "2.rng").write_text("(3K)(4A)\n0.4;1500\n", encoding="utf-8")
         publish(source, repository, declaration(source))
         restored.start_study()
+        assert restored.study_progress is None
+        assert "different generation" in restored.study_status_label.text()
+        restored.study_seed.setValue(124)
+        restored.start_study()
         assert restored.study_key != key
         assert restored.study_progress is not None
         assert restored.study_progress.presented_ids == []
