@@ -48,14 +48,28 @@ def test_pinned_exercises_do_not_reverify_the_entire_tree(
     def unexpected_scan(*_args, **_kwargs):
         pytest.fail("A pinned exercise rescanned the publication")
 
+    # Exercise the stable-file path without relying on a wall-clock sleep.
+    monkeypatch.setattr(strategy_generation, "_version_is_stable", lambda _version: True)
+    original_hash = strategy_generation._sha256
+    manifest_hashes = []
+
+    def counted_hash(path, *args, **kwargs):
+        if path.name == strategy_generation.MANIFEST_NAME:
+            manifest_hashes.append(path)
+        return original_hash(path, *args, **kwargs)
+
+    monkeypatch.setattr(strategy_generation, "_sha256", counted_hash)
     monkeypatch.setattr(strategy_generation, "verify_generation", unexpected_scan)
     monkeypatch.setattr(strategy_generation, "_inventory", unexpected_scan)
     monkeypatch.setattr(strategy_generation, "validate_distributions", unexpected_scan)
     try:
+        assert provider.strategy(node, REFERENCE_HAND) == original
+        initial_hashes = len(manifest_hashes)
         for _ in range(25):
             assert provider.strategy(node, REFERENCE_HAND) == original
             question = panel.question_from_study_id(provider, item)
             assert question is not None and question.results == original
         generation.check_available()
+        assert len(manifest_hashes) == initial_hashes
     finally:
         sqlite_store.clear_stores()
