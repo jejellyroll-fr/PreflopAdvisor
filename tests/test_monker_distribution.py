@@ -150,7 +150,8 @@ def test_imported_manifest_cannot_bless_an_invalid_distribution(tmp_path):
 def test_distribution_validation_is_cached_by_content_and_preserves_line_endings(tmp_path, monkeypatch):
     source = setup_source(tmp_path)
     for path in source.glob("*.rng"):
-        path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes().replace(b"\n", b"\r\n"))
+        raw = path.read_bytes().replace(b"\r\n", b"\n")
+        path.write_bytes(b"\xef\xbb\xbf" + raw.replace(b"\n", b"\r\n"))
     monkeypatch.setattr(strategy_generation, "_VALIDATED_DISTRIBUTIONS", OrderedDict())
     original = strategy_generation.validate_distributions
     calls = []
