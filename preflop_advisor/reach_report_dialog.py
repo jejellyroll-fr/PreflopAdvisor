@@ -148,6 +148,16 @@ class ReachModel(QAbstractTableModel):
     def __init__(self, report: ReachReport, parent: QWidget) -> None:
         super().__init__(parent)
         self.report = report
+        self.reference: int | None = None
+
+    def set_reference(self, row: int | None) -> None:
+        if row is not None and not 0 <= row < len(self.report.rows):
+            raise ValueError("Invalid comparison reference")
+        self.reference = row
+        column = len(HEADERS) - 1
+        self.headerDataChanged.emit(Qt.Orientation.Horizontal, column, column)
+        if self.report.rows:
+            self.dataChanged.emit(self.index(0, column), self.index(len(self.report.rows) - 1, column), [DISPLAY, SORT])
 
     def rowCount(self, parent: QModelIndex | QPersistentModelIndex | None = None) -> int:
         return 0 if parent is not None and parent.isValid() else len(self.report.rows)
@@ -157,6 +167,8 @@ class ReachModel(QAbstractTableModel):
 
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = DISPLAY) -> Any:
         if role == DISPLAY and orientation == Qt.Orientation.Horizontal:
+            if section == len(HEADERS) - 1 and self.reference is not None:
+                return "Δ vs reference (pp)"
             return HEADERS[section]
         return None
 
@@ -164,7 +176,11 @@ class ReachModel(QAbstractTableModel):
         if not index.isValid() or role not in (DISPLAY, SORT):
             return None
         if index.column() == len(HEADERS) - 1:
-            deviation = self.report.deviation_pp(index.row())
+            if self.reference is None:
+                deviation = self.report.deviation_pp(index.row())
+            else:
+                deltas = self.report.reference_deltas(index.row(), self.reference)
+                deviation = max(abs(value) for _, value in deltas) if deltas is not None else None
             if role == SORT:
                 return -1.0 if deviation is None else deviation
             return "Unavailable" if deviation is None else f"{deviation:.2f}"
@@ -491,6 +507,16 @@ class ReachReportDialog(QDialog):
         self.inspect.setEnabled(False)
         self.inspect.clicked.connect(self.inspect_selected)
         buttons.addWidget(self.inspect)
+        self.use_reference = QPushButton("Use selected as reference")
+        self.use_reference.setAutoDefault(False)
+        self.use_reference.setEnabled(False)
+        self.use_reference.clicked.connect(self.set_selected_reference)
+        buttons.addWidget(self.use_reference)
+        self.clear_reference = QPushButton("Clear reference")
+        self.clear_reference.setAutoDefault(False)
+        self.clear_reference.setEnabled(False)
+        self.clear_reference.clicked.connect(self.clear_selected_reference)
+        buttons.addWidget(self.clear_reference)
         self.coverage = QPushButton("Coverage details")
         self.coverage.setAutoDefault(False)
         self.coverage.setEnabled(False)
@@ -535,6 +561,9 @@ class ReachReportDialog(QDialog):
         self.impact_summary = QLabel("No report loaded.")
         self.impact_summary.setWordWrap(True)
         layout.addWidget(self.impact_summary)
+        self.comparison = QLabel("Comparison uses the full report mean.")
+        self.comparison.setWordWrap(True)
+        layout.addWidget(self.comparison)
         self.detail = QTextEdit()
         self.detail.setReadOnly(True)
         self.detail.setPlaceholderText("Select a covered row to inspect its exact context and conditional EVs.")
@@ -565,6 +594,9 @@ class ReachReportDialog(QDialog):
         self.export.setEnabled(False)
         self.inspect.setEnabled(False)
         self.coverage.setEnabled(False)
+        self.use_reference.setEnabled(False)
+        self.clear_reference.setEnabled(False)
+        self.comparison.setText("Comparison uses the full report mean.")
         self.detail.clear()
         self.impact_summary.setText("No report loaded.")
         if old_proxy:
@@ -638,7 +670,7 @@ class ReachReportDialog(QDialog):
             f"{scope} · {comparison} · Exposure {summary.exposure:.6g}\n"
             f"Exposure-weighted frequencies {frequencies} · EV coverage {coverage}\n"
             f"Conditional EV over supplied EV rows ({utility}) {evs}. "
-            "Δ is the largest action difference from the full report mean, in percentage points."
+            "Δ is the largest absolute action difference from the comparison reference, in percentage points."
         )
 
     def _stop_summary(self) -> None:
@@ -784,11 +816,42 @@ class ReachReportDialog(QDialog):
         self._show_impact_summary(indices)
         self.inspect.setEnabled(len(indices) == 1 and self.inspect_job is None and self.export_job is None)
         self.export.setEnabled(bool(indices) and self.export_job is None and self.inspect_job is None)
+        self.use_reference.setEnabled(
+            bool(self.report and len(indices) == 1 and self.report.rows[indices[0]]["exposure"] > 0)
+        )
+        self._show_comparison(indices)
         if self.report and indices:
             row = self.report.rows[indices[0]]
             self.detail.setPlainText(json.dumps(row, indent=2, ensure_ascii=False))
         else:
             self.detail.clear()
+
+    def set_selected_reference(self) -> None:
+        indices = self.selected_indices()
+        if self.model and self.report and len(indices) == 1 and self.report.rows[indices[0]]["exposure"] > 0:
+            self.model.set_reference(indices[0])
+            self.clear_reference.setEnabled(True)
+            self._show_comparison(self.selected_indices())
+
+    def clear_selected_reference(self) -> None:
+        if self.model:
+            self.model.set_reference(None)
+        self.clear_reference.setEnabled(False)
+        self._show_comparison(self.selected_indices())
+
+    def _show_comparison(self, indices: list[int]) -> None:
+        if not self.report or not self.model or self.model.reference is None:
+            self.comparison.setText("Comparison uses the full report mean.")
+            return
+        reference = self.model.reference
+        row = self.report.rows[reference]
+        heading = f"Reference {row['id']} · {_board(row['identity']['board'])}"
+        if len(indices) != 1:
+            self.comparison.setText(heading)
+            return
+        deltas = self.report.reference_deltas(indices[0], reference)
+        changes = " / ".join(f"{action} {delta:+.2f} pp" for action, delta in deltas or ()) or "Unavailable"
+        self.comparison.setText(f"{heading}\nSelected row changes {changes}")
 
     def export_selected(self) -> None:
         indices = self.selected_indices()
