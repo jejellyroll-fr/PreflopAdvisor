@@ -52,44 +52,57 @@ def _unique_object(items: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _validate_study_projection(bundle: dict[str, Any]) -> None:
-    """Check the labels and units that the study will display."""
+def _check_units(bundle: dict[str, Any]) -> None:
     profile, rule = bundle["source_profile"], bundle["validated_rule"]
     units = profile.get("conditional_ev_units")
-    rows = bundle["evidence"]["rows"]
-    if units != rule.get("conditional_ev_units") or any(row.get("ev_units") != units for row in rows):
+    if units != rule.get("conditional_ev_units") or any(
+        row.get("ev_units") != units for row in bundle["evidence"]["rows"]
+    ):
         raise ValueError("Conditional EV units differ between profile, rule and evidence")
     if profile.get("conditional_ev_provenance_sha256") != rule.get("conditional_ev_provenance_sha256"):
         raise ValueError("Conditional EV provenance differs between profile and rule")
 
-    def order(row: dict[str, Any]) -> tuple[int, int]:
-        return int(row["row_index"]), int(row["hand_mask"], 0)
 
-    def loss(row: dict[str, Any]) -> float:
-        values = row["conditional_action_ev"]
-        return float(max(values) - sum(p * ev for p, ev in zip(row["action_probabilities"], values)))
+def _row_order(row: dict[str, Any]) -> tuple[int, int]:
+    return int(row["row_index"]), int(row["hand_mask"], 0)
 
-    def gap(row: dict[str, Any]) -> float:
-        values = sorted(row["conditional_action_ev"], reverse=True)
-        return float(values[0] - values[1])
 
-    def disagreement(row: dict[str, Any]) -> bool:
-        values, probs = row["conditional_action_ev"], row["action_probabilities"]
-        return bool(values.index(max(values)) != probs.index(max(probs)))
+def _loss_order(row: dict[str, Any]) -> tuple[float, int, int]:
+    values = row["conditional_action_ev"]
+    loss = max(values) - sum(p * ev for p, ev in zip(row["action_probabilities"], values))
+    return -float(loss), *_row_order(row)
 
+
+def _gap_order(row: dict[str, Any]) -> tuple[float, int, int]:
+    values = sorted(row["conditional_action_ev"], reverse=True)
+    return float(values[0] - values[1]), *_row_order(row)
+
+
+def _disagrees(row: dict[str, Any]) -> bool:
+    values, probs = row["conditional_action_ev"], row["action_probabilities"]
+    return bool(values.index(max(values)) != probs.index(max(probs)))
+
+
+def _expected_examples(bundle: dict[str, Any]) -> dict[str, Any]:
+    rows = bundle["evidence"]["rows"]
     complete = [row for row in rows if row["ev_status"] == "available"]
-    different = [row for row in complete if disagreement(row)]
-    expected = {
-        "high_reach": min(rows, key=lambda row: (-row["reach_weight"], *order(row))) if rows else None,
-        "high_local_loss": min(complete, key=lambda row: (-loss(row), *order(row))) if complete else None,
-        "near_indifference": min(complete, key=lambda row: (gap(row), *order(row)))
-        if complete and len(bundle["context"]["legal_actions"]) > 1
+    different = [row for row in complete if _disagrees(row)]
+    return {
+        "high_reach": min(rows, key=lambda row: (-row["reach_weight"], *_row_order(row)), default=None),
+        "high_local_loss": min(complete, key=_loss_order, default=None),
+        "near_indifference": min(complete, key=_gap_order, default=None)
+        if len(bundle["context"]["legal_actions"]) > 1
         else None,
-        "frequency_vs_ev_counterexample": max(different, key=lambda row: (row["reach_weight"], *order(row)))
-        if different
-        else None,
+        "frequency_vs_ev_counterexample": max(
+            different, key=lambda row: (row["reach_weight"], *_row_order(row)), default=None
+        ),
     }
-    for category, row in expected.items():
+
+
+def _validate_study_projection(bundle: dict[str, Any]) -> None:
+    """Check the labels and units that the study will display."""
+    _check_units(bundle)
+    for category, row in _expected_examples(bundle).items():
         selected = bundle["examples"][category]
         expected_ids = [row["evidence_id"]] if row is not None else []
         if [example["evidence_id"] for example in selected] != expected_ids:
