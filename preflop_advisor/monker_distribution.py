@@ -116,6 +116,19 @@ def _valid_hand(hand: str) -> bool:
     )
 
 
+def _parse_distribution_row(path: Path, line_number: int, hand: str, value_line: str) -> tuple[str, float]:
+    if not _valid_hand(hand):
+        raise DistributionError(f"{path.name}:{line_number}: invalid hand")
+    try:
+        key = normalize_monker_hand(hand)
+    except (IndexError, KeyError, ValueError) as error:
+        raise DistributionError(f"{path.name}:{line_number}: invalid hand {hand}") from error
+    values = parse_values(value_line, reject_non_finite=True)
+    if values is None or values[1] is None or not 0 <= values[0] <= 1:
+        raise DistributionError(f"{path.name}:{line_number + 1}: invalid frequency or missing EV for {hand}")
+    return key, values[0]
+
+
 def _rows(path: Path, expected_digest: str, cancelled: Callable[[], bool] | None) -> Iterator[tuple[str, float]]:
     digest = hashlib.sha256()
     # Preserve line endings and the optional BOM when hashing the exact bytes
@@ -134,16 +147,7 @@ def _rows(path: Path, expected_digest: str, cancelled: Callable[[], bool] | None
             value_line = source.readline()
             digest.update(value_line.encode("utf-8"))
             line_number += 1
-            if not _valid_hand(hand):
-                raise DistributionError(f"{path.name}:{line_number - 1}: invalid hand")
-            try:
-                key = normalize_monker_hand(hand)
-            except (IndexError, KeyError, ValueError) as error:
-                raise DistributionError(f"{path.name}:{line_number - 1}: invalid hand {hand}") from error
-            values = parse_values(value_line, reject_non_finite=True)
-            if values is None or values[1] is None or not 0 <= values[0] <= 1:
-                raise DistributionError(f"{path.name}:{line_number}: invalid frequency or missing EV for {hand}")
-            yield key, values[0]
+            yield _parse_distribution_row(path, line_number - 1, hand, value_line)
     if digest.hexdigest() != expected_digest:
         raise DistributionError(f"{path.name}: action bytes differ from the declared digest")
 
