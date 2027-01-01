@@ -44,6 +44,7 @@ import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby
+from pathlib import Path
 from threading import local
 from typing import Any
 
@@ -301,7 +302,18 @@ class CsvIndex:
         rebuilt = rebuild or self._stored_fingerprint() != wanted
         if rebuilt:
             self._build(files, wanted)
-        self._connect()
+        # Another importer can replace the shared index after the fingerprint
+        # check or build. Verify the connection itself before using any rows.
+        if self._connection is not None and not self._connection_matches(wanted):
+            self.close()
+        try:
+            self._connect()
+            if not self._connection_matches(wanted):
+                self.close()
+                raise CsvImportError("CSV index changed while opening it. Retry the import.")
+        except sqlite3.Error as error:
+            self.close()
+            raise CsvImportError(f"Could not open CSV index {self.db_path}: {error}") from error
         self._load_nodes()
         report = self._report(files, built=rebuilt)
         if rebuilt and not report.usable:
@@ -315,9 +327,17 @@ class CsvIndex:
         """Open the finished index for reading."""
         if self._connection is not None:
             return
-        self._connection = sqlite3.connect(self.db_path)
+        self._connection = sqlite3.connect(Path(self.db_path).resolve().as_uri() + "?mode=ro", uri=True)
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA query_only=ON")
+
+    def _connection_matches(self, wanted: str) -> bool:
+        """Check identity on the same connection that will serve strategy rows."""
+        try:
+            values = dict(self.connection.execute("SELECT key, value FROM meta WHERE key IN ('schema_version', 'fingerprint')"))
+        except sqlite3.Error:
+            return False
+        return values.get("schema_version") == SCHEMA_VERSION and values.get("fingerprint") == wanted
 
     def close(self) -> None:
         self._action_names.clear()
@@ -336,7 +356,7 @@ class CsvIndex:
         if not os.path.isfile(self.db_path):
             return None
         try:
-            connection = sqlite3.connect(self.db_path)
+            connection = sqlite3.connect(Path(self.db_path).resolve().as_uri() + "?mode=ro", uri=True)
             try:
                 stored = dict(connection.execute("SELECT key, value FROM meta"))
             finally:

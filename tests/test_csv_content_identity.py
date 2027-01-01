@@ -81,3 +81,52 @@ def test_transient_source_change_cannot_contaminate_snapshot(tmp_path, monkeypat
         assert index.strategy(node_id, "(3K)(4A)")[0].frequency == pytest.approx(0.6)
     finally:
         index.close()
+
+
+def test_concurrent_index_replacement_with_other_units_is_refused(tmp_path, monkeypatch):
+    write_table(tmp_path, rows=ROWS)
+    index = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+    connect = index._connect
+
+    def replace_before_open():
+        other = CsvIndex(str(tmp_path), chips_per_bb=200, ev_unit="bb")
+        other.ready()
+        other.close()
+        connect()
+
+    monkeypatch.setattr(index, "_connect", replace_before_open)
+    with pytest.raises(CsvImportError, match="changed while opening"):
+        index.ready()
+    assert index._connection is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows may prevent replacing an open SQLite file")
+def test_reopening_index_checks_existing_connection_identity(tmp_path):
+    source = Path(write_table(tmp_path, rows=ROWS))
+    index = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+    index.ready()
+    try:
+        _rewrite_same_stat(source)
+        other = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+        other.ready()
+        other.close()
+        report = index.ready()
+        assert not report.built
+        assert index.strategy(index.nodes[0].node_id, "(3K)(4A)")[0].frequency == pytest.approx(0.5)
+    finally:
+        index.close()
+
+
+def test_disappearing_index_is_not_created_by_reader(tmp_path, monkeypatch):
+    write_table(tmp_path, rows=ROWS)
+    index = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+    connect = index._connect
+
+    def remove_before_open():
+        Path(index.db_path).unlink()
+        connect()
+
+    monkeypatch.setattr(index, "_connect", remove_before_open)
+    with pytest.raises(CsvImportError, match="Could not open"):
+        index.ready()
+    assert not Path(index.db_path).exists()
