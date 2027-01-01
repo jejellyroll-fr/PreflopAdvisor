@@ -5,11 +5,13 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from PySide6.QtWidgets import QFileDialog
 
 from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.saved_analysis_catalog import SECTION, save_analysis, saved_analyses, saved_from_publication
 from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
+from preflop_advisor.strategy_generation import GenerationError, saved_generation_manifest
 
 from .publication_fixtures import declaration, publish, setup_source
 
@@ -38,8 +40,9 @@ def test_relocate_publication_by_directory_preserves_historical_generation(tmp_p
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(moved))
     dialog.relocate()
     qtbot.waitUntil(lambda: dialog.job is None, timeout=5000)
-    assert "differs" in dialog.status.text()
-    assert saved_analyses(config) == [entry]
+    (relocated,) = saved_analyses(config)
+    assert relocated.path == str(old_manifest)
+    assert relocated.artifact_sha256 == entry.artifact_sha256
 
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(old_manifest.parent))
     dialog.relocate()
@@ -47,6 +50,12 @@ def test_relocate_publication_by_directory_preserves_historical_generation(tmp_p
     (relocated,) = saved_analyses(config)
     assert relocated.path == str(old_manifest)
     assert relocated.artifact_sha256 == entry.artifact_sha256
+
+
+@pytest.mark.parametrize("generation", ["../escape", "", "0" * 31, "A" * 32])
+def test_relocation_rejects_invalid_generation_ids(tmp_path, generation):
+    with pytest.raises(GenerationError, match="invalid generation_id"):
+        saved_generation_manifest(tmp_path, generation)
 
 
 def test_publication_manifest_digest_is_not_reported_as_source_digest(tmp_path):

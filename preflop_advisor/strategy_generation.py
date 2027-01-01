@@ -601,6 +601,16 @@ def _generation_directory(root: Path, generation_id: str | None = None) -> Path:
     return directory
 
 
+def saved_generation_manifest(repository: str | os.PathLike[str], generation_id: str) -> Path:
+    """Locate a historical generation without changing the repository's CURRENT pointer."""
+    try:
+        if uuid.UUID(hex=generation_id).hex != generation_id:
+            raise ValueError()
+    except (ValueError, AttributeError) as error:
+        raise GenerationError("invalid generation_id") from error
+    return _generation_directory(Path(repository).resolve(), generation_id) / MANIFEST_NAME
+
+
 def publish_generation(
     source: str | os.PathLike[str],
     repository: str | os.PathLike[str],
