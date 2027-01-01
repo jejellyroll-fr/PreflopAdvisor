@@ -162,6 +162,46 @@ def test_reference_rejects_missing_fpdb_input_and_honors_cancellation(tmp_path):
     assert not (tmp_path / "reference.json").exists()
 
 
+@pytest.mark.parametrize("remove", [False, True])
+def test_reference_rejects_path_replacement_during_final_hash(tmp_path, monkeypatch, remove):
+    from preflop_advisor.reference_export import ReferenceSource
+
+    path = write_export(tmp_path, export_payload())
+    report = load_opportunities(path, NodeMatcher([]))
+    assert report.reference is not None
+    output = tmp_path / "reference.json"
+    output.write_text("previous", encoding="utf-8")
+    original = ReferenceSource.check_available
+    checks = 0
+
+    def check(source, cancelled=None):
+        nonlocal checks
+        if source.path == Path(path).absolute():
+            checks += 1
+            if checks == 2:
+                replaced = False
+
+                def replace_during_read():
+                    nonlocal replaced
+                    if not replaced:
+                        replaced = True
+                        if remove:
+                            source.path.unlink()
+                        else:
+                            replacement = tmp_path / "replacement.json"
+                            replacement.write_bytes(source.path.read_bytes())
+                            replacement.replace(source.path)
+                    return False
+
+                return original(source, replace_during_read)
+        return original(source, cancelled)
+
+    monkeypatch.setattr(ReferenceSource, "check_available", check)
+    with pytest.raises(ValueError, match="FPDB source (changed|unavailable)"):
+        write_reference(report.reference, output)
+    assert output.read_text(encoding="utf-8") == "previous"
+
+
 def test_export_refuses_a_document_that_does_not_match_the_manifest(tmp_path) -> None:
     document = export_payload()
     path = write_export(tmp_path, document)

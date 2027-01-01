@@ -45,6 +45,7 @@ class ReferenceSource:
         size = 0
         try:
             with self.path.open("rb") as source:
+                before = _source_version(os.fstat(source.fileno()))
                 while True:
                     if cancelled is not None and cancelled():
                         raise InterruptedError("frequency reference export cancelled")
@@ -55,12 +56,18 @@ class ReferenceSource:
                     if size > self.size:
                         break
                     digest.update(chunk)
+                after = _source_version(os.fstat(source.fileno()))
+            current = _source_version(self.path.stat())
         except InterruptedError:
             raise
         except OSError as error:
             raise ValueError("FPDB source unavailable. Reimport the opportunity export.") from error
-        if size != self.size or digest.hexdigest() != self.sha256:
+        if before != after or after != current or size != self.size or digest.hexdigest() != self.sha256:
             raise ValueError("FPDB source changed. Reimport the opportunity export.")
+
+
+def _source_version(stat: os.stat_result) -> tuple[int, int, int, int, int]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 @dataclass(frozen=True)
