@@ -457,6 +457,7 @@ class ReviewedTrainingSource:
 
     source_ids: tuple[str | None, ...]
     generation_identity: str | None
+    legacy_source_identity: str | None = None
 
 
 @dataclass(frozen=True)
@@ -471,6 +472,7 @@ class ReviewedDecision:
     score: Score | None = None
     #: The publication actually read for this decision, when one was pinned.
     generation_identity: str | None = None
+    legacy_source_identity: str | None = None
 
     @property
     def status(self) -> str:
@@ -1533,6 +1535,9 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
     selected_generations = {
         candidate.name: _generation_identity(candidate.provider) for candidate in matcher.candidates
     }
+    selected_legacy = {
+        candidate.name: getattr(candidate.provider, "review_identity", None) for candidate in matcher.candidates
+    }
     for decision in decisions:
         match = matcher.match(decision)
         mix: tuple[StrategyResult, ...] = ()
@@ -1585,6 +1590,7 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
                 best_ev=best_ev,
                 score=score,
                 generation_identity=generation_identity,
+                legacy_source_identity=selected_legacy.get(match.simulation) if match.matched else None,
             )
         )
     return reviewed

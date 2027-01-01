@@ -918,11 +918,12 @@ class HandReviewPanel(QWidget):
     def emit_reviewed_training(
         self, spots: list[Spot], simulation: str, source_ids: Sequence[str | None], entries: Sequence[ReviewedDecision]
     ) -> None:
-        identities = {entry.generation_identity for entry in entries}
+        identities = {(entry.generation_identity, entry.legacy_source_identity) for entry in entries}
         if len(identities) != 1:
             self.problems.setText("These decisions belong to different publications. Review them again.")
             return
-        source = ReviewedTrainingSource(tuple(source_ids), identities.pop())
+        generation, legacy = identities.pop()
+        source = ReviewedTrainingSource(tuple(source_ids), generation, legacy)
         self.trainRequested.emit(spots, simulation, source)
 
     @staticmethod

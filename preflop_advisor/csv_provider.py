@@ -735,6 +735,11 @@ class CsvStrategyProvider:
         self._diagnostics = local()
         self._config_seats(settings, int(tree_infos.get("plrs", 0) or 0))
         self._index_seats()
+        stored = self.index.connection.execute("SELECT value FROM meta WHERE key = 'fingerprint'").fetchone()
+        # A legacy CSV has no producer publication ID. This identity binds the
+        # opened index, its location and interpretation without claiming certification.
+        identity = repr((str(Path(folder).resolve()), stored[0] if stored else None, self.metadata()))
+        self.review_identity = "legacy-csv:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
     # ------------------------------------------------------------------
     # Seating
