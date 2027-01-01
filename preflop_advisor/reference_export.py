@@ -41,29 +41,33 @@ class ReferenceSource:
     sha256: str
 
     def check_available(self, cancelled: Callable[[], bool] | None = None) -> None:
-        digest = hashlib.sha256()
-        size = 0
         try:
-            with self.path.open("rb") as source:
-                before = _source_version(os.fstat(source.fileno()))
-                while True:
-                    if cancelled is not None and cancelled():
-                        raise InterruptedError("frequency reference export cancelled")
-                    chunk = source.read(min(1024 * 1024, self.size + 1 - size))
-                    if not chunk:
-                        break
-                    size += len(chunk)
-                    if size > self.size:
-                        break
-                    digest.update(chunk)
-                after = _source_version(os.fstat(source.fileno()))
-            current = _source_version(self.path.stat())
+            size, digest, stable = _source_digest(self.path, self.size, cancelled)
         except InterruptedError:
             raise
         except OSError as error:
             raise ValueError("FPDB source unavailable. Reimport the opportunity export.") from error
-        if before != after or after != current or size != self.size or digest.hexdigest() != self.sha256:
+        if not stable or size != self.size or digest != self.sha256:
             raise ValueError("FPDB source changed. Reimport the opportunity export.")
+
+
+def _source_digest(path: Path, limit: int, cancelled: Callable[[], bool] | None) -> tuple[int, str, bool]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as source:
+        before = _source_version(os.fstat(source.fileno()))
+        while True:
+            if cancelled is not None and cancelled():
+                raise InterruptedError("frequency reference export cancelled")
+            chunk = source.read(min(1024 * 1024, limit + 1 - size))
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > limit:
+                break
+            digest.update(chunk)
+        after = _source_version(os.fstat(source.fileno()))
+    return size, digest.hexdigest(), before == after == _source_version(path.stat())
 
 
 def _source_version(stat: os.stat_result) -> tuple[int, int, int, int, int]:
