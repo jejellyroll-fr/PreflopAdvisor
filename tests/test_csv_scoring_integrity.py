@@ -8,7 +8,7 @@ from preflop_advisor.csv_format import parse_frequency
 from preflop_advisor.node_explorer import NodeExplorer
 from preflop_advisor.sampler import difficulty
 from preflop_advisor.scoring import score_choice
-from preflop_advisor.strategy import Node
+from preflop_advisor.strategy import Node, read_strategy
 from preflop_advisor.trainer import Spot, gradable, grade
 from preflop_advisor.tree_reader import TreeReader
 
@@ -28,6 +28,15 @@ def _score(folder, rows):
     provider = provider_for(folder)
     results = provider.strategy(NODE, HAND)
     return results, score_choice(results, "Call", 100, legal_actions=provider.legal_actions(NODE))
+
+
+def test_rejected_only_hand_reports_refusal_without_inventing_rows(tmp_path):
+    write_table(tmp_path, rows=[_row(HAND, "call", "100%", "1"), _row(OTHER_COMBO, "fold", "101%", "0")])
+    provider = provider_for(tmp_path)
+    refused = read_strategy(provider, NODE, OTHER_COMBO)
+    assert not refused.results and refused.diagnostic.startswith("csv_source_row_unreadable:")
+    absent = read_strategy(provider, NODE, "2c3c4c5c")
+    assert not absent.results and absent.diagnostic is None
 
 
 def test_missing_ev_in_one_combo_is_not_averaged_away(tmp_path):
