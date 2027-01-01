@@ -372,6 +372,24 @@ class ReachExportJob(QThread):
             self.failed.emit(str(error))
 
 
+class ReachInspectJob(QThread):
+    verified = Signal()
+    failed = Signal(str)
+
+    def __init__(self, report: ReachReport, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.report = report
+
+    def run(self) -> None:
+        try:
+            if not self.report.unchanged(self.isInterruptionRequested):
+                self.failed.emit("Source changed. Reopen the report before inspecting a decision.")
+            elif not self.isInterruptionRequested():
+                self.verified.emit()
+        except InterruptedError:
+            pass
+
+
 class ReachSummaryJob(QThread):
     completed = Signal(object)
     failed = Signal(str)
@@ -401,6 +419,9 @@ class ReachReportDialog(QDialog):
         self.report: ReachReport | None = None
         self.job: ReachLoadJob | None = None
         self.export_job: ReachExportJob | None = None
+        self.inspect_job: ReachInspectJob | None = None
+        self._inspect_target: tuple[ReachReport, int] | None = None
+        self._inspect_cancelled = False
         self.summary_job: ReachSummaryJob | None = None
         self._summary_pending: tuple[ReachReport, list[int], str] | None = None
         self._summary_current = False
@@ -486,7 +507,7 @@ class ReachReportDialog(QDialog):
             self.load(path)
 
     def load(self, path: str) -> None:
-        if self.job is not None or self.export_job is not None:
+        if self.job is not None or self.export_job is not None or self.inspect_job is not None:
             return
         self._stop_summary()
         # A failed or cancelled replacement must not leave the previous report
@@ -614,7 +635,7 @@ class ReachReportDialog(QDialog):
         self._update_cancel()
 
     def _update_cancel(self) -> None:
-        jobs = (self.job, self.export_job, self.summary_job)
+        jobs = (self.job, self.export_job, self.summary_job, self.inspect_job)
         self.cancel.setEnabled(any(job is not None and not job.isInterruptionRequested() for job in jobs))
 
     def filter_changed(self, *_: Any) -> None:
@@ -652,13 +673,49 @@ class ReachReportDialog(QDialog):
 
     def inspect_row(self, index: QModelIndex) -> None:
         """Map the activated view index back to the pinned report before opening it."""
-        if self.report is None or self.proxy is None or not index.isValid():
+        if self.report is None or self.proxy is None or not index.isValid() or self.inspect_job is not None or self.export_job is not None:
             return
         source = self.proxy.mapToSource(index)
         if not source.isValid():
             return
-        ReachRowDialog(self.report, source.row(), self).exec()
-        self.table.setFocus()
+        self._inspect_target = self.report, source.row()
+        self._inspect_cancelled = False
+        self.inspect_job = ReachInspectJob(self.report, self)
+        self.inspect_job.verified.connect(self.inspect_verified)
+        self.inspect_job.failed.connect(self.inspect_failed)
+        self.inspect_job.finished.connect(self.inspect_finished)
+        self.open_button.setEnabled(False)
+        self.inspect.setEnabled(False)
+        self.export.setEnabled(False)
+        self.status.setText("Verifying source before inspection…")
+        self._update_cancel()
+        self.inspect_job.start()
+
+    def inspect_verified(self) -> None:
+        target = self._inspect_target
+        if self.inspect_job is None or self._inspect_cancelled or target is None:
+            return
+        report, row = target
+        if self.report is report:
+            self.status.setText("Source verified. Read-only inspection.")
+            ReachRowDialog(report, row, self).exec()
+            self.table.setFocus()
+
+    def inspect_failed(self, message: str) -> None:
+        if not self._inspect_cancelled:
+            self.status.setText(f"Inspection unavailable: {message}")
+
+    def inspect_finished(self) -> None:
+        if self.inspect_job:
+            if self._inspect_cancelled and self.status.text().startswith("Verifying source"):
+                self.status.setText("Inspection cancelled.")
+            self.inspect_job.deleteLater()
+            self.inspect_job = None
+        self._inspect_target = None
+        self.open_button.setEnabled(self.export_job is None and self.job is None)
+        self.inspect.setEnabled(len(self.selected_indices()) == 1 and self.export_job is None)
+        self.export.setEnabled(bool(self.selected_indices()) and self.export_job is None)
+        self._update_cancel()
 
     def inspect_selected(self) -> None:
         """Open the single selected row, preserving its sorted and filtered identity."""
@@ -669,8 +726,8 @@ class ReachReportDialog(QDialog):
     def selection_changed(self, *_: Any) -> None:
         indices = self.selected_indices()
         self._show_impact_summary(indices)
-        self.inspect.setEnabled(len(indices) == 1)
-        self.export.setEnabled(bool(indices) and self.export_job is None)
+        self.inspect.setEnabled(len(indices) == 1 and self.inspect_job is None and self.export_job is None)
+        self.export.setEnabled(bool(indices) and self.export_job is None and self.inspect_job is None)
         if self.report and indices:
             row = self.report.rows[indices[0]]
             self.detail.setPlainText(json.dumps(row, indent=2, ensure_ascii=False))
@@ -679,7 +736,7 @@ class ReachReportDialog(QDialog):
 
     def export_selected(self) -> None:
         indices = self.selected_indices()
-        if self.report is None or not indices or self.export_job is not None or self.job is not None:
+        if self.report is None or not indices or self.export_job is not None or self.job is not None or self.inspect_job is not None:
             return
         path, _ = QFileDialog.getSaveFileName(self, "Export selected rows", "reach-selection.json", "JSON (*.json)")
         if not path:
@@ -706,8 +763,9 @@ class ReachReportDialog(QDialog):
                 self.status.setText("Export cancelled.")
             self.export_job.deleteLater()
             self.export_job = None
-        self.open_button.setEnabled(True)
-        self.export.setEnabled(bool(self.selected_indices()))
+        self.open_button.setEnabled(self.inspect_job is None and self.job is None)
+        self.export.setEnabled(bool(self.selected_indices()) and self.inspect_job is None)
+        self.inspect.setEnabled(len(self.selected_indices()) == 1 and self.inspect_job is None)
         self._update_cancel()
 
     def show_coverage(self) -> None:
@@ -732,13 +790,16 @@ class ReachReportDialog(QDialog):
             self.job.requestInterruption()
         if self.export_job:
             self.export_job.requestInterruption()
+        if self.inspect_job:
+            self._inspect_cancelled = True
+            self.inspect_job.requestInterruption()
         if self.summary_job:
             self._stop_summary()
             self.impact_summary.setText("Summary cancelled.")
         self._update_cancel()
 
     def reject(self) -> None:
-        if self.job or self.export_job or self.summary_job:
+        if self.job or self.export_job or self.summary_job or self.inspect_job:
             self.cancel_operation()
             return
         super().reject()

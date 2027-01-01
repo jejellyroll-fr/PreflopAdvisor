@@ -26,6 +26,10 @@ ranks in a five-rank window to at least three. A flush change means the last
 card brings its suit to at least three board cards. These are descriptive
 board filters and do not establish strategy or equity.
 
+Opening a covered decision verifies the source digest in the background. If the
+file has changed, reopen the report to inspect the new revision. Cancelling
+verification leaves the current selection in place.
+
 Sort the `Δ vs report (pp)` column to find rows with the largest absolute
 action-frequency difference from the report's exposure-weighted mean. This is
 descriptive for the supplied rows and is unavailable for zero-exposure rows.

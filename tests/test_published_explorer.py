@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from preflop_advisor.published_explorer import EXPLORER_AVAILABLE, published_explorer
+from preflop_advisor.published_explorer import EXPLORER_AVAILABLE, explorer_availability, published_explorer
 from preflop_advisor.saved_analysis_catalog import saved_from_publication
 from preflop_advisor.strategy import node_for, provider_for
 from preflop_advisor.strategy_generation import GenerationError, pin_saved_generation, publish_generation
@@ -49,6 +49,23 @@ def test_saved_explorer_pins_selected_revision_after_current_changes(publication
     assert provider_for(other.tree, other.configs).strategy(node_for("SB", []), REFERENCE_HAND) != result
     assert provider.strategy(node_for("SB", []), REFERENCE_HAND) == result
     assert not list(generation.directory.glob("*.db"))
+
+
+def test_published_plo8_opens_without_relabeling_it_as_plo(publication, tree_configs):
+    source, repository, context = publication
+    publish(source, repository, context | {"game": "PLO8"})
+    entry = saved_from_publication(repository)
+    generation, manifest = pin_saved_generation(entry.path, entry.artifact_sha256)
+
+    legacy = replace(entry, evidence=entry.evidence | {"Explorer availability": "Unavailable: unsupported game PLO8"})
+    assert "Rescan" in legacy.explorer_unavailable_reason
+    rescanned = saved_from_publication(repository)
+    assert rescanned.explorer_unavailable_reason is None
+    assert explorer_availability(manifest) == EXPLORER_AVAILABLE
+    explorer = published_explorer(generation, manifest, tree_configs)
+    provider = provider_for(explorer.tree, explorer.configs)
+    assert provider.metadata().game == "PLO8"
+    assert provider.strategy(node_for("SB", []), REFERENCE_HAND)
 
 
 @pytest.mark.parametrize(

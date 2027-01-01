@@ -44,6 +44,7 @@ class ReachReport:
     sha256: str
     document: dict[str, Any]
     rows: tuple[dict[str, Any], ...]
+    selected_path: Path | None = None
 
     @cached_property
     def full_summary(self) -> ReachSummary:
@@ -74,6 +75,9 @@ class ReachReport:
 
     def unchanged(self, cancelled: Callable[[], bool] = lambda: False) -> bool:
         try:
+            selected = self.selected_path or self.path
+            if selected.resolve(strict=True) != self.path:
+                return False
             digest = hashlib.sha256()
             with self.path.open("rb") as source:
                 total = 0
@@ -89,7 +93,7 @@ class ReachReport:
                     digest.update(chunk)
             if cancelled():
                 raise InterruptedError()
-            return digest.hexdigest() == self.sha256
+            return digest.hexdigest() == self.sha256 and selected.resolve(strict=True) == self.path
         except InterruptedError:
             raise
         except OSError:
@@ -628,9 +632,12 @@ def _coverage_target(record: Any, mode: str, seen: set[Any], boards: set[Any]) -
 
 def load_reach_report(path: str | Path, cancelled: Callable[[], bool] = lambda: False) -> ReachReport:
     """Validate a producer report. Missing and excluded records remain visible."""
-    resolved, digest, document, mode = _read_document(path, cancelled)
+    selected = Path(path).absolute()
+    resolved, digest, document, mode = _read_document(selected, cancelled)
+    if selected.resolve(strict=True) != resolved:
+        raise ValueError("Report location changed while loading.")
     rows = document["rows"]
     seen, boards, context = _validate_rows(rows, mode, cancelled)
     censored, excluded = _validate_totals(document, rows, cancelled)
     _validate_coverage(document, mode, seen, boards, context, censored, excluded, cancelled)
-    return ReachReport(resolved, digest, document, tuple(rows))
+    return ReachReport(resolved, digest, document, tuple(rows), selected)

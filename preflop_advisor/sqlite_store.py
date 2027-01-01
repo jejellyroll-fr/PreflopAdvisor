@@ -391,9 +391,17 @@ def _check_generation_cache_path(database: Path) -> None:
     cache_root = database.parents[2]
     directories = (cache_root, database.parent.parent, database.parent)
     files = (database, Path(f"{database}.sha256"), database.parent / "build-lock.db")
-    sidecars = (Path(f"{file}{suffix}") for file in files for suffix in ("-journal", "-wal", "-shm"))
+    sidecars = tuple(Path(f"{file}{suffix}") for file in files for suffix in ("-journal", "-wal", "-shm"))
     if any(path.is_symlink() for path in (*directories, *files, *sidecars)):
         raise OSError("Published generation cache must not contain symbolic links")
+    # SQLite can recover or write a database through a hard link even when
+    # the cache path itself is outside the publication.
+    for path in (*files, *sidecars):
+        try:
+            if path.stat().st_nlink > 1:
+                raise OSError("Published generation cache must not contain hard links")
+        except FileNotFoundError:
+            continue
     if any(Path(f"{database}{suffix}").exists() for suffix in ("-journal", "-wal", "-shm")):
         raise OSError("Published generation cache has an active SQLite sidecar")
 

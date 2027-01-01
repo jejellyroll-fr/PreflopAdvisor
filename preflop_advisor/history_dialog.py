@@ -90,6 +90,10 @@ class HistoryDialog(QDialog):
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
 
+        self.attempt_summary = QLabel("")
+        self.attempt_summary.setWordWrap(True)
+        layout.addWidget(self.attempt_summary)
+
         breakdown = QHBoxLayout()
         breakdown.setSpacing(8)
         breakdown.addWidget(QLabel("Worst:"))
@@ -141,6 +145,16 @@ class HistoryDialog(QDialog):
         filters = self.filter()
         snapshot = self.history.snapshot(filters)
         self.summary.setText(self.describe(snapshot))
+        attempts = self.history.attempt_summary(filters)
+        if attempts.first_answers or attempts.repeat_answers:
+            first = "unavailable" if attempts.first_mean_loss is None else f"{attempts.first_mean_loss:.3f} bb"
+            repeat = "unavailable" if attempts.repeat_mean_loss is None else f"{attempts.repeat_mean_loss:.3f} bb"
+            self.attempt_summary.setText(
+                f"Verified contexts · First answers {attempts.first_answers} ({first} mean loss)"
+                f" · Repeats {attempts.repeat_answers} ({repeat} mean loss)"
+            )
+        else:
+            self.attempt_summary.setText("First/repeat comparison unavailable without verified context identities.")
         self.fill_worst(filters)
         self.fill_trend(filters)
         self.fill_recent(filters)
