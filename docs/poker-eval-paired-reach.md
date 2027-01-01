@@ -4,6 +4,11 @@ Open **Analytics → Inspect paired runouts…** and choose a `pe-paired-reach/v
 
 Each study uses its own board chance × conditional decision reach × exact bet probability. The inspector checks row identities, weighted aggregates, missing pairs, policy coverage and reported lock exposure. Conditional action EVs and independently sourced root EVs are displayed separately when available. Missing evidence remains unavailable. Reported lock status and EVs are descriptive and carry no solver certification or grading eligibility.
 
+
+## Saved analyses
+
+Index a paired JSON report from **Saved analyses** to keep its source digest, decision contexts, study identities, exposures and warnings in the local catalog. Inspect opens the paired viewer after verifying that the file still matches the indexed digest. If it changed, rescan to index the new revision. Earlier revisions remain listed. Relocation requires the same artifact bytes. Catalog entries remain descriptive and cannot enable economic grading or tree navigation.
+
 ## Fixture provenance
 
 The synthetic fixtures under `tests/fixtures/poker-eval/paired-reach-upstream/` were rendered by the upstream `research.runout_strategy_reports.paired` CLI in [poker-eval commit 100c0ce](https://github.com/jejellyroll-fr/poker-eval/commit/100c0ce138e24864c906ba71f0157c324b54b705). They exercise separate study weights and missing policy and excluded lock evidence. To regenerate from that checkout, run the following for each input file, replacing the output name as appropriate.

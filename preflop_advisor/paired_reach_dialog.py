@@ -245,15 +245,24 @@ class PairedJob(QThread):
     saved = Signal()
 
     def __init__(
-        self, parent: QWidget, path: str, report: PairedReachReport | None = None, indices: list[int] | None = None
+        self,
+        parent: QWidget,
+        path: str,
+        report: PairedReachReport | None = None,
+        indices: list[int] | None = None,
+        *,
+        expected_sha256: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.path, self.report, self.indices = path, report, indices or []
+        self.expected_sha256 = expected_sha256
 
     def run(self) -> None:
         try:
             if self.report is None:
                 result = load_paired_reach(self.path, self.isInterruptionRequested)
+                if self.expected_sha256 is not None and result.sha256 != self.expected_sha256:
+                    raise ValueError("Source changed since it was indexed. Rescan to index the new version.")
                 if not self.isInterruptionRequested():
                     self.loaded.emit(result)
             else:
@@ -359,7 +368,7 @@ class PairedReachDialog(QDialog):
         if path:
             self.load(path)
 
-    def load(self, path: str) -> None:
+    def load(self, path: str, *, expected_sha256: str | None = None) -> None:
         if self.job is not None:
             return
         self.table.setModel(None)
@@ -376,7 +385,7 @@ class PairedReachDialog(QDialog):
         self.export.setEnabled(False)
         self.summary.setText("Validating report…")
         self.detail.clear()
-        self.start_job(PairedJob(self, path))
+        self.start_job(PairedJob(self, path, expected_sha256=expected_sha256))
 
     def start_job(self, job: PairedJob) -> None:
         self.job = job
