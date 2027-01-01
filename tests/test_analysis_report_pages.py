@@ -77,8 +77,14 @@ def test_cancel_page_keeps_current_rows(qtbot, tmp_path, monkeypatch):
     catalog.start_scan(path, "index", None)
     qtbot.waitUntil(lambda: catalog.job is None, timeout=10000)
     (entry,) = saved_analyses(config)
-    preview = AnalysisPreview(first.rows, inspection.hand_mapping, inspection.weight_semantics_status,
-                              inspection.conditional_ev_units, inspection, first.next_offset)
+    preview = AnalysisPreview(
+        first.rows,
+        inspection.hand_mapping,
+        inspection.weight_semantics_status,
+        inspection.conditional_ev_units,
+        inspection,
+        first.next_offset,
+    )
     dialog = AnalysisPreviewDialog(entry, preview, catalog)
     started, release = threading.Event(), threading.Event()
     original = AnalysisInspection.read_page
