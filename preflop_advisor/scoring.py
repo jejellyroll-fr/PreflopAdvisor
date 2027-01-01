@@ -66,31 +66,44 @@ def strategy_issue(
 
 def _bound_declaration_issue(results: Sequence[StrategyResult], chips_per_bb: float | None) -> str:
     bounds = [result.ev_uncertainty for result in results]
-    if any(bound is not None and (not math.isfinite(bound) or bound < 0) for bound in bounds):
+    if any(not _valid_bound(bound) for bound in bounds):
         return "invalid_ev_uncertainty"
-    if any(bound is not None for bound in bounds):
-        if any(bound is None for bound in bounds):
-            return "incomplete_ev_uncertainty"
-        if chips_per_bb is None:
-            return "ev_uncertainty_unit_unverified"
+    supplied = sum(bound is not None for bound in bounds)
+    if 0 < supplied < len(bounds):
+        return "incomplete_ev_uncertainty"
+    if supplied and chips_per_bb is None:
+        return "ev_uncertainty_unit_unverified"
     return ""
+
+
+def _valid_bound(bound: float | None) -> bool:
+    return bound is None or (math.isfinite(bound) and bound >= 0)
 
 
 def _uncertainty_issue(results: Sequence[StrategyResult], chips_per_bb: float) -> str:
     """Abstain when declared absolute EV bounds cannot support a stable grade."""
     if not any(result.ev_uncertainty for result in results):
         return ""
-    intervals: list[tuple[float, float, float]] = []
-    for result in results:
-        if result.ev is None:
-            return "incomplete_or_nonfinite_ev"
-        center = result.ev / chips_per_bb
-        radius = (result.ev_uncertainty or 0) / chips_per_bb
-        low, high = center - radius, center + radius
-        if not math.isfinite(low) or not math.isfinite(high):
-            return "nonfinite_ev_uncertainty"
-        intervals.append((center, low, high))
-    best = max(range(len(intervals)), key=lambda index: intervals[index][0])
+    intervals = [_ev_interval(result, chips_per_bb) for result in results]
+    if any(interval is None for interval in intervals):
+        return "nonfinite_ev_uncertainty"
+    valid = [interval for interval in intervals if interval is not None]
+    best = max(range(len(valid)), key=lambda index: valid[index][0])
+    return _compare_ev_intervals(results, valid, best)
+
+
+def _ev_interval(result: StrategyResult, chips_per_bb: float) -> tuple[float, float, float] | None:
+    if result.ev is None:
+        return None
+    center = result.ev / chips_per_bb
+    radius = (result.ev_uncertainty or 0) / chips_per_bb
+    low, high = center - radius, center + radius
+    return (center, low, high) if math.isfinite(low) and math.isfinite(high) else None
+
+
+def _compare_ev_intervals(
+    results: Sequence[StrategyResult], intervals: list[tuple[float, float, float]], best: int
+) -> str:
     _, best_low, best_high = intervals[best]
     for index, (_, low, high) in enumerate(intervals):
         if index == best:
