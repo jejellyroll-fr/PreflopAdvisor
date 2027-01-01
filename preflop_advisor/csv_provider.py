@@ -41,6 +41,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby
+from threading import local
 from typing import Any
 
 from .csv_format import (
@@ -57,7 +58,7 @@ from .paths import resolve_range_folder
 from .scoring import distribution_issue
 from .settings import ConfigSource, normalize, seats_for
 from .sizings import Sizing
-from .strategy import EMPTY_NODE, Node, NodePath, SimulationMetadata, StrategyResult
+from .strategy import EMPTY_NODE, Node, NodePath, SimulationMetadata, StrategyRead, StrategyResult
 
 logger = logging.getLogger(__name__)
 
@@ -567,6 +568,9 @@ class CsvIndex:
         return list(self._action_names[node_id])
 
     def strategy(self, node_id: int, hand: str) -> tuple[StrategyResult, ...]:
+        return self.strategy_read(node_id, hand).results
+
+    def strategy_read(self, node_id: int, hand: str) -> StrategyRead:
         """One node's strategy for one hand, averaged over the rows of that hand's key.
 
         Averaged because an export may hold one row per suit combination: those are one hand
@@ -581,7 +585,7 @@ class CsvIndex:
             (node_id, hand),
         )
         refusal = self._hand_distribution_issue(node_id, hand)
-        return tuple(
+        results = tuple(
             StrategyResult(
                 action=str(row["action"]),
                 frequency=float(row["frequency"]),
@@ -591,6 +595,7 @@ class CsvIndex:
             )
             for row in rows
         )
+        return StrategyRead(results, refusal or None)
 
     def _hand_distribution_issue(self, node_id: int, hand: str) -> str:
         """Check each source hand before averaging it into a canonical hand class."""
@@ -645,6 +650,7 @@ class CsvStrategyProvider:
         self.tree_infos = tree_infos
         self.chips_per_bb = chips_per_bb_of(settings)
         self.index = CsvIndex(folder, _declared_columns(tree_infos), self.chips_per_bb, _ev_unit(settings))
+        self._diagnostics = local()
         self.report = self.index.ready()
         self._config_seats(settings, int(tree_infos.get("plrs", 0) or 0))
         self._index_seats()
@@ -762,11 +768,19 @@ class CsvStrategyProvider:
 
     def strategy(self, node: Node, hand: str) -> tuple[StrategyResult, ...]:
         """The node's whole strategy for one hand: every action, and what each is worth."""
+        self._diagnostics.reason = None
         resolved = self.resolve(node)
         node_id = None if resolved is None else self._node_id(resolved)
         if node_id is None:
             return EMPTY_NODE
-        return self.index.strategy(node_id, hand_key_of(hand))
+        reading = self.index.strategy_read(node_id, hand_key_of(hand))
+        self._diagnostics.reason = reading.diagnostic
+        return reading.results
+
+    @property
+    def last_diagnostic(self) -> str | None:
+        """Return the calling thread's refusal, including reads with no accepted rows."""
+        return getattr(self._diagnostics, "reason", None)
 
     def legal_actions(self, node: Node) -> tuple[str, ...]:
         """Every action the export declares at this node, regardless of one hand's rows."""

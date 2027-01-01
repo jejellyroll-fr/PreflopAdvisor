@@ -8,7 +8,7 @@ from preflop_advisor.csv_format import parse_frequency
 from preflop_advisor.node_explorer import NodeExplorer
 from preflop_advisor.sampler import difficulty
 from preflop_advisor.scoring import score_choice
-from preflop_advisor.strategy import Node
+from preflop_advisor.strategy import Node, read_strategy
 from preflop_advisor.trainer import Spot, gradable, grade
 from preflop_advisor.tree_reader import TreeReader
 
@@ -175,6 +175,34 @@ def test_advisor_keeps_complete_csv_distributions_visible(tmp_path):
     result = TreeReader(HAND, "SB", tree_of(tmp_path), READER).node_results([], "SB")
     assert len(result) == 2
     assert not result.diagnostic
+
+
+def test_unreadable_hand_without_accepted_rows_retains_diagnostic(tmp_path):
+    unreadable = "AcAdKhKs"
+    write_table(
+        tmp_path,
+        rows=[
+            _row(HAND, "call", "60", "1"),
+            _row(HAND, "fold", "40", "0"),
+            _row(unreadable, "call", "bad", "1"),
+        ],
+    )
+    provider = provider_for(tmp_path)
+    reading = read_strategy(provider, NODE, unreadable)
+    assert not reading.results
+    assert reading.diagnostic and reading.diagnostic.startswith("csv_source_row_unreadable:")
+    reader = TreeReader(unreadable, "SB", tree_of(tmp_path), READER)
+    assert reader.node_results([], "SB").diagnostic == reading.diagnostic
+    view = NodeExplorer(provider).describe(NODE, unreadable)
+    assert not view.gradable and any(reading.diagnostic in note for note in view.notes)
+    missing_node = Node("BB", [("SB", "Raise2.5bb")])
+    assert read_strategy(provider, missing_node, unreadable).diagnostic is None
+
+
+def test_genuinely_absent_csv_hand_has_no_refusal(tmp_path):
+    write_table(tmp_path, rows=[_row(HAND, "call", "60", "1"), _row(HAND, "fold", "40", "0")])
+    reading = read_strategy(provider_for(tmp_path), NODE, "AcAdKhKs")
+    assert not reading.results and reading.diagnostic is None
 
 
 def test_trainer_does_not_deal_a_refused_csv_distribution(tmp_path, qtbot, output_configs, monkeypatch):
