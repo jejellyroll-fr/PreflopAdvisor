@@ -1,5 +1,13 @@
 # Poker-eval reach reports
 
+For independent flop jobs, the **Any flop family** filter groups boards by
+rank and suit pattern. Suit names and card order are ignored. For example,
+two rainbow ace-king-queen flops share a family, while a two-tone version
+belongs to another family. The displayed suit groups are canonical and do not
+identify the original suits. Each row retains its own board and generation.
+The filter is disabled for shared-prefix reports, where the parent board is
+already fixed by the report contract.
+
 Analytics can open a `pe-reach-report/v1` JSON report produced by the offline
 `research.runout_strategy_reports` command in poker-eval. The saved analysis
 catalog also indexes these reports by their file digest and can reopen a

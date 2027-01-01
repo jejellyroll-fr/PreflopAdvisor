@@ -10,7 +10,7 @@ import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from fractions import Fraction
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 from sys import float_info
 from typing import Any
@@ -371,6 +371,18 @@ def board_changes(board: list[int]) -> tuple[str, ...]:
         tags.append("flush change")
 
     return _with_straight_change(tags, board, before)
+
+
+@lru_cache(maxsize=4096)
+def _flop_family(board: tuple[int, ...]) -> str:
+    ranks = "23456789TJQKA"
+    suits = [tuple(sorted((card % 13 for card in board if card // 13 == suit), reverse=True)) for suit in range(4)]
+    return " / ".join("".join(ranks[rank] for rank in suit) or "–" for suit in sorted(suits, reverse=True) if suit)
+
+
+def flop_family(board: list[int]) -> str:
+    """Identify a flop up to card order and suit permutation. Later streets are ignored."""
+    return _flop_family(tuple(sorted(board[:3])))
 
 
 def _with_straight_change(tags: list[str], board: list[int], before: list[int]) -> tuple[str, ...]:
