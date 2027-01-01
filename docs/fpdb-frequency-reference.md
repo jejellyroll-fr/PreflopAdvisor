@@ -79,6 +79,14 @@ passed against FPDB `80a41ce875c002d5b67e434277e575f30fb62fe0` on macOS arm64.
 Its rules and strategy are synthetic. Production adapter wiring and real
 strategy certification remain separate work.
 
+The [synthetic pilot replay](../tests/test_fpdb_pilot_replay.py) extends the
+three-spot fixture with explicitly synthetic EVs. It checks each decision's
+match and pricing counts, exact replay, resampling of a different holding,
+and persisted history scoped by source decision and publication. It also checks
+that later actions leave the earlier result unchanged and that a changed or
+missing publication is refused. The provider and EVs are test doubles.
+These checks do not certify a real solve or establish human learning outcomes.
+
 To run against a prepared FPDB checkout with its dependencies installed
 in a separate Python environment, set `FPDB_SOURCE` to the checkout and
 `FPDB_PYTHON` to that environment's Python executable.

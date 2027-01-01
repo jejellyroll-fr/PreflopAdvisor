@@ -22,8 +22,7 @@ from .test_hand_review import FakeSimulation, matcher_over
 from .test_observed_opportunities import write_export
 
 
-@pytest.fixture
-def three_spot_reference(tmp_path):
+def build_three_spot_reference(tmp_path, *, priced=False):
     document = json.loads(FIXTURE.read_text(encoding="utf-8"))
     for row in document["decisions"]:
         row["review"].update(tournament=False, rake_percent=5.0, rake_cap=3.0, rake_cap_unit="bb", rake_profile="test")
@@ -49,7 +48,9 @@ def three_spot_reference(tmp_path):
             probability = 0.6 if node.hero == "BB" else 0.8 if "Raise4" in legal else 0.2
             return tuple(
                 StrategyResult(
-                    action, probability if action == legal[0] else round(1 - probability, 2) if action == "Call" else 0
+                    action,
+                    probability if action == legal[0] else round(1 - probability, 2) if action == "Call" else 0,
+                    (100 if action == legal[0] else 50 if action == "Call" else 0) if priced else None,
                 )
                 for action in legal
             )
@@ -72,7 +73,12 @@ def three_spot_reference(tmp_path):
     response = report.reference.document()
     output = tmp_path / "reference.json"
     write_reference(report.reference, output)
-    return Path(path), output, response, provider.generation.identity
+    return Path(path), output, response, provider.generation.identity, report, provider, matcher
+
+
+@pytest.fixture
+def three_spot_reference(tmp_path):
+    return build_three_spot_reference(tmp_path)[:4]
 
 
 def test_three_spots_export_exact_complete_references(three_spot_reference):
