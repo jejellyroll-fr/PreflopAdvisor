@@ -54,7 +54,7 @@ from .saved_configuration_dialog import SavedConfigurationDialog
 from .saved_native_checkpoint import saved_from_checkpoint
 from .saved_native_turn import saved_from_native_turn
 from .settings import ConfigSource
-from .strategy_generation import MANIFEST_NAME, PinnedGeneration, pin_saved_generation
+from .strategy_generation import MANIFEST_NAME, pin_saved_generation
 from .trainer import Spot
 from .trainer_panel import TrainerPanel
 
@@ -546,8 +546,7 @@ class SavedAnalysisDialog(QDialog):
         dialog.setWindowTitle("Published strategy Explorer")
         dialog.resize(1050, 650)
         layout = QVBoxLayout(dialog)
-        generation = preview.tree.get("_pinned_generation")
-        can_train = isinstance(generation, PinnedGeneration) and generation.economic_eligible
+        can_train = preview.can_practice
         identity = QLabel(
             f"{'Practice available for eligible nodes' if can_train else 'Read only'} · Generation {preview.tree['table_key']}"
         )
@@ -565,12 +564,7 @@ class SavedAnalysisDialog(QDialog):
 
     def show_published_practice(self, preview: PublishedExplorer, spot: object) -> None:
         """Practice an eligible node using the same pinned publication as the Explorer."""
-        generation = preview.tree.get("_pinned_generation")
-        if (
-            not isinstance(generation, PinnedGeneration)
-            or not generation.economic_eligible
-            or not isinstance(spot, Spot)
-        ):
+        if not preview.can_practice or not isinstance(spot, Spot):
             return
         dialog = QDialog(self)
         dialog.setWindowTitle("Published strategy practice")

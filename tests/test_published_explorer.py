@@ -57,6 +57,10 @@ def test_published_plo8_opens_without_relabeling_it_as_plo(publication, tree_con
     entry = saved_from_publication(repository)
     generation, manifest = pin_saved_generation(entry.path, entry.artifact_sha256)
 
+    legacy = replace(entry, evidence=entry.evidence | {"Explorer availability": "Unavailable: unsupported game PLO8"})
+    assert "Rescan" in legacy.explorer_unavailable_reason
+    rescanned = saved_from_publication(repository)
+    assert rescanned.explorer_unavailable_reason is None
     assert explorer_availability(manifest) == EXPLORER_AVAILABLE
     explorer = published_explorer(generation, manifest, tree_configs)
     provider = provider_for(explorer.tree, explorer.configs)

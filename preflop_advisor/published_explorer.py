@@ -18,6 +18,15 @@ class PublishedExplorer:
     tree: dict[str, Any]
     configs: dict[str, Any]
 
+    @property
+    def can_practice(self) -> bool:
+        generation = self.tree.get("_pinned_generation")
+        return (
+            isinstance(generation, PinnedGeneration)
+            and generation.economic_eligible
+            and self.tree.get("game") != "PLO8"
+        )
+
 
 def _seat_order(context: dict[str, Any]) -> list[str]:
     seats = context.get("seat_order")
