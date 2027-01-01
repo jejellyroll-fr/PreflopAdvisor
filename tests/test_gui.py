@@ -3551,3 +3551,41 @@ def test_review_training_signal_rejects_a_different_publication(review, monkeypa
 
     assert window.trainer.question is None
     assert "publication changed" in window.trainer.spot_label.text()
+
+
+def test_review_error_filter_uses_only_priced_action_differences(review):
+    from preflop_advisor.scoring import Score
+
+    entries = review.review.decisions
+    entries[0] = replace(
+        entries[0],
+        match=replace(entries[0].match, status="exact", taken_action="Fold"),
+        score=Score(0.5, "Raise3", 1, 1.5),
+    )
+    entries[1] = replace(
+        entries[1],
+        match=replace(entries[1].match, status="exact", taken_action="Raise3"),
+        score=Score(0.2, "AllIn", 1, 1.2),
+    )
+    entries[2] = replace(
+        entries[2], match=replace(entries[2].match, taken_action="Call"), score=Score(None, None, None, None)
+    )
+    review.fill_filters()
+    for label, expected in (("Fold → Raise", entries[0]), ("Raise → Raise", entries[1])):
+        index = review.error_choice.findData(label)
+        assert index >= 0
+        review.error_choice.setCurrentIndex(index)
+        assert review.shown() == [expected]
+    assert entries[2].error_type is None
+    review.error_choice.setCurrentIndex(0)
+    assert len(review.shown()) == 3
+
+
+def test_review_generation_filter_includes_legacy_source_identity(review):
+    entries = review.review.decisions
+    entries[0] = replace(entries[0], generation_identity=None, legacy_source_identity="legacy-monker:abcdef01")
+    review.fill_filters()
+    index = review.generation_choice.findData("legacy-monker:abcdef01")
+    assert index >= 0
+    review.generation_choice.setCurrentIndex(index)
+    assert review.shown() == [entries[0]]

@@ -508,6 +508,27 @@ class ReviewedDecision:
         return max(scored, key=lambda result: result.ev or 0.0).action
 
     @property
+    def error_type(self) -> str | None:
+        """Describe the played and best action kinds only for a priced practice loss."""
+        loss = self.ev_loss_bb
+        if not self.match.matched or loss is None or loss < MIN_LOSS_BB:
+            return None
+        if not self.match.taken_action or not self.best_action:
+            return None
+
+        def action_kind(action: str) -> str:
+            kind = kind_of_action(action)
+            return "Raise" if kind in RAISE_KINDS else kind
+
+        played, best = action_kind(self.match.taken_action), action_kind(self.best_action)
+        if "Unknown" in (played, best):
+            return None
+        # A raise-to-raise loss is a sizing comparison between solver actions.
+        if played == best and (played != "Raise" or self.match.taken_action == self.best_action):
+            return None
+        return f"{played} → {best}"
+
+    @property
     def ev_loss_bb(self) -> float | None:
         """What the hero's action cost, in big blinds, or ``None`` when it cannot be said.
 
