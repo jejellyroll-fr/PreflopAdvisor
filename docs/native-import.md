@@ -441,6 +441,10 @@ opened. A rebuild reads private copies and checks the source inventory again
 before replacing the index. If the sources change during indexing, the previous
 index is retained and the import must be retried. This establishes index
 integrity for the copied tables without certifying a solver publication.
+The serving connection also checks that identity before reading. Physical card
+combinations are compared independently of card order. Duplicate combinations,
+impossible repeated cards and mixtures of class rows with physical rows for the
+same class are refused for scoring and frequency reference use.
 
 A save the reader refuses is answered with the reader's own reason -- the format version,
 the tree signature, the check that failed -- followed by those two paths. A folder of

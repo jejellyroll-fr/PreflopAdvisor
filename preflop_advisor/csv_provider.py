@@ -57,7 +57,7 @@ from .csv_format import (
     read_rows,
 )
 from .errors import CsvImportError, RangeFolderNotFound
-from .hand_convert_helper import hand_key_of
+from .hand_convert_helper import hand_key_of, looks_like_cards
 from .paths import resolve_range_folder
 from .scoring import distribution_issue
 from .settings import ConfigSource, normalize, seats_for
@@ -69,8 +69,8 @@ logger = logging.getLogger(__name__)
 #: The index of a CSV simulation, written beside the tables it indexes.
 DB_NAME = "preflop-csv.db"
 #: Bumped when the schema or the ingestion changes in a way that invalidates an earlier
-#: index. Version 5 binds the index to the bytes of its source tables.
-SCHEMA_VERSION = "5"
+#: index. Version 6 canonicalizes physical source hands before validation.
+SCHEMA_VERSION = "6"
 #: What a Monker export counts a big blind in, when the tree entry does not say. The CSV
 #: reader shares it: nothing about a table declares its chips, and converting a column of big
 #: blinds needs one number.
@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS strategies (
     node_id   INTEGER NOT NULL,
     hand      TEXT NOT NULL,   -- canonical key: "AhKs4h3s" is stored as "(3K)(4A)"
     raw_hand  TEXT NOT NULL,   -- source identity before collapsing suit combinations
+    source_identity TEXT NOT NULL, -- order-independent physical cards or a class key
     action    TEXT NOT NULL,
     frequency REAL NOT NULL,
     ev        REAL,            -- NULL where the export omitted it
@@ -234,6 +235,14 @@ class StoredNode:
     hero: str
     #: The line of play as the export spelled it, canonicalised to the provider's seats.
     path: tuple[tuple[str, str], ...]
+
+
+def _source_hand_identity(hand: str) -> str:
+    """Keep physical combinations distinct while ignoring their written order."""
+    if looks_like_cards(hand):
+        cards = [hand[i : i + 2] for i in range(0, len(hand), 2)]
+        return ("cards:" if len(set(cards)) == len(cards) else "invalid:") + "".join(sorted(cards))
+    return "class:" + hand_key_of(hand)
 
 
 def line_text(path: NodePath) -> str:
@@ -496,9 +505,18 @@ class CsvIndex:
             ordinal = ordinals.get(identity, 0)
             ordinals[identity] = ordinal + 1
             connection.execute(
-                "INSERT INTO strategies(node_id, hand, raw_hand, action, frequency, ev, ordinal) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (node_id, hand_key_of(row.hand), row.hand, row.action, row.frequency, row.ev, ordinal),
+                "INSERT INTO strategies(node_id, hand, raw_hand, source_identity, action, frequency, ev, ordinal) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    node_id,
+                    hand_key_of(row.hand),
+                    row.hand,
+                    _source_hand_identity(row.hand),
+                    row.action,
+                    row.frequency,
+                    row.ev,
+                    ordinal,
+                ),
             )
             connection.execute(
                 "INSERT OR IGNORE INTO actions(name, kind, sizing_kind, sizing_value) VALUES (?, ?, ?, ?)",
@@ -636,11 +654,18 @@ class CsvIndex:
             return f"csv_source_row_unreadable:{rejected['file']}:{rejected['line']}"
         expected = self.action_names(node_id)
         rows = self.connection.execute(
-            "SELECT raw_hand, action, frequency FROM strategies WHERE node_id = ? AND hand = ? "
-            "ORDER BY raw_hand, ordinal",
+            "SELECT source_identity, action, frequency FROM strategies WHERE node_id = ? AND hand = ? "
+            "ORDER BY source_identity, ordinal",
             (node_id, hand),
         )
-        for _, group in groupby(rows, key=lambda row: row["raw_hand"]):
+        kinds: set[str] = set()
+        for identity, group in groupby(rows, key=lambda row: row["source_identity"]):
+            kind = identity.partition(":")[0]
+            if kind == "invalid":
+                return "csv_source_hand_duplicate_cards"
+            kinds.add(kind)
+            if len(kinds) > 1:
+                return "csv_source_hand_mixed_identity"
             results = tuple(StrategyResult(str(row["action"]), float(row["frequency"])) for row in group)
             issue = distribution_issue(results, expected)
             if issue:
