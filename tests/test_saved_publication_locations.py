@@ -151,3 +151,22 @@ def test_copied_publications_and_relocation_keep_distinct_locations(tmp_path, qt
         (newer.path, newer.artifact_sha256),
         (str(moved / relative_manifest), first.artifact_sha256),
     }
+
+
+def test_relocate_renamed_manifest_uses_recorded_generation_id(tmp_path, qtbot):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "repository"
+    publish(source, repository, declaration(source))
+    entry = saved_from_publication(repository)
+    renamed = tmp_path / "standalone"
+    shutil.copytree(Path(entry.path).parent, renamed)
+    selected = replace(entry, path=str(renamed / Path(entry.path).name))
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    dialog = SavedAnalysisDialog(config, None)
+    qtbot.addWidget(dialog)
+    dialog.start_scan(str(repository), "relocate", selected)
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=5000)
+    assert dialog.status.text() == "Analysis indexed."
+    (relocated,) = saved_analyses(config)
+    assert relocated.path == entry.path
+    assert relocated.artifact_sha256 == entry.artifact_sha256
