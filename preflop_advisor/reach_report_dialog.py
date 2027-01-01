@@ -382,7 +382,9 @@ def _check_export_destination(report: ReachReport, destination: Path) -> None:
         raise ValueError("Choose a destination other than the source report.")
 
 
-def _write_reach_selection(report: ReachReport, path: str, indices: list[int], cancelled: Callable[[], bool]) -> None:
+def _write_reach_selection(
+    report: ReachReport, path: str, indices: list[int], cancelled: Callable[[], bool], reference: int | None = None
+) -> None:
     """Write atomically after checking the source, with cancellation before publication."""
     destination = Path(path)
     _check_export_destination(report, destination)
@@ -392,7 +394,7 @@ def _write_reach_selection(report: ReachReport, path: str, indices: list[int], c
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as out:
             temporary = out.name
-            _serialize_selection(out, report, indices, cancelled)
+            _serialize_selection(out, report, indices, cancelled, reference)
         if not report.unchanged(cancelled):
             raise ValueError("Source changed. Reopen the report before exporting.")
         if cancelled():
@@ -404,9 +406,11 @@ def _write_reach_selection(report: ReachReport, path: str, indices: list[int], c
             Path(temporary).unlink(missing_ok=True)
 
 
-def _serialize_selection(output: Any, report: ReachReport, indices: list[int], cancelled: Callable[[], bool]) -> None:
+def _serialize_selection(
+    output: Any, report: ReachReport, indices: list[int], cancelled: Callable[[], bool], reference: int | None = None
+) -> None:
     encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=2)
-    for index, chunk in enumerate(encoder.iterencode(report.selection(indices, cancelled))):
+    for index, chunk in enumerate(encoder.iterencode(report.selection(indices, cancelled, reference=reference))):
         if index % 1024 == 0 and cancelled():
             raise InterruptedError()
         output.write(chunk)
@@ -416,13 +420,16 @@ class ReachExportJob(QThread):
     completed = Signal()
     failed = Signal(str)
 
-    def __init__(self, report: ReachReport, path: str, indices: list[int], parent: QWidget) -> None:
+    def __init__(
+        self, report: ReachReport, path: str, indices: list[int], parent: QWidget, reference: int | None = None
+    ) -> None:
         super().__init__(parent)
         self.report, self.path, self.indices = report, path, indices
+        self.reference = reference
 
     def run(self) -> None:
         try:
-            _write_reach_selection(self.report, self.path, self.indices, self.isInterruptionRequested)
+            _write_reach_selection(self.report, self.path, self.indices, self.isInterruptionRequested, self.reference)
             self.completed.emit()
         except InterruptedError:
             pass
@@ -866,7 +873,8 @@ class ReachReportDialog(QDialog):
         path, _ = QFileDialog.getSaveFileName(self, "Export selected rows", "reach-selection.json", "JSON (*.json)")
         if not path:
             return
-        self.export_job = ReachExportJob(self.report, path, indices, self)
+        reference = self.model.reference if self.model else None
+        self.export_job = ReachExportJob(self.report, path, indices, self, reference)
         self.export_job.completed.connect(self.export_completed)
         self.export_job.failed.connect(self.export_failed)
         self.export_job.finished.connect(self.export_finished)

@@ -15,6 +15,11 @@ signed changes for each action. The reference stays fixed through sorting and
 filtering and resets when a report is loaded. Zero-exposure rows have no delta.
 **Clear reference** restores comparison against the full report mean. These
 display comparisons do not change the exported source rows or certify them.
+When a reference is selected, the selection export also includes a
+`comparison` object with the original reference row and signed
+`action_deltas_pp` for each selected row. The reference may be outside the
+selection. Changes are unavailable for zero-exposure rows. The comparison is
+descriptive and retains the source report SHA-256.
 
 Analytics can open a `pe-reach-report/v1` JSON report produced by the offline
 `research.runout_strategy_reports` command in poker-eval. The saved analysis

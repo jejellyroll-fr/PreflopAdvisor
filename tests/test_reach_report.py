@@ -1000,3 +1000,44 @@ def test_reference_selection_survives_sort_and_filter_but_resets_on_load(tmp_pat
     qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
     assert dialog.model is not None and dialog.model.reference is None
     assert not dialog.clear_reference.isEnabled()
+
+
+def test_selection_exports_comparison_reference_and_signed_changes(tmp_path):
+    from preflop_advisor.reach_report_dialog import _write_reach_selection
+
+    report = load_reach_report(GOLDEN)
+    output = tmp_path / "comparison.json"
+    _write_reach_selection(report, str(output), [1, 1], lambda: False, reference=0)
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["source_sha256"] == report.sha256
+    assert [row["id"] for row in document["rows"]] == ["b"]
+    assert document["comparison"]["reference_row"]["id"] == "a"
+    assert document["comparison"]["selected_changes"][0]["action_deltas_pp"] == pytest.approx(
+        {"check": -60, "bet:1pot": 60}
+    )
+    assert "comparison" not in report.selection([1])
+    previous = output.read_bytes()
+    with pytest.raises(ValueError, match="index"):
+        _write_reach_selection(report, str(output), [1], lambda: False, reference=-1)
+    assert output.read_bytes() == previous
+
+
+def test_comparison_export_captures_ui_reference(tmp_path, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert dialog.model is not None and dialog.proxy is not None
+    selection = dialog.table.selectionModel()
+    flags = QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows
+    selection.select(dialog.proxy.mapFromSource(dialog.model.index(0, 0)), flags)
+    dialog.use_reference.click()
+    selection.select(dialog.proxy.mapFromSource(dialog.model.index(1, 0)), flags)
+    output = tmp_path / "comparison.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(output), ""))
+    dialog.export_selected()
+    qtbot.waitUntil(lambda: dialog.export_job is None, timeout=5000)
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["comparison"]["reference_row"]["id"] == "a"
+    assert document["comparison"]["selected_changes"][0]["id"] == "b"

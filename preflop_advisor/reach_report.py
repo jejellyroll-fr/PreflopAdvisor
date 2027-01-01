@@ -112,13 +112,15 @@ class ReachReport:
         except OSError:
             return False
 
-    def selection(self, indices: list[int], cancelled: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+    def selection(
+        self, indices: list[int], cancelled: Callable[[], bool] = lambda: False, *, reference: int | None = None
+    ) -> dict[str, Any]:
         """Preserve producer assumptions and original identities in a local selection."""
         selected = list(
             dict.fromkeys(_source_index(index, len(self.rows)) for index in _checked_rows(indices, cancelled))
         )
         summary = self.summary(selected, cancelled)
-        return {
+        document = {
             "schema": SELECTION_SCHEMA,
             "source_sha256": self.sha256,
             "source_schema": SCHEMA,
@@ -133,6 +135,22 @@ class ReachReport:
             },
             "certified": False,
         }
+        if reference is not None:
+            document["comparison"] = self._selection_comparison(selected, reference, cancelled)
+
+        return document
+
+    def _selection_comparison(
+        self, selected: list[int], reference: int, cancelled: Callable[[], bool]
+    ) -> dict[str, Any]:
+        baseline = self.rows[_source_index(reference, len(self.rows))]
+        if baseline["exposure"] <= 0:
+            raise ValueError("comparison reference must have positive exposure")
+        changes = []
+        for index in _checked_rows(selected, cancelled):
+            deltas = self.reference_deltas(index, reference)
+            changes.append({"id": self.rows[index]["id"], "action_deltas_pp": dict(deltas) if deltas else None})
+        return {"reference_row": baseline, "selected_changes": changes}
 
 
 def _weighted_frequencies(
