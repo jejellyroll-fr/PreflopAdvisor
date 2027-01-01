@@ -210,12 +210,45 @@ order. Feedback remains hidden during baseline and delayed assessment.
 The shared delay begins after the last arm finishes training. Reopen the study
 with the same seed, budget and baseline setting to resume it.
 
-This export is still incomplete for the pilot v2 contract. Participant and
-scenario metadata, application environment metadata and independent evidence
-references remain to be implemented.
-The export is marked `pilot_v2_complete=false`. Delayed mixed-strategy
+The raw export remains incomplete for the pilot v2 contract and is marked
+`pilot_v2_complete=false`. Delayed mixed-strategy
 fidelity requires repeated choices for the same item and is unavailable for a
 single presentation.
+An operator can convert the raw export with a separately prepared preflight
+manifest. Preserve that manifest before collecting answers. It must use the
+v2 schema above, include `environment` with `app_commit`, `os`, `python`, and
+`qt`, and identify the same publication as the study. In `context`, set
+`artifact_id` to the generation ID, `source_hash` to the publication manifest
+digest, `source_id` to the recorded source, and `context_id` to the pinned
+context ID. Supply `variant=PLO4`, `players=6`, and `seat_order` in action
+order, plus the actual `effective_stack`, blinds, antes and rake.
+
+Each manifest item must use the exact saved `item_id`, its canonical hand
+`family_id`, `split`, `scenario_id`, `position`, `hero_hand`, `legal_actions`,
+`effective_stack`, and `action_prefix` (the compact JSON array of seat/action
+pairs from the item ID). For complete exports also supply the verified
+`source_node_id` and `pot`, and `open_size` for BB versus BTN open. Check the
+actual source node, stack, pot and sizing against the preflight protocol.
+Optional item `evidence` may contain `frequency_id` and `frequency`, or
+`ev_id` and `ev`, with vectors matching the captured references, and a
+`reach_id` for a separately verified reach claim. Omit claims without supporting
+evidence. The converter checks consistency, and cannot certify these claims.
+
+Convert to a **new** directory with the following command. Without `--complete`,
+the result is explicitly partial. Use `--complete` only after a real run and
+preflight review. The converter derives assignment and timing from captured
+events and validates the resulting manifest and rows before writing.
+
+```sh
+uv run python scripts/export_trainer_pilot.py --study study.json \
+  --manifest preflight.json --output pilot-export --complete
+uv run python scripts/validate_trainer_pilot.py \
+  --manifest pilot-export/manifest.json --responses pilot-export/responses.csv
+```
+
+This offline conversion does not supply missing source metadata or evidence,
+and does not establish that a human pilot has taken place. Selection rationales
+are not captured in the current raw presentation format.
 The `scripts/validate_trainer_pilot.py` validator checks an operator-assembled
 manifest and item-level CSV; it does not create that export or enable scoring.
 The synthetic rehearsal validates the data contract and gates only, not the
