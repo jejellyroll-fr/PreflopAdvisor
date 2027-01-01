@@ -5,6 +5,9 @@ Open **Analytics → Inspect paired runouts…** and choose a `pe-paired-reach/v
 Each study uses its own board chance × conditional decision reach × exact bet probability. The inspector checks row identities, weighted aggregates, missing pairs, policy coverage and reported lock exposure. Conditional action EVs and independently sourced root EVs are displayed separately when available. Missing evidence remains unavailable. Reported lock status and EVs are descriptive and carry no solver certification or grading eligibility.
 
 
+
+The **Policy TV** column compares the two supplied conditional action distributions using total variation, half the sum of absolute probability differences. Sort by this column or filter by a minimum distance. The decision detail shows scenario minus baseline for each action in percentage points. Missing vectors make the comparison unavailable. The distance is unweighted and does not measure EV loss or account for differences in study exposure.
+
 ## Saved analyses
 
 Index a paired JSON report from **Saved analyses** to keep its source digest, decision contexts, study identities, exposures and warnings in the local catalog. Inspect opens the paired viewer after verifying that the file still matches the indexed digest. If it changed, rescan to index the new revision. Earlier revisions remain listed. Relocation requires the same artifact bytes. Catalog entries remain descriptive and cannot enable economic grading or tree navigation.

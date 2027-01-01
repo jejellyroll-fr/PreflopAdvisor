@@ -33,12 +33,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .paired_reach import PairedReachReport, load_paired_reach
+from .paired_reach import PairedReachReport, load_paired_reach, paired_policy_deltas, paired_policy_distance
 from .reach_report import _read_report_bytes, board_changes
 from .reach_report_dialog import _board, _line
 from .strategy_generation import require_output_outside_publications
 
-HEADERS = ("Board", "Actor", "Line", "Baseline exposure", "Scenario exposure", "Baseline lock", "Scenario lock")
+HEADERS = (
+    "Board",
+    "Actor",
+    "Line",
+    "Baseline exposure",
+    "Scenario exposure",
+    "Baseline lock",
+    "Scenario lock",
+    "Policy TV",
+)
 
 
 def _exposure(evidence: dict[str, Any] | None) -> float | None:
@@ -57,6 +66,7 @@ def _cells(row: dict[str, Any]) -> tuple[Any, ...]:
         _exposure(row.get("scenario")),
         (row.get("baseline") or {}).get("lock", "Missing"),
         (row.get("scenario") or {}).get("lock", "Missing"),
+        paired_policy_distance(row),
     )
 
 
@@ -96,6 +106,15 @@ def paired_decision_detail(report: PairedReachReport, index: int) -> str:
     ]
     for study in ("baseline", "scenario"):
         lines.append(_study_detail(study.title(), document[study], row.get(study), key["actions"], document["utility"]))
+    deltas = paired_policy_deltas(row)
+    if deltas is None:
+        lines.append("Policy comparison unavailable. Both frequency vectors are required.")
+    else:
+        distance = paired_policy_distance(row)
+        lines.append(
+            f"Policy total variation {distance:.1%} · scenario minus baseline (percentage points)\n"
+            + " · ".join(f"{action} {delta * 100:+.1f}" for action, delta in zip(key["actions"], deltas, strict=True))
+        )
     return "\n\n".join(lines)
 
 
@@ -141,9 +160,13 @@ class PairedFilter(QSortFilterProxyModel):
         self.change = ""
         self.family: tuple[Any, ...] | None = None
         self.search_text = ""
+        self.distance: float | None = None
 
-    def update_filters(self, actor: int | None, change: str, search: str, family: tuple[Any, ...] | None) -> None:
+    def update_filters(
+        self, actor: int | None, change: str, search: str, family: tuple[Any, ...] | None, distance: float | None = None
+    ) -> None:
         self.actor, self.change, self.search_text, self.family = actor, change, search.casefold(), family
+        self.distance = distance
         self.invalidateFilter()
 
     def _matches_context(self, key: dict[str, Any]) -> bool:
@@ -167,6 +190,13 @@ class PairedFilter(QSortFilterProxyModel):
             return False
         if self.change and self.change not in board_changes(key["board"]):
             return False
+        if self.distance is not None:
+            distance = paired_policy_distance(record)
+            if self.distance < 0:
+                if distance is not None:
+                    return False
+            elif distance is None or distance + 1e-12 < self.distance:
+                return False
         return self._matches_search(record)
 
 
@@ -302,7 +332,7 @@ class PairedReachDialog(QDialog):
         self.model: PairedModel | None = None
         self.proxy: PairedFilter | None = None
         self.family: tuple[Any, ...] | None = None
-        self.previous_filters: tuple[int, str, int] | None = None
+        self.previous_filters: tuple[int, str, int, int] | None = None
         self.focused_index: int | None = None
         layout = QVBoxLayout(self)
         buttons = QHBoxLayout()
@@ -333,15 +363,20 @@ class PairedReachDialog(QDialog):
         self.change.addItem("All board changes", "")
         for change in ("paired board", "paired", "overcard", "flush change", "straight change"):
             self.change.addItem(change, change)
+        self.distance = QComboBox()
+        self.distance.addItem("All policy differences", None)
+        for label, value in (("TV ≥ 10%", 0.1), ("TV ≥ 25%", 0.25), ("TV ≥ 50%", 0.5), ("TV unavailable", -1.0)):
+            self.distance.addItem(label, value)
         self.actor.currentIndexChanged.connect(self.filter_changed)
         self.change.currentIndexChanged.connect(self.filter_changed)
+        self.distance.currentIndexChanged.connect(self.filter_changed)
         self.focus = QPushButton("Focus board family")
         self.focus.setEnabled(False)
         self.focus.clicked.connect(self.focus_family)
         self.back = QPushButton("Back to previous view")
         self.back.setEnabled(False)
         self.back.clicked.connect(self.leave_family)
-        for widget in (self.actor, self.change, self.focus, self.back):
+        for widget in (self.actor, self.change, self.distance, self.focus, self.back):
             filters.addWidget(widget)
         layout.addLayout(filters)
         self.family_label = QLabel("")
@@ -443,7 +478,11 @@ class PairedReachDialog(QDialog):
     def filter_changed(self, *_: Any) -> None:
         if self.proxy:
             self.proxy.update_filters(
-                self.actor.currentData(), self.change.currentData(), self.search.text(), self.family
+                self.actor.currentData(),
+                self.change.currentData(),
+                self.search.text(),
+                self.family,
+                self.distance.currentData(),
             )
 
     def focus_family(self) -> None:
@@ -451,11 +490,17 @@ class PairedReachDialog(QDialog):
         if self.report is None or len(indices) != 1 or self.family is not None:
             return
         key = self.report.rows[indices[0]]["key"]
-        self.previous_filters = (self.actor.currentIndex(), self.search.text(), self.change.currentIndex())
+        self.previous_filters = (
+            self.actor.currentIndex(),
+            self.search.text(),
+            self.change.currentIndex(),
+            self.distance.currentIndex(),
+        )
         self.family = _family_key(key)
         self.focused_index = indices[0]
         self.actor.setCurrentIndex(0)
         self.change.setCurrentIndex(0)
+        self.distance.setCurrentIndex(0)
         self.search.clear()
         self.filter_changed()
         self.family_label.setText(f"River family · turn board {_board(key['board'][:4])} · actor {key['actor']}")
@@ -475,9 +520,10 @@ class PairedReachDialog(QDialog):
         previous = self.previous_filters
         self.family = self.previous_filters = None
         if previous is not None:
-            actor, search, change = previous
+            actor, search, change, distance = previous
             self.actor.setCurrentIndex(actor)
             self.change.setCurrentIndex(change)
+            self.distance.setCurrentIndex(distance)
             self.search.setText(search)
         self.filter_changed()
         self.family_label.clear()
