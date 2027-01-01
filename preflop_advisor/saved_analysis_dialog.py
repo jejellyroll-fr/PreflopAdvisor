@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -385,6 +385,8 @@ class SavedAnalysisDialog(QDialog):
         self.refresh()
 
     def refresh(self) -> None:
+        selected = self.selected()
+        selected_key = selected.key if selected else None
         catalog = saved_analyses(self.config)
         entries = filter_analyses(catalog, self.filters, self.search.text())
         labels = analysis_filter_fields(catalog)
@@ -393,28 +395,40 @@ class SavedAnalysisDialog(QDialog):
             or "No structured filters"
         )
         self.entries = {entry.key: entry for entry in entries}
-        self.table.setSortingEnabled(False)
-        self.table.setRowCount(len(entries))
-        for row, entry in enumerate(entries):
-            dimensions = ", ".join(
-                f"{key}={value}" for key, value in entry.dimensions.items() if not key.endswith("_hash")
-            )
-            for column, value in enumerate(
-                (
-                    dimensions,
-                    entry.artifact_scope,
-                    entry.artifact_sha256[:16],
-                    "Unknown"
-                    if entry.kind in {"published strategy generation", NATIVE_CHECKPOINT_KIND}
-                    else f"{entry.rows} / {entry.rows_with_ev}",
-                    entry.location_status,
-                    entry.path,
+        with QSignalBlocker(self.table):
+            self.table.clearSelection()
+            self.table.setCurrentCell(-1, -1)
+            self.table.setSortingEnabled(False)
+            self.table.setRowCount(len(entries))
+            for row, entry in enumerate(entries):
+                dimensions = ", ".join(
+                    f"{key}={value}" for key, value in entry.dimensions.items() if not key.endswith("_hash")
                 )
-            ):
-                item = QTableWidgetItem(str(value))
-                item.setData(Qt.ItemDataRole.UserRole, entry.key)
-                self.table.setItem(row, column, item)
-        self.table.setSortingEnabled(True)
+                for column, value in enumerate(
+                    (
+                        dimensions,
+                        entry.artifact_scope,
+                        entry.artifact_sha256[:16],
+                        "Unknown"
+                        if entry.kind in {"published strategy generation", NATIVE_CHECKPOINT_KIND}
+                        else f"{entry.rows} / {entry.rows_with_ev}",
+                        entry.location_status,
+                        entry.path,
+                    )
+                ):
+                    item = QTableWidgetItem(str(value))
+                    item.setData(Qt.ItemDataRole.UserRole, entry.key)
+                    self.table.setItem(row, column, item)
+            self.table.setSortingEnabled(True)
+            self.table.clearSelection()
+            self.table.setCurrentCell(-1, -1)
+            if selected_key in self.entries:
+                for row in range(self.table.rowCount()):
+                    item = self.table.item(row, 0)
+                    if item and item.data(Qt.ItemDataRole.UserRole) == selected_key:
+                        self.table.selectRow(row)
+                        break
+        self.selection_changed()
 
     def selected(self) -> SavedAnalysis | None:
         items = self.table.selectedItems()
