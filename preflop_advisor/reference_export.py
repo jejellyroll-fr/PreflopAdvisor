@@ -69,7 +69,9 @@ def _source_digest(path: Path, limit: int, cancelled: Callable[[], bool] | None)
                 break
             digest.update(chunk)
         after_stat = os.fstat(source.fileno())
-    stable = size <= limit and read_is_current(path, path_before, before_stat, after_stat, digest.hexdigest(), cancelled)
+    stable = size <= limit and read_is_current(
+        path, path_before, before_stat, after_stat, digest.hexdigest(), cancelled
+    )
     return size, digest.hexdigest(), stable
 
 

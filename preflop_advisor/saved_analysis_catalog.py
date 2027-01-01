@@ -349,9 +349,8 @@ def _verified_location(
                 raise ValueError("Analysis file exceeds the size limit")
             digest.update(chunk)
         after = os.fstat(source.fileno())
-    if (
-        digest.hexdigest() != expected_digest
-        or not read_is_current(path, path_before, before, after, digest.hexdigest(), cancelled)
+    if digest.hexdigest() != expected_digest or not read_is_current(
+        path, path_before, before, after, digest.hexdigest(), cancelled
     ):
         raise ValueError("Analysis file changed during indexing; rescan the file")
     return path_before
