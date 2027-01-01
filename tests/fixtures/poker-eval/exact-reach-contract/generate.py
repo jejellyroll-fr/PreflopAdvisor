@@ -3,6 +3,7 @@
 Usage: python generate.py /absolute/path/to/pe-solution-report
 The binary solution and external game are artificial contract inputs, not a solve.
 """
+
 import hashlib
 import struct
 import subprocess
@@ -23,15 +24,24 @@ def generate(root, tool):
         + struct.pack("<QIHH", 3, 2, 32768, 32767)
     )
     roles = (
-        "canonical_game", "game_tree", "frozen_policy", "ordered_history",
-        "seat_state", "pot_commitments_stacks", "rules", "payoff", "rake",
-        "antes", "legal_actions", "range_provenance", "chance_provenance",
+        "canonical_game",
+        "game_tree",
+        "frozen_policy",
+        "ordered_history",
+        "seat_state",
+        "pot_commitments_stacks",
+        "rules",
+        "payoff",
+        "rake",
+        "antes",
+        "legal_actions",
+        "range_provenance",
+        "chance_provenance",
     )
     root_context = digest(b"synthetic PLO4 root context")
     context = digest(b"synthetic PLO4 target context")
     hashes = {}
-    manifest = ["schema\tpe-strategy-context-artifacts/v1\n",
-                "decision_context_hash\trole\tartifact_path\n"]
+    manifest = ["schema\tpe-strategy-context-artifacts/v1\n", "decision_context_hash\trole\tartifact_path\n"]
     for role in roles:
         name = f"context-{role}.bin"
         content = solution.read_bytes() if role == "frozen_policy" else role.encode()
@@ -51,8 +61,8 @@ def generate(root, tool):
     values.extend(hashes[role] for role in roles)
     root_values = [root_context, *values[1:]]
     (root / "contexts.csv").write_text(
-        "schema,pe-strategy-context/v1\n" + columns + "\n" + ",".join(root_values) + "\n"
-        + ",".join(values) + "\n", encoding="utf-8"
+        "schema,pe-strategy-context/v1\n" + columns + "\n" + ",".join(root_values) + "\n" + ",".join(values) + "\n",
+        encoding="utf-8",
     )
     header = "key,street,board,weight,flop,runout,actions,context_id,policy_hash,tree_hash\n"
     suffix = f"flop,2c3c4c,1.0,2c3c4c,,fold|call,{context},{hashes['frozen_policy']},{hashes['game_tree']}\n"
@@ -71,12 +81,28 @@ def generate(root, tool):
         "node\t5\tterminal\nnode\t6\tterminal\nnode\t7\tterminal\nnode\t8\tterminal\n"
     )
     (root / "reach-game.tsv").write_text(game, encoding="utf-8")
-    subprocess.run([
-        str(tool.resolve()), "--solution", "solution.pe_sol", "--metadata", "metadata.csv",
-        "--contexts", "contexts.csv", "--context-artifacts", "context-artifacts.tsv",
-        "--reach-game", "reach-game.tsv", "--analysis-context", context,
-        "--analysis-jsonl", "analysis.jsonl",
-    ], cwd=root, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(
+        [
+            str(tool.resolve()),
+            "--solution",
+            "solution.pe_sol",
+            "--metadata",
+            "metadata.csv",
+            "--contexts",
+            "contexts.csv",
+            "--context-artifacts",
+            "context-artifacts.tsv",
+            "--reach-game",
+            "reach-game.tsv",
+            "--analysis-context",
+            context,
+            "--analysis-jsonl",
+            "analysis.jsonl",
+        ],
+        cwd=root,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
 
 
 if __name__ == "__main__":

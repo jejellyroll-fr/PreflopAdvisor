@@ -1,4 +1,5 @@
 """Real producer replay of a bounded synthetic PLO4 native-format contract."""
+
 import os
 import shutil
 from pathlib import Path
@@ -18,9 +19,7 @@ def test_synthetic_plo4_reach_rows_and_missing_ev_remain_distinct():
     assert inspection.context_artifacts_verified
     assert [int(row.hand_id, 16).bit_count() for row in rows] == [4, 4]
     assert [row.reach_weight for row in rows] == pytest.approx([0.25 * root_call, 0.75 * root_call])
-    assert [{a.descriptor: a.probability for a in row.actions}["call"] for row in rows] == pytest.approx(
-        [0, root_call]
-    )
+    assert [{a.descriptor: a.probability for a in row.actions}["call"] for row in rows] == pytest.approx([0, root_call])
     summary = inspection.weighted_summary()
     assert summary.weighted_action_probabilities is None
     assert summary.weighted_ev_coverage is None
