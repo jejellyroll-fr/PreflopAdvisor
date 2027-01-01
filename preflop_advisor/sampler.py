@@ -225,7 +225,7 @@ class TrackRecord:
         weight is looked up under exactly the key the answer was filed under.
         """
         if self.by == "node":
-            return node_identity(node_for(question.spot.hero, list(question.spot.line)))
+            return node_identity(question.node or node_for(question.spot.hero, list(question.spot.line)))
         if self.by == "position":
             return question.spot.hero
         if self.by == "family":

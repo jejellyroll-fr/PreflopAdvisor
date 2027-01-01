@@ -355,6 +355,19 @@ def test_the_modes_that_say_they_read_the_history_are_the_ones_that_do():
     assert set(HISTORY_MODES) == {"weakness", "rare", "frequency-recall"}
 
 
+def test_history_weight_uses_the_resolved_node_for_scores_and_explanations():
+    from dataclasses import replace
+
+    candidate = question(line=[("SB", "Raise")])
+    resolved = node_for("BB", [("SB", "RaisePot")])
+    candidate = replace(candidate, node=resolved)
+    key = node_identity(resolved)
+    record = TrackRecord(losses={}, hands={}, frequency_scores={key: (1, 2.0)})
+    assert record.key_of(candidate) == key
+    assert weight_of("frequency-recall", candidate, CHIPS_PER_BB, record) == 3.0
+    assert key in explain_weighting("frequency-recall", candidate, CHIPS_PER_BB, record)
+
+
 def test_frequency_recall_uses_only_scored_estimates_in_the_selected_context(history):
     costly = question(line=THREE_BET)
     clean = question(line=SINGLE_RAISE)
