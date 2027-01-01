@@ -17,6 +17,7 @@ from .paired_reach import PairedReachReport
 from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
 from .preflop_ev_diagnostics import MAX_BYTES as MAX_PREFLOP_EV_BYTES
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
+from .published_explorer import EXPLORER_AVAILABLE, explorer_availability
 from .reach_report import MAX_BYTES, ReachReport
 from .strategy_generation import (
     MANIFEST_NAME,
@@ -130,6 +131,19 @@ class SavedAnalysis:
         if self.kind == NATIVE_TURN_KIND:
             return self._native_manifest_status()
         return "available"
+
+    @property
+    def explorer_unavailable_reason(self) -> str | None:
+        """Return why this indexed entry cannot currently open in Explorer."""
+        if self.kind != "published strategy generation":
+            return "Select a published strategy generation."
+        availability = self.evidence.get("Explorer availability")
+        if availability != EXPLORER_AVAILABLE:
+            return str(availability) if availability else "Rescan to verify Explorer context."
+        status = self.location_status
+        if status != "available":
+            return f"Publication location {status}. Rescan or relocate to verify it."
+        return None
 
     def _native_manifest_status(self) -> str:
         path = self.evidence.get("Native manifest path")
@@ -627,6 +641,7 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
                 else {}
             ),
             "Strategy certification": "Not independently certified",
+            "Explorer availability": explorer_availability(manifest),
             "Economic grading": (
                 "Requires a complete source declaration and compatible tree"
                 if publication_economic_context_complete(manifest["context"])

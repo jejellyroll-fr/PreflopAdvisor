@@ -422,13 +422,17 @@ class SavedAnalysisDialog(QDialog):
     def selection_changed(self) -> None:
         entry = self.selected()
         self.details.setPlainText(entry.details() if entry else "")
-        self.explore.setEnabled(
-            self.tree_reader_configs is not None and entry is not None and entry.kind == "published strategy generation"
+        reason = entry.explorer_unavailable_reason if entry else "Select a published strategy generation."
+        self.explore.setEnabled(self.tree_reader_configs is not None and entry is not None and reason is None)
+        self.explore.setToolTip(
+            "Explorer configuration unavailable."
+            if self.tree_reader_configs is None
+            else reason or "Open the selected published generation read only."
         )
 
     def open_explorer(self) -> None:
         entry = self.selected()
-        if entry and entry.kind == "published strategy generation" and self.tree_reader_configs is not None:
+        if entry and self.tree_reader_configs is not None and entry.explorer_unavailable_reason is None:
             self.start_scan(entry.path, "explore", entry)
 
     def index_file(self) -> None:

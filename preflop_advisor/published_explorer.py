@@ -9,6 +9,8 @@ from typing import Any
 from .settings import ConfigSource, normalize
 from .strategy_generation import PinnedGeneration
 
+EXPLORER_AVAILABLE = "Available (read only)"
+
 
 @dataclass(frozen=True)
 class PublishedExplorer:
@@ -59,15 +61,30 @@ def _declared_ante(context: dict[str, Any]) -> float | None:
     return ante
 
 
-def published_explorer(
-    generation: PinnedGeneration, manifest: dict[str, Any], configs: ConfigSource
-) -> PublishedExplorer:
-    """Use only declared table dimensions and EV units for a saved publication."""
+def _explorer_context(manifest: dict[str, Any]) -> tuple[str, list[str], float, float, float | None]:
+    """Validate the same declared context for indexing and opening."""
     game, seats = _declared_table(manifest)
     context = manifest["context"]
     stack = _positive_dimension(context, "stack_bb")
     chips = _positive_dimension(context, "chips_per_bb")
     ante = _declared_ante(context)
+    return game, seats, stack, chips, ante
+
+
+def explorer_availability(manifest: dict[str, Any]) -> str:
+    """Describe whether the manifest supports read-only navigation."""
+    try:
+        _explorer_context(manifest)
+    except ValueError as exc:
+        return f"Unavailable: {exc}"
+    return EXPLORER_AVAILABLE
+
+
+def published_explorer(
+    generation: PinnedGeneration, manifest: dict[str, Any], configs: ConfigSource
+) -> PublishedExplorer:
+    """Use only declared table dimensions and EV units for a saved publication."""
+    game, seats, stack, chips, ante = _explorer_context(manifest)
     settings = normalize(configs)
     settings.update(
         positions=",".join(reversed(seats)),

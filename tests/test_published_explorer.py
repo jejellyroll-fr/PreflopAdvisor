@@ -1,8 +1,9 @@
 import hashlib
+from dataclasses import replace
 
 import pytest
 
-from preflop_advisor.published_explorer import published_explorer
+from preflop_advisor.published_explorer import EXPLORER_AVAILABLE, published_explorer
 from preflop_advisor.saved_analysis_catalog import saved_from_publication
 from preflop_advisor.strategy import node_for, provider_for
 from preflop_advisor.strategy_generation import GenerationError, pin_saved_generation, publish_generation
@@ -114,3 +115,67 @@ def test_catalog_opens_only_the_selected_publication_read_only(publication, tmp_
     dialog.open_explorer()
     qtbot.waitUntil(lambda: dialog.job is None, timeout=5000)
     assert opened == [True]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"seat_order": None},
+        {"seat_order": ["BB", "SB"]},
+        {"chips_per_bb": None},
+        {"stack_bb": -1},
+        {"ante_bb": -1},
+        {"game": "unknown"},
+    ],
+)
+def test_catalog_keeps_unsupported_publications_inspectable_without_explorer(
+    publication, tmp_path, tree_configs, qtbot, monkeypatch, changes
+):
+    from preflop_advisor.config_store import LayeredConfig
+    from preflop_advisor.saved_analysis_catalog import save_analysis
+    from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
+
+    source, repository, context = publication
+    publish(source, repository, {**context, **changes})
+    entry = saved_from_publication(repository)
+    assert str(entry.evidence["Explorer availability"]).startswith("Unavailable:")
+    assert entry.explorer_unavailable_reason
+    assert entry.location_status == "available"
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    save_analysis(config, entry)
+    dialog = SavedAnalysisDialog(config, None, tree_reader_configs=tree_configs)
+    qtbot.addWidget(dialog)
+    dialog.table.selectRow(0)
+    assert not dialog.explore.isEnabled()
+    assert "Unavailable:" in dialog.explore.toolTip()
+    monkeypatch.setattr(dialog, "start_scan", lambda *args: pytest.fail("Unexpected Explorer scan"))
+    dialog.open_explorer()
+    assert dialog.selected() == entry
+
+
+def test_catalog_requires_rescan_for_legacy_or_changed_publications(
+    publication, tmp_path, tree_configs, qtbot, monkeypatch
+):
+    from pathlib import Path
+
+    from preflop_advisor.config_store import LayeredConfig
+    from preflop_advisor.saved_analysis_catalog import save_analysis
+    from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
+
+    _, repository, _ = publication
+    entry = saved_from_publication(repository)
+    assert entry.evidence["Explorer availability"] == EXPLORER_AVAILABLE
+    legacy = replace(entry, evidence={k: v for k, v in entry.evidence.items() if k != "Explorer availability"})
+    assert "Rescan" in legacy.explorer_unavailable_reason
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    save_analysis(config, entry)
+    dialog = SavedAnalysisDialog(config, None, tree_reader_configs=tree_configs)
+    qtbot.addWidget(dialog)
+    dialog.table.selectRow(0)
+    assert dialog.explore.isEnabled()
+    path = Path(entry.path)
+    path.write_text(path.read_text(encoding="utf-8") + " ", encoding="utf-8")
+    dialog.selection_changed()
+    assert not dialog.explore.isEnabled()
+    monkeypatch.setattr(dialog, "start_scan", lambda *args: pytest.fail("Unexpected Explorer scan"))
+    dialog.open_explorer()
