@@ -21,10 +21,13 @@ When a reference is selected, the selection export also includes a
 selection. Changes are unavailable for zero-exposure rows. The comparison is
 descriptive and retains the source report SHA-256.
 
-Analytics can open a `pe-reach-report/v1` JSON report produced by the offline
+Analytics and the Explorer's **Inspect runout report** button can open a
+`pe-reach-report/v1` JSON report produced by the offline
 `research.runout_strategy_reports` command in poker-eval. The saved analysis
 catalog also indexes these reports by their file digest and can reopen a
 specific revision. Existing JSONL analysis remains supported.
+Closing the report viewer returns to the Explorer's existing tree selection.
+The report viewer never replaces that tree or enables training from a report.
 
 The reader distinguishes next cards, ordered turn/river runouts and independent
 flop jobs. It checks ordered cards, action identities, generation consistency

@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 from . import theme
 from .errors import PreflopAdvisorError
 from .node_explorer import NodeExplorer, NodeView, action_label
+from .reach_report_dialog import ReachReportDialog
 from .settings import ConfigSource
 from .strategy import Node, provider_for
 from .trainer import Spot
@@ -74,6 +75,11 @@ class NodeExplorerPanel(QWidget):
         self.heading = QLabel(EMPTY_STATE)
         self.heading.setFont(QFont(theme.FONT_FAMILY, 14, QFont.Weight.Bold))
         layout.addWidget(self.heading)
+
+        report_button = QPushButton("Inspect runout report")
+        report_button.setToolTip("Open a local read-only poker-eval runout report.")
+        report_button.clicked.connect(self.open_runout_report)
+        layout.addWidget(report_button, alignment=Qt.AlignmentFlag.AlignLeft)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.tree = QTreeWidget()
@@ -117,6 +123,10 @@ class NodeExplorerPanel(QWidget):
         self.splitter.addWidget(self.detail)
         self.splitter.setStretchFactor(1, 1)
         layout.addWidget(self.splitter, stretch=1)
+
+    def open_runout_report(self) -> None:
+        """Inspect reports independently of the currently selected strategy tree."""
+        ReachReportDialog(self).exec()
 
     # ------------------------------------------------------------------
     # Building the tree
