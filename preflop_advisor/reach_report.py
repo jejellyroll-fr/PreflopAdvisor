@@ -49,6 +49,13 @@ class ReachReport:
     def full_summary(self) -> ReachSummary:
         return _summarize_rows(self.rows)
 
+    def prepare_summary(self, cancelled: Callable[[], bool]) -> None:
+        """Populate the cached summary in a cancellable background job."""
+        if cancelled():
+            raise InterruptedError()
+        if "full_summary" not in self.__dict__:
+            self.__dict__["full_summary"] = _summarize_rows(self.rows, cancelled)
+
     def summary(self, indices: list[int] | None = None) -> ReachSummary:
         """Summarize selected rows using exposure, retaining partial EV coverage."""
         if indices is None:
@@ -109,51 +116,60 @@ class ReachReport:
 
 
 def _weighted_frequencies(
-    rows: list[dict[str, Any]], actions: list[str], exposure: float
+    rows: list[dict[str, Any]], actions: list[str], exposure: float, cancelled: Callable[[], bool]
 ) -> tuple[tuple[str, float], ...]:
     return tuple(
-        (action, _finite_sum(row["exposure"] / exposure * row["frequencies"][i] for row in rows))
+        (
+            action,
+            _finite_sum(row["exposure"] / exposure * row["frequencies"][i] for row in _checked_rows(rows, cancelled)),
+        )
         for i, action in enumerate(actions)
     )
 
 
-def _summarize_rows(rows: tuple[dict[str, Any], ...]) -> ReachSummary:
-    positive = [row for row in rows if row["exposure"] > 0]
-    exposure = _finite_sum(row["exposure"] for row in positive)
+def _summarize_rows(rows: tuple[dict[str, Any], ...], cancelled: Callable[[], bool] = lambda: False) -> ReachSummary:
+    positive = [row for row in _checked_rows(rows, cancelled) if row["exposure"] > 0]
+    exposure = _finite_sum(row["exposure"] for row in _checked_rows(positive, cancelled))
     if not exposure:
         return ReachSummary(0.0, None, None, None)
     actions = positive[0]["identity"]["actions"]
-    frequencies = _weighted_frequencies(positive, actions, exposure)
-    ev_mass, evs = _weighted_evs(positive, actions)
+    frequencies = _weighted_frequencies(positive, actions, exposure, cancelled)
+    ev_mass, evs = _weighted_evs(positive, actions, cancelled)
     return ReachSummary(exposure, frequencies, ev_mass / exposure, evs)
 
 
-def _weighted_evs(rows: list[dict[str, Any]], actions: list[str]) -> tuple[float, tuple[tuple[str, float], ...] | None]:
-    priced = [row for row in rows if row.get("ev") is not None]
-    ev_mass = _finite_sum(row["exposure"] for row in priced)
+def _weighted_evs(
+    rows: list[dict[str, Any]], actions: list[str], cancelled: Callable[[], bool]
+) -> tuple[float, tuple[tuple[str, float], ...] | None]:
+    priced = [row for row in _checked_rows(rows, cancelled) if row.get("ev") is not None]
+    ev_mass = _finite_sum(row["exposure"] for row in _checked_rows(priced, cancelled))
     if not ev_mass:
         return 0.0, None
-    evs = tuple((action, _weighted_ev(priced, i, ev_mass)) for i, action in enumerate(actions))
+    evs = tuple((action, _weighted_ev(priced, i, ev_mass, cancelled)) for i, action in enumerate(actions))
     return ev_mass, evs
 
 
-def _weighted_ev(rows: list[dict[str, Any]], index: int, exposure: float) -> float:
+def _weighted_ev(rows: list[dict[str, Any]], index: int, exposure: float, cancelled: Callable[[], bool]) -> float:
     """Use exact arithmetic when cancellation or float limits threaten the mean."""
-    scale = max(abs(row["ev"][index]) for row in rows)
+    scale = max(abs(row["ev"][index]) for row in _checked_rows(rows, cancelled))
     if not scale:
         return 0.0
     try:
-        mean = _finite_sum(row["exposure"] / exposure * row["ev"][index] for row in rows)
+        mean = _finite_sum(row["exposure"] / exposure * row["ev"][index] for row in _checked_rows(rows, cancelled))
     except ValueError:
-        return _exact_weighted_ev(rows, index)
+        return _exact_weighted_ev(rows, index, cancelled)
     if abs(mean) <= scale * 1e-5 or scale >= float_info.max / 2:
-        return _exact_weighted_ev(rows, index)
+        return _exact_weighted_ev(rows, index, cancelled)
     return mean
 
 
-def _exact_weighted_ev(rows: list[dict[str, Any]], index: int) -> float:
-    numerator = sum((Fraction(row["exposure"]) * Fraction(row["ev"][index]) for row in rows), Fraction())
-    denominator = sum((Fraction(row["exposure"]) for row in rows), Fraction())
+def _exact_weighted_ev(
+    rows: list[dict[str, Any]], index: int, cancelled: Callable[[], bool] = lambda: False
+) -> float:
+    numerator = sum(
+        (Fraction(row["exposure"]) * Fraction(row["ev"][index]) for row in _checked_rows(rows, cancelled)), Fraction()
+    )
+    denominator = sum((Fraction(row["exposure"]) for row in _checked_rows(rows, cancelled)), Fraction())
     return float(numerator / denominator)
 
 
@@ -173,6 +189,10 @@ def _is_finite_number(value: Any) -> bool:
         return math.isfinite(value)
     except OverflowError:
         return False
+
+
+def _is_probability(value: Any) -> bool:
+    return _is_finite_number(value) and 0 <= value <= 1
 
 
 def _finite_sum(values: Iterable[float]) -> float:
@@ -443,22 +463,33 @@ def _register_target(
     boards.add(board_key)
 
 
-def _validate_totals(document: dict[str, Any], rows: list[Any]) -> tuple[float, dict[str, Any]]:
+def _checked_rows(rows: Iterable[Any], cancelled: Callable[[], bool]) -> Iterable[Any]:
+    for row in rows:
+        if cancelled():
+            raise InterruptedError()
+        yield row
+
+
+def _validate_totals(
+    document: dict[str, Any], rows: list[Any], cancelled: Callable[[], bool]
+) -> tuple[float, dict[str, Any]]:
+    if cancelled():
+        raise InterruptedError()
     expected = _number(document.get("expected_mass"), "expected mass")
     completed = _number(document.get("completed_mass"), "completed mass")
     censored = _number(document.get("censored_mass"), "censored mass")
     excluded = document.get("excluded_mass")
     if not isinstance(excluded, dict):
         raise ValueError("invalid excluded mass")
-    excluded_mass = _finite_sum(_number(v, "excluded mass") for v in excluded.values())
+    excluded_mass = _finite_sum(_number(v, "excluded mass") for v in _checked_rows(excluded.values(), cancelled))
     if not _same_mass(expected, _finite_sum((completed, censored, excluded_mass))):
         raise ValueError("coverage mass does not reconcile")
-    if not _same_mass(completed, _finite_sum(row["target_mass"] for row in rows)):
+    if not _same_mass(completed, _finite_sum(row["target_mass"] for row in _checked_rows(rows, cancelled))):
         raise ValueError("completed mass does not match rows")
     exposure = _number(document.get("exposure"), "total exposure")
-    if not _same_mass(exposure, _finite_sum(row["exposure"] for row in rows)):
+    if not _same_mass(exposure, _finite_sum(row["exposure"] for row in _checked_rows(rows, cancelled))):
         raise ValueError("total exposure does not match rows")
-    _validate_aggregates(document, rows, exposure)
+    _validate_aggregates(document, rows, exposure, cancelled)
     return censored, excluded
 
 
@@ -467,53 +498,63 @@ def _same_mass(left: float, right: float) -> bool:
     return math.isclose(left, right, rel_tol=1e-9, abs_tol=0.0)
 
 
-def _validate_aggregates(document: dict[str, Any], rows: list[Any], exposure: float) -> None:
+def _validate_aggregates(
+    document: dict[str, Any], rows: list[Any], exposure: float, cancelled: Callable[[], bool]
+) -> None:
     for field in ("frequencies", "ev"):
-        _validate_aggregate(document, rows, exposure, field)
+        _validate_aggregate(document, rows, exposure, field, cancelled)
 
 
-def _validate_aggregate(document: dict[str, Any], rows: list[Any], exposure: float, field: str) -> None:
+def _validate_aggregate(
+    document: dict[str, Any], rows: list[Any], exposure: float, field: str, cancelled: Callable[[], bool]
+) -> None:
     reported = document.get(field)
-    positive = [row for row in rows if row["exposure"] > 0]
-    available = exposure > 0 and (field == "frequencies" or all(row["ev"] is not None for row in positive))
+    positive = [row for row in _checked_rows(rows, cancelled) if row["exposure"] > 0]
+    available = exposure > 0 and (
+        field == "frequencies" or all(row["ev"] is not None for row in _checked_rows(positive, cancelled))
+    )
     if not available:
         if reported is not None:
             raise ValueError(f"{field} must be unavailable without exposure or evidence")
         return
-    _aggregate_values(reported, positive, exposure, field)
+    _aggregate_values(reported, positive, exposure, field, cancelled)
 
 
-def _aggregate_values(reported: Any, positive: list[Any], exposure: float, field: str) -> None:
+def _aggregate_values(
+    reported: Any, positive: list[Any], exposure: float, field: str, cancelled: Callable[[], bool]
+) -> None:
     size = len(positive[0]["identity"]["actions"])
     if not isinstance(reported, list) or len(reported) != size:
         raise ValueError(f"invalid aggregate {field}")
-    exposure = _finite_sum(row["exposure"] for row in positive)
+    exposure = _finite_sum(row["exposure"] for row in _checked_rows(positive, cancelled))
     for i, value in enumerate(reported):
-        if field == "frequencies" and (not _is_finite_number(value) or not 0 <= value <= 1):
+        if field == "frequencies" and not _is_probability(value):
             raise ValueError(f"invalid aggregate {field}")
         expected_value = (
-            _producer_weighted_ev(positive, i, exposure)
+            _producer_weighted_ev(positive, i, exposure, cancelled)
             if field == "ev"
-            else _finite_sum(row["exposure"] / exposure * row[field][i] for row in positive)
+            else _finite_sum(row["exposure"] / exposure * row[field][i] for row in _checked_rows(positive, cancelled))
         )
         if not _matches_number(value, expected_value):
             raise ValueError(f"aggregate {field} does not match weighted rows")
 
 
-def _producer_weighted_ev(rows: list[dict[str, Any]], index: int, exposure: float) -> float:
+def _producer_weighted_ev(
+    rows: list[dict[str, Any]], index: int, exposure: float, cancelled: Callable[[], bool] = lambda: False
+) -> float:
     """Match the producer's sum of products when the products are representable."""
-    products = [float(row["exposure"]) * float(row["ev"][index]) for row in rows]
+    products = [float(row["exposure"]) * float(row["ev"][index]) for row in _checked_rows(rows, cancelled)]
     if any(
         not math.isfinite(product) or product == 0 and row["ev"][index] != 0
-        for row, product in zip(rows, products, strict=True)
+        for row, product in zip(_checked_rows(rows, cancelled), products, strict=True)
     ):
-        return _exact_weighted_ev(rows, index)
+        return _exact_weighted_ev(rows, index, cancelled)
     try:
         mean = _finite_sum(products) / exposure
     except ValueError:
-        return _exact_weighted_ev(rows, index)
+        return _exact_weighted_ev(rows, index, cancelled)
     if not math.isfinite(mean):
-        return _exact_weighted_ev(rows, index)
+        return _exact_weighted_ev(rows, index, cancelled)
     return mean
 
 
@@ -533,7 +574,10 @@ def _validate_coverage(
     first_context: Any,
     censored: float,
     excluded: dict[str, Any],
+    cancelled: Callable[[], bool],
 ) -> None:
+    if cancelled():
+        raise InterruptedError()
     for field in ("excluded", "censored", "warnings"):
         if not isinstance(document.get(field), list):
             raise ValueError(f"missing {field}")
@@ -541,7 +585,7 @@ def _validate_coverage(
     coverage_parent = first_context[2] if first_context is not None else None
     missing_mass = 0.0
     for field in ("excluded", "censored"):
-        for record in document[field]:
+        for record in _checked_rows(document[field], cancelled):
             parent, mass = _coverage_target(record, mode, seen, boards)
             coverage_parent = _coverage_parent(mode, coverage_parent, parent)
             if field == "excluded":
@@ -586,6 +630,6 @@ def load_reach_report(path: str | Path, cancelled: Callable[[], bool] = lambda: 
     resolved, digest, document, mode = _read_document(path, cancelled)
     rows = document["rows"]
     seen, boards, context = _validate_rows(rows, mode, cancelled)
-    censored, excluded = _validate_totals(document, rows)
-    _validate_coverage(document, mode, seen, boards, context, censored, excluded)
+    censored, excluded = _validate_totals(document, rows, cancelled)
+    _validate_coverage(document, mode, seen, boards, context, censored, excluded, cancelled)
     return ReachReport(resolved, digest, document, tuple(rows))

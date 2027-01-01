@@ -36,6 +36,46 @@ def test_producer_golden_uses_target_weights_and_keeps_context():
     assert saved_from_reach(report).kind == "reach report"
 
 
+@pytest.mark.parametrize("stage", ["_validate_totals", "_validate_aggregate", "_validate_coverage"])
+def test_loading_can_cancel_during_validation(monkeypatch, stage):
+    from preflop_advisor import reach_report
+
+    cancelled = False
+    original = getattr(reach_report, stage)
+
+    def cancel_at_stage(*args, **kwargs):
+        nonlocal cancelled
+        cancelled = True
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(reach_report, stage, cancel_at_stage)
+    with pytest.raises(InterruptedError):
+        load_reach_report(GOLDEN, lambda: cancelled)
+
+
+def test_coverage_validation_checks_cancellation_between_records():
+    from preflop_advisor.reach_report import _validate_coverage
+
+    data = document()
+    data["excluded"] = [
+        {"id": "missing", "board": [0, 1, 2], "reason": "missing", "target_mass": 1},
+        {"invalid": "must not be processed"},
+    ]
+    checks = iter((False, False, True))
+    with pytest.raises(InterruptedError):
+        _validate_coverage(data, "flop_jobs", set(), set(), None, 0, {}, lambda: next(checks))
+
+
+def test_cancelled_summary_is_not_cached():
+    report = load_reach_report(GOLDEN)
+    checks = iter((False, False, True))
+    with pytest.raises(InterruptedError):
+        report.prepare_summary(lambda: next(checks))
+    assert "full_summary" not in report.__dict__
+    report.prepare_summary(lambda: False)
+    assert report.summary().frequencies[1][1] == pytest.approx(0.65)
+
+
 @pytest.mark.parametrize("change", ["weight", "aggregate", "action", "duplicate", "blocker", "generation"])
 def test_invalid_reports_are_refused(tmp_path, change):
     data = document()
