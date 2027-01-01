@@ -182,12 +182,20 @@ class SavedAnalysis:
         if field_name in {"kind", "artifact_scope", "source_sha256", "policy_hash", "context_status"}:
             value = getattr(self, field_name)
         elif field_name.startswith("dimension:"):
-            value = self.dimensions.get(field_name.removeprefix("dimension:"))
+            key = field_name.removeprefix("dimension:")
+            value = self._dimension_value(key)
         elif field_name.startswith("evidence:"):
             value = self.evidence.get(field_name.removeprefix("evidence:"))
         else:
             return None
         return str(value) if value is not None and value != "" else None
+
+    def _dimension_value(self, key: str) -> str | int | float | None:
+        if self.kind == "published strategy generation" and key == "generation":
+            return self.evidence.get("Generation")
+        if self.kind == "published strategy generation" and key == "seat_count":
+            return self.dimensions.get("seats", self.dimensions.get(key))
+        return self.dimensions.get(key)
 
     def filter_values(self, field_name: str) -> set[str | None]:
         """Return all indexed values for a field, including missing context values."""
@@ -542,14 +550,24 @@ def _indexed_publication_manifest(
     return manifest_path, manifest, digest, after
 
 
-def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
-    """Index one verified generation, retaining its manifest rather than the mutable CURRENT pointer."""
-    manifest_path, manifest, digest, after = _indexed_publication_manifest(path, cancelled)
+def _publication_dimensions(manifest: dict[str, Any]) -> dict[str, int | str]:
+    """Index declared context using the same filter names as other saved solves."""
     context = manifest["context"]
     dimensions = {
         key: value if type(value) in (str, int) else json.dumps(value, sort_keys=True, separators=(",", ":"))
         for key, value in context.items()
+        if value is not None
     }
+    if type(context.get("seats")) is int:
+        dimensions["seat_count"] = context["seats"]
+    dimensions["generation"] = manifest["generation_id"]
+    return dimensions
+
+
+def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
+    """Index one verified generation, retaining its manifest rather than the mutable CURRENT pointer."""
+    manifest_path, manifest, digest, after = _indexed_publication_manifest(path, cancelled)
+    dimensions = _publication_dimensions(manifest)
     return SavedAnalysis(
         path=str(manifest_path),
         artifact_sha256=digest,
