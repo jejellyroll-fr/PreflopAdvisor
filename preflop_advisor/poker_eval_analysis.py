@@ -33,6 +33,7 @@ CONTEXT_SCHEMA = "pe-strategy-context/v1"
 MAX_ANALYSIS_BYTES = 64 * 1024 * 1024
 MAX_ROW_BYTES = 1024 * 1024
 MAX_ANALYSIS_ROWS = 100_000
+MAX_PAGE_ROWS = 1000
 _SHA256 = re.compile(r"^(?:sha256:)?[0-9a-f]{64}$")
 _MASK = re.compile(r"^0x[0-9a-fA-F]{16}$")
 _SIZED_ACTION = re.compile(
@@ -145,8 +146,7 @@ class _AnalysisSnapshot:
     def close(self) -> None:
         self._close()
 
-    def lines(self) -> Iterator[bytes]:
-        position = 0
+    def positioned_lines(self, position: int = 0) -> Iterator[tuple[bytes, int]]:
         while True:
             with self._lock:
                 self._source.seek(position)
@@ -154,7 +154,35 @@ class _AnalysisSnapshot:
                 position = self._source.tell()
             if not raw:
                 return
+            yield raw, position
+
+    def lines(self) -> Iterator[bytes]:
+        for raw, _ in self.positioned_lines():
             yield raw
+
+
+@dataclass(frozen=True)
+class AnalysisPage:
+    """A bounded page and the byte position of the next row in the same snapshot."""
+
+    start: int
+    rows: tuple[AnalysisRow, ...]
+    next_offset: int
+
+
+def _snapshot_row(raw: bytes, line_number: int) -> AnalysisRow:
+    if len(raw) > MAX_ROW_BYTES:
+        raise AnalysisImportError("row exceeds the 1 MiB limit", line_number)
+    if not raw.strip():
+        raise AnalysisImportError("blank lines are not allowed", line_number)
+    try:
+        item = _strict_json_loads(raw.decode("utf-8"))
+        row, _ = _parse_row(item, line_number, line_number - 1)
+    except (UnicodeError, json.JSONDecodeError, ValueError) as error:
+        if isinstance(error, AnalysisImportError):
+            raise
+        raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line_number) from error
+    return row
 
 
 @dataclass(frozen=True)
@@ -182,6 +210,28 @@ class AnalysisInspection:
     scoring_state: str = "diagnostic-only"
     _snapshot: _AnalysisSnapshot | None = field(repr=False, compare=False, default=None)
 
+    def read_page(
+        self, start: int, offset: int, limit: int, *, cancelled: Callable[[], bool] | None = None
+    ) -> AnalysisPage:
+        """Read from a cursor returned by the preceding page of this snapshot."""
+        if self._snapshot is None:
+            raise AnalysisImportError("validated snapshot is unavailable")
+        if start < 0 or start > self.row_count or offset < 0 or not 0 < limit <= MAX_PAGE_ROWS:
+            raise ValueError("Invalid analysis page cursor")
+        if start == self.row_count:
+            return AnalysisPage(start, (), offset)
+        rows: list[AnalysisRow] = []
+        position = offset
+        for raw, position in self._snapshot.positioned_lines(offset):
+            if cancelled and cancelled():
+                raise InterruptedError("strategy analysis import cancelled")
+            rows.append(_snapshot_row(raw, start + len(rows) + 1))
+            if len(rows) == limit or start + len(rows) == self.row_count:
+                break
+        if len(rows) != min(limit, self.row_count - start):
+            raise AnalysisImportError("analysis page cursor is outside the snapshot")
+        return AnalysisPage(start, tuple(rows), position)
+
     def iter_rows(self, *, cancelled: Callable[[], bool] | None = None) -> Iterator[AnalysisRow]:
         """Stream the immutable byte snapshot that was fully validated."""
         if self._snapshot is None:
@@ -189,18 +239,7 @@ class AnalysisInspection:
         for line_number, raw in enumerate(self._snapshot.lines(), start=1):
             if cancelled is not None and line_number % 100 == 1 and cancelled():
                 raise InterruptedError("strategy analysis import cancelled")
-            if len(raw) > MAX_ROW_BYTES:
-                raise AnalysisImportError("row exceeds the 1 MiB limit", line_number)
-            if not raw.strip():
-                raise AnalysisImportError("blank lines are not allowed", line_number)
-            try:
-                item = _strict_json_loads(raw.decode("utf-8"))
-                row, _ = _parse_row(item, line_number, line_number - 1)
-            except (UnicodeError, json.JSONDecodeError, ValueError) as error:
-                if isinstance(error, AnalysisImportError):
-                    raise
-                raise AnalysisImportError(f"invalid UTF-8 JSON: {error}", line_number) from error
-            yield row
+            yield _snapshot_row(raw, line_number)
 
     def weighted_summary(
         self, *, replay: ReplayEvidence | None = None, cancelled: Callable[[], bool] | None = None
