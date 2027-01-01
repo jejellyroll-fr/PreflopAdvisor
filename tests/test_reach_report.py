@@ -748,6 +748,7 @@ def test_keyboard_inspection_uses_sorted_source_identity_and_returns_to_selectio
     opened = []
 
     def capture(dialog):
+        dialog.raw_toggle.click()
         opened.append(json.loads(dialog.details.toPlainText()))
         assert dialog.details.isReadOnly()
         return 0
@@ -840,11 +841,40 @@ def test_covered_decision_displays_actions_and_evidence(qtbot, with_ev):
     assert dialog.action_table.item(1, 1).text() == "20.00%"
     assert dialog.action_table.item(1, 2).text() == ("2.5" if with_ev else "Unavailable")
     assert dialog.details.isHidden()
+    assert not dialog.details.toPlainText()
     dialog.raw_toggle.click()
     assert not dialog.details.isHidden()
     assert json.loads(dialog.details.toPlainText())["rows"] == [row]
     dialog.raw_toggle.click()
     assert dialog.details.isHidden()
+
+
+def test_inspection_does_not_serialize_other_rows_or_coverage(qtbot, monkeypatch):
+    from preflop_advisor.reach_report import ReachReport
+    from preflop_advisor.reach_report_dialog import ReachRowDialog
+
+    report = load_reach_report(GOLDEN)
+    report = replace(report, document=report.document | {"censored": [{"private": "unrelated"}] * 10000})
+    monkeypatch.setattr(ReachReport, "selection", lambda *_: pytest.fail("full selection built for preview"))
+    dialog = ReachRowDialog(report, 0, None)
+    qtbot.addWidget(dialog)
+    assert not dialog.details.toPlainText()
+    dialog.raw_toggle.click()
+    details = json.loads(dialog.details.toPlainText())
+    assert details["rows"] == [report.rows[0]]
+    assert "unrelated" not in dialog.details.toPlainText()
+
+
+def test_inspection_truncates_oversized_raw_row(qtbot):
+    from preflop_advisor.reach_report_dialog import MAX_INSPECTION_CHARACTERS, ReachRowDialog
+
+    report = load_reach_report(GOLDEN)
+    row = report.rows[0] | {"extra": "x" * (MAX_INSPECTION_CHARACTERS * 2)}
+    dialog = ReachRowDialog(replace(report, rows=(row,)), 0, None)
+    qtbot.addWidget(dialog)
+    dialog.raw_toggle.click()
+    assert "Preview truncated" in dialog.details.toPlainText()
+    assert len(dialog.details.toPlainText()) < MAX_INSPECTION_CHARACTERS + 100
 
 
 def test_report_rejects_retargeted_selected_symlink(tmp_path):
