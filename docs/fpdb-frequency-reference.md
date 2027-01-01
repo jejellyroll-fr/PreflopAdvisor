@@ -75,7 +75,7 @@ BU unopened, BU facing a CO limp, and BB facing a BU open together. It validates
 the source context, exact action descriptors, row identities and generation
 through the FPDB comparator. With synthetic raise probabilities of 0.2, 0.8 and
 0.6, all three decisions match and the expected raise count is 1.6. This probe
-passed against FPDB `80a41ce875c002d5b67e434277e575f30fb62fe0` on macOS arm64.
+passed against FPDB `7032d6b3c6d5f9ad39f4aa67fe188b53b0ce4f05` on macOS arm64.
 Its rules and strategy are synthetic. Production adapter wiring and real
 strategy certification remain separate work.
 

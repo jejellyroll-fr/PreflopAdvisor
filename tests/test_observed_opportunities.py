@@ -98,6 +98,30 @@ def test_verified_export_keeps_selection_and_matching_coverage_separate(tmp_path
     assert report.by_spot[0].exported == 1
 
 
+@pytest.mark.parametrize("version", [True, 1.0])
+@pytest.mark.parametrize("location", ["document", "manifest"])
+def test_opportunity_schema_version_requires_an_integer(tmp_path, version, location):
+    document = export_payload()
+    if location == "document":
+        document["schema_version"] = version
+    path = write_export(tmp_path, document)
+    if location == "manifest":
+        manifest_path = tmp_path / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["schema_version"] = version
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="version"):
+        load_opportunities(path, NodeMatcher([]))
+
+
+def test_non_string_spot_is_rejected_as_invalid_selection(tmp_path):
+    document = export_payload()
+    document["selection"]["spots"] = [["bu_unopened"]]
+    path = write_export(tmp_path, document)
+    with pytest.raises(ValueError, match="unsupported spot"):
+        load_opportunities(path, NodeMatcher([]))
+
+
 def test_reference_export_cannot_replace_its_fpdb_inputs(tmp_path) -> None:
     path = write_export(tmp_path, export_payload())
     report = load_opportunities(path, NodeMatcher([]))
