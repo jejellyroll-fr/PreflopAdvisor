@@ -5,12 +5,14 @@ from __future__ import annotations
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
 
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
+from .preflop_ev_pilot import preflop_pilot_evidence
 
 
 class PreflopEVDialog(QDialog):
     def __init__(self, report: PreflopEVDiagnostics, parent: QWidget) -> None:
         super().__init__(parent)
         self.report = report
+        self.pilot = preflop_pilot_evidence(report)
         self.setWindowTitle("Poker-eval preflop EV diagnostics")
         self.resize(960, 600)
         layout = QVBoxLayout(self)
@@ -55,6 +57,9 @@ class PreflopEVDialog(QDialog):
         self.action_table.setHorizontalHeaderLabels(("Action", "Probability", "EV (bb)", "Standard error (bb)"))
         self.action_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         layout.addWidget(self.action_table)
+        self.pilot_label = QLabel(self.pilot.description if self.pilot else "No independent pilot evidence")
+        self.pilot_label.setWordWrap(True)
+        layout.addWidget(self.pilot_label)
         self.decisions.currentCellChanged.connect(self.show_actions)
         if report.preview:
             self.decisions.setCurrentCell(0, 0)
@@ -66,6 +71,13 @@ class PreflopEVDialog(QDialog):
         if not 0 <= row < len(self.report.preview):
             self.action_table.setRowCount(0)
             return
+        if self.pilot:
+            comparison = self.pilot.comparisons[row]
+            self.pilot_label.setText(
+                f"{self.pilot.description}\n{comparison.action}: reference {comparison.expected_bb:.4f} bb · "
+                f"estimate {comparison.observed_bb:.4f} bb · "
+                f"comparison tolerance {comparison.tolerance_bb:.4f} bb"
+            )
         actions = self.report.preview[row]["actions"]
         self.action_table.setRowCount(len(actions))
         for index, action in enumerate(actions):
