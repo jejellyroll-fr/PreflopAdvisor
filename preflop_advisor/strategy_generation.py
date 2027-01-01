@@ -13,6 +13,7 @@ import math
 import os
 import shutil
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -89,12 +90,11 @@ class PinnedGeneration:
             raise GenerationError("Pinned strategy manifest changed; start a new study.")
 
     def manifest_unchanged(self) -> bool:
-        """Check the pinned manifest's file version without rereading it per hand."""
+        """Check the pinned manifest, including files with coarse timestamps."""
         try:
-            return (
-                self.manifest_version is not None
-                and _file_version(self.directory / MANIFEST_NAME) == self.manifest_version
-            )
+            path = self.directory / MANIFEST_NAME
+            version = _file_version(path)
+            return self.manifest_version == version and self._matches_file(path, self.manifest_digest, version)
         except OSError:
             return False
 
@@ -123,18 +123,32 @@ class PinnedGeneration:
     def _check_file(self, name: str) -> bool:
         path = self.directory / name
         version = _file_version(path)
+        return self._matches_file(path, self.file_hashes.get(name), version)
+
+    def _matches_file(self, path: Path, digest: str | None, version: tuple[int, int, int, int, int]) -> bool:
+        name = path.name
         previous = self.file_versions.get(name)
         if previous is not None:
             return previous == version
-        if _sha256(path) != self.file_hashes.get(name) or _file_version(path) != version:
+        stable = _version_is_stable(version)
+        if _sha256(path) != digest or _file_version(path) != version:
             return False
-        self.file_versions[name] = version
+        # Some filesystems give successive same-size writes identical mtime and
+        # ctime values. Recheck recent files until the timestamp window has
+        # passed, then cache the verified version for subsequent hand reads.
+        if stable:
+            self.file_versions[name] = version
         return True
 
 
 def _file_version(path: Path) -> tuple[int, int, int, int, int]:
     stat = path.stat()
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _version_is_stable(version: tuple[int, int, int, int, int]) -> bool:
+    """Wait past coarse filesystem timestamp ticks before trusting metadata."""
+    return time.time_ns() - max(version[3:]) >= 3_000_000_000
 
 
 def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGeneration:
