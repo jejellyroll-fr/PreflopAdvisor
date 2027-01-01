@@ -564,6 +564,33 @@ def _publication_dimensions(manifest: dict[str, Any]) -> dict[str, int | str]:
     return dimensions
 
 
+def _publication_inventory_evidence(
+    manifest: dict[str, Any], cancelled: Callable[[], bool] | None
+) -> dict[str, str | int | float]:
+    """Identify verified source inventory independently of the generation manifest."""
+    digest = hashlib.sha256()
+    files = sorted(manifest["files"], key=lambda row: row["path"])
+    for row in files:
+        if cancelled and cancelled():
+            raise InterruptedError("Analysis indexing cancelled")
+        record = [row["path"], row["size"], row["sha256"]]
+        digest.update(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+    target = manifest["context"].get("quality_target")
+    return {
+        "Source inventory SHA-256": digest.hexdigest(),
+        "Inventory files": len(files),
+        "Declared nodes": len(manifest["distribution_contract"]["nodes"])
+        if publication_source_complete(manifest)
+        else "Unknown",
+        "Declared quality target": (
+            target if isinstance(target, str) else json.dumps(target, sort_keys=True, separators=(",", ":"))
+        )
+        if target is not None
+        else "Unknown",
+        "Hand coverage": "Not quantified",
+    }
+
+
 def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
     """Index one verified generation, retaining its manifest rather than the mutable CURRENT pointer."""
     manifest_path, manifest, digest, after = _indexed_publication_manifest(path, cancelled)
@@ -585,6 +612,7 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
         file_ctime_ns=after.st_ctime_ns,
         kind="published strategy generation",
         evidence={
+            **_publication_inventory_evidence(manifest, cancelled),
             "Generation": manifest["generation_id"],
             "Source": str(manifest["provenance"]["source"]),
             "Source completion": (
