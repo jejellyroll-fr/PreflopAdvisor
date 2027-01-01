@@ -251,3 +251,15 @@ def test_impossible_physical_combo_is_not_scored(tmp_path):
     score = score_choice(results, "Call", 100, legal_actions=provider.legal_actions(NODE))
     assert results and not score.eligible
     assert score.reason == "csv_source_hand_duplicate_cards"
+
+
+def test_refusal_identifies_index_node_file_and_actions(tmp_path):
+    write_table(tmp_path, rows=[_row(HAND, "call", "100%", "1"), _row(OTHER_COMBO, "fold", "100%", "0")])
+    provider = provider_for(tmp_path)
+    refusal = read_strategy(provider, NODE, HAND)
+    assert not refusal.results
+    assert refusal.diagnostic.startswith("csv_source_hand_incomplete_legal_actions")
+    assert "index=" in refusal.diagnostic
+    assert "node=SB:" in refusal.diagnostic
+    assert ".csv" in refusal.diagnostic
+    assert "actions=" in refusal.diagnostic and "Fold" in refusal.diagnostic

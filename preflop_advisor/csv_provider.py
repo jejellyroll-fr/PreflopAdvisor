@@ -69,8 +69,8 @@ logger = logging.getLogger(__name__)
 #: The index of a CSV simulation, written beside the tables it indexes.
 DB_NAME = "preflop-csv.db"
 #: Bumped when the schema or the ingestion changes in a way that invalidates an earlier
-#: index. Version 6 canonicalizes physical source hands before validation.
-SCHEMA_VERSION = "6"
+#: index. Version 7 records source files for refusal diagnostics.
+SCHEMA_VERSION = "7"
 #: What a Monker export counts a big blind in, when the tree entry does not say. The CSV
 #: reader shares it: nothing about a table declares its chips, and converting a column of big
 #: blinds needs one number.
@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS strategies (
     hand      TEXT NOT NULL,   -- canonical key: "AhKs4h3s" is stored as "(3K)(4A)"
     raw_hand  TEXT NOT NULL,   -- source identity before collapsing suit combinations
     source_identity TEXT NOT NULL, -- order-independent physical cards or a class key
+    source_file TEXT NOT NULL,
     action    TEXT NOT NULL,
     frequency REAL NOT NULL,
     ev        REAL,            -- NULL where the export omitted it
@@ -471,7 +472,7 @@ class CsvIndex:
                 chips_per_bb=self.chips_per_bb,
                 ev_unit=self.ev_unit,
             )
-            self._write(connection, accepted)
+            self._write(connection, accepted, os.path.basename(path))
             for problem in found:
                 self._store_problem(connection, problem)
             problems.extend(found)
@@ -489,7 +490,7 @@ class CsvIndex:
                 (problem.node, hand_key_of(problem.hand) if problem.hand else None, problem.file, problem.line),
             )
 
-    def _write(self, connection: sqlite3.Connection, rows: Iterable[CsvRow]) -> None:
+    def _write(self, connection: sqlite3.Connection, rows: Iterable[CsvRow], source_file: str) -> None:
         """Write accepted rows, naming each node once and numbering the actions within it."""
         ordinals: dict[str, int] = {}
         for row in rows:
@@ -505,13 +506,14 @@ class CsvIndex:
             ordinal = ordinals.get(identity, 0)
             ordinals[identity] = ordinal + 1
             connection.execute(
-                "INSERT INTO strategies(node_id, hand, raw_hand, source_identity, action, frequency, ev, ordinal) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO strategies(node_id, hand, raw_hand, source_identity, source_file, action, frequency, ev, ordinal) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     node_id,
                     hand_key_of(row.hand),
                     row.hand,
                     _source_hand_identity(row.hand),
+                    source_file,
                     row.action,
                     row.frequency,
                     row.ev,
@@ -682,6 +684,22 @@ class CsvIndex:
         ).fetchone()
         return f"csv_source_row_unreadable:{row['file']}:{row['line']}" if row else ""
 
+    def refusal_context(self, node_id: int, hand: str, reason: str) -> str:
+        """Attach the serving index identity and source locations to a refusal."""
+        fingerprint_row = self.connection.execute("SELECT value FROM meta WHERE key = 'fingerprint'").fetchone()
+        fingerprint_value = str(fingerprint_row[0]) if fingerprint_row else "unknown"
+        identity = hashlib.sha256(fingerprint_value.encode("utf-8")).hexdigest()[:16]
+        files = [
+            row[0]
+            for row in self.connection.execute(
+                "SELECT DISTINCT source_file FROM strategies WHERE node_id = ? AND hand = ? ORDER BY source_file LIMIT 8",
+                (node_id, hand),
+            )
+        ]
+        node = next((node for node in self.nodes if node.node_id == node_id), None)
+        label = f"{node.hero}:{line_text(list(node.path))}" if node else str(node_id)
+        return f"{reason} [index={identity}; node={label}; files={','.join(files) or 'unknown'}; actions={','.join(self.action_names(node_id))}]"
+
     def hands_at(self, node_id: int) -> list[str]:
         """The hand keys this node holds, sorted."""
         return [
@@ -836,8 +854,13 @@ class CsvStrategyProvider:
             return EMPTY_NODE
         key = hand_key_of(hand)
         results = self.index.strategy(node_id, key)
+        reason: str | None
         if not results:
-            self._diagnostics.issue = self.index.rejected_hand_issue(node_id, key) or None
+            reason = self.index.rejected_hand_issue(node_id, key)
+        else:
+            reason = next((result.source_issue for result in results if result.source_issue), None)
+        if reason:
+            self._diagnostics.issue = self.index.refusal_context(node_id, key, reason)
         return results
 
     @property
