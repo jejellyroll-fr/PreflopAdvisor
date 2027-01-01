@@ -56,6 +56,7 @@ from .hand_review import (
     NodeMatcher,
     Review,
     ReviewedDecision,
+    ReviewedTrainingSource,
     mistakes,
     one_simulation,
     ranked_by_loss,
@@ -793,7 +794,7 @@ class HandReviewPanel(QWidget):
         spots = [entry.decision.spot(entry.match.node) for entry in chosen]
         source_ids = [entry.decision.source_decision_id for entry in chosen]
         self.note_left_out(left_out)
-        self.trainRequested.emit(spots, simulation, source_ids)
+        self.emit_reviewed_training(spots, simulation, source_ids, chosen)
 
     def replay_selected(self) -> None:
         """Replay exactly one selected, fully matched decision, with no silent fallback."""
@@ -888,7 +889,17 @@ class HandReviewPanel(QWidget):
             return
         source_ids = self.source_ids_for_spots(worst, spots)
         self.note_left_out(left_out)
-        self.trainRequested.emit(spots, simulation, source_ids)
+        self.emit_reviewed_training(spots, simulation, source_ids, worst)
+
+    def emit_reviewed_training(
+        self, spots: list[Spot], simulation: str, source_ids: Sequence[str | None], entries: Sequence[ReviewedDecision]
+    ) -> None:
+        identities = {entry.generation_identity for entry in entries}
+        if len(identities) != 1:
+            self.problems.setText("These decisions belong to different publications. Review them again.")
+            return
+        source = ReviewedTrainingSource(tuple(source_ids), identities.pop())
+        self.trainRequested.emit(spots, simulation, source)
 
     @staticmethod
     def source_ids_for_spots(entries: Sequence[ReviewedDecision], spots: Sequence[Spot]) -> list[str | None]:

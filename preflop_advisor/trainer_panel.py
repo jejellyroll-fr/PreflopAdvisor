@@ -39,7 +39,7 @@ from .errors import PreflopAdvisorError
 from .frequency_estimate_dialog import FrequencyEstimateDialog
 from .hand_convert_helper import looks_like_cards
 from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_status
-from .hand_review import Match, RealDecision, ReviewedDecision
+from .hand_review import Match, RealDecision, ReviewedDecision, ReviewedTrainingSource
 from .history import HistoryFilter, TrainingAnswer, TrainingHistory, canonical_hand_key
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
@@ -98,6 +98,27 @@ ANY_SEAT = "Any seat"
 ANY_VILLAIN = "Any opponent"
 ANY_FAMILY = "Any line"
 ANY_CLASS = "Any hand"
+
+
+def _apply_study_key_identity(
+    context: dict[str, Any], recorded: StudyGenerationContext | None, logical: bool, published: bool
+) -> None:
+    """Apply recorded provenance or retain only the logical request identity."""
+    if recorded is not None:
+        identity = f"{recorded.generation_id}:{recorded.manifest_digest}"
+        context.update(
+            generation=identity,
+            strategy_revision=identity,
+            economic_context_id=recorded.context_id,
+            identity_status=recorded.validator_status,
+            provider_directory=recorded.provider_directory,
+            source=recorded.source,
+        )
+    if logical:
+        for field in ("strategy_revision", "economic_context_id", "identity_status", "provider_directory", "source"):
+            context.pop(field, None)
+        if published:
+            context["generation"] = "published"
 
 
 class TrainerPanel(QWidget):
@@ -160,6 +181,9 @@ class TrainerPanel(QWidget):
         #: every ordinary session, where the spots come from the catalogue and the filter.
         self.session_spots: list[Spot] = []
         self.session_source_decision_ids: list[str | None] = []
+        self.reviewed_training_source_tree: dict[str, Any] | None = None
+        self.reviewed_training_tree: dict[str, Any] | None = None
+        self.reviewed_training_identity: str | None = None
         self.study_progress: StudyProgress | None = None
         self.study_key: str | None = None
         self.study_generation: PinnedGeneration | None = None
@@ -392,7 +416,51 @@ class TrainerPanel(QWidget):
         """
         return 1 if self.sampling == "random" else sampler.DEFAULT_POOL
 
-    def train_spot(self, spot: Spot, source_decision_id: str | None = None) -> None:
+    def clear_reviewed_training(self) -> None:
+        self.reviewed_training_source_tree = None
+        self.reviewed_training_tree = None
+        self.reviewed_training_identity = None
+
+    def reject_reviewed_training(self, reason: str) -> bool:
+        """Clear any previous queue so a failed start cannot resume with stale provenance."""
+        self.clear_reviewed_training()
+        self.pinned_spot = None
+        self.session_spots = []
+        self.session_source_decision_ids = []
+        self.source = ""
+        self.source_decision_id = None
+        self.exercise_mode = "node-practice"
+        self.filter = replace(self.filter, exact_line=())
+        self.question = None
+        self.question_provider = None
+        self.clear_answer()
+        self.table.show_state(None)
+        self.spot_label.setText(f"Reviewed training unavailable: {reason}")
+        return False
+
+    def prepare_reviewed_training(self, source: ReviewedTrainingSource | None) -> bool:
+        """Pin the reviewed publication for the lifetime of a retraining queue."""
+        self.clear_reviewed_training()
+        if source is None:
+            return True
+        tree = self.tree_source()
+        if tree is None:
+            return self.reject_reviewed_training("no simulation is selected.")
+        try:
+            pinned, generation = pin_monker_tree(tree)
+        except PreflopAdvisorError as error:
+            return self.reject_reviewed_training(str(error))
+        identity = generation.identity if generation is not None else None
+        if identity != source.generation_identity:
+            return self.reject_reviewed_training("the publication changed. Review the hands again.")
+        self.reviewed_training_source_tree = dict(tree)
+        self.reviewed_training_tree = dict(pinned)
+        self.reviewed_training_identity = identity
+        return True
+
+    def train_spot(
+        self, spot: Spot, source_decision_id: str | None = None, reviewed_source: ReviewedTrainingSource | None = None
+    ) -> None:
         """Drill one exact decision, asked for from the node explorer or a reviewed hand.
 
         The spot carries the node's own line of play, already explicit, so the provider
@@ -407,6 +475,8 @@ class TrainerPanel(QWidget):
 
         :param source_decision_id: Opaque source-decision ID, kept with each resulting answer.
         """
+        if not self.prepare_reviewed_training(reviewed_source):
+            return
         self.pause_study("A different training spot was selected.")
         self.pinned_spot = spot
         self.session_spots = []
@@ -425,6 +495,7 @@ class TrainerPanel(QWidget):
         spots: Sequence[Spot],
         source: str = "",
         source_decision_ids: Sequence[str | None] | None = None,
+        reviewed_source: ReviewedTrainingSource | None = None,
     ) -> None:
         """Drill several decisions in turn -- what "train my mistakes" asks for.
 
@@ -436,6 +507,8 @@ class TrainerPanel(QWidget):
         The filter keeps no exact line: the queue is what narrows the session, and a filter
         pinned to one node would refuse the other four.
         """
+        if not self.prepare_reviewed_training(reviewed_source):
+            return
         self.pause_study("A different training queue was selected.")
         self.session_spots = list(spots)
         ids = list(source_decision_ids or ())
@@ -545,6 +618,7 @@ class TrainerPanel(QWidget):
         if self._filling_choice or (self.pinned_spot is None and not self.session_spots):
             return
         self.pause_study("The selected situation changed.")
+        self.clear_reviewed_training()
         self.pinned_spot = None
         self.session_spots = []
         self.session_source_decision_ids = []
@@ -580,6 +654,15 @@ class TrainerPanel(QWidget):
             return
 
         try:
+            if self.reviewed_training_tree is not None:
+                if tree != self.reviewed_training_source_tree:
+                    self.spot_label.setText("Reviewed training paused: the selected simulation changed.")
+                    self.table.show_state(None)
+                    return
+                tree, generation = pin_monker_tree(dict(self.reviewed_training_tree))
+                identity = generation.identity if generation is not None else None
+                if identity != self.reviewed_training_identity:
+                    raise GenerationError("Reviewed training paused: the publication changed. Review the hands again.")
             if self.study_progress is not None and self.study_generation is not None:
                 if tree != self.study_source_tree:
                     self.pause_study("Study paused because the selected tree changed.")
@@ -625,6 +708,7 @@ class TrainerPanel(QWidget):
 
     def replay_decision(self, reviewed: ReviewedDecision) -> bool:
         """Ask one matched decision with its original cards and pre-action context."""
+        self.clear_reviewed_training()
         self.pause_study("Exact replay opened.")
         self.clear_answer()
         self.question = None
@@ -756,7 +840,10 @@ class TrainerPanel(QWidget):
         self, reviewed: ReviewedDecision, decision: RealDecision, match: Match, hand: str, tree: dict[str, Any]
     ) -> tuple[Question | None, Spot | None, str]:
         """Read the selected provider and validate a replay against its current strategy."""
-        tree, _ = pin_monker_tree(tree)
+        tree, generation = pin_monker_tree(tree)
+        identity = generation.identity if generation is not None else None
+        if identity != reviewed.generation_identity:
+            return None, None, "the selected publication changed since this hand was reviewed"
         provider = provider_for(tree, self.tree_reader_configs)
         metadata = provider.metadata()
         context_error = self.replay_economic_context_error(decision, metadata)
@@ -975,7 +1062,15 @@ class TrainerPanel(QWidget):
         )
         return selected
 
-    def study_context_key(self, seed: int, budget: int, *, legacy: bool = False) -> str:
+    def study_context_key(
+        self,
+        seed: int,
+        budget: int,
+        *,
+        legacy: bool = False,
+        logical: bool = False,
+        recorded: StudyGenerationContext | None = None,
+    ) -> str:
         """Key one shared three-arm assignment to the selected tree and trainer filters."""
         context = {
             "simulation_id": self.simulation_id,
@@ -997,8 +1092,10 @@ class TrainerPanel(QWidget):
         if not legacy:
             context["provider_directory"] = str(self.study_generation.directory) if self.study_generation else None
             context["source"] = self.study_generation.source if self.study_generation else None
+        _apply_study_key_identity(context, recorded, logical, self.study_generation is not None)
         digest = hashlib.sha256(json.dumps(context, sort_keys=True).encode("utf-8")).hexdigest()
-        return f"trainer-study-{'v1' if legacy else 'v2'}:{digest}"
+        version = "request-v1" if logical else "v1" if legacy else "v2"
+        return f"trainer-study-{version}:{digest}"
 
     @staticmethod
     def study_item_id(question: Question) -> str:
@@ -1074,8 +1171,24 @@ class TrainerPanel(QWidget):
             return
         self.study_generation = generation
         key = self.study_context_key(seed, budget)
+        request_key = self.study_context_key(seed, budget, logical=True)
+        linked = self.history.study_link(request_key) if generation is not None else None
+        if generation is not None and linked is None:
+            try:
+                linked = self.recover_study_link(request_key, seed, budget)
+            except ValueError as error:
+                self.study_status_label.setText(f"Saved study state is invalid: {error}")
+                return
+        if linked is not None and linked != key:
+            self.study_status_label.setText(
+                "The saved study belongs to a different generation. Start a new study with a different seed or budget."
+            )
+            return
         study_state = self.load_study_assignment(key, unique, seed, budget)
         if study_state is None:
+            return
+        if generation is not None and self.history.bind_study(request_key, key) != key:
+            self.study_status_label.setText("Another generation already owns this study request. Start a new study.")
             return
         if generation is not None:
             self.study_source_tree = source_tree
@@ -1084,6 +1197,15 @@ class TrainerPanel(QWidget):
         resumed = any(progress is not None and progress.completed > 0 for progress in arms.values())
         policy = cast(StudyPolicy, self.study_policy_choice.currentData())
         self.activate_study(key, assignment, arms, policy, budget, seed, resumed=resumed)
+
+    def recover_study_link(self, request_key: str, seed: int, budget: int) -> str | None:
+        """Associate a pre-link study with this request using its recorded identity."""
+        if self.history is None:
+            return None
+        for key, context in self.history.study_generations(seed, budget):
+            if self.study_context_key(seed, budget, recorded=context) == key:
+                return self.history.bind_study(request_key, key)
+        return None
 
     def prepare_study_context(self) -> None:
         """Clear the previous question and review provenance before changing tree context."""
@@ -1123,6 +1245,7 @@ class TrainerPanel(QWidget):
         resumed: bool = False,
     ) -> None:
         """Set the selected policy state and show its comparison or next question."""
+        self.clear_reviewed_training()
         if self.history is None:
             return
         progress = arms.get(policy)

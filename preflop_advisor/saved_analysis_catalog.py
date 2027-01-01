@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .config_store import LayeredConfig
+from .native_pilot import native_pilot_evidence
 from .paired_reach import PairedReachReport
 from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
 from .preflop_ev_diagnostics import MAX_BYTES as MAX_PREFLOP_EV_BYTES
@@ -326,6 +327,17 @@ def saved_from_inspection(
         evidence["Producer display"] = "Allowed" if eligibility.display else "Refused"
         evidence["Producer weighted aggregation"] = "Allowed" if eligibility.weighted_aggregation else "Refused"
         evidence["Producer refusals"] = ", ".join(eligibility.refusal_reasons) or "None declared"
+    pilot = native_pilot_evidence(inspection)
+    if pilot is not None:
+        evidence.update(
+            {
+                "Independent display": pilot.display,
+                "Independent weighted summary": pilot.weighted_aggregation,
+                "Independent economic grading": pilot.economic_grading,
+                "Independent tree navigation": pilot.full_tree_navigation,
+                "Independent oracle SHA-256": pilot.oracle_source_sha256,
+            }
+        )
     return SavedAnalysis(
         path=str(inspection.path),
         artifact_sha256=inspection.artifact_sha256,

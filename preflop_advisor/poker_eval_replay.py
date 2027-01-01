@@ -66,7 +66,11 @@ def _file_sha256(path: Path, cancelled: Callable[[], bool] | None = None) -> str
 
 
 def _input_digests(inputs: ReplayInputs, cancelled: Callable[[], bool] | None) -> tuple[tuple[str, str], ...]:
-    files = (
+    return tuple((name, _file_sha256(path, cancelled)) for name, path in _input_files(inputs) if path is not None)
+
+
+def _input_files(inputs: ReplayInputs) -> tuple[tuple[str, Path | None], ...]:
+    return (
         ("solution", inputs.solution),
         ("metadata", inputs.metadata),
         ("contexts", inputs.contexts),
@@ -75,7 +79,37 @@ def _input_digests(inputs: ReplayInputs, cancelled: Callable[[], bool] | None) -
         ("ev_evidence", inputs.ev_evidence),
         ("ev_source", inputs.ev_source),
     )
-    return tuple((name, _file_sha256(path, cancelled)) for name, path in files if path is not None)
+
+
+def _snapshot_inputs(
+    inputs: ReplayInputs, directory: Path, cancelled: Callable[[], bool] | None
+) -> tuple[ReplayInputs, tuple[tuple[str, str], ...]]:
+    """Copy producer inputs while hashing the exact bytes that will be replayed."""
+    copies: dict[str, Path] = {}
+    digests = []
+    for name, source in _input_files(inputs):
+        if source is None:
+            continue
+        destination = directory / name
+        digest = hashlib.sha256()
+        with source.open("rb") as reader, destination.open("wb") as writer:
+            for block in iter(lambda: reader.read(1024 * 1024), b""):
+                if cancelled is not None and cancelled():
+                    raise InterruptedError("producer replay cancelled")
+                writer.write(block)
+                digest.update(block)
+        copies[name] = destination
+        digests.append((name, digest.hexdigest()))
+    return ReplayInputs(
+        inputs.tool,
+        copies["solution"],
+        copies["metadata"],
+        copies["contexts"],
+        copies["context_artifacts"],
+        copies["reach_game"],
+        copies.get("ev_evidence"),
+        copies.get("ev_source"),
+    ), tuple(digests)
 
 
 def _run_producer(
@@ -157,11 +191,14 @@ def verify_analysis_replay(
     ):
         raise AnalysisImportError("replay requires exact reach and verified context artifact claims")
     tool_digest = _file_sha256(inputs.tool, cancelled)
-    input_digests = _input_digests(inputs, cancelled)
     with tempfile.TemporaryDirectory(prefix="preflop-analysis-replay-") as temporary:
-        output = Path(temporary) / "analysis.jsonl"
-        command = _replay_command(inputs, original.decision_context_hash, output)
+        directory = Path(temporary)
+        snapshot, input_digests = _snapshot_inputs(inputs, directory, cancelled)
+        output = directory / "analysis.jsonl"
+        command = _replay_command(snapshot, original.decision_context_hash, output)
         try:
+            # Manifest artifact paths are interpreted relative to the original working directory.
+            # The producer verifies each artifact against the hashes in the copied contexts.
             _run_producer(command, timeout, cancelled, cwd=inputs.context_artifacts.resolve().parent)
         except InterruptedError:
             raise

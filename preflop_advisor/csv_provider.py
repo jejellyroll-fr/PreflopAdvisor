@@ -64,8 +64,8 @@ logger = logging.getLogger(__name__)
 #: The index of a CSV simulation, written beside the tables it indexes.
 DB_NAME = "preflop-csv.db"
 #: Bumped when the schema or the ingestion changes in a way that invalidates an earlier
-#: index. Version 2 retains the original hand identity for completeness checks.
-SCHEMA_VERSION = "2"
+#: index. Version 3 retains rejected rows and reads explicit percentages correctly.
+SCHEMA_VERSION = "3"
 #: What a Monker export counts a big blind in, when the tree entry does not say. The CSV
 #: reader shares it: nothing about a table declares its chips, and converting a column of big
 #: blinds needs one number.
@@ -107,6 +107,13 @@ CREATE TABLE IF NOT EXISTS problems (
     message TEXT NOT NULL,
     fatal   INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS rejected_rows (
+    node TEXT,
+    file TEXT NOT NULL,
+    line INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rejected_node ON rejected_rows(node);
 
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
@@ -436,6 +443,11 @@ class CsvIndex:
             "INSERT INTO problems(file, line, message, fatal) VALUES (?, ?, ?, ?)",
             (problem.file, problem.line, problem.message, int(problem.fatal)),
         )
+        if problem.line > 0:
+            connection.execute(
+                "INSERT INTO rejected_rows(node, file, line) VALUES (?, ?, ?)",
+                (problem.node, problem.file, problem.line),
+            )
 
     def _write(self, connection: sqlite3.Connection, rows: Iterable[CsvRow]) -> None:
         """Write accepted rows, naming each node once and numbering the actions within it."""
@@ -581,6 +593,15 @@ class CsvIndex:
 
     def _hand_distribution_issue(self, node_id: int, hand: str) -> str:
         """Check each source hand before averaging it into a canonical hand class."""
+        # A rejected row may be the only evidence of a legal action at this node.
+        # Refuse the node even if the remaining rows happen to sum to one.
+        rejected = self.connection.execute(
+            "SELECT file, line FROM rejected_rows WHERE node IS NULL OR "
+            "node = (SELECT hero || ':' || path FROM nodes WHERE id = ?) LIMIT 1",
+            (node_id,),
+        ).fetchone()
+        if rejected is not None:
+            return f"csv_source_row_unreadable:{rejected['file']}:{rejected['line']}"
         expected = self.action_names(node_id)
         rows = self.connection.execute(
             "SELECT raw_hand, action, frequency FROM strategies WHERE node_id = ? AND hand = ? "

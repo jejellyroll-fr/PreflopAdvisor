@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from preflop_advisor import strategy_generation
 from preflop_advisor.saved_analysis_catalog import saved_from_publication
 from preflop_advisor.scoring import strategy_issue
 from preflop_advisor.strategy import node_for, provider_for
@@ -323,6 +324,27 @@ def test_observed_publication_rejects_changed_range_files(tmp_path, tree_configs
     assert "changed actions" in (provider.last_diagnostic or "")
 
 
+@pytest.mark.parametrize("filename", ["2.rng", "generation.json"])
+def test_pinned_publication_detects_changes_with_identical_file_timestamps(tmp_path, monkeypatch, filename):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, None)
+    generation = pin_current_generation(repository)
+    target = generation.directory / filename
+    version_of = strategy_generation._file_version
+    original_version = version_of(target)
+
+    def coarse_version(path):
+        return original_version if path == target else version_of(path)
+
+    monkeypatch.setattr(strategy_generation, "_file_version", coarse_version)
+    monkeypatch.setattr(strategy_generation, "_version_is_stable", lambda version: False)
+    assert generation.check_node(["0.rng", "2.rng"])
+    content = target.read_bytes()
+    target.write_bytes(bytes([content[0] ^ 1]) + content[1:])
+    assert not generation.check_node(["0.rng", "2.rng"])
+
+
 @pytest.mark.parametrize("use_database", ["yes", "no"])
 @pytest.mark.parametrize("changed_file", ["2.rng", "generation.json"])
 def test_pinned_processor_rejects_changes_without_provider_guard(tmp_path, tree_configs, use_database, changed_file):
@@ -436,13 +458,14 @@ def test_pinned_reads_hash_only_requested_files_once(
         return original(path)
 
     monkeypatch.setattr(strategy_generation, "_sha256", record_hash)
+    monkeypatch.setattr(strategy_generation, "_version_is_stable", lambda version: True)
     node = node_for("SB", [])
     first = provider.strategy(node, REFERENCE_HAND)
     assert first
-    assert sorted(hashed) == ["0.rng", "2.rng"]
+    assert sorted(hashed) == ["0.rng", "2.rng", "generation.json"]
     for _ in range(10):
         assert provider.strategy(node, REFERENCE_HAND) == first
-    assert sorted(hashed) == ["0.rng", "2.rng"]
+    assert sorted(hashed) == ["0.rng", "2.rng", "generation.json"]
 
 
 @pytest.mark.parametrize("operation", ["current", "pin"])

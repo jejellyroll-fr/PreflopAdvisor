@@ -3513,3 +3513,16 @@ def test_an_automatic_choice_names_the_simulation_it_used(review, tmp_path):
     assert review.matcher.catalog is not None
     assert [entry.simulation_id for entry in review.matcher.catalog.entries] == ["TableA", "TableB"]
     assert review.override_choice.itemText(0) == "Automatic (recommended)"
+
+
+def test_review_training_signal_rejects_a_different_publication(review, monkeypatch):
+    window = review.window()
+    window.trainer.tree_source = lambda: review.trees_source()[0]
+    entry = review.shown()[0]
+    assert entry.match.node is not None
+    monkeypatch.setattr(review, "selected", lambda: [replace(entry, generation_identity="old-publication")])
+
+    review.train_selected()
+
+    assert window.trainer.question is None
+    assert "publication changed" in window.trainer.spot_label.text()
