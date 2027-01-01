@@ -194,10 +194,14 @@ class AnalysisPreviewDialog(QDialog):
         inspection = self.preview.inspection
         busy = self.job is not None
         self.previous.setEnabled(inspection is not None and self.page_start > 0 and not busy)
-        self.next.setEnabled(inspection is not None and self.page_start + PREVIEW_ROWS < inspection.row_count and not busy)
+        self.next.setEnabled(
+            inspection is not None and self.page_start + PREVIEW_ROWS < inspection.row_count and not busy
+        )
         self.cancel.setEnabled(busy)
         total = inspection.row_count if inspection else len(self.preview.rows)
-        self.page_status.setText(f"Rows {self.page_start + 1 if total else 0}–{min(self.page_start + PREVIEW_ROWS, total)} of {total}")
+        self.page_status.setText(
+            f"Rows {self.page_start + 1 if total else 0}–{min(self.page_start + PREVIEW_ROWS, total)} of {total}"
+        )
 
     def _load_page(self, start: int) -> None:
         if self.job or self.preview.inspection is None or start not in self.offsets:
@@ -779,7 +783,7 @@ class SavedAnalysisDialog(QDialog):
             native_manifest=native_manifest,
             native_digest=native_digest,
             relocate_generation=(
-                Path(target.path).parent.name
+                str(target.evidence["Generation"])
                 if operation == "relocate" and target is not None and target.kind == "published strategy generation"
                 else None
             ),
@@ -860,7 +864,9 @@ class SavedAnalysisDialog(QDialog):
             return
         self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
         if isinstance(preview, AnalysisPreview):
-            AnalysisPreviewDialog(entry, preview, self).exec()
+            dialog = AnalysisPreviewDialog(entry, preview, self)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.exec()
         elif isinstance(preview, PreflopEVDiagnostics):
             PreflopEVDialog(preview, self).exec()
         elif isinstance(preview, NativeTurnInspection):

@@ -185,6 +185,27 @@ def _snapshot_row(raw: bytes, line_number: int) -> AnalysisRow:
     return row
 
 
+def _read_analysis_page(
+    snapshot: _AnalysisSnapshot,
+    start: int,
+    offset: int,
+    limit: int,
+    total: int,
+    cancelled: Callable[[], bool] | None,
+) -> AnalysisPage:
+    rows: list[AnalysisRow] = []
+    position = offset
+    for raw, position in snapshot.positioned_lines(offset):
+        if cancelled and cancelled():
+            raise InterruptedError("strategy analysis import cancelled")
+        rows.append(_snapshot_row(raw, start + len(rows) + 1))
+        if len(rows) == limit or start + len(rows) == total:
+            break
+    if len(rows) != min(limit, total - start):
+        raise AnalysisImportError("analysis page cursor is outside the snapshot")
+    return AnalysisPage(start, tuple(rows), position)
+
+
 @dataclass(frozen=True)
 class AnalysisInspection:
     """Validated metadata for a bounded-memory, two-pass inspection."""
@@ -220,17 +241,7 @@ class AnalysisInspection:
             raise ValueError("Invalid analysis page cursor")
         if start == self.row_count:
             return AnalysisPage(start, (), offset)
-        rows: list[AnalysisRow] = []
-        position = offset
-        for raw, position in self._snapshot.positioned_lines(offset):
-            if cancelled and cancelled():
-                raise InterruptedError("strategy analysis import cancelled")
-            rows.append(_snapshot_row(raw, start + len(rows) + 1))
-            if len(rows) == limit or start + len(rows) == self.row_count:
-                break
-        if len(rows) != min(limit, self.row_count - start):
-            raise AnalysisImportError("analysis page cursor is outside the snapshot")
-        return AnalysisPage(start, tuple(rows), position)
+        return _read_analysis_page(self._snapshot, start, offset, limit, self.row_count, cancelled)
 
     def iter_rows(self, *, cancelled: Callable[[], bool] | None = None) -> Iterator[AnalysisRow]:
         """Stream the immutable byte snapshot that was fully validated."""
