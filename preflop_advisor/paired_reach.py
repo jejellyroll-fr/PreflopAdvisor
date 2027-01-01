@@ -94,6 +94,17 @@ def paired_selection_summary(
     return result
 
 
+def _common_row(row: dict[str, Any], reference: str) -> tuple[float | None, dict[str, Any] | None]:
+    ref = row.get(reference)
+    if ref is None:
+        return None, None
+    weight = ref["chance"] * ref["reach"] * ref["bet_probability"]
+    if any(row.get(name) is None or row[name].get("frequencies") is None for name in ("baseline", "scenario")):
+        return weight, None
+    weights = {key: ref[key] for key in ("chance", "reach", "bet_probability")}
+    return weight, {name: row[name] | weights for name in ("baseline", "scenario")}
+
+
 def _selection_common(rows: list[dict[str, Any]], reference: str, cancelled: Callable[[], bool]) -> dict[str, Any]:
     reference_weights = []
     matched = []
@@ -101,20 +112,15 @@ def _selection_common(rows: list[dict[str, Any]], reference: str, cancelled: Cal
     for row in rows:
         if cancelled():
             raise InterruptedError()
-        ref = row.get(reference)
-        if ref is None:
+        weight, pair = _common_row(row, reference)
+        if weight is None:
             complete = False
-            continue
-        weight = ref["chance"] * ref["reach"] * ref["bet_probability"]
-        reference_weights.append(weight)
-        if all(
-            row.get(name) is not None and row[name].get("frequencies") is not None for name in ("baseline", "scenario")
-        ):
-            # Both policies are evaluated under the same reference exposure.
-            weights = {key: ref[key] for key in ("chance", "reach", "bet_probability")}
-            matched.append({name: row[name] | weights for name in ("baseline", "scenario")})
-        elif weight > 0:
-            complete = False
+        else:
+            reference_weights.append(weight)
+            if pair is not None:
+                matched.append(pair)
+            elif weight > 0:
+                complete = False
     return {
         "reference": reference,
         "reference_exposure": math.fsum(reference_weights),
@@ -125,6 +131,19 @@ def _selection_common(rows: list[dict[str, Any]], reference: str, cancelled: Cal
         "baseline": _selection_study(matched, "baseline", cancelled),
         "scenario": _selection_study(matched, "scenario", cancelled),
     }
+
+
+def _selection_policy(policies: list[tuple[dict[str, Any], float]], mass: float, cancelled: Callable[[], bool]):
+    if not mass:
+        return None, None, 0.0
+    count = len(policies[0][0]["frequencies"])
+    frequencies = [
+        math.fsum(weight / mass * value["frequencies"][i] for value, weight in policies) for i in range(count)
+    ]
+    priced = [{"exposure": weight, "ev": value["ev"]} for value, weight in policies if value.get("ev") is not None]
+    ev_mass = math.fsum(row["exposure"] for row in priced)
+    evs = [_weighted_ev(priced, i, ev_mass, cancelled) for i in range(count)] if ev_mass else None
+    return frequencies, evs, ev_mass
 
 
 def _selection_study(rows: list[dict[str, Any]], study: str, cancelled: Callable[[], bool]) -> dict[str, Any]:
@@ -139,18 +158,7 @@ def _selection_study(rows: list[dict[str, Any]], study: str, cancelled: Callable
     exposure = math.fsum(weight for _, weight in evidence)
     policies = [(value, weight) for value, weight in evidence if weight > 0 and value.get("frequencies") is not None]
     policy_mass = math.fsum(weight for _, weight in policies)
-    priced = [{"exposure": weight, "ev": value["ev"]} for value, weight in policies if value.get("ev") is not None]
-    ev_mass = math.fsum(row["exposure"] for row in priced)
-    frequencies = None
-    evs = None
-    if policy_mass:
-        count = len(policies[0][0]["frequencies"])
-        frequencies = [
-            math.fsum(weight / policy_mass * value["frequencies"][i] for value, weight in policies)
-            for i in range(count)
-        ]
-        if ev_mass:
-            evs = [_weighted_ev(priced, i, ev_mass, cancelled) for i in range(count)]
+    frequencies, evs, ev_mass = _selection_policy(policies, policy_mass, cancelled)
     return {
         "exposure": exposure,
         "policy_exposure": policy_mass,
