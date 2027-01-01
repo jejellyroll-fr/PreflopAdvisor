@@ -70,6 +70,7 @@ from .history import HistoryFilter, TrainingHistory
 from .native_pilot import native_pilot_evidence
 from .node_explorer import NodeExplorer
 from .observed_opportunities import OpportunityReport, load_opportunities
+from .paired_reach_dialog import PairedReachDialog
 from .poker_eval_analysis import AnalysisInspection, AnalysisRow, WeightedAnalysisSummary
 from .poker_eval_replay import ReplayInputs
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
@@ -216,6 +217,10 @@ class AnalyticsPanel(QWidget):
         )
         self.reach_button.clicked.connect(self.inspect_reach)
         heading.addWidget(self.reach_button)
+        self.paired_reach_button = QPushButton("Inspect paired runouts…")
+        self.paired_reach_button.setToolTip("Compare reported baseline and scenario river exposure, read only.")
+        self.paired_reach_button.clicked.connect(self.inspect_paired_reach)
+        heading.addWidget(self.paired_reach_button)
         layout.addLayout(heading)
 
         self.sections = QTabWidget()
@@ -230,6 +235,9 @@ class AnalyticsPanel(QWidget):
 
     def inspect_reach(self) -> None:
         ReachReportDialog(self).exec()
+
+    def inspect_paired_reach(self) -> None:
+        PairedReachDialog(self).exec()
 
     def choose_opportunities(self) -> None:
         """Load a verified FPDB export and show only its contributing decisions."""

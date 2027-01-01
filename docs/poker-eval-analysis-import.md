@@ -79,6 +79,11 @@ directory containing `solution.pe_sol`, `metadata.csv`, `contexts.csv`,
 The optional files `ev-evidence.tsv` and `ev-source.bin` are used when present.
 Relative artifact paths inside the context manifest resolve from the
 manifest's directory during replay. Absolute paths remain supported.
+The solution, metadata, contexts, manifests and optional EV inputs are copied
+to a private temporary directory while their hashes are computed. Allow enough
+temporary disk space for these files. The producer verifies referenced context
+artifacts against the copied context hashes. Temporary copies are removed after
+replay, including on failure or cancellation.
 Replaying runs in a cancellable background job. A changed input or mismatched replay cannot
 unlock weighted results.
 
@@ -137,6 +142,11 @@ not enable weighted aggregation, economic grading or navigation. A changed
 artifact, a frequency-only row or an abstraction key receives no pilot
 evidence. Production certification still requires independently verified
 context, units, action ordering, reach and EV provenance.
+
+The saved-analysis catalogue retains this scoped display comparison and its
+oracle digest for the byte-identical fixture. It lists the independent
+limitations for weighted summaries, grading and navigation separately.
+Other artifacts receive no independent pilot evidence.
 
 ## Bounded native turn policy inspection
 
