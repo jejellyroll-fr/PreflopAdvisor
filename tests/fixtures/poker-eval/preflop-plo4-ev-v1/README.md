@@ -13,10 +13,18 @@ pe-preflop-solve --game plo4 --range0 AsAhKdQd --range1 QcQhJsJh \
 SHA-256 `509c742aac96a6837738db77fe9ddd34c31baf07d6579c8000fff12187735ef9`.
 The tests independently check the two physical holdings, legal action labels,
 probability totals and fold values from the posted blinds. A separate Python
-Omaha evaluator samples 8192 boards with an independent seed to check the
-all-in and call estimates against the producer's 4096-board equity estimate.
-The comparison includes both sampling uncertainties and continuation error.
-It is a statistical check, not an exact EV certificate.
+Omaha evaluator enumerates all 1,086,008 legal five-card boards for the two
+fixed holdings. Reproduce the counts from the repository root with
+
+```sh
+python -m preflop_advisor.native_showdown AsAhKdQd QcQhJsJh
+```
+
+The first holding wins 735,418 boards, ties 1,333 and loses 349,257, for
+equity 0.6777892059727. Tests compare the all-in and call estimates using the
+fixture's continuation policy and the producer's sampling uncertainty. The
+separate sampled check also uses an independent seed. Exact showdown equity
+does not certify the producer's estimated continuation EV or policy.
 
 The producer declares incomplete decision context and no trainer compatibility.
 This fixture cannot establish exact reach, economic grading or tree navigation.

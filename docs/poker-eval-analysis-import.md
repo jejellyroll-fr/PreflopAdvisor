@@ -200,5 +200,7 @@ upstream Hold’em export and its generation details are recorded under
 The [native PLO4 preflop sample](../tests/fixtures/poker-eval/preflop-plo4-ev-v1/README.md)
 also comes from the solver. Its holdings, action labels, probability totals and
 fold values are checked independently. All-in and call estimates are compared
-with an independent sampled Omaha evaluator. The sample has no verified
-decision identity or reach and cannot enable grading or navigation.
+with independent sampled and exact fixed-holding Omaha showdown equity. The
+exact enumeration is reproducible using the command in the linked fixture
+README. The sample has no verified decision identity or reach and cannot
+enable grading or navigation.
