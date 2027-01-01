@@ -328,7 +328,7 @@ def _write_reach_selection(report: ReachReport, path: str, indices: list[int], c
 
 def _serialize_selection(output: Any, report: ReachReport, indices: list[int], cancelled: Callable[[], bool]) -> None:
     encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=2)
-    for index, chunk in enumerate(encoder.iterencode(report.selection(indices))):
+    for index, chunk in enumerate(encoder.iterencode(report.selection(indices, cancelled))):
         if index % 1024 == 0 and cancelled():
             raise InterruptedError()
         output.write(chunk)

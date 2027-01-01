@@ -56,12 +56,13 @@ class ReachReport:
         if "full_summary" not in self.__dict__:
             self.__dict__["full_summary"] = _summarize_rows(self.rows, cancelled)
 
-    def summary(self, indices: list[int] | None = None) -> ReachSummary:
+    def summary(self, indices: list[int] | None = None, cancelled: Callable[[], bool] = lambda: False) -> ReachSummary:
         """Summarize selected rows using exposure, retaining partial EV coverage."""
         if indices is None:
+            self.prepare_summary(cancelled)
             return self.full_summary
-        selected = dict.fromkeys(_source_index(i, len(self.rows)) for i in indices)
-        return _summarize_rows(tuple(self.rows[i] for i in selected))
+        selected = dict.fromkeys(_source_index(i, len(self.rows)) for i in _checked_rows(indices, cancelled))
+        return _summarize_rows(tuple(self.rows[i] for i in _checked_rows(selected, cancelled)), cancelled)
 
     def deviation_pp(self, index: int) -> float | None:
         """Maximum action-frequency difference from the report's weighted mean."""
@@ -94,16 +95,18 @@ class ReachReport:
         except OSError:
             return False
 
-    def selection(self, indices: list[int]) -> dict[str, Any]:
+    def selection(self, indices: list[int], cancelled: Callable[[], bool] = lambda: False) -> dict[str, Any]:
         """Preserve producer assumptions and original identities in a local selection."""
-        selected = list(dict.fromkeys(_source_index(index, len(self.rows)) for index in indices))
-        summary = self.summary(selected)
+        selected = list(
+            dict.fromkeys(_source_index(index, len(self.rows)) for index in _checked_rows(indices, cancelled))
+        )
+        summary = self.summary(selected, cancelled)
         return {
             "schema": SELECTION_SCHEMA,
             "source_sha256": self.sha256,
             "source_schema": SCHEMA,
             "assumptions": {k: v for k, v in self.document.items() if k != "rows"},
-            "rows": [self.rows[i] for i in selected],
+            "rows": [self.rows[i] for i in _checked_rows(selected, cancelled)],
             "selected_summary": {
                 "scope": "selected_rows",
                 "exposure": summary.exposure,
@@ -163,9 +166,7 @@ def _weighted_ev(rows: list[dict[str, Any]], index: int, exposure: float, cancel
     return mean
 
 
-def _exact_weighted_ev(
-    rows: list[dict[str, Any]], index: int, cancelled: Callable[[], bool] = lambda: False
-) -> float:
+def _exact_weighted_ev(rows: list[dict[str, Any]], index: int, cancelled: Callable[[], bool] = lambda: False) -> float:
     numerator = sum(
         (Fraction(row["exposure"]) * Fraction(row["ev"][index]) for row in _checked_rows(rows, cancelled)), Fraction()
     )
