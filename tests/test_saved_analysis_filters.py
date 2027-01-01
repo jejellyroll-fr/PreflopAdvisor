@@ -1,6 +1,7 @@
 """Exact catalog filters preserve unknown identities and stable ordering."""
 
 from dataclasses import replace
+from pathlib import Path
 
 from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.poker_eval_analysis import inspect_analysis_jsonl
@@ -114,3 +115,35 @@ def test_dialog_applies_and_removes_exact_filters(tmp_path, qtbot):
     assert len(dialog.filters) == 1
     dialog.clear_filters()
     assert dialog.table.rowCount() == 2
+
+
+def test_location_status_filters_live_locations_after_restart(tmp_path, qtbot):
+    source = Path(write_rows(tmp_path, [row(0)]))
+    available = saved_from_inspection(inspect_analysis_jsonl(source))
+    missing_path = tmp_path / "missing.jsonl"
+    changed_path = tmp_path / "changed.jsonl"
+    missing_path.write_bytes(source.read_bytes())
+    changed_path.write_bytes(source.read_bytes())
+    missing = saved_from_inspection(inspect_analysis_jsonl(missing_path))
+    changed = saved_from_inspection(inspect_analysis_jsonl(changed_path))
+    preset, user = tmp_path / "preset.ini", tmp_path / "user.ini"
+    config = LayeredConfig(preset, user)
+    for entry in (available, missing, changed):
+        save_analysis(config, entry)
+    missing_path.unlink()
+    changed_path.write_bytes(b"changed")
+
+    config = LayeredConfig(preset, user)
+    entries = saved_analyses(config)
+    assert filter_analyses(entries, {"location_status": "available"}) == [available]
+    assert filter_analyses(entries, {"location_status": "missing"}) == [missing]
+    assert filter_analyses(entries, {"location_status": "changed"}) == [changed]
+    assert filter_analyses(entries, {}, "missing") == [missing]
+
+    dialog = SavedAnalysisDialog(config, None)
+    qtbot.addWidget(dialog)
+    dialog.filter_field.setCurrentIndex(dialog.filter_field.findData("location_status"))
+    dialog.filter_value.setCurrentIndex(dialog.filter_value.findData("missing"))
+    dialog.apply_filter()
+    assert dialog.table.rowCount() == 1
+    assert "Location status = missing" in dialog.active_filters.text()
