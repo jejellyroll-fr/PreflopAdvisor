@@ -453,6 +453,11 @@ combinations are compared independently of card order. Duplicate combinations,
 impossible repeated cards and mixtures of class rows with physical rows for the
 same class are refused for scoring and frequency reference use.
 
+Measure cold builds, warm reopens and checksum cost using an isolated synthetic
+table with `python scripts/benchmark_csv_cache.py --rows 100000 --repetitions 5`.
+The repeated two-action workload measures cache overhead and does not represent
+a real distribution of hands.
+
 A save the reader refuses is answered with the reader's own reason -- the format version,
 the tree signature, the check that failed -- followed by those two paths. A folder of
 several saves is answered by naming them, since an entry reads one: the next thing to type
