@@ -126,8 +126,15 @@ class AnalysisPreviewDialog(QDialog):
         self.table = QTableWidget(0, 4, self)
         self.table.setHorizontalHeaderLabels(("Row", "Hand identity", "Action frequencies", "Conditional EVs"))
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.row_evidence = QTextEdit()
+        self.row_evidence.setReadOnly(True)
+        self.row_evidence.setMaximumHeight(160)
+        self.table.currentCellChanged.connect(self._current_row_changed)
         self._show_rows(preview.rows)
         layout.addWidget(self.table)
+        layout.addWidget(self.row_evidence)
         controls = QHBoxLayout()
         self.previous = QPushButton("Previous page")
         self.next = QPushButton("Next page")
@@ -142,6 +149,8 @@ class AnalysisPreviewDialog(QDialog):
         self._update_controls()
 
     def _show_rows(self, rows: tuple[AnalysisRow, ...]) -> None:
+        self.page_rows = rows
+        self.table.blockSignals(True)
         self.table.setRowCount(len(rows))
         for index, row in enumerate(rows):
             frequencies = " / ".join(f"{a.descriptor} {a.probability:.2%}" for a in row.actions)
@@ -151,6 +160,34 @@ class AnalysisPreviewDialog(QDialog):
             for column, value in enumerate((str(row.ordinal), row.hand_id, frequencies, evs or "Unavailable")):
                 self.table.setItem(index, column, QTableWidgetItem(value))
         self.table.resizeColumnsToContents()
+        if rows:
+            self.table.setCurrentCell(0, 0)
+        self.table.blockSignals(False)
+        self.show_row_evidence(0 if rows else -1)
+
+    def _current_row_changed(self, row: int, _column: int, _previous_row: int, _previous_column: int) -> None:
+        self.show_row_evidence(row)
+
+    def show_row_evidence(self, index: int) -> None:
+        if not 0 <= index < len(self.page_rows):
+            self.row_evidence.clear()
+            return
+        row = self.page_rows[index]
+        reach = "producer-declared usable" if row.reach_usable else "unverified or unavailable"
+        lines = [
+            f"Row {row.ordinal} · {row.hand_mapping} · {row.hand_id}",
+            f"Reach {row.reach_weight:.8g} · {reach}",
+            "Conditional EVs are diagnostic only. Economic grading and tree navigation are unavailable.",
+        ]
+        inspection = self.preview.inspection
+        if inspection:
+            lines.append(f"Weight {inspection.weight_kind} · {inspection.weight_semantics_status}")
+            lines.append(f"Context {inspection.decision_context_hash}")
+        for action in row.actions:
+            ev = "Unavailable" if action.conditional_ev is None else f"{action.conditional_ev:.8g} {row.conditional_ev_units or 'unknown units'}"
+            error = "" if action.standard_error is None else f" · standard error {action.standard_error:.6g}"
+            lines.append(f"{action.descriptor} · {action.probability:.2%} · EV {ev}{error}")
+        self.row_evidence.setPlainText("\n".join(lines))
 
     def _update_controls(self) -> None:
         inspection = self.preview.inspection
