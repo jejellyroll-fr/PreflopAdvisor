@@ -121,22 +121,35 @@ def _validate_phase(
     answered_assessments: set[str],
 ) -> None:
     if row.phase == "training":
-        index = row.training_index
-        if type(index) is not int or not 0 <= index < len(practice) or practice[index] != row.item_id:
-            raise ValueError("Study presentation does not match the training cursor")
-        if row.answered_at is not None:
-            if index >= completed or index in answered_training:
-                raise ValueError("Duplicate or unrecorded training presentation")
-            answered_training.add(index)
+        _validate_training_phase(row, practice, completed, answered_training)
     elif row.phase == "delayed_assessment":
-        if row.training_index is not None or row.item_id not in holdouts:
-            raise ValueError("Study presentation is not a holdout")
-        if row.answered_at is not None:
-            if row.item_id not in assessments or row.item_id in answered_assessments:
-                raise ValueError("Duplicate or unrecorded assessment presentation")
-            answered_assessments.add(row.item_id)
+        _validate_holdout_phase(row, holdouts, assessments, answered_assessments)
     else:
         raise ValueError("Unknown study presentation phase")
+
+
+def _validate_training_phase(row: StudyPresentation, practice: list[str], completed: int, seen: set[int]) -> None:
+    index = row.training_index
+    if type(index) is not int or not 0 <= index < len(practice) or practice[index] != row.item_id:
+        raise ValueError("Study presentation does not match the training cursor")
+    if row.answered_at is not None:
+        if index >= completed or index in seen:
+            raise ValueError("Duplicate or unrecorded training presentation")
+        seen.add(index)
+
+
+def _validate_holdout_phase(
+    row: StudyPresentation,
+    holdouts: tuple[str, ...],
+    results: dict[str, tuple[float, float | None, float | None]],
+    seen: set[str],
+) -> None:
+    if row.training_index is not None or row.item_id not in holdouts:
+        raise ValueError("Study presentation is not a holdout")
+    if row.answered_at is not None:
+        if row.item_id not in results or row.item_id in seen:
+            raise ValueError("Duplicate or unrecorded assessment presentation")
+        seen.add(row.item_id)
 
 
 def _validate_response(row: StudyPresentation) -> None:
@@ -152,6 +165,10 @@ def _validate_response(row: StudyPresentation) -> None:
         raise ValueError("Answer precedes presentation")
     if row.chosen_frequencies is not None:
         brier_loss(row.chosen_frequencies, row.target_frequencies)
+    _validate_feedback_time(row, answered)
+
+
+def _validate_feedback_time(row: StudyPresentation, answered: datetime) -> None:
     if row.feedback_at is not None and (row.phase != "training" or _parse_time(row.feedback_at) < answered):
         raise ValueError("Invalid study presentation feedback")
 
