@@ -42,7 +42,7 @@ def test_source_change_during_build_preserves_previous_index(tmp_path, monkeypat
     source = Path(write_table(tmp_path, rows=ROWS))
     first = provider_for(tmp_path)
     first.index.close()
-    database = tmp_path / "preflop-csv.db"
+    database = Path(first.index.db_path)
     previous = database.read_bytes()
     index = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
     ingest = index._ingest
@@ -91,6 +91,7 @@ def test_concurrent_index_replacement_with_other_units_is_refused(tmp_path, monk
     def replace_before_open():
         other = CsvIndex(str(tmp_path), chips_per_bb=200, ev_unit="bb")
         other.ready()
+        index.db_path = other.db_path
         other.close()
         connect()
 
@@ -100,7 +101,6 @@ def test_concurrent_index_replacement_with_other_units_is_refused(tmp_path, monk
     assert index._connection is None
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Windows may prevent replacing an open SQLite file")
 def test_reopening_index_checks_existing_connection_identity(tmp_path):
     source = Path(write_table(tmp_path, rows=ROWS))
     index = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
@@ -130,3 +130,34 @@ def test_disappearing_index_is_not_created_by_reader(tmp_path, monkeypatch):
     with pytest.raises(CsvImportError, match="Could not open"):
         index.ready()
     assert not Path(index.db_path).exists()
+
+
+def test_rebuild_keeps_open_readers_on_their_original_index(tmp_path, monkeypatch):
+    source = Path(write_table(tmp_path, rows=ROWS))
+    first = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+    first.ready()
+    original_path = Path(first.db_path)
+    original_bytes = original_path.read_bytes()
+    replace = os.replace
+
+    def publish_new_file(source, destination):
+        assert not Path(destination).exists()
+        return replace(source, destination)
+
+    monkeypatch.setattr(os, "replace", publish_new_file)
+    rebuilt = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+    changed = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+    try:
+        assert rebuilt.ready(rebuild=True).built
+        assert rebuilt.db_path != first.db_path
+        _rewrite_same_stat(source)
+        assert changed.ready().built
+        assert changed.db_path not in (first.db_path, rebuilt.db_path)
+        assert original_path.read_bytes() == original_bytes
+        node_id = first.nodes[0].node_id
+        assert first.strategy(node_id, "(3K)(4A)")[0].frequency == pytest.approx(0.6)
+        assert changed.strategy(changed.nodes[0].node_id, "(3K)(4A)")[0].frequency == pytest.approx(0.5)
+    finally:
+        first.close()
+        rebuilt.close()
+        changed.close()

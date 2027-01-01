@@ -10,7 +10,7 @@ Monker folder: no consumer knows which of the two it is looking at.
 Which files, and which column is which, are decided in the tree entry and in
 :mod:`preflop_advisor.csv_format` -- a folder of ``*.csv`` files, and a declared mapping of
 role to header beside it. The reading of a table happens once, into an index at
-``preflop-csv.db``, for the same reason the Monker reader keeps one: a node read has to be a
+an index in ``preflop-csv.db.cache``, for the same reason the Monker reader keeps one: a node read has to be a
 lookup rather than a scan of a file that can hold hundreds of thousands of rows. The index is
 fingerprinted over the files and the mapping, so editing a table -- or correcting a column --
 rebuilds it; reading it never rebuilds anything silently, and a folder that cannot be read is
@@ -41,6 +41,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby
@@ -66,7 +67,7 @@ from .strategy import EMPTY_NODE, Node, NodePath, SimulationMetadata, StrategyRe
 
 logger = logging.getLogger(__name__)
 
-#: The index of a CSV simulation, written beside the tables it indexes.
+#: The name used to group immutable CSV indexes beside their source tables.
 DB_NAME = "preflop-csv.db"
 #: Bumped when the schema or the ingestion changes in a way that invalidates an earlier
 #: index. Version 7 records source files for refusal diagnostics.
@@ -266,7 +267,7 @@ def path_of(text: str) -> tuple[tuple[str, str], ...]:
 class CsvIndex:
     """The index of one folder of strategy tables: built once, then read per node.
 
-    Being a folder with a SQLite file beside it is a small fiction for a CSV export -- one
+    Being a folder with a SQLite cache beside it is a small fiction for a CSV export -- one
     table would often do -- but it buys the two things that matter: the same tree entry shape
     as every other source, and a read path that does not walk the tables. A folder holding
     several tables is one simulation whose nodes were exported in parts.
@@ -285,6 +286,7 @@ class CsvIndex:
         self.declared = {str(role): str(header) for role, header in (declared or {}).items()}
         self.chips_per_bb = chips_per_bb
         self.ev_unit = ev_unit
+        self.db_name = db_name
         self.db_path = os.path.join(folder, db_name)
         self.nodes: list[StoredNode] = []
         self._connection: sqlite3.Connection | None = None
@@ -309,9 +311,30 @@ class CsvIndex:
         if not files:
             raise CsvImportError(f"{self.folder} holds no .csv files")
         wanted = fingerprint(files, self.declared, self.chips_per_bb, self.ev_unit)
-        rebuilt = rebuild or self._stored_fingerprint() != wanted
+        # Each interpretation gets its own immutable index. Replacing a shared
+        # SQLite file would invalidate active readers and fails on Windows when
+        # another process still has the old file open.
+        cache = Path(self.folder) / (self.db_name + ".cache") / hashlib.sha256(wanted.encode("utf-8")).hexdigest()
+        current = self.db_path
+        found = False
+        if not rebuild and self._connection is not None and self._connection_matches(wanted):
+            found = True
+        elif not rebuild and cache.is_dir():
+            for candidate in sorted(cache.glob("*.db")):
+                self.db_path = str(candidate)
+                if self._stored_fingerprint() == wanted:
+                    found = True
+                    break
+        rebuilt = not found
         if rebuilt:
+            try:
+                cache.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise CsvImportError(f"Could not create CSV cache {cache}: {error}") from error
+            self.db_path = str(cache / (uuid.uuid4().hex + ".db"))
             self._build(files, wanted)
+        elif self._connection is not None and self.db_path != current:
+            self.close()
         # Another importer can replace the shared index after the fingerprint
         # check or build. Verify the connection itself before using any rows.
         if self._connection is not None and not self._connection_matches(wanted):
