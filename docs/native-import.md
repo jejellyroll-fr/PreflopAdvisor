@@ -438,11 +438,13 @@ stay, as the ticket's own scope asks, for what the first does not read.
 
 The CSV index binds its cache to the source bytes and column/unit settings when
 opened. A rebuild reads private copies and checks the source inventory again
-before publishing a new index. Index files are immutable and grouped by source
+before publishing a new index. Builders for the same fingerprint coordinate through a
+separate SQLite lock and reuse the completed index. A busy lock reports a retryable
+error. Index files are immutable and grouped by source
 fingerprint under `preflop-csv.db.cache`. Readers already using an index keep
 their own file open when a new one is published, including on Windows. If the
 sources change during indexing, the previous index is retained and the import
-must be retried. Cache files can be removed when no readers are using them. This establishes index
+must be retried. Cache files can be removed when no readers or builders are using them. This establishes index
 integrity for the copied tables without certifying a solver publication.
 The serving connection also checks that identity before reading. Physical card
 combinations are compared independently of card order. Duplicate combinations,
