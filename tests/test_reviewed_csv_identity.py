@@ -47,10 +47,10 @@ def test_csv_review_and_training_refuse_changed_source(tmp_path, tree_configs, q
         write_table(tmp_path, rows=[rows[0][:4] + ("50",) + rows[0][5:], rows[1][:4] + ("50",) + rows[1][5:], rows[2]])
         panel.next_hand()
         assert panel.question is None
-        assert "CSV source changed" in panel.spot_label.text()
+        assert "source changed" in panel.spot_label.text()
         assert not panel.prepare_reviewed_training(source)
         assert not panel.replay_decision(reviewed)
-        assert "CSV source changed" in panel.spot_label.text()
+        assert "source changed" in panel.spot_label.text()
         assert not panel.prepare_reviewed_training(replace(source, legacy_source_identity=None))
     finally:
         panel.close()

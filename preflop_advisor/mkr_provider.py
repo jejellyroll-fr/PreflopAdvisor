@@ -50,8 +50,12 @@ node's actions in reverse, and that is undone once, there.
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import tempfile
 from collections.abc import Mapping
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from .errors import NativeFormatError
@@ -74,6 +78,28 @@ GAME_NAMES: dict[int, str] = {0: "NL", 1: "PLO", 2: "PLO8"}
 GENERIC_RAISE = "Raise"
 
 
+def _read_identified_structure(path: str) -> tuple[MkrStructure, str]:
+    """Parse the same private snapshot whose bytes identify the legacy save."""
+    digest = hashlib.sha256()
+    try:
+        with tempfile.TemporaryDirectory(prefix="preflop-mkr-") as directory:
+            snapshot = Path(directory) / "snapshot.mkr"
+            with open(path, "rb") as source, snapshot.open("wb") as target:
+                while chunk := source.read(1024 * 1024):
+                    digest.update(chunk)
+                    target.write(chunk)
+            try:
+                structure = read_structure(str(snapshot))
+            except NativeFormatError as error:
+                raise NativeFormatError(str(error).replace(str(snapshot), path)) from error
+    except OSError as error:
+        raise NativeFormatError(f"{path} could not be read as a saved simulation ({error}).") from error
+    # The parsed strategy is materialized in memory. Keep the original path for
+    # diagnostics and for callers inspecting the archive index.
+    structure = replace(structure, path=path, archive=replace(structure.archive, path=path))
+    return structure, digest.hexdigest()
+
+
 class MkrStrategyProvider:
     """Reads one saved simulation through the strategy protocol.
 
@@ -91,7 +117,7 @@ class MkrStrategyProvider:
         self.path = path
         #: The ante the tree entry declares, used only where the save cannot say its own.
         self.declared_ante = declared_ante
-        self.structure = read_structure(path)
+        self.structure, source_digest = _read_identified_structure(path)
         self._require_readable(self.structure)
         # Checked here rather than on the first metadata() call, so a file whose game is
         # unknown is refused when it is opened, like every other refusal.
@@ -99,6 +125,10 @@ class MkrStrategyProvider:
         settings = normalize(configs)
         self.seats = self._seat_names(settings, self.structure.tree.num_players)
         self._spelling = {seat.lower(): seat for seat in self.seats}
+        # This identifies a legacy file and its interpretation without asserting
+        # that the producer completed or certified the simulation.
+        identity = repr((str(Path(path).resolve()), source_digest, declared_ante, self.seats))
+        self.review_identity = "legacy-mkr:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
         self._nodes: dict[str, int] = {}
         for index in self.structure.tree.decisions:
             self._nodes[_key(self._node_at(index))] = index
