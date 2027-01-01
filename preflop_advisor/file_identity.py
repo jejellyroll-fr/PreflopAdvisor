@@ -38,6 +38,13 @@ def read_is_current(
         return True
     if not WINDOWS or descriptor_after.st_size != path_after.st_size:
         return False
+    return _path_digest_matches(path, path_after, digest, cancelled)
+
+
+def _path_digest_matches(
+    path: Path, path_after: os.stat_result, digest: str, cancelled: Callable[[], bool] | None
+) -> bool:
+    """Verify bytes when Windows path and descriptor identities differ."""
     actual = hashlib.sha256()
     remaining = path_after.st_size
     with path.open("rb") as source:
