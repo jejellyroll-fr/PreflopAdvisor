@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 from .settings import ConfigSource, normalize
 from .strategy_generation import PinnedGeneration, publication_source_complete
@@ -53,7 +53,7 @@ def _positive_dimension(context: dict[str, Any], name: str) -> float:
     return float(value)
 
 
-def _finite_number(value: Any) -> bool:
+def _finite_number(value: Any) -> TypeGuard[int | float]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     try:
