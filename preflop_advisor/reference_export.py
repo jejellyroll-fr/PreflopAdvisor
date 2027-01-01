@@ -183,7 +183,7 @@ def _reference_evidence(
     reason = _exclusion_reason(comparison, pinned, entry, legal)
     if reason:
         return reason, None, []
-    rake = _verified_rake(entry, matcher)
+    rake = _verified_rake(entry, matcher, pinned)
     if rake is None:
         return "rake_unverified", None, []
     descriptors = _action_descriptors(entry, provider)
@@ -192,8 +192,11 @@ def _reference_evidence(
     return "", rake, descriptors
 
 
-def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher) -> Rake | None:
-    """Require a known, matching rake before exporting a frequency as exact."""
+def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher, pinned: PinnedGeneration | None) -> Rake | None:
+    """Require agreement between the publication, catalog and observed rake."""
+    publication_rake = _declared_rake(pinned)
+    if publication_rake is None:
+        return None
     catalog_entry = matcher.catalog.entry(entry.match.simulation)
     if catalog_entry is None:
         return None
@@ -202,9 +205,30 @@ def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher) -> Rake | None
     observed = Rake(hand.rake_percent, hand.rake_cap, hand.rake_cap_unit, hand.rake_profile).resolved(
         matcher.catalog.profiles
     )
-    if not _matching_rakes(source, observed):
+    if not _matching_rakes(source, publication_rake) or not _matching_rakes(source, observed):
         return None
     return source
+
+
+def _declared_rake(pinned: PinnedGeneration | None) -> Rake | None:
+    declared = pinned.declared_context.get("rake") if pinned else None
+    if not isinstance(declared, Mapping):
+        return None
+    percent, cap, unit = declared.get("percent"), declared.get("cap"), declared.get("cap_unit")
+    if (
+        not isinstance(percent, (int, float))
+        or isinstance(percent, bool)
+        or not isinstance(cap, (int, float))
+        or isinstance(cap, bool)
+        or not isinstance(unit, str)
+    ):
+        return None
+    if not unit.strip():
+        return None
+    try:
+        return Rake(float(percent), float(cap), unit)
+    except (ValueError, OverflowError):
+        return None
 
 
 def _matching_rakes(source: Rake, observed: Rake) -> bool:

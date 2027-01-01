@@ -21,6 +21,12 @@ known matching rake and a pinned, source-declared complete publication are
 frequency eligible. The publication must declare its seat order, stack and
 chips per big blind. An observed publication or incomplete context remains
 excluded even when its visible frequencies sum to one.
+The publication context must also declare the rake used by the solve, for
+example `"rake": {"percent": 5.0, "cap": 3.0, "cap_unit": "bb"}`.
+The optional `profile` is a label. The declared percentage, cap and unit
+must agree with both the catalog and the observed hand. Missing, invalid or
+different values exclude the row with `rake_unverified`. A catalog profile
+alone cannot establish the rake used to produce a publication.
 The serialized decimal probabilities must sum to exactly one for FPDB's
 normalized comparison. Vectors that only meet the local floating-point tolerance
 are excluded with `frequency_precision_incompatible`; the exporter does not
