@@ -14,9 +14,7 @@ from .test_hand_review import act, hand_of
 
 @pytest.mark.parametrize("database", ["yes", "no"])
 @pytest.mark.parametrize("retire_after_chunk", [None, 1, 2])
-def test_pinned_job_never_emits_partial_results(
-    tmp_path, tree_configs, monkeypatch, database, retire_after_chunk
-):
+def test_pinned_job_never_emits_partial_results(tmp_path, tree_configs, monkeypatch, database, retire_after_chunk):
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
     publish(source, repository, declaration(source))
