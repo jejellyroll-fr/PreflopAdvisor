@@ -2346,6 +2346,28 @@ def test_the_review_filters_by_status_position_and_loss(review):
     assert [entry.decision.hand.hand_id for entry in review.shown()] == ["folded"]
 
 
+def test_review_generation_filter_keeps_exact_and_unverified_sources_separate(review):
+    entries = review.review.decisions
+    entries[0] = replace(entries[0], generation_identity="generation-a:abcdef01")
+    entries[1] = replace(entries[1], generation_identity="generation-a:abcdef02")
+    entries[2] = replace(entries[2], generation_identity=None)
+    review.fill_filters()
+
+    for identity, expected in (
+        ("generation-a:abcdef01", entries[0]),
+        ("generation-a:abcdef02", entries[1]),
+        ("", entries[2]),
+    ):
+        index = review.generation_choice.findData(identity)
+        assert index >= 0
+        review.generation_choice.setCurrentIndex(index)
+        assert review.shown() == [expected]
+        review.fill_filters()
+        assert review.generation_choice.currentData() == identity
+    review.generation_choice.setCurrentIndex(0)
+    assert len(review.shown()) == 3
+
+
 def test_the_review_offers_the_lines_and_simulations_it_holds(review):
     families = [review.family_choice.itemText(index) for index in range(review.family_choice.count())]
 

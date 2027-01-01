@@ -223,6 +223,8 @@ class HandReviewPanel(QWidget):
         self.seat_choice = combo(((None, ANY_SEAT),), width=120)
         self.family_choice = combo(((None, ANY_FAMILY),), width=120)
         self.simulation_choice = combo(((None, ANY_SIMULATION),), width=170)
+        self.generation_choice = combo(((None, "Any generation"),), width=150)
+        self.generation_choice.setToolTip("Filter reviewed decisions by their recorded strategy generation.")
         self.sort_choice = combo(SORTS, width=170)
         self.loss_filter = QDoubleSpinBox()
         self.loss_filter.setRange(0.0, 100.0)
@@ -234,6 +236,7 @@ class HandReviewPanel(QWidget):
             self.seat_choice,
             self.family_choice,
             self.simulation_choice,
+            self.generation_choice,
             self.sort_choice,
         ):
             widget.currentIndexChanged.connect(self.refill)
@@ -432,6 +435,7 @@ class HandReviewPanel(QWidget):
                 for name in entries:
                     widget.addItem(name, name)
                 widget.setCurrentIndex(max(widget.findData(chosen), 0))
+            self.fill_generation_filter()
             pinned = self.override()
             self.override_choice.clear()
             self.override_choice.addItem(AUTO_SIMULATION, None)
@@ -502,8 +506,26 @@ class HandReviewPanel(QWidget):
                 for name in entries:
                     widget.addItem(name, name)
                 widget.setCurrentIndex(max(widget.findData(chosen), 0))
+            self.fill_generation_filter()
         finally:
             self._filling = False
+
+    def fill_generation_filter(self) -> None:
+        """Offer the exact recorded identities, keeping unverified rows separate."""
+        if self.review is None:
+            return
+        identities = sorted({entry.generation_identity or "" for entry in self.review.decisions})
+        chosen = self.generation_choice.currentData()
+        self.generation_choice.clear()
+        self.generation_choice.addItem("Any generation", None)
+        for identity in identities:
+            parts = identity.split(":", 1)
+            label = f"{parts[0][:12]} · {parts[1][:8]}" if len(parts) == 2 else identity or "Unverified generation"
+            self.generation_choice.addItem(label, identity)
+            self.generation_choice.setItemData(
+                self.generation_choice.count() - 1, identity or "Unverified", Qt.ItemDataRole.ToolTipRole
+            )
+        self.generation_choice.setCurrentIndex(max(self.generation_choice.findData(chosen), 0))
 
     def refill(self) -> None:
         """Draw the decisions the controls leave, in the order they asked for."""
@@ -671,6 +693,7 @@ class HandReviewPanel(QWidget):
         seat = self.seat_choice.currentData()
         family = self.family_choice.currentData()
         simulation = self.simulation_choice.currentData()
+        generation = self.generation_choice.currentData()
         floor = self.loss_filter.value()
         entries = [
             entry
@@ -679,6 +702,7 @@ class HandReviewPanel(QWidget):
             and (seat is None or entry.decision.hand.hero == seat)
             and (family is None or entry.decision.family == family)
             and (simulation is None or entry.match.simulation == simulation)
+            and (generation is None or (entry.generation_identity or "") == generation)
             and (floor <= 0 or (entry.ev_loss_bb is not None and entry.ev_loss_bb >= floor))
         ]
         choice = self.sort_choice.currentData()
