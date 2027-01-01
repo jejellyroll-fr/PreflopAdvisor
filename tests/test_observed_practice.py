@@ -1,4 +1,5 @@
 """Observed-error practice stays within verified generations and separates attempts."""
+
 from dataclasses import replace
 
 import pytest
@@ -16,30 +17,53 @@ from .publication_fixtures import setup_source
 from .reference_publication_fixture import publish_reference_fixture
 
 
-@pytest.mark.parametrize(("chosen", "best", "expected"), [
-    ("Fold", "RaisePot", "passive"), ("RaisePot", "Call", "aggressive"),
-    ("Raise75", "Raise100", "sizing"), ("Call", "Call", None),
-    ("mystery", "Raise", None),
-])
+@pytest.mark.parametrize(
+    ("chosen", "best", "expected"),
+    [
+        ("Fold", "RaisePot", "passive"),
+        ("RaisePot", "Call", "aggressive"),
+        ("Raise75", "Raise100", "sizing"),
+        ("Call", "Call", None),
+        ("mystery", "Raise", None),
+    ],
+)
 def test_error_categories(chosen, best, expected):
     assert error_kind(chosen, best) == expected
 
 
 def answer(**changes):
     base = TrainingAnswer(
-        hero="SB", line=[], hand="AhKs4h3s", chosen="Fold", best="RaisePot",
-        ev_loss=0.3, verdict="Mistake", simulation="table", simulation_id="table",
-        game="PLO", stack_bb=100, table_size=2, ante_bb=0, strategy_revision="generation-a",
-        economic_context_id="context-a", identity_status="verified",
+        hero="SB",
+        line=[],
+        hand="AhKs4h3s",
+        chosen="Fold",
+        best="RaisePot",
+        ev_loss=0.3,
+        verdict="Mistake",
+        simulation="table",
+        simulation_id="table",
+        game="PLO",
+        stack_bb=100,
+        table_size=2,
+        ante_bb=0,
+        strategy_revision="generation-a",
+        economic_context_id="context-a",
+        identity_status="verified",
     )
     return replace(base, **changes)
 
 
 def scope(**changes):
     base = HistoryFilter(
-        simulation_id="table", game="PLO", stack_bb=100, table_size=2, ante_bb=0,
-        grading_version=SCORING_VERSION, strategy_revision="generation-a",
-        economic_context_id="context-a", identity_status="verified",
+        simulation_id="table",
+        game="PLO",
+        stack_bb=100,
+        table_size=2,
+        ante_bb=0,
+        grading_version=SCORING_VERSION,
+        strategy_revision="generation-a",
+        economic_context_id="context-a",
+        identity_status="verified",
     )
     return replace(base, **changes)
 
@@ -79,7 +103,9 @@ def test_moving_the_same_generation_does_not_reset_attempts(tmp_path):
 
 
 @pytest.mark.parametrize("database", ["yes", "no"])
-def test_trainer_samples_only_matching_verified_nodes(tmp_path, tree_configs, output_configs, qtbot, monkeypatch, database):
+def test_trainer_samples_only_matching_verified_nodes(
+    tmp_path, tree_configs, output_configs, qtbot, monkeypatch, database
+):
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
     publish_reference_fixture(source, repository)

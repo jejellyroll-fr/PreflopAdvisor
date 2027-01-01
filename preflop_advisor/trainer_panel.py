@@ -42,7 +42,7 @@ from .hand_features import HAND_FEATURES_TAXONOMY, PLO4_FILTERS, hand_features_s
 from .hand_review import Match, RealDecision, ReviewedDecision, ReviewedTrainingSource
 from .history import HistoryFilter, TrainingAnswer, TrainingHistory, canonical_hand_key
 from .history_dialog import HistoryDialog
-from .observed_practice import ATTEMPT_LABELS, ERROR_LABELS, AttemptKind, ErrorKind, observed_nodes
+from .observed_practice import ATTEMPT_LABELS, ERROR_LABELS, AttemptKind, ErrorKind, ObservedNode, observed_nodes
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .paths import SOURCE_CSV, SOURCE_MKR, SOURCE_MONKER, names_simulation_file
 from .practice_scoring import brier_loss
@@ -1154,12 +1154,39 @@ class TrainerPanel(QWidget):
             identity_status=self.identity_status,
         )
         nodes = observed_nodes(
-            self.history, scope, cast(ErrorKind, self.error_filter.currentData()),
+            self.history,
+            scope,
+            cast(ErrorKind, self.error_filter.currentData()),
             cast(AttemptKind, self.attempt_filter.currentData()),
         )
         if not nodes:
-            self.observed_empty_reason = "No scored errors match the selected generation, error type and attempt filter."
+            self.observed_empty_reason = (
+                "No scored errors match the selected generation, error type and attempt filter."
+            )
             return None
+        pool, skipped = self.observed_pool(provider, spots, cards, nodes)
+        if not pool:
+            self.observed_empty_reason = (
+                f"No gradeable hand is available at the {skipped} matching nodes in the selected filters."
+                if skipped
+                else "No recorded error node matches the selected seats and situations."
+            )
+            return None
+        selected = self.rng.choice(pool)
+        node = selected.node or node_for(selected.spot.hero, selected.spot.line)
+        evidence = nodes[node_identity(node)]
+        self.exercise_mode = "observed-error-practice"
+        self.selection_reason = (
+            f"Observed errors · {evidence.first_errors} first and {evidence.repeat_errors} repeat answers "
+            f"at this node in the selected generation · {evidence.total_loss:.2f} bb recorded loss. "
+            f"A new hand is sampled at the node. {skipped} matching nodes skipped without a gradeable hand."
+        )
+        return selected
+
+    def observed_pool(
+        self, provider: StrategyProvider, spots: list[Spot], cards: int, nodes: dict[str, ObservedNode]
+    ) -> tuple[list[Question], int]:
+        """Build a bounded pool of gradeable questions at the observed nodes."""
         eligible = []
         for spot in spots:
             node = provider.resolve(node_for(spot.hero, spot.line))
@@ -1176,22 +1203,7 @@ class TrainerPanel(QWidget):
             pool.append(question)
             if len(pool) >= self.pool_size():
                 break
-        if not pool:
-            self.observed_empty_reason = (
-                f"No gradeable hand is available at the {skipped} matching nodes in the selected filters."
-                if skipped else "No recorded error node matches the selected seats and situations."
-            )
-            return None
-        selected = self.rng.choice(pool)
-        node = selected.node or node_for(selected.spot.hero, selected.spot.line)
-        evidence = nodes[node_identity(node)]
-        self.exercise_mode = "observed-error-practice"
-        self.selection_reason = (
-            f"Observed errors · {evidence.first_errors} first and {evidence.repeat_errors} repeat answers "
-            f"at this node in the selected generation · {evidence.total_loss:.2f} bb recorded loss. "
-            f"A new hand is sampled at the node. {skipped} matching nodes skipped without a gradeable hand."
-        )
-        return selected
+        return pool, skipped
 
     def study_context_key(
         self,
