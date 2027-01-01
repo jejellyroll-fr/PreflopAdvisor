@@ -1,4 +1,5 @@
 """Read-only paired study of verified strategy evidence."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -41,7 +42,9 @@ class StrategyKnowledgeDialog(QDialog):
         layout.addWidget(heading)
         self.pair_choice = QComboBox()
         for pair in study.pairs:
-            self.pair_choice.addItem(f"{CATEGORY_LABELS[pair.first.category]} / {CATEGORY_LABELS[pair.second.category]}")
+            self.pair_choice.addItem(
+                f"{CATEGORY_LABELS[pair.first.category]} / {CATEGORY_LABELS[pair.second.category]}"
+            )
         layout.addWidget(self.pair_choice)
         columns = QHBoxLayout()
         self.examples = (QTextEdit(), QTextEdit())
@@ -64,7 +67,9 @@ class StrategyKnowledgeDialog(QDialog):
             return
         pair = self.study.pairs[index]
         for editor, example in zip(self.examples, (pair.first, pair.second)):
-            editor.setPlainText(f"{CATEGORY_LABELS[example.category]}\n\n{describe_example(example, self.study.actions)}")
+            editor.setPlainText(
+                f"{CATEGORY_LABELS[example.category]}\n\n{describe_example(example, self.study.actions)}"
+            )
 
 
 def open_strategy_knowledge(parent: QWidget) -> None:
@@ -77,7 +82,9 @@ def open_strategy_knowledge(parent: QWidget) -> None:
         QMessageBox.warning(parent, "Cannot open strategy knowledge", str(error))
         return
     if not study.pairs:
-        QMessageBox.information(parent, "Strategy knowledge", "No distinct positive-reach examples with EV are available.")
+        QMessageBox.information(
+            parent, "Strategy knowledge", "No distinct positive-reach examples with EV are available."
+        )
         return
     dialog = StrategyKnowledgeDialog(study, parent)
     dialog.exec()

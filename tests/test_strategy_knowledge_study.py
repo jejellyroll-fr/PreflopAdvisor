@@ -1,4 +1,5 @@
 """Consumer contract tests using a synthetic bundle produced by poker-eval."""
+
 import json
 from pathlib import Path
 
@@ -58,7 +59,7 @@ def test_rejects_unsealed_and_duplicate_keys(tmp_path):
 
 def test_rejects_unsupported_and_malformed(tmp_path):
     path = tmp_path / "invalid.json"
-    for content in ('null', '{}', '{"schema":"other"}', '{"schema":'):
+    for content in ("null", "{}", '{"schema":"other"}', '{"schema":'):
         path.write_text(content)
         with pytest.raises(ValueError, match="Invalid strategy knowledge bundle"):
             load_knowledge_study(path)
@@ -75,3 +76,17 @@ def test_dialog_switches_pairs(qtbot):
         dialog.pair_choice.setCurrentIndex(index)
         assert pair.first.evidence_id in dialog.examples[0].toPlainText()
         assert pair.second.evidence_id in dialog.examples[1].toPlainText()
+
+
+def test_rejects_relabelled_examples_and_units(tmp_path):
+    path = tmp_path / "tampered.json"
+    for field in ("category", "units"):
+        bundle = json.loads(FIXTURE.read_text())
+        if field == "category":
+            bundle["examples"]["frequency_vs_ev_counterexample"] = bundle["examples"]["high_local_loss"]
+        else:
+            bundle["source_profile"]["conditional_ev_units"] = "chips"
+        reseal(bundle)
+        path.write_text(json.dumps(bundle))
+        with pytest.raises(ValueError, match="category|units"):
+            load_knowledge_study(path)
