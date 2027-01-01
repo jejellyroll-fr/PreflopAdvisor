@@ -16,6 +16,12 @@ Readers resolve `CURRENT` once at the beginning of a batch/session and retain th
 
 Rollback means atomically pointing `CURRENT` at a previously verified generation. Old generation directories are retained while readers may still reference them. Initial implementation performs no automatic deletion. A later retention policy may delete only generations outside the active-reader grace period and after confirming they are not current or rollback targets.
 
+In **Saved analyses**, select a published generation and choose **Select as current…**.
+The confirmation identifies the repository and generation. Advisor verifies the
+indexed manifest and inventory before replacing `CURRENT`. Existing pinned
+readers keep their generation. A failed or cancelled verification leaves
+`CURRENT` unchanged. The operation is available for canonical repository layouts.
+
 ## Alternatives considered
 
 | Approach | Benefits | Costs and limits | Decision |

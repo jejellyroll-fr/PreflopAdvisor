@@ -38,6 +38,7 @@ FILTER_LABELS = {
     "kind": "Report kind",
     "artifact_scope": "Artifact scope",
     "file_date": "File modification date (UTC)",
+    "location_status": "Location status",
     "source_sha256": "Source SHA-256",
     "policy_hash": "Frozen policy hash",
     "context_status": "Context evidence",
@@ -187,6 +188,7 @@ class SavedAnalysis:
                 self.policy_hash,
                 self.context_hash,
                 self.context_status,
+                self.location_status,
                 *self.dimensions.keys(),
                 *self.dimensions.values(),
                 self.file_date,
@@ -200,6 +202,8 @@ class SavedAnalysis:
         """Return an exact indexed identity, keeping missing values distinct."""
         if field_name == "file_date":
             return self.file_date[:10]
+        if field_name == "location_status":
+            return self.location_status
         if field_name in {"kind", "artifact_scope", "source_sha256", "policy_hash", "context_status"}:
             value = getattr(self, field_name)
         elif field_name.startswith("dimension:"):

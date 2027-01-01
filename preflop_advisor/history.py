@@ -1040,6 +1040,22 @@ class TrainingHistory:
             mean_loss=float(row["mean_loss"]) if row["mean_loss"] is not None else None,
         )
 
+    def frequency_brier_by_node(self, filters: HistoryFilter) -> dict[str, tuple[int, float]]:
+        """Return recall evidence for one verified strategy and economic context."""
+        if not filters.strategy_revision or not filters.economic_context_id or filters.identity_status != "verified":
+            return {}
+        where, parameters = filters.where()
+        rows = self.connection.execute(
+            f"""
+            SELECT a.node_id, COUNT(*) AS scored, AVG(a.frequency_brier) AS mean_loss
+            FROM answers a
+            WHERE {where} AND a.frequency_brier IS NOT NULL
+            GROUP BY a.node_id
+            """,
+            parameters,
+        )
+        return {row["node_id"]: (int(row["scored"]), float(row["mean_loss"])) for row in rows}
+
     def attempt_summary(self, filters: HistoryFilter | None = None) -> AttemptSummary:
         """Separate first answers from repeats within the same verified hand and node.
 

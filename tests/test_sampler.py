@@ -352,7 +352,59 @@ def test_the_modes_that_say_they_read_the_history_are_the_ones_that_do():
         weighed = weight_of(mode, candidate, CHIPS_PER_BB, costing)
         assert (weighed != plain) == reads_history(mode), f"{mode} misstates what it reads"
 
-    assert set(HISTORY_MODES) == {"weakness", "rare"}
+    assert set(HISTORY_MODES) == {"weakness", "rare", "frequency-recall"}
+
+
+def test_history_weight_uses_the_resolved_node_for_scores_and_explanations():
+    from dataclasses import replace
+
+    candidate = question(line=[("SB", "Raise")])
+    resolved = node_for("BB", [("SB", "RaisePot")])
+    candidate = replace(candidate, node=resolved)
+    key = node_identity(resolved)
+    record = TrackRecord(losses={}, hands={}, frequency_scores={key: (1, 2.0)})
+    assert record.key_of(candidate) == key
+    assert weight_of("frequency-recall", candidate, CHIPS_PER_BB, record) == 3.0
+    assert key in explain_weighting("frequency-recall", candidate, CHIPS_PER_BB, record)
+
+
+def test_frequency_recall_uses_only_scored_estimates_in_the_selected_context(history):
+    costly = question(line=THREE_BET)
+    clean = question(line=SINGLE_RAISE)
+    target = {"Call": 0.1, "Raise": 0.9}
+    for candidate, estimate, revision in (
+        (costly, {"Call": 0.9, "Raise": 0.1}, "revision-a"),
+        (clean, target, "revision-a"),
+        (clean, {"Call": 0.9, "Raise": 0.1}, "revision-b"),
+    ):
+        history.record(
+            TrainingAnswer(
+                hero=candidate.spot.hero,
+                line=list(candidate.spot.line),
+                hand=candidate.hand,
+                chosen="Call",
+                best="Raise",
+                ev_loss=0,
+                verdict="Correct",
+                simulation="test",
+                strategy_revision=revision,
+                economic_context_id="context",
+                identity_status="verified",
+                frequency_estimate=estimate,
+                target_frequencies=target,
+            )
+        )
+    scope = HistoryFilter(strategy_revision="revision-a", economic_context_id="context", identity_status="verified")
+    record = TrackRecord.of(history, filters=scope, include_frequency=True)
+    assert record is not None
+    assert record.frequency_scores[identity_of(costly)] == pytest.approx((1, 1.28))
+    assert record.frequency_scores[identity_of(clean)] == pytest.approx((1, 0))
+    assert weight_of("frequency-recall", costly, CHIPS_PER_BB, record) > weight_of(
+        "frequency-recall", clean, CHIPS_PER_BB, record
+    )
+    assert "Brier loss" in explain_weighting("frequency-recall", costly, CHIPS_PER_BB, record)
+    assert history.frequency_brier_by_node(HistoryFilter()) == {}
+    assert weight_of("frequency-recall", costly, CHIPS_PER_BB, None) == 1
 
 
 def test_without_a_history_the_history_aware_modes_are_the_random_one():

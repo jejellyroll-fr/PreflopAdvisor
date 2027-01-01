@@ -35,14 +35,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .reach_report import ReachReport, ReachSummary, board_changes, load_reach_report
+from .reach_report import ReachReport, ReachSummary, board_changes, flop_family, load_reach_report
 from .strategy_generation import require_output_outside_publications
 
 DISPLAY = Qt.ItemDataRole.DisplayRole
 SORT = Qt.ItemDataRole.UserRole
 BACKGROUND_SUMMARY_ROWS = 1000
 MAX_INSPECTION_CHARACTERS = 100_000
-FilterOptions = tuple[list[tuple[str, str]], list[str]]
+FilterOptions = tuple[list[tuple[str, str]], list[str], list[str]]
 HEADERS = (
     "Target",
     "Board",
@@ -77,6 +77,7 @@ def _filter_options(report: ReachReport, cancelled: Callable[[], bool]) -> Filte
     """Prepare exact line and texture choices in the cancellable loading worker."""
     lines: dict[str, str] = {}
     textures: set[str] = set()
+    families: set[str] = set()
     for row in report.rows:
         if cancelled():
             raise InterruptedError()
@@ -85,9 +86,11 @@ def _filter_options(report: ReachReport, cancelled: Callable[[], bool]) -> Filte
         if key not in lines:
             lines[key] = _line(identity)
         textures.update(row["textures"])
+        if report.document["mode"] == "flop_jobs":
+            families.add(flop_family(identity["board"]))
     if cancelled():
         raise InterruptedError()
-    return sorted((label, key) for key, label in lines.items()), sorted(textures)
+    return sorted((label, key) for key, label in lines.items()), sorted(textures), sorted(families)
 
 
 def _frequency_text(values: tuple[tuple[str, float], ...] | None) -> str:
@@ -145,6 +148,16 @@ class ReachModel(QAbstractTableModel):
     def __init__(self, report: ReachReport, parent: QWidget) -> None:
         super().__init__(parent)
         self.report = report
+        self.reference: int | None = None
+
+    def set_reference(self, row: int | None) -> None:
+        if row is not None and not 0 <= row < len(self.report.rows):
+            raise ValueError("Invalid comparison reference")
+        self.reference = row
+        column = len(HEADERS) - 1
+        self.headerDataChanged.emit(Qt.Orientation.Horizontal, column, column)
+        if self.report.rows:
+            self.dataChanged.emit(self.index(0, column), self.index(len(self.report.rows) - 1, column), [DISPLAY, SORT])
 
     def rowCount(self, parent: QModelIndex | QPersistentModelIndex | None = None) -> int:
         return 0 if parent is not None and parent.isValid() else len(self.report.rows)
@@ -154,6 +167,8 @@ class ReachModel(QAbstractTableModel):
 
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = DISPLAY) -> Any:
         if role == DISPLAY and orientation == Qt.Orientation.Horizontal:
+            if section == len(HEADERS) - 1 and self.reference is not None:
+                return "Δ vs reference (pp)"
             return HEADERS[section]
         return None
 
@@ -161,7 +176,11 @@ class ReachModel(QAbstractTableModel):
         if not index.isValid() or role not in (DISPLAY, SORT):
             return None
         if index.column() == len(HEADERS) - 1:
-            deviation = self.report.deviation_pp(index.row())
+            if self.reference is None:
+                deviation = self.report.deviation_pp(index.row())
+            else:
+                deltas = self.report.reference_deltas(index.row(), self.reference)
+                deviation = max(abs(value) for _, value in deltas) if deltas is not None else None
             if role == SORT:
                 return -1.0 if deviation is None else deviation
             return "Unavailable" if deviation is None else f"{deviation:.2f}"
@@ -179,6 +198,7 @@ class ReachFilter(QSortFilterProxyModel):
         self.change = ""
         self.line = ""
         self.texture = ""
+        self.family = ""
         self.search = ""
         self.setSortRole(SORT)
 
@@ -195,6 +215,8 @@ class ReachFilter(QSortFilterProxyModel):
         if self.line and _line_key(identity) != self.line:
             return False
         if self.texture and self.texture not in record["textures"]:
+            return False
+        if self.family and flop_family(identity["board"]) != self.family:
             return False
         if not self.change and not self.search:
             return True
@@ -360,7 +382,9 @@ def _check_export_destination(report: ReachReport, destination: Path) -> None:
         raise ValueError("Choose a destination other than the source report.")
 
 
-def _write_reach_selection(report: ReachReport, path: str, indices: list[int], cancelled: Callable[[], bool]) -> None:
+def _write_reach_selection(
+    report: ReachReport, path: str, indices: list[int], cancelled: Callable[[], bool], reference: int | None = None
+) -> None:
     """Write atomically after checking the source, with cancellation before publication."""
     destination = Path(path)
     _check_export_destination(report, destination)
@@ -370,7 +394,7 @@ def _write_reach_selection(report: ReachReport, path: str, indices: list[int], c
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as out:
             temporary = out.name
-            _serialize_selection(out, report, indices, cancelled)
+            _serialize_selection(out, report, indices, cancelled, reference)
         if not report.unchanged(cancelled):
             raise ValueError("Source changed. Reopen the report before exporting.")
         if cancelled():
@@ -382,9 +406,11 @@ def _write_reach_selection(report: ReachReport, path: str, indices: list[int], c
             Path(temporary).unlink(missing_ok=True)
 
 
-def _serialize_selection(output: Any, report: ReachReport, indices: list[int], cancelled: Callable[[], bool]) -> None:
+def _serialize_selection(
+    output: Any, report: ReachReport, indices: list[int], cancelled: Callable[[], bool], reference: int | None = None
+) -> None:
     encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=2)
-    for index, chunk in enumerate(encoder.iterencode(report.selection(indices, cancelled))):
+    for index, chunk in enumerate(encoder.iterencode(report.selection(indices, cancelled, reference=reference))):
         if index % 1024 == 0 and cancelled():
             raise InterruptedError()
         output.write(chunk)
@@ -394,13 +420,16 @@ class ReachExportJob(QThread):
     completed = Signal()
     failed = Signal(str)
 
-    def __init__(self, report: ReachReport, path: str, indices: list[int], parent: QWidget) -> None:
+    def __init__(
+        self, report: ReachReport, path: str, indices: list[int], parent: QWidget, reference: int | None = None
+    ) -> None:
         super().__init__(parent)
         self.report, self.path, self.indices = report, path, indices
+        self.reference = reference
 
     def run(self) -> None:
         try:
-            _write_reach_selection(self.report, self.path, self.indices, self.isInterruptionRequested)
+            _write_reach_selection(self.report, self.path, self.indices, self.isInterruptionRequested, self.reference)
             self.completed.emit()
         except InterruptedError:
             pass
@@ -485,6 +514,16 @@ class ReachReportDialog(QDialog):
         self.inspect.setEnabled(False)
         self.inspect.clicked.connect(self.inspect_selected)
         buttons.addWidget(self.inspect)
+        self.use_reference = QPushButton("Use selected as reference")
+        self.use_reference.setAutoDefault(False)
+        self.use_reference.setEnabled(False)
+        self.use_reference.clicked.connect(self.set_selected_reference)
+        buttons.addWidget(self.use_reference)
+        self.clear_reference = QPushButton("Clear reference")
+        self.clear_reference.setAutoDefault(False)
+        self.clear_reference.setEnabled(False)
+        self.clear_reference.clicked.connect(self.clear_selected_reference)
+        buttons.addWidget(self.clear_reference)
         self.coverage = QPushButton("Coverage details")
         self.coverage.setAutoDefault(False)
         self.coverage.setEnabled(False)
@@ -508,9 +547,13 @@ class ReachReportDialog(QDialog):
         self.line.addItem("Any line", "")
         self.texture = QComboBox()
         self.texture.addItem("Any declared texture", "")
+        self.family = QComboBox()
+        self.family.addItem("Any flop family", "")
+        self.family.setToolTip("Independent flop jobs grouped by ranks and suit pattern, ignoring suit names.")
+        self.family.setEnabled(False)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter line or declared texture")
-        for widget in (self.actor, self.street, self.change, self.line, self.texture, self.search):
+        for widget in (self.actor, self.street, self.change, self.line, self.texture, self.family, self.search):
             filters.addWidget(widget)
         layout.addLayout(filters)
 
@@ -525,6 +568,9 @@ class ReachReportDialog(QDialog):
         self.impact_summary = QLabel("No report loaded.")
         self.impact_summary.setWordWrap(True)
         layout.addWidget(self.impact_summary)
+        self.comparison = QLabel("Comparison uses the full report mean.")
+        self.comparison.setWordWrap(True)
+        layout.addWidget(self.comparison)
         self.detail = QTextEdit()
         self.detail.setReadOnly(True)
         self.detail.setPlaceholderText("Select a covered row to inspect its exact context and conditional EVs.")
@@ -532,7 +578,7 @@ class ReachReportDialog(QDialog):
         self.status = QLabel("Read only. No training or continuation is inferred.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        for widget in (self.actor, self.street, self.change, self.line, self.texture):
+        for widget in (self.actor, self.street, self.change, self.line, self.texture, self.family):
             widget.currentIndexChanged.connect(self.filter_changed)
         self.search.textChanged.connect(self.filter_changed)
 
@@ -555,6 +601,9 @@ class ReachReportDialog(QDialog):
         self.export.setEnabled(False)
         self.inspect.setEnabled(False)
         self.coverage.setEnabled(False)
+        self.use_reference.setEnabled(False)
+        self.clear_reference.setEnabled(False)
+        self.comparison.setText("Comparison uses the full report mean.")
         self.detail.clear()
         self.impact_summary.setText("No report loaded.")
         if old_proxy:
@@ -628,7 +677,7 @@ class ReachReportDialog(QDialog):
             f"{scope} · {comparison} · Exposure {summary.exposure:.6g}\n"
             f"Exposure-weighted frequencies {frequencies} · EV coverage {coverage}\n"
             f"Conditional EV over supplied EV rows ({utility}) {evs}. "
-            "Δ is the largest action difference from the full report mean, in percentage points."
+            "Δ is the largest absolute action difference from the comparison reference, in percentage points."
         )
 
     def _stop_summary(self) -> None:
@@ -682,16 +731,18 @@ class ReachReportDialog(QDialog):
         self.proxy.change = "" if self.change.currentIndex() == 0 else self.change.currentText()
         self.proxy.line = self.line.currentData() or ""
         self.proxy.texture = self.texture.currentData() or ""
+        self.proxy.family = self.family.currentData() or ""
         self.proxy.search = self.search.text()
         self.proxy.update()
         self._show_impact_summary(self.selected_indices())
 
     def _set_filter_options(self, options: FilterOptions) -> None:
         """Install the choices prepared by the loading worker."""
-        lines, textures = options
+        lines, textures, families = options
         for combo, default, choices in (
             (self.line, "Any line", lines),
             (self.texture, "Any declared texture", [(label, label) for label in textures]),
+            (self.family, "Any flop family", [(label, label) for label in families]),
         ):
             combo.blockSignals(True)
             try:
@@ -699,6 +750,8 @@ class ReachReportDialog(QDialog):
                 combo.addItem(default, "")
                 for label, key in choices:
                     combo.addItem(label, key)
+                if combo is self.family:
+                    combo.setEnabled(bool(families))
             finally:
                 combo.blockSignals(False)
 
@@ -770,11 +823,42 @@ class ReachReportDialog(QDialog):
         self._show_impact_summary(indices)
         self.inspect.setEnabled(len(indices) == 1 and self.inspect_job is None and self.export_job is None)
         self.export.setEnabled(bool(indices) and self.export_job is None and self.inspect_job is None)
+        self.use_reference.setEnabled(
+            bool(self.report and len(indices) == 1 and self.report.rows[indices[0]]["exposure"] > 0)
+        )
+        self._show_comparison(indices)
         if self.report and indices:
             row = self.report.rows[indices[0]]
             self.detail.setPlainText(json.dumps(row, indent=2, ensure_ascii=False))
         else:
             self.detail.clear()
+
+    def set_selected_reference(self) -> None:
+        indices = self.selected_indices()
+        if self.model and self.report and len(indices) == 1 and self.report.rows[indices[0]]["exposure"] > 0:
+            self.model.set_reference(indices[0])
+            self.clear_reference.setEnabled(True)
+            self._show_comparison(self.selected_indices())
+
+    def clear_selected_reference(self) -> None:
+        if self.model:
+            self.model.set_reference(None)
+        self.clear_reference.setEnabled(False)
+        self._show_comparison(self.selected_indices())
+
+    def _show_comparison(self, indices: list[int]) -> None:
+        if not self.report or not self.model or self.model.reference is None:
+            self.comparison.setText("Comparison uses the full report mean.")
+            return
+        reference = self.model.reference
+        row = self.report.rows[reference]
+        heading = f"Reference {row['id']} · {_board(row['identity']['board'])}"
+        if len(indices) != 1:
+            self.comparison.setText(heading)
+            return
+        deltas = self.report.reference_deltas(indices[0], reference)
+        changes = " / ".join(f"{action} {delta:+.2f} pp" for action, delta in deltas or ()) or "Unavailable"
+        self.comparison.setText(f"{heading}\nSelected row changes {changes}")
 
     def export_selected(self) -> None:
         indices = self.selected_indices()
@@ -789,7 +873,8 @@ class ReachReportDialog(QDialog):
         path, _ = QFileDialog.getSaveFileName(self, "Export selected rows", "reach-selection.json", "JSON (*.json)")
         if not path:
             return
-        self.export_job = ReachExportJob(self.report, path, indices, self)
+        reference = self.model.reference if self.model else None
+        self.export_job = ReachExportJob(self.report, path, indices, self, reference)
         self.export_job.completed.connect(self.export_completed)
         self.export_job.failed.connect(self.export_failed)
         self.export_job.finished.connect(self.export_finished)

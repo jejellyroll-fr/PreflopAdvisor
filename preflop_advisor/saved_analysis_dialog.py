@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from itertools import islice
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QThread, Signal
@@ -15,6 +14,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -30,7 +30,13 @@ from .native_turn_policy import NativeTurnInspection, inspect_native_turn_policy
 from .node_explorer_panel import NodeExplorerPanel
 from .paired_reach import load_paired_reach
 from .paired_reach_dialog import PairedReachDialog
-from .poker_eval_analysis import AnalysisInspection, AnalysisRow, inspect_analysis_jsonl, is_analysis_jsonl
+from .poker_eval_analysis import (
+    AnalysisInspection,
+    AnalysisPage,
+    AnalysisRow,
+    inspect_analysis_jsonl,
+    is_analysis_jsonl,
+)
 from .preflop_ev_diagnostics import PreflopEVDiagnostics, inspect_preflop_ev, is_preflop_ev
 from .preflop_ev_dialog import PreflopEVDialog
 from .published_explorer import PublishedExplorer, published_explorer
@@ -54,7 +60,7 @@ from .saved_configuration_dialog import SavedConfigurationDialog
 from .saved_native_checkpoint import saved_from_checkpoint
 from .saved_native_turn import saved_from_native_turn
 from .settings import ConfigSource
-from .strategy_generation import MANIFEST_NAME, pin_saved_generation
+from .strategy_generation import MANIFEST_NAME, pin_saved_generation, saved_generation_manifest, select_generation
 from .trainer import Spot
 from .trainer_panel import TrainerPanel
 
@@ -69,6 +75,29 @@ class AnalysisPreview:
     hand_mapping: str
     weight_status: str
     ev_units: str | None
+    inspection: AnalysisInspection | None = None
+    next_offset: int = 0
+
+
+class AnalysisPageJob(QThread):
+    loaded = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, parent: QWidget, inspection: AnalysisInspection, start: int, offset: int) -> None:
+        super().__init__(parent)
+        self.inspection, self.start_ordinal, self.offset = inspection, start, offset
+
+    def run(self) -> None:
+        try:
+            page = self.inspection.read_page(
+                self.start_ordinal, self.offset, PREVIEW_ROWS, cancelled=self.isInterruptionRequested
+            )
+            if not self.isInterruptionRequested():
+                self.loaded.emit(page)
+        except InterruptedError:
+            pass
+        except (ValueError, OSError) as error:
+            self.failed.emit(str(error))
 
 
 class AnalysisPreviewDialog(QDialog):
@@ -78,9 +107,16 @@ class AnalysisPreviewDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Analysis diagnostics")
         self.resize(900, 500)
+        self.preview = preview
+        self.page_start = 0
+        self.offsets = {0: 0, len(preview.rows): preview.next_offset}
+        self.job: AnalysisPageJob | None = None
+        self.close_pending = False
+        self.page_error = ""
+        self.page_cancelled = False
         layout = QVBoxLayout(self)
         details = QLabel(
-            f"Read-only · Showing {len(preview.rows)} of {entry.rows} rows\n"
+            f"Read-only · Validated snapshot · {entry.rows} rows\n"
             f"Artifact: {entry.artifact_sha256}\n"
             f"Mapping: {preview.hand_mapping} · Reach: {preview.weight_status} · "
             f"EV units: {preview.ev_units or 'unknown'}\n"
@@ -88,10 +124,36 @@ class AnalysisPreviewDialog(QDialog):
         )
         details.setWordWrap(True)
         layout.addWidget(details)
-        self.table = QTableWidget(len(preview.rows), 4, self)
+        self.table = QTableWidget(0, 4, self)
         self.table.setHorizontalHeaderLabels(("Row", "Hand identity", "Action frequencies", "Conditional EVs"))
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        for index, row in enumerate(preview.rows):
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.row_evidence = QTextEdit()
+        self.row_evidence.setReadOnly(True)
+        self.row_evidence.setMaximumHeight(160)
+        self.table.currentCellChanged.connect(self._current_row_changed)
+        self._show_rows(preview.rows)
+        layout.addWidget(self.table)
+        layout.addWidget(self.row_evidence)
+        controls = QHBoxLayout()
+        self.previous = QPushButton("Previous page")
+        self.next = QPushButton("Next page")
+        self.cancel = QPushButton("Cancel page load")
+        self.page_status = QLabel()
+        self.previous.clicked.connect(self.previous_page)
+        self.next.clicked.connect(self.next_page)
+        self.cancel.clicked.connect(self.cancel_page)
+        for widget in (self.previous, self.next, self.cancel, self.page_status):
+            controls.addWidget(widget)
+        layout.addLayout(controls)
+        self._update_controls()
+
+    def _show_rows(self, rows: tuple[AnalysisRow, ...]) -> None:
+        self.page_rows = rows
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(rows))
+        for index, row in enumerate(rows):
             frequencies = " / ".join(f"{a.descriptor} {a.probability:.2%}" for a in row.actions)
             evs = " / ".join(
                 f"{a.descriptor} {a.conditional_ev:g}" for a in row.actions if a.conditional_ev is not None
@@ -99,7 +161,105 @@ class AnalysisPreviewDialog(QDialog):
             for column, value in enumerate((str(row.ordinal), row.hand_id, frequencies, evs or "Unavailable")):
                 self.table.setItem(index, column, QTableWidgetItem(value))
         self.table.resizeColumnsToContents()
-        layout.addWidget(self.table)
+        if rows:
+            self.table.setCurrentCell(0, 0)
+        self.table.blockSignals(False)
+        self.show_row_evidence(0 if rows else -1)
+
+    def _current_row_changed(self, row: int, _column: int, _previous_row: int, _previous_column: int) -> None:
+        self.show_row_evidence(row)
+
+    def show_row_evidence(self, index: int) -> None:
+        if not 0 <= index < len(self.page_rows):
+            self.row_evidence.clear()
+            return
+        row = self.page_rows[index]
+        reach = "producer-declared usable" if row.reach_usable else "unverified or unavailable"
+        lines = [
+            f"Row {row.ordinal} · {row.hand_mapping} · {row.hand_id}",
+            f"Reach {row.reach_weight:.8g} · {reach}",
+            "Conditional EVs are diagnostic only. Economic grading and tree navigation are unavailable.",
+        ]
+        inspection = self.preview.inspection
+        if inspection:
+            lines.append(f"Weight {inspection.weight_kind} · {inspection.weight_semantics_status}")
+            lines.append(f"Context {inspection.decision_context_hash}")
+        for action in row.actions:
+            ev = (
+                "Unavailable"
+                if action.conditional_ev is None
+                else f"{action.conditional_ev:.8g} {row.conditional_ev_units or 'unknown units'}"
+            )
+            error = "" if action.standard_error is None else f" · standard error {action.standard_error:.6g}"
+            lines.append(f"{action.descriptor} · {action.probability:.2%} · EV {ev}{error}")
+        self.row_evidence.setPlainText("\n".join(lines))
+
+    def _update_controls(self) -> None:
+        inspection = self.preview.inspection
+        busy = self.job is not None
+        self.previous.setEnabled(inspection is not None and self.page_start > 0 and not busy)
+        self.next.setEnabled(
+            inspection is not None and self.page_start + PREVIEW_ROWS < inspection.row_count and not busy
+        )
+        self.cancel.setEnabled(busy)
+        total = inspection.row_count if inspection else len(self.preview.rows)
+        self.page_status.setText(
+            f"Rows {self.page_start + 1 if total else 0}–{min(self.page_start + PREVIEW_ROWS, total)} of {total}"
+        )
+
+    def _load_page(self, start: int) -> None:
+        if self.job or self.preview.inspection is None or start not in self.offsets:
+            return
+        job = AnalysisPageJob(self, self.preview.inspection, start, self.offsets[start])
+        self.job = job
+        self.page_error = ""
+        self.page_cancelled = False
+        job.loaded.connect(self._page_loaded)
+        job.failed.connect(self._page_failed)
+        job.finished.connect(self._page_finished)
+        self._update_controls()
+        self.page_status.setText("Loading page…")
+        job.start()
+
+    def _page_loaded(self, page: AnalysisPage) -> None:
+        if self.job is None or self.page_cancelled or self.job.isInterruptionRequested():
+            return
+        self.page_start = page.start
+        self.offsets[page.start + len(page.rows)] = page.next_offset
+        self._show_rows(page.rows)
+
+    def _page_finished(self) -> None:
+        if self.job:
+            if self.page_cancelled:
+                self.page_error = "Page load cancelled."
+            self.job.deleteLater()
+            self.job = None
+        self._update_controls()
+        if self.page_error:
+            self.page_status.setText(self.page_error)
+        if self.close_pending:
+            super().reject()
+
+    def _page_failed(self, reason: str) -> None:
+        self.page_error = f"Page unavailable: {reason}"
+
+    def next_page(self) -> None:
+        self._load_page(self.page_start + PREVIEW_ROWS)
+
+    def previous_page(self) -> None:
+        self._load_page(max(0, self.page_start - PREVIEW_ROWS))
+
+    def cancel_page(self) -> None:
+        if self.job:
+            self.page_cancelled = True
+            self.job.requestInterruption()
+
+    def reject(self) -> None:
+        if self.job:
+            self.close_pending = True
+            self.cancel_page()
+            return
+        super().reject()
 
 
 class NativeTurnPreviewDialog(QDialog):
@@ -150,6 +310,7 @@ class AnalysisIndexJob(QThread):
         tree_reader_configs: ConfigSource | None = None,
         native_manifest: str | None = None,
         native_digest: str | None = None,
+        relocate_generation: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.path = path
@@ -158,6 +319,7 @@ class AnalysisIndexJob(QThread):
         self.tree_reader_configs = tree_reader_configs
         self.native_manifest = native_manifest
         self.native_digest = native_digest
+        self.relocate_generation = relocate_generation
 
     def run(self) -> None:
         try:
@@ -227,6 +389,8 @@ class AnalysisIndexJob(QThread):
                 self._complete(self.explore_target, explorer)
             return True
         path = Path(self.path)
+        if self.relocate_generation is not None and path.is_dir() and not (path / MANIFEST_NAME).is_file():
+            path = saved_generation_manifest(path, self.relocate_generation)
         if path.is_dir() or path.name == MANIFEST_NAME:
             entry = saved_from_publication(path, cancelled=self.isInterruptionRequested)
             if not self.isInterruptionRequested():
@@ -239,12 +403,53 @@ class AnalysisIndexJob(QThread):
         if eligibility is not None and not eligibility.display:
             reasons = ", ".join(eligibility.refusal_reasons) or "no reason supplied"
             raise ValueError(f"Producer does not permit display: {reasons}")
+        page = inspection.read_page(0, 0, PREVIEW_ROWS, cancelled=self.isInterruptionRequested)
         return AnalysisPreview(
-            tuple(islice(inspection.iter_rows(cancelled=self.isInterruptionRequested), PREVIEW_ROWS)),
+            page.rows,
             inspection.hand_mapping,
             inspection.weight_semantics_status,
             inspection.conditional_ev_units,
+            inspection,
+            page.next_offset,
         )
+
+
+def _publication_repository(entry: SavedAnalysis | None) -> Path | None:
+    if entry is None or entry.kind != "published strategy generation" or entry.location_status != "available":
+        return None
+    path = Path(entry.path)
+    generation = entry.evidence.get("Generation")
+    if path.name != MANIFEST_NAME or path.parent.parent.name != "generations" or generation != path.parent.name:
+        return None
+    return path.parent.parent.parent
+
+
+class SelectGenerationJob(AnalysisIndexJob):
+    """Verify the indexed generation before atomically updating its repository pointer."""
+
+    def __init__(self, parent: QWidget, entry: SavedAnalysis, repository: Path) -> None:
+        super().__init__(str(repository), parent)
+        self.entry = entry
+        self.committed = False
+
+    def run(self) -> None:
+        try:
+            repository = _publication_repository(self.entry)
+            if repository is None or str(repository) != self.path:
+                raise ValueError("Publication location changed. Rescan before selecting it.")
+            generation = Path(self.entry.path).parent.name
+            select_generation(
+                repository,
+                generation,
+                expected_manifest_digest=self.entry.artifact_sha256,
+                cancelled=self.isInterruptionRequested,
+            )
+            self.committed = True
+            self.completed.emit(self.entry, None)
+        except InterruptedError:
+            pass
+        except (OSError, ValueError) as error:
+            self.failed.emit(str(error))
 
 
 class SavedAnalysisDialog(QDialog):
@@ -328,6 +533,10 @@ class SavedAnalysisDialog(QDialog):
         self.explore.setToolTip("Open the selected published generation read only.")
         self.explore.clicked.connect(self.open_explorer)
         buttons.addWidget(self.explore)
+        self.select_current = QPushButton("Select as current…")
+        self.select_current.setEnabled(False)
+        self.select_current.clicked.connect(self.select_current_generation)
+        buttons.addWidget(self.select_current)
         self.cancel = QPushButton("Cancel scan")
         self.cancel.clicked.connect(self.cancel_scan)
         self.cancel.setEnabled(False)
@@ -444,6 +653,33 @@ class SavedAnalysisDialog(QDialog):
             if self.tree_reader_configs is None
             else reason or "Open the selected published generation in Explorer."
         )
+        self.select_current.setEnabled(self.job is None and _publication_repository(entry) is not None)
+        self.select_current.setToolTip("Verify and select this retained generation for future readers.")
+
+    def select_current_generation(self) -> None:
+        entry = self.selected()
+        repository = _publication_repository(entry)
+        if self.job is not None or entry is None or repository is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Select current generation",
+            f"Select generation {Path(entry.path).parent.name} as CURRENT in {repository}?\n"
+            "Future readers will use this generation. Existing pinned readers remain unchanged.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.operation, self.target = "select current", entry
+        self.job = SelectGenerationJob(self, entry, repository)
+        self.job.completed.connect(self.scan_completed)
+        self.job.failed.connect(self.scan_failed)
+        self.job.finished.connect(self.scan_finished)
+        self.select_current.setEnabled(False)
+        self.cancel.setEnabled(True)
+        self.status.setText("Verifying generation before selecting it…")
+        self.job.start()
 
     def open_explorer(self) -> None:
         entry = self.selected()
@@ -518,6 +754,13 @@ class SavedAnalysisDialog(QDialog):
                 policy, manifest, digest = selection
                 self.start_scan(policy, "relocate", entry, native_manifest=manifest, native_digest=digest)
             return
+        if entry.kind == "published strategy generation":
+            directory = QFileDialog.getExistingDirectory(self, "Locate the same publication repository or generation")
+            if directory:
+                # A historical generation need not be the repository's current one.
+                manifest_path = Path(directory) / MANIFEST_NAME
+                self.start_scan(str(manifest_path) if manifest_path.is_file() else directory, "relocate", entry)
+            return
         path, _ = QFileDialog.getOpenFileName(
             self, "Locate the same analysis", "", "Analysis reports (*.jsonl *.json);;All files (*)"
         )
@@ -547,10 +790,16 @@ class SavedAnalysisDialog(QDialog):
             tree_reader_configs=self.tree_reader_configs,
             native_manifest=native_manifest,
             native_digest=native_digest,
+            relocate_generation=(
+                str(target.evidence["Generation"])
+                if operation == "relocate" and target is not None and target.kind == "published strategy generation"
+                else None
+            ),
         )
         self.job.completed.connect(self.scan_completed)
         self.job.failed.connect(self.scan_failed)
         self.job.finished.connect(self.scan_finished)
+        self.select_current.setEnabled(False)
         self.status.setText("Validating analysis…")
         self.cancel.setEnabled(True)
         self.job.start()
@@ -623,7 +872,9 @@ class SavedAnalysisDialog(QDialog):
             return
         self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
         if isinstance(preview, AnalysisPreview):
-            AnalysisPreviewDialog(entry, preview, self).exec()
+            dialog = AnalysisPreviewDialog(entry, preview, self)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.exec()
         elif isinstance(preview, PreflopEVDiagnostics):
             PreflopEVDialog(preview, self).exec()
         elif isinstance(preview, NativeTurnInspection):
@@ -641,6 +892,11 @@ class SavedAnalysisDialog(QDialog):
         entry: SavedAnalysis,
         preview: AnalysisPreview | PublishedExplorer | PreflopEVDiagnostics | NativeTurnInspection | None,
     ) -> None:
+        if self.operation == "select current" and isinstance(self.job, SelectGenerationJob):
+            if self.job.committed:
+                self.status.setText("Current generation selected. Existing pinned readers remain unchanged.")
+                self.refresh()
+            return
         if self.job is None or self.job.isInterruptionRequested():
             return
         if not self._matches_selected_artifact(entry):
@@ -674,11 +930,13 @@ class SavedAnalysisDialog(QDialog):
     def scan_finished(self) -> None:
         interrupted = self.job is not None and self.job.isInterruptionRequested()
         if self.job is not None:
-            if self.job.isInterruptionRequested():
+            committed = isinstance(self.job, SelectGenerationJob) and self.job.committed
+            if self.job.isInterruptionRequested() and not committed:
                 self.status.setText("Scan cancelled.")
             self.job.deleteLater()
             self.job = None
         self.cancel.setEnabled(False)
+        self.selection_changed()
         pending, self.pending_publication = self.pending_publication, None
         if pending is not None and not interrupted:
             self.start_scan(str(pending), "index", None)

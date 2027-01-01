@@ -10,7 +10,7 @@ import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from fractions import Fraction
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 from sys import float_info
 from typing import Any
@@ -73,6 +73,19 @@ class ReachReport:
             return None
         return float(100 * max(abs(value - mean) for value, mean in zip(row["frequencies"], baseline, strict=True)))
 
+    def reference_deltas(self, index: int, reference: int) -> tuple[tuple[str, float], ...] | None:
+        """Return signed percentage-point changes against one supplied decision."""
+        row = self.rows[_source_index(index, len(self.rows))]
+        baseline = self.rows[_source_index(reference, len(self.rows))]
+        if row["exposure"] <= 0 or baseline["exposure"] <= 0:
+            return None
+        return tuple(
+            (action, 100 * (value - previous))
+            for action, value, previous in zip(
+                row["identity"]["actions"], row["frequencies"], baseline["frequencies"], strict=True
+            )
+        )
+
     def unchanged(self, cancelled: Callable[[], bool] = lambda: False) -> bool:
         try:
             selected = self.selected_path or self.path
@@ -99,13 +112,15 @@ class ReachReport:
         except OSError:
             return False
 
-    def selection(self, indices: list[int], cancelled: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+    def selection(
+        self, indices: list[int], cancelled: Callable[[], bool] = lambda: False, *, reference: int | None = None
+    ) -> dict[str, Any]:
         """Preserve producer assumptions and original identities in a local selection."""
         selected = list(
             dict.fromkeys(_source_index(index, len(self.rows)) for index in _checked_rows(indices, cancelled))
         )
         summary = self.summary(selected, cancelled)
-        return {
+        document = {
             "schema": SELECTION_SCHEMA,
             "source_sha256": self.sha256,
             "source_schema": SCHEMA,
@@ -120,6 +135,22 @@ class ReachReport:
             },
             "certified": False,
         }
+        if reference is not None:
+            document["comparison"] = self._selection_comparison(selected, reference, cancelled)
+
+        return document
+
+    def _selection_comparison(
+        self, selected: list[int], reference: int, cancelled: Callable[[], bool]
+    ) -> dict[str, Any]:
+        baseline = self.rows[_source_index(reference, len(self.rows))]
+        if baseline["exposure"] <= 0:
+            raise ValueError("comparison reference must have positive exposure")
+        changes = []
+        for index in _checked_rows(selected, cancelled):
+            deltas = self.reference_deltas(index, reference)
+            changes.append({"id": self.rows[index]["id"], "action_deltas_pp": dict(deltas) if deltas else None})
+        return {"reference_row": baseline, "selected_changes": changes}
 
 
 def _weighted_frequencies(
@@ -371,6 +402,18 @@ def board_changes(board: list[int]) -> tuple[str, ...]:
         tags.append("flush change")
 
     return _with_straight_change(tags, board, before)
+
+
+@lru_cache(maxsize=4096)
+def _flop_family(board: tuple[int, ...]) -> str:
+    ranks = "23456789TJQKA"
+    suits = [tuple(sorted((card % 13 for card in board if card // 13 == suit), reverse=True)) for suit in range(4)]
+    return " / ".join("".join(ranks[rank] for rank in suit) or "–" for suit in sorted(suits, reverse=True) if suit)
+
+
+def flop_family(board: list[int]) -> str:
+    """Identify a flop up to card order and suit permutation. Later streets are ignored."""
+    return _flop_family(tuple(sorted(board[:3])))
 
 
 def _with_straight_change(tags: list[str], board: list[int], before: list[int]) -> tuple[str, ...]:

@@ -29,3 +29,27 @@ python3 -m research.runout_strategy_reports.paired input-missing-policy.json > o
 ```
 
 The missing-pair fixture was generated from [poker-eval commit d21b165](https://github.com/jejellyroll-fr/poker-eval/commit/d21b16587556fcb1420260fde0c1307c9bdada8b) using the supplied `input-missing-pair.json` and `--reference baseline`. The scenario omits the second decision.
+
+The table shows the loaded snapshot. Use **Inspect selected…** to verify the source
+bytes and selected location before opening a read-only decision. A changed or
+missing source requires reopening the report. Verification runs in the
+background and can be cancelled. Exports perform the same source check.
+
+## Selected decisions
+
+Select rows and choose **Summarize selected…** to calculate frequencies and
+conditional EVs for those decisions. Each study uses its own exposure. EV
+coverage is reported against policy exposure, and missing EVs are excluded
+from the EV mean. When a common reference is supplied, the viewer also
+reports the matched subset using the same weights for both policies.
+The export includes this selected summary separately from the full-report
+assumptions. Calculation and source verification can be cancelled.
+
+## Filtered decisions
+
+Use **Summarize filtered…** or **Export filtered…** to process every row
+matching the current filters, including rows outside the visible scroll area.
+The calculation uses the same exposure and coverage rules as a selection.
+The export records the filters and identifies the summary as `filtered_rows`.
+Rows are exported in source order regardless of table sorting. Changing a filter
+clears the displayed summary. Both operations verify the source and can be cancelled.

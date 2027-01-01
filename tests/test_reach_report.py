@@ -86,10 +86,11 @@ def test_filter_options_are_cancellable_and_preserve_exact_keys():
     checks = iter((False, True))
     with pytest.raises(InterruptedError):
         _filter_options(report, lambda: next(checks))
-    lines, textures = _filter_options(report, lambda: False)
+    lines, textures, families = _filter_options(report, lambda: False)
     assert len(lines) == 1
     assert json.loads(lines[0][1]) == report.rows[0]["identity"]["prefix"]
     assert textures == sorted({tag for row in report.rows for tag in row["textures"]})
+    assert len(families) == 2
 
 
 def test_loading_prepares_filter_options_off_the_ui_thread(qtbot, monkeypatch):
@@ -916,3 +917,127 @@ def test_export_and_inspection_cannot_overlap(qtbot, monkeypatch):
         release.set()
         qtbot.waitUntil(lambda: dialog.inspect_job is None, timeout=5000)
     assert dialog.open_button.isEnabled() and dialog.export.isEnabled()
+
+
+def test_flop_family_ignores_card_order_and_suit_names():
+    from preflop_advisor.reach_report import flop_family
+
+    assert flop_family([12, 11, 24]) == flop_family([37, 25, 24])
+    assert flop_family([12, 11, 24]) != flop_family([12, 11, 10])
+    assert flop_family([12, 25, 11]) != flop_family([12, 25, 37])
+    assert flop_family([12, 11, 24, 0]) == flop_family([12, 11, 24])
+
+
+def test_flop_family_filter_preserves_independent_job_identity(tmp_path, qtbot):
+    from preflop_advisor.reach_report import flop_family
+
+    data = document()
+    path = write_report(tmp_path, data)
+    dialog = ReachReportDialog(None, str(path))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert dialog.family.isEnabled()
+    family = flop_family(data["rows"][1]["identity"]["board"])
+    dialog.family.setCurrentIndex(dialog.family.findData(family))
+    assert dialog.proxy is not None and dialog.proxy.rowCount() == 1
+    source = dialog.proxy.mapToSource(dialog.proxy.index(0, 0)).row()
+    assert dialog.report.rows[source]["id"] == "b"
+
+    data["mode"] = "next_card"
+    for index, row in enumerate(data["rows"]):
+        row["identity"].update(tree="same", generation="same", street="turn", board=[0, 1, 2, 4 + index])
+        row["id"] = 4 + index
+    path = write_report(tmp_path, data)
+    dialog.load(str(path))
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert not dialog.family.isEnabled()
+    assert dialog.family.currentData() == ""
+    assert dialog.proxy is not None and dialog.proxy.rowCount() == 2
+
+
+def test_reference_deltas_are_signed_and_require_positive_exposure():
+    report = load_reach_report(GOLDEN)
+    assert dict(report.reference_deltas(1, 0)) == pytest.approx({"check": -60, "bet:1pot": 60})
+    assert dict(report.reference_deltas(0, 0)) == pytest.approx({"check": 0, "bet:1pot": 0})
+    rows = (report.rows[0] | {"exposure": 0}, report.rows[1])
+    zero = replace(report, rows=rows)
+    assert zero.reference_deltas(1, 0) is None
+    assert zero.reference_deltas(0, 1) is None
+    with pytest.raises(ValueError, match="index"):
+        report.reference_deltas(0, -1)
+
+
+def test_reference_selection_survives_sort_and_filter_but_resets_on_load(tmp_path, qtbot):
+    from preflop_advisor.reach_report_dialog import HEADERS
+
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert dialog.proxy is not None and dialog.model is not None
+    selection = dialog.table.selectionModel()
+    flags = QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows
+    index = dialog.proxy.mapFromSource(dialog.model.index(0, 0))
+    selection.select(index, flags)
+    assert dialog.use_reference.isEnabled()
+    dialog.use_reference.click()
+    assert dialog.model.reference == 0
+    assert dialog.clear_reference.isEnabled()
+    delta_column = len(HEADERS) - 1
+    dialog.table.sortByColumn(delta_column, Qt.SortOrder.DescendingOrder)
+    index = dialog.proxy.mapFromSource(dialog.model.index(1, 0))
+    selection.select(index, flags)
+    assert "Reference a" in dialog.comparison.text()
+    assert "bet:1pot +60.00 pp" in dialog.comparison.text()
+    assert dialog.model.data(dialog.model.index(1, delta_column), Qt.ItemDataRole.UserRole) == pytest.approx(60)
+    dialog.search.setText("tree-b")
+    assert dialog.model.reference == 0
+    dialog.clear_reference.click()
+    assert dialog.model.reference is None
+    dialog.search.clear()
+    selection.select(dialog.proxy.mapFromSource(dialog.model.index(0, 0)), flags)
+    dialog.use_reference.click()
+    dialog.load(str(write_report(tmp_path, document())))
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert dialog.model is not None and dialog.model.reference is None
+    assert not dialog.clear_reference.isEnabled()
+
+
+def test_selection_exports_comparison_reference_and_signed_changes(tmp_path):
+    from preflop_advisor.reach_report_dialog import _write_reach_selection
+
+    report = load_reach_report(GOLDEN)
+    output = tmp_path / "comparison.json"
+    _write_reach_selection(report, str(output), [1, 1], lambda: False, reference=0)
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["source_sha256"] == report.sha256
+    assert [row["id"] for row in document["rows"]] == ["b"]
+    assert document["comparison"]["reference_row"]["id"] == "a"
+    assert document["comparison"]["selected_changes"][0]["action_deltas_pp"] == pytest.approx(
+        {"check": -60, "bet:1pot": 60}
+    )
+    assert "comparison" not in report.selection([1])
+    previous = output.read_bytes()
+    with pytest.raises(ValueError, match="index"):
+        _write_reach_selection(report, str(output), [1], lambda: False, reference=-1)
+    assert output.read_bytes() == previous
+
+
+def test_comparison_export_captures_ui_reference(tmp_path, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert dialog.model is not None and dialog.proxy is not None
+    selection = dialog.table.selectionModel()
+    flags = QItemSelectionModel.SelectionFlag.ClearAndSelect | QItemSelectionModel.SelectionFlag.Rows
+    selection.select(dialog.proxy.mapFromSource(dialog.model.index(0, 0)), flags)
+    dialog.use_reference.click()
+    selection.select(dialog.proxy.mapFromSource(dialog.model.index(1, 0)), flags)
+    output = tmp_path / "comparison.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(output), ""))
+    dialog.export_selected()
+    qtbot.waitUntil(lambda: dialog.export_job is None, timeout=5000)
+    document = json.loads(output.read_text(encoding="utf-8"))
+    assert document["comparison"]["reference_row"]["id"] == "a"
+    assert document["comparison"]["selected_changes"][0]["id"] == "b"
