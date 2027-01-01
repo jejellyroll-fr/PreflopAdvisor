@@ -101,42 +101,59 @@ def validate_presentations(
         identifiers.add(row.presentation_id)
         if type(row.interrupted) is not bool:
             raise ValueError("Invalid study presentation status")
-        if row.phase == "training":
-            index = row.training_index
-            if type(index) is not int or not 0 <= index < len(practice) or practice[index] != row.item_id:
-                raise ValueError("Study presentation does not match the training cursor")
-            if row.answered_at is not None:
-                if index >= completed or index in answered_training:
-                    raise ValueError("Duplicate or unrecorded training presentation")
-                answered_training.add(index)
-        elif row.phase == "delayed_assessment":
-            if row.training_index is not None or row.item_id not in holdouts:
-                raise ValueError("Study presentation is not a holdout")
-            if row.answered_at is not None:
-                if row.item_id not in assessments or row.item_id in answered_assessments:
-                    raise ValueError("Duplicate or unrecorded assessment presentation")
-                answered_assessments.add(row.item_id)
-        else:
-            raise ValueError("Unknown study presentation phase")
+        _validate_phase(row, practice, completed, holdouts, assessments, answered_training, answered_assessments)
         brier_loss(row.target_frequencies, row.target_frequencies)
         _validate_evs(row.reference_evs_bb, row.target_frequencies)
-        prompted = _parse_time(row.prompted_at)
+        _validate_response(row)
         if row.answered_at is None:
-            if row.chosen_action is not None or row.chosen_frequencies is not None or row.feedback_at is not None:
-                raise ValueError("Unanswered presentation contains a response")
             pending += not row.interrupted
-            continue
-        if row.interrupted or row.chosen_action not in row.target_frequencies:
-            raise ValueError("Invalid study presentation answer")
-        answered = _parse_time(row.answered_at)
-        if answered < prompted:
-            raise ValueError("Answer precedes presentation")
-        if row.chosen_frequencies is not None:
-            brier_loss(row.chosen_frequencies, row.target_frequencies)
-        if row.feedback_at is not None and (row.phase != "training" or _parse_time(row.feedback_at) < answered):
-            raise ValueError("Invalid study presentation feedback")
     if pending > 1:
         raise ValueError("Multiple pending study presentations")
+
+
+def _validate_phase(
+    row: StudyPresentation,
+    practice: list[str],
+    completed: int,
+    holdouts: tuple[str, ...],
+    assessments: dict[str, tuple[float, float | None, float | None]],
+    answered_training: set[int],
+    answered_assessments: set[str],
+) -> None:
+    if row.phase == "training":
+        index = row.training_index
+        if type(index) is not int or not 0 <= index < len(practice) or practice[index] != row.item_id:
+            raise ValueError("Study presentation does not match the training cursor")
+        if row.answered_at is not None:
+            if index >= completed or index in answered_training:
+                raise ValueError("Duplicate or unrecorded training presentation")
+            answered_training.add(index)
+    elif row.phase == "delayed_assessment":
+        if row.training_index is not None or row.item_id not in holdouts:
+            raise ValueError("Study presentation is not a holdout")
+        if row.answered_at is not None:
+            if row.item_id not in assessments or row.item_id in answered_assessments:
+                raise ValueError("Duplicate or unrecorded assessment presentation")
+            answered_assessments.add(row.item_id)
+    else:
+        raise ValueError("Unknown study presentation phase")
+
+
+def _validate_response(row: StudyPresentation) -> None:
+    prompted = _parse_time(row.prompted_at)
+    if row.answered_at is None:
+        if row.chosen_action is not None or row.chosen_frequencies is not None or row.feedback_at is not None:
+            raise ValueError("Unanswered presentation contains a response")
+        return
+    if row.interrupted or row.chosen_action not in row.target_frequencies:
+        raise ValueError("Invalid study presentation answer")
+    answered = _parse_time(row.answered_at)
+    if answered < prompted:
+        raise ValueError("Answer precedes presentation")
+    if row.chosen_frequencies is not None:
+        brier_loss(row.chosen_frequencies, row.target_frequencies)
+    if row.feedback_at is not None and (row.phase != "training" or _parse_time(row.feedback_at) < answered):
+        raise ValueError("Invalid study presentation feedback")
 
 
 def _parse_time(value: str) -> datetime:

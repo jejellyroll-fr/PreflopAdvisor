@@ -22,6 +22,12 @@ def write_study_presentations(
     if path in {history, *(Path(str(history) + suffix) for suffix in ("-wal", "-shm", "-journal"))}:
         raise ValueError("The export cannot replace the training history")
     require_output_outside_publications(path)
+    first = _validate_arms(arms)
+    document = _study_document(arms, first)
+    _write_document(path, document)
+
+
+def _validate_arms(arms: Mapping[StudyPolicy, StudyProgress]) -> StudyProgress:
     if set(arms) != set(POLICIES):
         raise ValueError("All study arms are required")
     if not any(arm.presentations for arm in arms.values()):
@@ -37,7 +43,11 @@ def write_study_presentations(
             or arm.generation_context != first.generation_context
         ):
             raise ValueError("Study arms have different assignments or generations")
-    document = {
+    return first
+
+
+def _study_document(arms: Mapping[StudyPolicy, StudyProgress], first: StudyProgress) -> dict[str, object]:
+    return {
         "schema": "preflopadvisor-study-presentations/v1",
         "pilot_v2_complete": False,
         "limitations": [
@@ -48,6 +58,9 @@ def write_study_presentations(
         "generation_context": asdict(first.generation_context) if first.generation_context else None,
         "arms": {policy: [asdict(row) for row in arms[policy].presentations] for policy in POLICIES},
     }
+
+
+def _write_document(path: Path, document: dict[str, object]) -> None:
     temporary: str | None = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as output:
