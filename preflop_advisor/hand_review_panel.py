@@ -224,7 +224,7 @@ class HandReviewPanel(QWidget):
         self.family_choice = combo(((None, ANY_FAMILY),), width=120)
         self.simulation_choice = combo(((None, ANY_SIMULATION),), width=170)
         self.generation_choice = combo(((None, "Any generation"),), width=150)
-        self.generation_choice.setToolTip("Filter reviewed decisions by their recorded strategy generation.")
+        self.generation_choice.setToolTip("Filter by the recorded strategy generation or legacy source identity.")
         self.sort_choice = combo(SORTS, width=170)
         self.loss_filter = QDoubleSpinBox()
         self.loss_filter.setRange(0.0, 100.0)
@@ -246,6 +246,16 @@ class HandReviewPanel(QWidget):
         self.loss_filter.valueChanged.connect(self.refill)
         filters.addStretch(1)
         layout.addLayout(filters)
+        error_filters = QHBoxLayout()
+        error_filters.addWidget(QLabel("Street: Preflop"))
+        self.error_choice = combo(((None, "Any error type"),), width=170)
+        self.error_choice.setToolTip(
+            "Filter priced practice losses by played and best action kind. Raise to raise indicates a sizing loss."
+        )
+        self.error_choice.currentIndexChanged.connect(self.refill)
+        error_filters.addWidget(self.error_choice)
+        error_filters.addStretch(1)
+        layout.addLayout(error_filters)
 
         override_row = QHBoxLayout()
         override_row.setSpacing(6)
@@ -436,6 +446,7 @@ class HandReviewPanel(QWidget):
                     widget.addItem(name, name)
                 widget.setCurrentIndex(max(widget.findData(chosen), 0))
             self.fill_generation_filter()
+            self.fill_error_filter()
             pinned = self.override()
             self.override_choice.clear()
             self.override_choice.addItem(AUTO_SIMULATION, None)
@@ -507,14 +518,28 @@ class HandReviewPanel(QWidget):
                     widget.addItem(name, name)
                 widget.setCurrentIndex(max(widget.findData(chosen), 0))
             self.fill_generation_filter()
+            self.fill_error_filter()
         finally:
             self._filling = False
+
+    def fill_error_filter(self) -> None:
+        """Offer only error types supported by priced decisions in this review."""
+        if self.review is None:
+            return
+        chosen = self.error_choice.currentData()
+        self.error_choice.clear()
+        self.error_choice.addItem("Any error type", None)
+        for error in sorted({entry.error_type for entry in self.review.decisions if entry.error_type}):
+            self.error_choice.addItem(error, error)
+        self.error_choice.setCurrentIndex(max(self.error_choice.findData(chosen), 0))
 
     def fill_generation_filter(self) -> None:
         """Offer the exact recorded identities, keeping unverified rows separate."""
         if self.review is None:
             return
-        identities = sorted({entry.generation_identity or "" for entry in self.review.decisions})
+        identities = sorted(
+            {entry.generation_identity or entry.legacy_source_identity or "" for entry in self.review.decisions}
+        )
         chosen = self.generation_choice.currentData()
         self.generation_choice.clear()
         self.generation_choice.addItem("Any generation", None)
@@ -694,6 +719,7 @@ class HandReviewPanel(QWidget):
         family = self.family_choice.currentData()
         simulation = self.simulation_choice.currentData()
         generation = self.generation_choice.currentData()
+        error_type = self.error_choice.currentData()
         floor = self.loss_filter.value()
         entries = [
             entry
@@ -702,7 +728,8 @@ class HandReviewPanel(QWidget):
             and (seat is None or entry.decision.hand.hero == seat)
             and (family is None or entry.decision.family == family)
             and (simulation is None or entry.match.simulation == simulation)
-            and (generation is None or (entry.generation_identity or "") == generation)
+            and (generation is None or (entry.generation_identity or entry.legacy_source_identity or "") == generation)
+            and (error_type is None or entry.error_type == error_type)
             and (floor <= 0 or (entry.ev_loss_bb is not None and entry.ev_loss_bb >= floor))
         ]
         choice = self.sort_choice.currentData()
@@ -901,8 +928,10 @@ class HandReviewPanel(QWidget):
         shown = self.shown()
         worst = mistakes(shown, MIN_LOSS_BB)
         if not worst:
+            unpriced = sum(entry.ev_loss_bb is None for entry in shown)
             self.problems.setText(
-                f"No matched decision here cost more than {MIN_LOSS_BB:g}bb: there is nothing to retrain."
+                f"No matched decision here cost at least {MIN_LOSS_BB:g}bb: there is nothing to retrain. "
+                f"{unpriced} decision(s) could not be priced."
             )
             return
         worst, simulation, left_out = one_simulation(worst)
@@ -912,7 +941,15 @@ class HandReviewPanel(QWidget):
         if not spots:
             return
         source_ids = self.source_ids_for_spots(worst, spots)
-        self.note_left_out(left_out)
+        unpriced = sum(entry.ev_loss_bb is None for entry in shown)
+        below_floor = len(shown) - unpriced - len(mistakes(shown, MIN_LOSS_BB))
+        notes = [
+            f"{unpriced} unpriced and {below_floor} below-threshold decision(s) excluded.",
+            f"{len(worst) - len(spots)} repeated or excess decision(s) excluded by the session limit.",
+        ]
+        if left_out:
+            notes.append(f"{left_out} decision(s) matched another simulation: filter by simulation to drill those.")
+        self.problems.setText(" ".join(notes))
         self.emit_reviewed_training(spots, simulation, source_ids, worst)
 
     def emit_reviewed_training(

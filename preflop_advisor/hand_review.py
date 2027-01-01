@@ -482,6 +482,9 @@ class ReviewedDecision:
     #: The publication actually read for this decision, when one was pinned.
     generation_identity: str | None = None
     legacy_source_identity: str | None = None
+    #: Provider-resolved kinds preserve custom action labels and their declared sizings.
+    taken_kind: str | None = None
+    best_kind: str | None = None
 
     @property
     def status(self) -> str:
@@ -506,6 +509,28 @@ class ReviewedDecision:
         if not scored:
             return None
         return max(scored, key=lambda result: result.ev or 0.0).action
+
+    @property
+    def error_type(self) -> str | None:
+        """Describe the played and best action kinds only for a priced practice loss."""
+        loss = self.ev_loss_bb
+        if not self.match.matched or loss is None or loss < MIN_LOSS_BB:
+            return None
+        if not self.match.taken_action or not self.best_action:
+            return None
+
+        def action_kind(action: str, resolved: str | None) -> str:
+            kind = resolved or kind_of_action(action)
+            return "Raise" if kind in RAISE_KINDS else kind
+
+        played = action_kind(self.match.taken_action, self.taken_kind)
+        best = action_kind(self.best_action, self.best_kind)
+        if "Unknown" in (played, best):
+            return None
+        # A raise-to-raise loss is a sizing comparison between solver actions.
+        if played == best and (played != "Raise" or self.match.taken_action == self.best_action):
+            return None
+        return f"{played} → {best}"
 
     @property
     def ev_loss_bb(self) -> float | None:
@@ -1551,6 +1576,8 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
         taken_ev: float | None = None
         best_ev: float | None = None
         score = Score(None, None, None, None, "unmatched_or_incomparable")
+        taken_kind: str | None = None
+        best_kind: str | None = None
         generation_identity = selected_generations.get(match.simulation) if match.matched else None
         if match.matched and match.simulation and match.simulation not in selected_legacy:
             selected_provider = _provider_of(matcher, match.simulation)
@@ -1593,6 +1620,10 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
                     )
                     taken_ev = score.chosen_ev_bb
                     best_ev = score.best_ev_bb
+                    sizings = provider.sizings()
+                    taken_kind = _provider_action_kind(match.taken_action, sizings)
+                    if score.best_action is not None:
+                        best_kind = _provider_action_kind(score.best_action, sizings)
         reviewed.append(
             ReviewedDecision(
                 decision=decision,
@@ -1603,6 +1634,8 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
                 score=score,
                 generation_identity=generation_identity,
                 legacy_source_identity=selected_legacy.get(match.simulation) if match.matched else None,
+                taken_kind=taken_kind,
+                best_kind=best_kind,
             )
         )
     # A legacy source can change after the last strategy read while its legal

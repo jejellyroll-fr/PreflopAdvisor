@@ -1415,3 +1415,22 @@ def test_a_review_keeps_the_problems_the_document_had(tmp_path, table):
     assert review_of_file.report is not None
     assert review_of_file.report.problems
     assert review_of_file.report.hands == 1
+
+
+@pytest.mark.parametrize(
+    ("played", "strategy", "expected"),
+    [
+        ("Fold", {"HouseSize": (0.5, 120), "Call": (0, 0), "Fold": (0.5, -50)}, "Fold → Raise"),
+        ("Raise", {"HouseSize": (0.5, -50), "Call": (0, 0), "Fold": (0.5, 120)}, "Raise → Fold"),
+    ],
+)
+def test_review_error_type_preserves_provider_defined_raise_kind(played, strategy, expected):
+    simulation = FakeSimulation(
+        actions=("HouseSize", "Call", "Fold"),
+        sizings={"housesize": Sizing("pot", 0.75), "call": Sizing("call"), "fold": Sizing("fold")},
+        strategy=strategy,
+    )
+    decision = hand_of(act("SB", played, 2.5 if played == "Raise" else None)).decisions()[0]
+    entry = review([decision], matcher_over(simulation))[0]
+    assert entry.ev_loss_bb == pytest.approx(1.7)
+    assert entry.error_type == expected
