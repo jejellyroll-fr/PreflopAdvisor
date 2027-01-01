@@ -436,6 +436,12 @@ stay, as the ticket's own scope asks, for what the first does not read.
 - **CSV strategy tables** — any script, converter or spreadsheet, read by the CSV provider
   (#21), which is the path a `.mkr`-to-`.csv` tool would feed.
 
+The CSV index binds its cache to the source bytes and column/unit settings when
+opened. A rebuild reads private copies and checks the source inventory again
+before replacing the index. If the sources change during indexing, the previous
+index is retained and the import must be retried. This establishes index
+integrity for the copied tables without certifying a solver publication.
+
 A save the reader refuses is answered with the reader's own reason -- the format version,
 the tree signature, the check that failed -- followed by those two paths. A folder of
 several saves is answered by naming them, since an entry reads one: the next thing to type

@@ -35,9 +35,12 @@ Three honest limits, stated here rather than discovered later:
 from __future__ import annotations
 
 import csv
+import hashlib
 import logging
 import os
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby
@@ -65,8 +68,8 @@ logger = logging.getLogger(__name__)
 #: The index of a CSV simulation, written beside the tables it indexes.
 DB_NAME = "preflop-csv.db"
 #: Bumped when the schema or the ingestion changes in a way that invalidates an earlier
-#: index. Version 3 retains rejected rows and reads explicit percentages correctly.
-SCHEMA_VERSION = "4"
+#: index. Version 5 binds the index to the bytes of its source tables.
+SCHEMA_VERSION = "5"
 #: What a Monker export counts a big blind in, when the tree entry does not say. The CSV
 #: reader shares it: nothing about a table declares its chips, and converting a column of big
 #: blinds needs one number.
@@ -202,16 +205,7 @@ def csv_files(folder: str | os.PathLike[str]) -> list[str]:
 
 
 def fingerprint(files: Iterable[str], mapping: Mapping[str, str], chips_per_bb: float, ev_unit: str) -> str:
-    """What an index was built from: the tables, their sizes and mtimes, and how they are read.
-
-    The mtime is read in nanoseconds, as the range-file index reads it: a same-size rewrite
-    within one second is otherwise indistinguishable from no change at all, and the index
-    would go on answering with the numbers the file no longer holds.
-
-    A corrected column mapping or another EV unit changes what every stored row means, so
-    both are part of the fingerprint: an index built under one reading must not answer
-    questions asked under another.
-    """
+    """Identify source bytes and interpretation when opening or rebuilding an index."""
     parts = [SCHEMA_VERSION, f"{chips_per_bb:g}", ev_unit]
     parts += [f"{role}={mapping.get(role) or ''}" for role in ROLES]
     for path in sorted(files):
@@ -220,7 +214,14 @@ def fingerprint(files: Iterable[str], mapping: Mapping[str, str], chips_per_bb: 
         except OSError:  # pragma: no cover - a file that vanished between listing and stat
             parts.append(f"{path}:gone")
             continue
-        parts.append(f"{os.path.basename(path)}:{stat.st_size}:{stat.st_mtime_ns}")
+        digest = hashlib.sha256()
+        try:
+            with open(path, "rb") as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(chunk)
+        except OSError as error:
+            raise CsvImportError(f"Cannot fingerprint {path}: {error}") from error
+        parts.append(f"{os.path.basename(path)!r}:{stat.st_size}:{stat.st_mtime_ns}:{digest.hexdigest()}")
     return "|".join(parts)
 
 
@@ -353,43 +354,51 @@ class CsvIndex:
     # Building
 
     def _build(self, files: Sequence[str], wanted: str) -> None:
-        """Read every table into a fresh index and publish it in place of the old one."""
-        temporary = self.db_path + ".tmp"
-        if os.path.exists(temporary):
-            os.remove(temporary)
+        """Build from a private snapshot and publish only if the sources still match."""
         logger.info("Building %s from %d tables", self.db_path, len(files))
+        try:
+            with tempfile.TemporaryDirectory(prefix=".csv-index-", dir=self.folder) as directory:
+                snapshots = []
+                for path in files:
+                    snapshot = os.path.join(directory, os.path.basename(path))
+                    shutil.copy2(path, snapshot)
+                    snapshots.append(snapshot)
+                if fingerprint(snapshots, self.declared, self.chips_per_bb, self.ev_unit) != wanted:
+                    raise CsvImportError("CSV sources changed while taking the index snapshot. Retry the import.")
+                temporary = os.path.join(directory, "index.sqlite")
+                self._build_snapshot(temporary, snapshots, wanted)
+                current = csv_files(self.folder)
+                if fingerprint(current, self.declared, self.chips_per_bb, self.ev_unit) != wanted:
+                    raise CsvImportError("CSV sources changed during indexing. Retry the import.")
+                os.replace(temporary, self.db_path)
+        except (OSError, sqlite3.Error) as error:
+            raise CsvImportError(f"Could not index {self.folder}: {error}") from error
+        self.close()
+
+    def _build_snapshot(self, temporary: str, files: Sequence[str], wanted: str) -> None:
+        """Read the immutable private copies into a fresh SQLite index."""
         problems: list[RowProblem] = []
         self._node_ids = {}
         tried = 0
+        connection = sqlite3.connect(temporary)
         try:
-            connection = sqlite3.connect(temporary)
-            try:
-                connection.executescript(SCHEMA_SQL)
-                connection.execute("PRAGMA journal_mode=OFF")
-                connection.execute("PRAGMA synchronous=OFF")
-                with connection:
-                    for path in files:
-                        tried += self._ingest(connection, path, problems)
-                        connection.commit()
-                    connection.executemany(
-                        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
-                        [
-                            ("schema_version", SCHEMA_VERSION),
-                            ("fingerprint", wanted),
-                            ("problem_total", str(len(problems))),
-                        ],
-                    )
-            finally:
-                connection.close()
-        except sqlite3.Error as error:
-            if os.path.exists(temporary):
-                os.remove(temporary)
-            raise CsvImportError(f"Could not index {self.folder}: {error}") from error
-
-        os.replace(temporary, self.db_path)
-        # A connection opened before the rebuild would be reading the file that was just
-        # replaced: dropped here so the reads that follow go to the published index.
-        self.close()
+            connection.executescript(SCHEMA_SQL)
+            connection.execute("PRAGMA journal_mode=OFF")
+            connection.execute("PRAGMA synchronous=OFF")
+            with connection:
+                for path in files:
+                    tried += self._ingest(connection, path, problems)
+                    connection.commit()
+                connection.executemany(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                    [
+                        ("schema_version", SCHEMA_VERSION),
+                        ("fingerprint", wanted),
+                        ("problem_total", str(len(problems))),
+                    ],
+                )
+        finally:
+            connection.close()
         logger.info("CSV index of %s holds %d rows", self.folder, tried)
 
     def _ingest(self, connection: sqlite3.Connection, path: str, problems: list[RowProblem]) -> int:
