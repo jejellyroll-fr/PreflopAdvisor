@@ -87,3 +87,31 @@ def test_review_carries_the_native_source_identity(tmp_path):
     )
     reviewed = review(hand.decisions(), matcher_over(provider))[0]
     assert reviewed.legacy_source_identity == provider.review_identity, reviewed.match
+
+
+def test_reviewed_queue_keeps_the_loaded_native_snapshot(tmp_path, qtbot, monkeypatch):
+    from preflop_advisor import trainer_panel
+
+    path = tmp_path / "save.mkr"
+    write_mkr(path, saved_run())
+    tree = {"kind": "mkr", "folder": str(path)}
+    provider = provider_for(tree, SEATS)
+    source = ReviewedTrainingSource(("decision",), None, provider.review_identity)
+    panel = TrainerPanel(lambda: tree, SEATS, SEATS)
+    qtbot.addWidget(panel)
+    try:
+        assert panel.prepare_reviewed_training(source)
+        pinned = panel.reviewed_native_provider
+        assert pinned is not None
+        write_mkr(path, saved_run(iterations=java_long(2_000_000)))
+
+        def unexpected_reopen(*args, **kwargs):
+            raise AssertionError("The queue should retain the parsed snapshot")
+
+        monkeypatch.setattr(trainer_panel, "provider_for", unexpected_reopen)
+        panel.draw(dict(tree))
+        assert panel.reviewed_native_provider is pinned
+        panel.clear_reviewed_training()
+        assert panel.reviewed_native_provider is None
+    finally:
+        panel.close()
