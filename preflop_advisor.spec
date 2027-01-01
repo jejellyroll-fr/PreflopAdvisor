@@ -36,6 +36,10 @@ VERSION = project_version()
 
 # Data files to bundle
 datas = [
+    (
+        os.path.join(base_dir, 'preflop_advisor', '_vendor', 'LICENSE.poker-eval'),
+        os.path.join('preflop_advisor', '_vendor'),
+    ),
     (os.path.join(base_dir, 'preflop_advisor', 'config.ini'), 'preflop_advisor'),
     (os.path.join(base_dir, 'preflop_advisor', 'popup-pics'), os.path.join('preflop_advisor', 'popup-pics')),
     (

@@ -1,0 +1,536 @@
+{
+  "schema": "pe-strategy-knowledge/v1",
+  "canonicalization": "pe-json-canonical/v1",
+  "integrity": {
+    "digest_algorithm": "sha256",
+    "digest_scope": "canonical bundle object with bundle_sha256 omitted",
+    "source_hash_semantics": "identifies supplied bytes; does not prove source truth"
+  },
+  "bundle_sha256": "sha256:3d968b2cd5ebc706394465edb26a7d26775c0cddaed5517d533f3f065e8ecb33",
+  "context": {
+    "decision_context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+    "game_id": 1,
+    "variant_id": 4,
+    "deck_card_count": 52,
+    "street_id": 1,
+    "acting_seat": 1,
+    "seat_count": 2,
+    "board_card_count": 3,
+    "board_mask": "0x0000000000000007",
+    "legal_actions": [
+      {
+        "action_id": 0,
+        "descriptor": "check"
+      },
+      {
+        "action_id": 1,
+        "descriptor": "bet:5bb"
+      }
+    ],
+    "hashes": {
+      "frozen_policy": "sha256:0000000000000000000000000000000000000000000000000000000000000004",
+      "game_tree": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+      "payoff": "sha256:0000000000000000000000000000000000000000000000000000000000000003"
+    }
+  },
+  "feature_schema": {
+    "revision": "plo4-v1",
+    "dimension_mask": 3,
+    "origin": "validated pe-strategy-rules report"
+  },
+  "source_profile": {
+    "schema": "pe-solution-report/v1",
+    "artifact_id": "source_profile",
+    "artifact_sha256": "sha256:64bd01875b7abaa45a2eb06de50fe292b7566c9ce529cbf9859c6b9ffb804e05",
+    "solution_sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000004",
+    "weight_kind": "reach",
+    "weight_semantics_status": "exact",
+    "conditional_ev_provenance_sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000005",
+    "conditional_ev_units": "bb",
+    "source_truth_claim": "synthetic fixture; not a claim about a real solver run"
+  },
+  "validated_rule": {
+    "schema": "pe-strategy-rules/v1",
+    "artifact_id": "validated_rule",
+    "artifact_sha256": "sha256:bcd14b91cc3831704dfa0b100dad08ed3b9e7ecd358d6b3a35b7900fc594e733",
+    "status": "complete",
+    "validation_scope": "complete deterministic rule report for this exact context",
+    "feature_dimensions": 3,
+    "source_rows_sha256": "sha256:4c15c84678f0a545a5649b3ce72fd94d00b480425f6520cabeabaea9c1775de5",
+    "conditional_ev_provenance_sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000005",
+    "conditional_ev_units": "bb",
+    "rules": [
+      {
+        "action_id": 0
+      }
+    ],
+    "exceptions": [
+      {
+        "row_index": 2,
+        "reason": "unsupported feature combination"
+      }
+    ],
+    "fallback": {
+      "action": "check",
+      "status": "explicit"
+    },
+    "unsupported_global_certificate": {
+      "status": "unsupported",
+      "reason": "the supplied artifacts contain no global best-response certificate"
+    }
+  },
+  "metrics": [
+    {
+      "metric": "rows_expected",
+      "value": 3,
+      "units": "rows",
+      "denominator": "all retained strategy rows",
+      "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "claim_type": "observed_local_metric",
+      "evidence_id": "E-METRIC-rows_expected"
+    },
+    {
+      "metric": "rows_positive_reach",
+      "value": 2,
+      "units": "rows",
+      "denominator": "all retained strategy rows",
+      "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "claim_type": "observed_local_metric",
+      "evidence_id": "E-METRIC-rows_positive_reach"
+    },
+    {
+      "metric": "rows_zero_reach",
+      "value": 1,
+      "units": "rows",
+      "denominator": "all retained strategy rows",
+      "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "claim_type": "observed_local_metric",
+      "evidence_id": "E-METRIC-rows_zero_reach"
+    },
+    {
+      "metric": "reach_weight_sum",
+      "value": 3.0,
+      "units": "reach_weight",
+      "denominator": "all retained strategy rows",
+      "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "claim_type": "observed_local_metric",
+      "evidence_id": "E-METRIC-reach_weight_sum"
+    },
+    {
+      "metric": "rows_with_conditional_ev",
+      "value": 2,
+      "units": "rows",
+      "denominator": "all retained strategy rows",
+      "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "claim_type": "observed_local_metric",
+      "evidence_id": "E-METRIC-rows_with_conditional_ev"
+    },
+    {
+      "metric": "conditional_ev_row_coverage",
+      "value": 0.6666666666666666,
+      "units": "fraction",
+      "denominator": "all retained strategy rows",
+      "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "claim_type": "observed_local_metric",
+      "evidence_id": "E-METRIC-conditional_ev_row_coverage"
+    },
+    {
+      "metric": "conditional_ev_reach_weight",
+      "value": 3.0,
+      "units": "reach_weight",
+      "denominator": "complete conditional EV rows with positive reach",
+      "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "claim_type": "observed_local_metric",
+      "evidence_id": "E-METRIC-conditional_ev_reach_weight"
+    },
+    {
+      "metric": "conditional_ev_reach_coverage",
+      "value": 1.0,
+      "units": "fraction",
+      "denominator": "total positive reach weight across all retained rows",
+      "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "claim_type": "observed_local_metric",
+      "evidence_id": "E-METRIC-conditional_ev_reach_coverage"
+    },
+    {
+      "metric": "mean_policy_value_when_covered",
+      "value": 4.166666666666667,
+      "units": "bb",
+      "denominator": "positive reach weight with complete conditional action EV",
+      "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "claim_type": "observed_local_metric",
+      "evidence_id": "E-METRIC-mean_policy_value_when_covered"
+    },
+    {
+      "metric": "mean_best_action_value_when_covered",
+      "value": 8.0,
+      "units": "bb",
+      "denominator": "positive reach weight with complete conditional action EV",
+      "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "claim_type": "observed_local_metric",
+      "evidence_id": "E-METRIC-mean_best_action_value_when_covered"
+    },
+    {
+      "metric": "mean_local_regret_when_covered",
+      "value": 3.8333333333333335,
+      "units": "bb",
+      "denominator": "positive reach weight with complete conditional action EV",
+      "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "claim_type": "observed_local_metric",
+      "evidence_id": "E-METRIC-mean_local_regret_when_covered"
+    }
+  ],
+  "examples": {
+    "selection": "deterministic; tie-break by lower row_index then hand_mask",
+    "high_reach": [
+      {
+        "evidence_id": "row-a",
+        "row_index": 0,
+        "hand_mask": "0x00000000000000f0",
+        "reach_weight": 2.0,
+        "action_probabilities": [
+          0.5,
+          0.5
+        ],
+        "conditional_action_ev": [
+          10.0,
+          0.0
+        ],
+        "ev_status": "available",
+        "local_loss": 5.0,
+        "best_ev_action_id": 0,
+        "most_frequent_source_action_id": 0,
+        "near_indifference_gap": 10.0,
+        "included_in_weighted_aggregates": true
+      }
+    ],
+    "high_local_loss": [
+      {
+        "evidence_id": "row-a",
+        "row_index": 0,
+        "hand_mask": "0x00000000000000f0",
+        "reach_weight": 2.0,
+        "action_probabilities": [
+          0.5,
+          0.5
+        ],
+        "conditional_action_ev": [
+          10.0,
+          0.0
+        ],
+        "ev_status": "available",
+        "local_loss": 5.0,
+        "best_ev_action_id": 0,
+        "most_frequent_source_action_id": 0,
+        "near_indifference_gap": 10.0,
+        "included_in_weighted_aggregates": true
+      }
+    ],
+    "frequency_vs_ev_counterexample": [
+      {
+        "evidence_id": "row-c",
+        "row_index": 2,
+        "hand_mask": "0x000000000000f000",
+        "reach_weight": 1.0,
+        "action_probabilities": [
+          0.25,
+          0.75
+        ],
+        "conditional_action_ev": [
+          4.0,
+          2.0
+        ],
+        "ev_status": "available",
+        "local_loss": 1.5,
+        "best_ev_action_id": 0,
+        "most_frequent_source_action_id": 1,
+        "near_indifference_gap": 2.0,
+        "included_in_weighted_aggregates": true
+      }
+    ],
+    "near_indifference": [
+      {
+        "evidence_id": "row-c",
+        "row_index": 2,
+        "hand_mask": "0x000000000000f000",
+        "reach_weight": 1.0,
+        "action_probabilities": [
+          0.25,
+          0.75
+        ],
+        "conditional_action_ev": [
+          4.0,
+          2.0
+        ],
+        "ev_status": "available",
+        "local_loss": 1.5,
+        "best_ev_action_id": 0,
+        "most_frequent_source_action_id": 1,
+        "near_indifference_gap": 2.0,
+        "included_in_weighted_aggregates": true
+      }
+    ]
+  },
+  "evidence": {
+    "artifacts": [
+      {
+        "artifact_id": "source_profile",
+        "kind": "source_report",
+        "schema": "pe-solution-report/v1",
+        "sha256": "sha256:64bd01875b7abaa45a2eb06de50fe292b7566c9ce529cbf9859c6b9ffb804e05",
+        "content": {
+          "schema": "pe-solution-report/v1",
+          "fixture": "frozen PLO4 profile"
+        }
+      },
+      {
+        "artifact_id": "validated_rule",
+        "kind": "rule_report",
+        "schema": "pe-strategy-rules/v1",
+        "sha256": "sha256:bcd14b91cc3831704dfa0b100dad08ed3b9e7ecd358d6b3a35b7900fc594e733",
+        "content": {
+          "schema": "pe-strategy-rules/v1",
+          "fixture": "validated PLO4 rules"
+        }
+      },
+      {
+        "artifact_id": "strategy_rows",
+        "kind": "strategy_rows",
+        "schema": "pe-strategy-rule-rows/v1",
+        "sha256": "sha256:4c15c84678f0a545a5649b3ce72fd94d00b480425f6520cabeabaea9c1775de5",
+        "content": {
+          "observations": [
+            {
+              "evidence_id": "row-a",
+              "row_index": 0,
+              "hand_mask": "0x00000000000000f0",
+              "reach_weight": 2.0,
+              "action_probabilities": [
+                0.5,
+                0.5
+              ],
+              "conditional_action_ev": [
+                10.0,
+                0.0
+              ]
+            },
+            {
+              "evidence_id": "row-b",
+              "row_index": 1,
+              "hand_mask": "0x0000000000000f00",
+              "reach_weight": 0.0,
+              "action_probabilities": [
+                0.0,
+                1.0
+              ],
+              "conditional_action_ev": [
+                null,
+                null
+              ]
+            },
+            {
+              "evidence_id": "row-c",
+              "row_index": 2,
+              "hand_mask": "0x000000000000f000",
+              "reach_weight": 1.0,
+              "action_probabilities": [
+                0.25,
+                0.75
+              ],
+              "conditional_action_ev": [
+                4.0,
+                2.0
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "rows": [
+      {
+        "evidence_id": "row-a",
+        "kind": "strategy_row",
+        "artifact_id": "strategy_rows",
+        "row_index": 0,
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "hand_mask": "0x00000000000000f0",
+        "reach_weight": 2.0,
+        "action_probabilities": [
+          0.5,
+          0.5
+        ],
+        "conditional_action_ev": [
+          10.0,
+          0.0
+        ],
+        "ev_status": "available",
+        "ev_units": "bb"
+      },
+      {
+        "evidence_id": "row-b",
+        "kind": "strategy_row",
+        "artifact_id": "strategy_rows",
+        "row_index": 1,
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "hand_mask": "0x0000000000000f00",
+        "reach_weight": 0.0,
+        "action_probabilities": [
+          0.0,
+          1.0
+        ],
+        "conditional_action_ev": [
+          null,
+          null
+        ],
+        "ev_status": "missing",
+        "ev_units": "bb"
+      },
+      {
+        "evidence_id": "row-c",
+        "kind": "strategy_row",
+        "artifact_id": "strategy_rows",
+        "row_index": 2,
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "hand_mask": "0x000000000000f000",
+        "reach_weight": 1.0,
+        "action_probabilities": [
+          0.25,
+          0.75
+        ],
+        "conditional_action_ev": [
+          4.0,
+          2.0
+        ],
+        "ev_status": "available",
+        "ev_units": "bb"
+      }
+    ],
+    "metric_contract": {
+      "local_regret": "reach-weighted max(action EV) minus source mixed action EV",
+      "coverage": "reported separately by row count and positive reach weight",
+      "zero_reach": "retained in evidence but excluded from weighted metrics",
+      "missing_ev": "excluded from EV metrics and never imputed"
+    },
+    "claim_ledger": [
+      {
+        "metric": "rows_expected",
+        "value": 3,
+        "units": "rows",
+        "denominator": "all retained strategy rows",
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "claim_type": "observed_local_metric",
+        "evidence_id": "E-METRIC-rows_expected"
+      },
+      {
+        "metric": "rows_positive_reach",
+        "value": 2,
+        "units": "rows",
+        "denominator": "all retained strategy rows",
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "claim_type": "observed_local_metric",
+        "evidence_id": "E-METRIC-rows_positive_reach"
+      },
+      {
+        "metric": "rows_zero_reach",
+        "value": 1,
+        "units": "rows",
+        "denominator": "all retained strategy rows",
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "claim_type": "observed_local_metric",
+        "evidence_id": "E-METRIC-rows_zero_reach"
+      },
+      {
+        "metric": "reach_weight_sum",
+        "value": 3.0,
+        "units": "reach_weight",
+        "denominator": "all retained strategy rows",
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "claim_type": "observed_local_metric",
+        "evidence_id": "E-METRIC-reach_weight_sum"
+      },
+      {
+        "metric": "rows_with_conditional_ev",
+        "value": 2,
+        "units": "rows",
+        "denominator": "all retained strategy rows",
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "claim_type": "observed_local_metric",
+        "evidence_id": "E-METRIC-rows_with_conditional_ev"
+      },
+      {
+        "metric": "conditional_ev_row_coverage",
+        "value": 0.6666666666666666,
+        "units": "fraction",
+        "denominator": "all retained strategy rows",
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "claim_type": "observed_local_metric",
+        "evidence_id": "E-METRIC-conditional_ev_row_coverage"
+      },
+      {
+        "metric": "conditional_ev_reach_weight",
+        "value": 3.0,
+        "units": "reach_weight",
+        "denominator": "complete conditional EV rows with positive reach",
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "claim_type": "observed_local_metric",
+        "evidence_id": "E-METRIC-conditional_ev_reach_weight"
+      },
+      {
+        "metric": "conditional_ev_reach_coverage",
+        "value": 1.0,
+        "units": "fraction",
+        "denominator": "total positive reach weight across all retained rows",
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "claim_type": "observed_local_metric",
+        "evidence_id": "E-METRIC-conditional_ev_reach_coverage"
+      },
+      {
+        "metric": "mean_policy_value_when_covered",
+        "value": 4.166666666666667,
+        "units": "bb",
+        "denominator": "positive reach weight with complete conditional action EV",
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "claim_type": "observed_local_metric",
+        "evidence_id": "E-METRIC-mean_policy_value_when_covered"
+      },
+      {
+        "metric": "mean_best_action_value_when_covered",
+        "value": 8.0,
+        "units": "bb",
+        "denominator": "positive reach weight with complete conditional action EV",
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "claim_type": "observed_local_metric",
+        "evidence_id": "E-METRIC-mean_best_action_value_when_covered"
+      },
+      {
+        "metric": "mean_local_regret_when_covered",
+        "value": 3.8333333333333335,
+        "units": "bb",
+        "denominator": "positive reach weight with complete conditional action EV",
+        "context_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+        "claim_type": "observed_local_metric",
+        "evidence_id": "E-METRIC-mean_local_regret_when_covered"
+      }
+    ]
+  },
+  "reporting": {
+    "profiles": [
+      "one_page_summary",
+      "detailed_study_guide"
+    ],
+    "default_renderer": "deterministic_template",
+    "free_form_narrative_status": "not_requested"
+  },
+  "scope": {
+    "holdout": "synthetic bounded turn fixture",
+    "independent_best_response": {
+      "status": "bounded_fixture_only"
+    },
+    "global_exploitability": {
+      "status": "unsupported",
+      "reason": "no global certificate is supplied"
+    },
+    "transfer": "unsupported outside this exact decision context",
+    "causal_explanations": "not_inferred_from_observed_strategy_associations"
+  }
+}

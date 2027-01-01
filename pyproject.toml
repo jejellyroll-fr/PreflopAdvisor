@@ -25,7 +25,7 @@ build = ["pyinstaller>=6.9.0", "wheel>=0.40.0"]
 
 [tool.ruff]
 extend-include = ["*.pyw"]
-extend-exclude = ["build", "archives"]
+extend-exclude = ["build", "archives", "preflop_advisor/_vendor"]
 # Lines configuration
 line-length = 120
 indent-width = 4
@@ -52,6 +52,7 @@ include = ["*"]
 exclude = ["pics", "ranges", "tests", "tests.*"]
 
 [tool.setuptools.package-data]
+"preflop_advisor._vendor" = ["LICENSE.poker-eval"]
 # Declared explicitly rather than relying on include-package-data: config.ini is loaded
 # unconditionally at startup, and the tooltip overviews are looked up under popup-pics/.
 preflop_advisor = ["config.ini", "popup-pics/*", "card-decks/white/*.svg", "card-decks/white/manifest.json", "table-skins/aurora/*"]
@@ -84,3 +85,7 @@ exclude_lines = [
     "^def test\\(\\):",
     "^def main\\(\\):",
 ]
+
+[[tool.mypy.overrides]]
+module = "preflop_advisor._vendor.*"
+ignore_errors = true

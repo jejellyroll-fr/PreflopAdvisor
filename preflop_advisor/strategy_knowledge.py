@@ -1,0 +1,110 @@
+"""Read verified PLO4 knowledge bundles for offline, evidence-linked study."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ._vendor.strategy_knowledge import verify_bundle
+
+
+@dataclass(frozen=True)
+class StudyExample:
+    category: str
+    evidence_id: str
+    row_index: int
+    hand_mask: str
+    reach_weight: float
+    probabilities: tuple[float, ...]
+    conditional_ev: tuple[float | None, ...]
+    ev_units: str | None
+    local_loss: float | None
+    best_ev_action: int | None
+    most_frequent_action: int
+    gap: float | None
+
+
+@dataclass(frozen=True)
+class ExamplePair:
+    first: StudyExample
+    second: StudyExample
+
+
+@dataclass(frozen=True)
+class KnowledgeStudy:
+    bundle_digest: str
+    context_hash: str
+    board_mask: str
+    street_id: int
+    acting_seat: int
+    actions: tuple[str, ...]
+    pairs: tuple[ExamplePair, ...]
+
+
+def _unique_object(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def load_knowledge_study(path: Path) -> KnowledgeStudy:
+    """Verify the complete bundle before exposing any of its selected examples."""
+    try:
+        bundle = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+        verify_bundle(bundle)
+        context = bundle["context"]
+        evidence = {row["evidence_id"]: row for row in bundle["evidence"]["rows"]}
+        units = bundle["source_profile"].get("conditional_ev_units")
+        examples: list[StudyExample] = []
+        for category in ("high_local_loss", "frequency_vs_ev_counterexample", "near_indifference", "high_reach"):
+            for selected in bundle["examples"][category]:
+                row = evidence[selected["evidence_id"]]
+                if row["ev_status"] != "available" or row["reach_weight"] <= 0:
+                    continue
+                examples.append(StudyExample(
+                    category, row["evidence_id"], row["row_index"], row["hand_mask"],
+                    row["reach_weight"], tuple(row["action_probabilities"]),
+                    tuple(row["conditional_action_ev"]), units, selected["local_loss"],
+                    selected["best_ev_action_id"], selected["most_frequent_source_action_id"],
+                    selected["near_indifference_gap"],
+                ))
+        pairs = tuple(
+            ExamplePair(first, second)
+            for i, first in enumerate(examples)
+            for second in examples[i + 1:]
+            if first.evidence_id != second.evidence_id
+        )
+        return KnowledgeStudy(
+            bundle["bundle_sha256"], context["decision_context_hash"], context["board_mask"],
+            context["street_id"], context["acting_seat"],
+            tuple(action["descriptor"] for action in context["legal_actions"]), pairs,
+        )
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, ArithmeticError, StopIteration) as error:
+        raise ValueError(f"Invalid strategy knowledge bundle: {error}") from error
+
+
+def describe_example(example: StudyExample, actions: tuple[str, ...]) -> str:
+    """Format observed evidence without inferring causes or grading a new hand."""
+    lines = [
+        f"Evidence {example.evidence_id} · row {example.row_index}",
+        f"Hand mask {example.hand_mask} · reach {example.reach_weight:g}",
+        "",
+    ]
+    for action, probability, ev in zip(actions, example.probabilities, example.conditional_ev):
+        value = "unavailable" if ev is None else f"{ev:g} {example.ev_units or '(units unspecified)'}"
+        lines.append(f"{action}  ·  {probability:.1%}  ·  EV {value}")
+    lines.extend((
+        "",
+        f"Most frequent action: {actions[example.most_frequent_action]}",
+        f"Highest observed EV: {actions[example.best_ev_action]}" if example.best_ev_action is not None
+        else "Highest observed EV: unavailable",
+        f"Local loss: {example.local_loss:g} {example.ev_units or ''}" if example.local_loss is not None
+        else "Local loss: unavailable",
+        f"Top-two EV gap: {example.gap:g} {example.ev_units or ''}" if example.gap is not None
+        else "Top-two EV gap: unavailable",
+    ))
+    return "\n".join(lines)

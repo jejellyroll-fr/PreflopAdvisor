@@ -87,6 +87,8 @@ The capture is produced by `scripts/capture_trainer.py` and uses no solver data.
 
 ![Trainer using the White deck and Aurora table skin](pics/trainer-artwork-aurora.png)
 
+For evidence-linked PLO4 comparisons in Study, see [paired strategy knowledge examples](docs/strategy-knowledge.md).
+
 ### Trainer — the answer
 
 Answering reveals the solver's whole strategy for that node and what the chosen action
