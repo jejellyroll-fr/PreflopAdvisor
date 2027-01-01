@@ -14,11 +14,11 @@ from preflop_advisor.practice_study import StudyAssignment, StudyCandidate, Stud
 from preflop_advisor.reference_export import reference_snapshot, write_reference
 from preflop_advisor.simulation_catalog import Rake
 from preflop_advisor.strategy import node_for, provider_for
-from preflop_advisor.strategy_generation import GenerationError, pin_monker_tree
+from preflop_advisor.strategy_generation import GenerationError, _context_id, pin_monker_tree, publish_generation
 from preflop_advisor.trainer_panel import TrainerPanel
 
 from .conftest import REFERENCE_HAND
-from .publication_fixtures import declaration, publish, setup_source
+from .publication_fixtures import CONTEXT, PROVENANCE, declaration, publish, setup_source
 from .test_hand_review import act, hand_of, matcher_over
 
 
@@ -29,7 +29,9 @@ def test_reference_rejects_changed_published_action_before_replacing_output(
 ):
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
-    publish(source, repository, declaration(source))
+    context = CONTEXT | {"rake": {"percent": 5.0, "cap": 3.0, "cap_unit": "bb", "profile": "test"}}
+    completion = declaration(source) | {"context_id": _context_id(context)}
+    publish_generation(source, repository, context=context, provenance=PROVENANCE, completion=completion)
     tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
     pinned_tree, generation = pin_monker_tree(tree)
     assert generation is not None
