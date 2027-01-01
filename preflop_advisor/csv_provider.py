@@ -334,7 +334,9 @@ class CsvIndex:
     def _connection_matches(self, wanted: str) -> bool:
         """Check identity on the same connection that will serve strategy rows."""
         try:
-            values = dict(self.connection.execute("SELECT key, value FROM meta WHERE key IN ('schema_version', 'fingerprint')"))
+            values = dict(
+                self.connection.execute("SELECT key, value FROM meta WHERE key IN ('schema_version', 'fingerprint')")
+            )
         except sqlite3.Error:
             return False
         return values.get("schema_version") == SCHEMA_VERSION and values.get("fingerprint") == wanted
