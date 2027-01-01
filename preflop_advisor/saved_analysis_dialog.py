@@ -185,7 +185,11 @@ class AnalysisPreviewDialog(QDialog):
             lines.append(f"Weight {inspection.weight_kind} · {inspection.weight_semantics_status}")
             lines.append(f"Context {inspection.decision_context_hash}")
         for action in row.actions:
-            ev = "Unavailable" if action.conditional_ev is None else f"{action.conditional_ev:.8g} {row.conditional_ev_units or 'unknown units'}"
+            ev = (
+                "Unavailable"
+                if action.conditional_ev is None
+                else f"{action.conditional_ev:.8g} {row.conditional_ev_units or 'unknown units'}"
+            )
             error = "" if action.standard_error is None else f" · standard error {action.standard_error:.6g}"
             lines.append(f"{action.descriptor} · {action.probability:.2%} · EV {ev}{error}")
         self.row_evidence.setPlainText("\n".join(lines))
