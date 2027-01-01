@@ -68,6 +68,15 @@ def test_the_summary_reads_the_totals_and_the_verdicts(qtbot, history):
     assert "Mistake 1" in summary
 
 
+def test_history_shows_first_and_repeat_losses_only_for_verified_contexts(dialog, history):
+    context = {"identity_status": "verified", "strategy_revision": "generation-a", "economic_context_id": "context-a"}
+    record(history, ev_loss=0.6, **context)
+    record(history, ev_loss=0.2, **context)
+    dialog.refresh()
+    assert "First answers 1 (0.600 bb mean loss)" in dialog.attempt_summary.text()
+    assert "Repeats 1 (0.200 bb mean loss)" in dialog.attempt_summary.text()
+
+
 def test_the_worst_nodes_are_the_ones_shown_first(qtbot, history):
     for _ in range(2):
         record(history, line=[("SB", "Raise")], ev_loss=0.10)
