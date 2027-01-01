@@ -48,6 +48,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import tempfile
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -116,6 +118,7 @@ class MonkerRangeProvider:
         self.processor = ActionProcessor(list(reversed(seats)), tree_infos, configs)
         self.review_identity: str | None = None
         self._review_fingerprint: str | None = None
+        self._review_source_path: str | None = None
         self._context_mismatch = (
             publication_context_mismatch(self.generation.declared_context, self.metadata())
             if self.generation and self.generation.source_complete
@@ -124,10 +127,10 @@ class MonkerRangeProvider:
 
     def _check_review_source(self) -> None:
         """Refuse a legacy folder that changed after it was selected for review."""
-        if self._review_fingerprint is None:
+        if self._review_fingerprint is None or self._review_source_path is None:
             return
         try:
-            current = sqlite_store.tree_fingerprint(self.processor.path, self.processor.ending)
+            current = sqlite_store.tree_fingerprint(self._review_source_path, self.processor.ending)
         except OSError as error:
             raise GenerationError("Reviewed Monker folder is unavailable. Review the hands again.") from error
         if current != self._review_fingerprint:
@@ -142,22 +145,40 @@ class MonkerRangeProvider:
             return self.review_identity
         folder = Path(self.processor.path).resolve()
         expected = self.processor._nodes_fingerprint
+        snapshot: tempfile.TemporaryDirectory[str] | None = None
         try:
             before = sqlite_store.tree_fingerprint(str(folder), self.processor.ending)
             if expected is None or before != expected:
                 raise GenerationError("Monker folder changed before review. Reopen the simulation.")
+            snapshot = tempfile.TemporaryDirectory(prefix="preflop-monker-review-")
             digest = hashlib.sha256()
             names = sorted(self.processor._file_names)
             for name in names:
                 file_digest = hashlib.sha256()
-                with (folder / name).open("rb") as source:
+                with (folder / name).open("rb") as source, (Path(snapshot.name) / name).open("xb") as target:
                     for chunk in iter(lambda: source.read(1024 * 1024), b""):
                         file_digest.update(chunk)
+                        target.write(chunk)
                 digest.update(repr((name, file_digest.hexdigest())).encode("utf-8") + b"\n")
             if sqlite_store.tree_fingerprint(str(folder), self.processor.ending) != before:
                 raise GenerationError("Monker folder changed while identifying it. Review the hands again.")
-        except OSError as error:
-            raise GenerationError("Cannot identify the legacy Monker folder. Reopen the simulation.") from error
+            # Read the exact bytes that were hashed. A live folder can be
+            # rewritten without a detectable metadata change on some filesystems.
+            # The private snapshot uses file reads and owns no SQLite handles.
+            settings = normalize(self.processor.configs) | {"usedatabase": "no"}
+            tree = dict(self.processor.tree_infos) | {"folder": snapshot.name}
+            processor = ActionProcessor(list(self.processor.position_list), tree, settings)
+            if processor._nodes_fingerprint is None:
+                raise GenerationError("Cannot open the private Monker review snapshot.")
+        except BaseException as error:
+            if snapshot is not None:
+                snapshot.cleanup()
+            if isinstance(error, OSError):
+                raise GenerationError("Cannot identify the legacy Monker folder. Reopen the simulation.") from error
+            raise
+        weakref.finalize(self, snapshot.cleanup)
+        self.processor = processor
+        self._review_source_path = str(folder)
         # Cache settings do not change the strategy's interpretation.
         interpretation = repr(
             (

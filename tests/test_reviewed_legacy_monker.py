@@ -80,3 +80,51 @@ def test_identity_is_independent_of_cache_mode_but_includes_interpretation(tmp_p
     assert identities[0] == identities[1]
     changed = review_source_identity(provider_for(tree, configs | {"raisepot.blinds": "3"}))
     assert changed != identities[0]
+
+
+@pytest.mark.parametrize("database", ["yes", "no"])
+def test_review_reads_hashed_snapshot_even_if_source_metadata_is_preserved(
+    tmp_path, tree_configs, monkeypatch, database
+):
+    import gc
+    import os
+    import weakref
+    from pathlib import Path
+
+    from preflop_advisor import sqlite_store
+
+    source = setup_source(tmp_path)
+    tree = {"folder": str(source), "plrs": 2, "game": "PLO", "bb": 100}
+    configs = dict(tree_configs) | {"usedatabase": database}
+    provider = provider_for(tree, configs)
+    identity = review_source_identity(provider)
+    snapshot = Path(provider.processor.path)
+    assert snapshot != source
+    node = node_for("SB", ())
+    original = provider.strategy(node, REFERENCE_HAND)
+    assert original
+    fingerprint = provider._review_fingerprint
+    real_fingerprint = sqlite_store.tree_fingerprint
+
+    def unchanged_metadata(folder, ending):
+        if Path(folder).resolve() == source.resolve():
+            return fingerprint
+        return real_fingerprint(folder, ending)
+
+    # Model filesystems that cannot detect an in-place, same-size rewrite.
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite_store, "tree_fingerprint", unchanged_metadata)
+        for name, old, new in (("0.rng", "0.25", "0.50"), ("2.rng", "0.75", "0.50")):
+            path = source / name
+            stat = path.stat()
+            path.write_text(path.read_text().replace(old, new), encoding="utf-8")
+            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert provider.strategy(node, REFERENCE_HAND) == original
+
+    newer = provider_for(tree, configs)
+    assert review_source_identity(newer) != identity
+    ref = weakref.ref(provider)
+    del provider
+    gc.collect()
+    assert ref() is None
+    assert not snapshot.exists()

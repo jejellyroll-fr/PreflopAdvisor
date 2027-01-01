@@ -83,10 +83,13 @@ should always write both identifiers. No unknown field is backfilled as a factua
 A reviewed Monker folder without a publication manifest is identified from its
 range-file contents, location and interpretation. The identity is local and
 unverified. It cannot certify solver completion or enable economic grading.
-The review checks the folder for changes while reading and before returning the
-batch. A reviewed training queue refuses to continue when the folder changes;
-review the hands again or publish a versioned generation.
+The reader copies the range files into a private snapshot while hashing them.
+Reviewed reads use that snapshot, including when a source rewrite preserves file
+metadata. The snapshot is released with the reader. A reviewed training queue
+refuses to continue when a source change is detected. Review the hands again
+or publish a versioned generation.
 
-The content scan runs when a legacy source is first selected for review or a
-new queue starts. Subsequent checks compare file metadata without rereading
-every range. Ordinary standalone access to legacy folders remains available.
+The copy runs when a legacy source is first selected for review or a new queue
+starts. Subsequent checks compare source metadata without rereading every
+range. Legacy snapshots cannot establish that the producer completed a
+consistent solve. Ordinary standalone access remains available.
