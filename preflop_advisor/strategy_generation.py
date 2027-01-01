@@ -542,7 +542,11 @@ def _verify_complete_distributions(root: Path, manifest: dict[str, Any], cancell
     try:
         validate_distributions(root, declaration, hand_size, cancelled)
     except DistributionError as error:
-        raise GenerationError(f"invalid distribution contract: {error}") from error
+        source = manifest["provenance"]["source"]
+        generation = manifest["generation_id"]
+        raise GenerationError(
+            f"invalid distribution contract: {error} (source={source}, generation={generation})"
+        ) from error
     if cancelled and cancelled():
         raise InterruptedError("Generation verification cancelled")
     with _VALIDATION_LOCK:
