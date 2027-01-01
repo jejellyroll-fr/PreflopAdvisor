@@ -43,7 +43,7 @@ from .hand_review import Match, RealDecision, ReviewedDecision, ReviewedTraining
 from .history import HistoryFilter, TrainingAnswer, TrainingHistory, canonical_hand_key
 from .history_dialog import HistoryDialog
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
-from .paths import SOURCE_CSV, SOURCE_MKR, names_simulation_file
+from .paths import SOURCE_CSV, SOURCE_MKR, SOURCE_MONKER, names_simulation_file
 from .practice_scoring import brier_loss
 from .practice_study import (
     POLICIES,
@@ -57,7 +57,15 @@ from .practice_study import (
 from .scoring import SCORING_VERSION, distribution_issue
 from .settings import ConfigSource, get
 from .sizings import Sizing
-from .strategy import StrategyProvider, StrategyResult, node_for, node_identity, provider_for, read_strategy
+from .strategy import (
+    StrategyProvider,
+    StrategyResult,
+    node_for,
+    node_identity,
+    provider_for,
+    read_strategy,
+    review_source_identity,
+)
 from .strategy_generation import GenerationError, PinnedGeneration, pin_monker_tree
 from .table_state import table_state
 from .trainer import Question, Session, Spot, Verdict, deal, gradable, grade, hand_for_key
@@ -464,15 +472,14 @@ class TrainerPanel(QWidget):
         legacy_file = kind in (SOURCE_CSV, SOURCE_MKR) or (
             not kind and names_simulation_file(str(tree.get("folder", "")))
         )
-        if source.legacy_source_identity is not None or legacy_file:
+        legacy_monker = generation is None and not legacy_file and kind in ("", SOURCE_MONKER)
+        if source.legacy_source_identity is not None or legacy_file or legacy_monker:
             try:
                 provider = provider_for(pinned, self.tree_reader_configs)
+                legacy_identity = review_source_identity(provider)
             except PreflopAdvisorError as error:
                 return self.reject_reviewed_training(str(error))
-            if (
-                not source.legacy_source_identity
-                or getattr(provider, "review_identity", None) != source.legacy_source_identity
-            ):
+            if not source.legacy_source_identity or legacy_identity != source.legacy_source_identity:
                 return self.reject_reviewed_training("the source changed or was not recorded. Review the hands again.")
             # Native saves are materialized and CSV indexes are opened read-only.
             # Retain this reader for the queue instead of revalidating the source
@@ -871,7 +878,7 @@ class TrainerPanel(QWidget):
         if identity != reviewed.generation_identity:
             return None, None, "the selected publication changed since this hand was reviewed"
         provider = provider_for(tree, self.tree_reader_configs)
-        if getattr(provider, "review_identity", None) != reviewed.legacy_source_identity:
+        if review_source_identity(provider) != reviewed.legacy_source_identity:
             return None, None, "the source changed or was not recorded. Review the hands again."
         metadata = provider.metadata()
         context_error = self.replay_economic_context_error(decision, metadata)

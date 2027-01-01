@@ -6,7 +6,7 @@ import pytest
 
 from preflop_advisor.hand_review import ReviewedTrainingSource, review
 from preflop_advisor.simulation_catalog import Rake
-from preflop_advisor.strategy import provider_for
+from preflop_advisor.strategy import provider_for, review_source_identity
 from preflop_advisor.trainer_panel import TrainerPanel
 
 from .publication_fixtures import declaration, publish, setup_source
@@ -72,7 +72,10 @@ def test_legacy_review_cannot_silently_switch_to_a_published_generation(tmp_path
     tree = {"folder": str(source), "plrs": 2, "game": "PLO", "bb": 100}
     panel = TrainerPanel(lambda: tree, tree_configs, tree_configs)
     qtbot.addWidget(panel)
-    assert panel.prepare_reviewed_training(ReviewedTrainingSource(("decision",), None))
+    legacy = provider_for(tree, tree_configs)
+    identity = review_source_identity(legacy)
+    assert identity
+    assert panel.prepare_reviewed_training(ReviewedTrainingSource(("decision",), None, identity))
     publish(source, repository, declaration(source))
     shutil.copytree(repository / "generations", source / "generations")
     shutil.copyfile(repository / "CURRENT", source / "CURRENT")

@@ -46,15 +46,18 @@ hand can be read from.
 
 from __future__ import annotations
 
+import hashlib
 import logging
+from pathlib import Path
 from typing import Any
 
+from . import sqlite_store
 from .errors import RangeFolderNotFound
 from .paths import resolve_range_folder
 from .settings import ConfigSource, normalize, seats_for
 from .sizings import Sizing, sizings_for
 from .strategy import EMPTY_NODE, Node, NodePath, SimulationMetadata, StrategyResult, publication_context_mismatch
-from .strategy_generation import PinnedGeneration
+from .strategy_generation import GenerationError, PinnedGeneration
 from .tree_reader_helpers import ActionProcessor
 
 logger = logging.getLogger(__name__)
@@ -111,11 +114,66 @@ class MonkerRangeProvider:
         if folder is None:
             raise RangeFolderNotFound(f"Tree folder not found: {tree_infos.get('folder', '')}")
         self.processor = ActionProcessor(list(reversed(seats)), tree_infos, configs)
+        self.review_identity: str | None = None
+        self._review_fingerprint: str | None = None
         self._context_mismatch = (
             publication_context_mismatch(self.generation.declared_context, self.metadata())
             if self.generation and self.generation.source_complete
             else ""
         )
+
+    def _check_review_source(self) -> None:
+        """Refuse a legacy folder that changed after it was selected for review."""
+        if self._review_fingerprint is None:
+            return
+        try:
+            current = sqlite_store.tree_fingerprint(self.processor.path, self.processor.ending)
+        except OSError as error:
+            raise GenerationError("Reviewed Monker folder is unavailable. Review the hands again.") from error
+        if current != self._review_fingerprint:
+            raise GenerationError("Reviewed Monker folder changed. Review the hands again.")
+
+    def pin_review_identity(self) -> str | None:
+        """Identify a legacy folder once, without certifying solver completion."""
+        if self.generation is not None:
+            return None
+        if self.review_identity is not None:
+            self._check_review_source()
+            return self.review_identity
+        folder = Path(self.processor.path).resolve()
+        expected = self.processor._nodes_fingerprint
+        try:
+            before = sqlite_store.tree_fingerprint(str(folder), self.processor.ending)
+            if expected is None or before != expected:
+                raise GenerationError("Monker folder changed before review. Reopen the simulation.")
+            digest = hashlib.sha256()
+            names = sorted(self.processor._file_names)
+            for name in names:
+                file_digest = hashlib.sha256()
+                with (folder / name).open("rb") as source:
+                    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                        file_digest.update(chunk)
+                digest.update(repr((name, file_digest.hexdigest())).encode("utf-8") + b"\n")
+            if sqlite_store.tree_fingerprint(str(folder), self.processor.ending) != before:
+                raise GenerationError("Monker folder changed while identifying it. Review the hands again.")
+        except OSError as error:
+            raise GenerationError("Cannot identify the legacy Monker folder. Reopen the simulation.") from error
+        # Cache settings do not change the strategy's interpretation.
+        interpretation = repr(
+            (
+                str(folder),
+                self.metadata(),
+                self.processor.ending,
+                self.processor.valid_actions,
+                self.processor.raise_size_keys,
+                sorted(self.processor.action_codes.items()),
+                sorted(self.sizings().items()),
+            )
+        )
+        identity = hashlib.sha256(digest.digest() + interpretation.encode("utf-8")).hexdigest()
+        self._review_fingerprint = before
+        self.review_identity = "legacy-monker:" + identity
+        return self.review_identity
 
     @property
     def last_diagnostic(self) -> str | None:
@@ -227,6 +285,7 @@ class MonkerRangeProvider:
         without the hand in it: the reader's placeholder reads as nothing here, because
         an unnamed action is not something a player can be asked to choose.
         """
+        self._check_review_source()
         self.processor.last_diagnostic = None
         if self.generation and self._context_mismatch:
             self.processor.last_diagnostic = (
@@ -288,6 +347,7 @@ class MonkerRangeProvider:
             return EMPTY_NODE
         if generation and self.processor.last_diagnostic:
             self.processor.last_diagnostic = f"{context()} invariant={self.processor.last_diagnostic}"
+        self._check_review_source()
         return tuple(results)
 
     def legal_actions(self, node: Node) -> tuple[str, ...]:
