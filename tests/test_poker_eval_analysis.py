@@ -738,3 +738,29 @@ def test_rejects_an_oversized_line_with_a_bounded_read(tmp_path):
 
     with pytest.raises(AnalysisImportError, match="1 MiB"):
         inspect_analysis_jsonl(path)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("raise_to:2bb", "raise_to:2.00bb"),
+        ("bet:.5pot", "bet:0.500pot"),
+        ("bet:5chip", "bet:5.0chips"),
+        ("all_in_raise_to:2bb:reopens", "all_in_raise_to:2.0bb:reopens"),
+    ],
+)
+def test_rejects_equivalent_sized_actions_with_different_spellings(tmp_path, first, second):
+    item = row(0)
+    item["action_probabilities"][1]["action"] = first
+    item["action_probabilities"][2]["action"] = second
+    with pytest.raises(AnalysisImportError, match="semantically unique"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+def test_distinct_sizes_and_action_semantics_remain_separate(tmp_path):
+    item = row(0)
+    descriptors = ("raise_to:2bb", "raise_to:2.01bb", "raise_by:2bb")
+    for action, descriptor in zip(item["action_probabilities"], descriptors, strict=True):
+        action["action"] = descriptor
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+    assert inspection.action_descriptors == descriptors

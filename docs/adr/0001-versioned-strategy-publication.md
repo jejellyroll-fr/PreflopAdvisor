@@ -94,6 +94,14 @@ declared. Incomplete contexts remain available for manifest inspection.
 Explorer uses the configured Monker action mappings and cannot launch training
 from this view.
 
+The catalog records a source inventory SHA-256 separately from the manifest
+digest and any producer source digest. It hashes UTF-8 JSON arrays of
+`[relative path, size, sha256]`, sorted by path, with compact separators and
+one newline after each array. Republishing identical file inventories therefore
+retains this identity even when the generation changes. The catalog displays
+the number of inventory files and declared nodes when available. It leaves
+hand coverage unquantified and labels any declared quality target as such.
+
 ## Economic scoring and source completion
 
 Legacy folders and publications without a completion declaration expose EVs for
@@ -102,6 +110,9 @@ Source-declared complete publications also require a declared seat order, stack,
 ante in big blinds and chips per big blind for economic scoring. An unknown
 ante remains unknown, even when the local table defaults to zero. Incomplete economic contexts remain
 inspectable and refuse scoring with `source_context_unverified`.
+Seat labels must follow preflop acting order within
+`UTG, UTG1, UTG2, UTG3, MP, HJ, CO, BTN, SB, BB`. `BU` is accepted as
+an alternative to `BTN`, and both labels cannot appear in the same order.
 A stable fingerprint and a frequency sum cannot detect an EV-only transition.
 
 An exporter may pass its own completion declaration to `publish_generation`.

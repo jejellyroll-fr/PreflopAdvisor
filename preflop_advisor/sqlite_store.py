@@ -37,6 +37,7 @@ from .errors import RangeFilesChanging
 from .hand_convert_helper import normalize_monker_hand
 from .path_identity import canonical_resource_path
 from .rng_format import parse_values
+from .strategy_generation import _version_is_stable
 
 logger = logging.getLogger(__name__)
 
@@ -410,7 +411,7 @@ def _cache_content_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _verified_cache_version(database: Path) -> tuple[int, int, int, int, int] | None:
+def _verified_cache_identity(database: Path) -> tuple[tuple[int, int, int, int, int], str] | None:
     """Verify the published cache against the digest recorded by its builder."""
     try:
         before = _cache_file_version(database)
@@ -418,7 +419,7 @@ def _verified_cache_version(database: Path) -> tuple[int, int, int, int, int] | 
             expected = marker.read(66).strip()
         if len(expected) != 64 or _cache_content_digest(database) != expected:
             return None
-        return before if _cache_file_version(database) == before else None
+        return (before, expected) if _cache_file_version(database) == before else None
     except (OSError, UnicodeError):
         return None
 
@@ -600,6 +601,8 @@ class TreeStore:
         self.fingerprint: str | None = None
         self._conn: sqlite3.Connection | None = None
         self._published_cache_version: tuple[int, int, int, int, int] | None = None
+        self._published_cache_digest: str | None = None
+        self._published_cache_stable = False
         # Stores are process-wide and can be read by GUI worker threads. Keep one
         # connection per store, but serialize its use and lifecycle explicitly.
         self._conn_lock = threading.RLock()
@@ -672,9 +675,11 @@ class TreeStore:
         if not self._published_cache:
             self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
             return self._conn
-        self._published_cache_version = _verified_cache_version(Path(self.db_path))
-        if self._published_cache_version is None:
+        verified = _verified_cache_identity(Path(self.db_path))
+        if verified is None:
             raise RangeFilesChanging(f"Published cache changed while opening {self.db_path}")
+        self._published_cache_version, self._published_cache_digest = verified
+        self._published_cache_stable = False
         self._conn = sqlite3.connect(_read_only_cache_uri(self.db_path), uri=True, check_same_thread=False)
         self._check_cache_version()
         return self._conn
@@ -708,7 +713,7 @@ class TreeStore:
         """What the existing database was built from, or ``None`` if there is none to ask."""
         if not os.path.isfile(self.db_path):
             return None
-        if self._published_cache and _verified_cache_version(Path(self.db_path)) is None:
+        if self._published_cache and _verified_cache_identity(Path(self.db_path)) is None:
             logger.warning("Published cache %s has no valid content digest; rebuilding", self.db_path)
             return None
         try:
@@ -831,12 +836,20 @@ class TreeStore:
         """Reject external changes to an already verified published cache."""
         if not self._published_cache:
             return
+        path = Path(self.db_path)
         try:
-            version = _cache_file_version(Path(self.db_path))
+            version = _cache_file_version(path)
+            if version != self._published_cache_version:
+                raise sqlite3.DatabaseError("Published cache changed after verification")
+            if not self._published_cache_stable:
+                # Coarse timestamps can conceal an in-place, same-size write.
+                # Verify until the timestamp window has passed, including one
+                # final digest check before trusting the settled version.
+                if _cache_content_digest(path) != self._published_cache_digest or _cache_file_version(path) != version:
+                    raise sqlite3.DatabaseError("Published cache changed after verification")
+                self._published_cache_stable = _version_is_stable(version)
         except OSError as error:
             raise sqlite3.DatabaseError("Published cache is unavailable") from error
-        if version != self._published_cache_version:
-            raise sqlite3.DatabaseError("Published cache changed after verification")
 
     @property
     def is_open(self) -> bool:

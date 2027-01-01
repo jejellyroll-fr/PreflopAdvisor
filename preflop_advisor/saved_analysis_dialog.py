@@ -28,6 +28,8 @@ from .history import TrainingHistory
 from .native_checkpoint import inspect_native_checkpoint, is_native_checkpoint
 from .native_turn_policy import NativeTurnInspection, inspect_native_turn_policy
 from .node_explorer_panel import NodeExplorerPanel
+from .paired_reach import load_paired_reach
+from .paired_reach_dialog import PairedReachDialog
 from .poker_eval_analysis import AnalysisInspection, AnalysisRow, inspect_analysis_jsonl, is_analysis_jsonl
 from .preflop_ev_diagnostics import PreflopEVDiagnostics, inspect_preflop_ev, is_preflop_ev
 from .preflop_ev_dialog import PreflopEVDialog
@@ -43,6 +45,7 @@ from .saved_analysis_catalog import (
     save_analysis,
     saved_analyses,
     saved_from_inspection,
+    saved_from_paired_reach,
     saved_from_preflop_ev,
     saved_from_publication,
     saved_from_reach,
@@ -174,9 +177,7 @@ class AnalysisIndexJob(QThread):
                     self._complete(entry, ev_report if self.preview else None)
                 return
             if Path(self.path).suffix.lower() == ".json" and not is_analysis_jsonl(self.path):
-                report = load_reach_report(self.path, cancelled=self.isInterruptionRequested)
-                if not self.isInterruptionRequested():
-                    self._complete(saved_from_reach(report, cancelled=self.isInterruptionRequested), ())
+                self._index_reach_report()
                 return
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
@@ -187,6 +188,18 @@ class AnalysisIndexJob(QThread):
             return
         except (OSError, ValueError) as error:
             self.failed.emit(str(error))
+
+    def _index_reach_report(self) -> None:
+        try:
+            report = load_reach_report(self.path, cancelled=self.isInterruptionRequested)
+        except ValueError as error:
+            if str(error) != "unsupported reach report schema":
+                raise
+            paired = load_paired_reach(self.path, cancelled=self.isInterruptionRequested)
+            entry = saved_from_paired_reach(paired, cancelled=self.isInterruptionRequested)
+        else:
+            entry = saved_from_reach(report, cancelled=self.isInterruptionRequested)
+        self._complete(entry, ())
 
     def _complete(self, entry: object, result: object) -> None:
         """Discard results if cancellation arrived during final identity verification."""
@@ -252,6 +265,7 @@ class SavedAnalysisDialog(QDialog):
         self.output_configs = output_configs or {}
         self.history = history
         self.job: AnalysisIndexJob | None = None
+        self.pending_publication: Path | None = None
         self.operation = ""
         self.target: SavedAnalysis | None = None
         self.entries: dict[str, SavedAnalysis] = {}
@@ -453,6 +467,11 @@ class SavedAnalysisDialog(QDialog):
     def inspect_selected(self) -> None:
         entry = self.selected()
         if entry:
+            if entry.kind == "paired reach report":
+                dialog = PairedReachDialog(self)
+                dialog.load(entry.path, expected_sha256=entry.artifact_sha256)
+                dialog.exec()
+                return
             if entry.kind == "reach report":
                 ReachReportDialog(self, entry.path, entry.artifact_sha256).exec()
                 return
@@ -461,7 +480,11 @@ class SavedAnalysisDialog(QDialog):
     def rescan(self) -> None:
         entry = self.selected()
         if entry:
-            self.start_scan(entry.path, "index", entry if entry.kind == NATIVE_TURN_KIND else None)
+            path = Path(entry.path)
+            if entry.kind == "published strategy generation":
+                self.start_scan(str(path), "rescan publication", entry)
+            else:
+                self.start_scan(str(path), "index", entry if entry.kind == NATIVE_TURN_KIND else None)
 
     def relocate(self) -> None:
         entry = self.selected()
@@ -615,6 +638,16 @@ class SavedAnalysisDialog(QDialog):
         else:
             old_key = self.target.key if self.operation == "relocate" and self.target else None
             save_analysis(self.config, entry, old_key)
+            if self.operation == "rescan publication":
+                path = Path(entry.path)
+                root = path.parent.parent.parent
+                if (
+                    path.name == MANIFEST_NAME
+                    and path.parent.parent.name == "generations"
+                    and entry.evidence.get("Generation") == path.parent.name
+                    and (root / "CURRENT").is_file()
+                ):
+                    self.pending_publication = root
             self.update_filter_fields()
             self.refresh()
             self.status.setText("Analysis indexed.")
@@ -623,12 +656,16 @@ class SavedAnalysisDialog(QDialog):
         self.status.setText(f"Analysis unavailable: {message}")
 
     def scan_finished(self) -> None:
+        interrupted = self.job is not None and self.job.isInterruptionRequested()
         if self.job is not None:
             if self.job.isInterruptionRequested():
                 self.status.setText("Scan cancelled.")
             self.job.deleteLater()
             self.job = None
         self.cancel.setEnabled(False)
+        pending, self.pending_publication = self.pending_publication, None
+        if pending is not None and not interrupted:
+            self.start_scan(str(pending), "index", None)
 
     def cancel_scan(self) -> None:
         if self.job is not None:

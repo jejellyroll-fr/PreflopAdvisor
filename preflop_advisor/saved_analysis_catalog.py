@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from .config_store import LayeredConfig
+from .native_pilot import native_pilot_evidence
+from .paired_reach import PairedReachReport
 from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
 from .preflop_ev_diagnostics import MAX_BYTES as MAX_PREFLOP_EV_BYTES
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
@@ -58,6 +60,8 @@ FILTER_LABELS = {
     "dimension:actor": "Actor",
     "dimension:line": "Action prefix",
     "dimension:generation": "Generation",
+    "dimension:study": "Study",
+    "dimension:tree": "Tree",
     "dimension:stack_bb": "Stack (bb)",
     "dimension:ante_bb": "Ante (bb)",
     "dimension:seat_order": "Seat order",
@@ -181,12 +185,29 @@ class SavedAnalysis:
         if field_name in {"kind", "artifact_scope", "source_sha256", "policy_hash", "context_status"}:
             value = getattr(self, field_name)
         elif field_name.startswith("dimension:"):
-            value = self.dimensions.get(field_name.removeprefix("dimension:"))
+            key = field_name.removeprefix("dimension:")
+            value = self._dimension_value(key)
         elif field_name.startswith("evidence:"):
             value = self.evidence.get(field_name.removeprefix("evidence:"))
         else:
             return None
+        if (
+            self.kind == "published strategy generation"
+            and field_name in {"evidence:Declared nodes", "evidence:Declared quality target"}
+            and value == "Unknown"
+        ):
+            return None
         return str(value) if value is not None and value != "" else None
+
+    def _dimension_value(self, key: str) -> str | int | float | None:
+        if self.kind == "published strategy generation" and key == "generation":
+            return self.evidence.get("Generation")
+        if self.kind == "published strategy generation" and key == "seat_count":
+            return self.dimensions.get("seats", self.dimensions.get(key))
+        value = self.dimensions.get(key)
+        if self.kind == "published strategy generation" and value == "null":
+            return None
+        return value
 
     def filter_values(self, field_name: str) -> set[str | None]:
         """Return all indexed values for a field, including missing context values."""
@@ -224,12 +245,17 @@ class SavedAnalysis:
             "Rows with EV": "Unknown"
             if self.kind in {"published strategy generation", NATIVE_CHECKPOINT_KIND}
             else f"{self.rows_with_ev}/{self.rows}",
-            "Quality target": "Unknown",
+            **({"Quality target": "Unknown"} if self.kind != "published strategy generation" else {}),
             "Context identity": self.context_hash or "Unknown",
             **{f"Context {key}": value for key, value in self.dimensions.items()},
         }
         facts.update(_covered_context_facts(self.contexts))
         facts.update({f"Evidence {key}": value for key, value in self.evidence.items()})
+        if self.kind == "published strategy generation":
+            facts["Declared quality target"] = self.evidence.get("Declared quality target", "Unknown")
+            facts.pop("Evidence Declared quality target", None)
+            facts["Declared nodes"] = self.evidence.get("Declared nodes", "Unknown")
+            facts.pop("Evidence Declared nodes", None)
         return "\n".join(f"{key}: {value}" for key, value in facts.items())
 
 
@@ -325,6 +351,17 @@ def saved_from_inspection(
         evidence["Producer display"] = "Allowed" if eligibility.display else "Refused"
         evidence["Producer weighted aggregation"] = "Allowed" if eligibility.weighted_aggregation else "Refused"
         evidence["Producer refusals"] = ", ".join(eligibility.refusal_reasons) or "None declared"
+    pilot = native_pilot_evidence(inspection)
+    if pilot is not None:
+        evidence.update(
+            {
+                "Independent display": pilot.display,
+                "Independent weighted summary": pilot.weighted_aggregation,
+                "Independent economic grading": pilot.economic_grading,
+                "Independent tree navigation": pilot.full_tree_navigation,
+                "Independent oracle SHA-256": pilot.oracle_source_sha256,
+            }
+        )
     return SavedAnalysis(
         path=str(inspection.path),
         artifact_sha256=inspection.artifact_sha256,
@@ -420,6 +457,113 @@ def saved_from_reach(report: ReachReport, *, cancelled: Callable[[], bool] | Non
     )
 
 
+def _paired_catalog_context(key: dict[str, Any]) -> dict[str, str]:
+    ranks, suits = "23456789TJQKA", "cdhs"
+    return {
+        "street": "river",
+        "actor": str(key["actor"]),
+        "board": " ".join(ranks[card % 13] + suits[card // 13] for card in key["board"]),
+        "line": json.dumps(key["prefix"], separators=(",", ":"), ensure_ascii=False),
+        "actions": json.dumps(key["actions"], separators=(",", ":"), ensure_ascii=False),
+    }
+
+
+def _paired_study_contexts(document: dict[str, Any]) -> list[dict[str, str]]:
+    """Keep the study name bound to its own generation and tree."""
+    return [
+        {"study": study, "generation": document[study]["generation"], "tree": document[study]["tree"]}
+        for study in ("baseline", "scenario")
+    ]
+
+
+def _paired_catalog_evidence(document: dict[str, Any]) -> dict[str, str | int | float]:
+    evidence: dict[str, str | int | float] = {
+        "Utility": document["utility"],
+        "Averaging": document["averaging"],
+        "Warnings": ", ".join(document["warnings"]) or "None declared",
+        "Missing pairs": len(document["missing_pairs"]),
+        "Economic grading": "Unavailable",
+        "Tree navigation": "Unavailable",
+    }
+    for study in ("baseline", "scenario"):
+        for name in ("generation", "tree", "exposure", "policy_exposure", "enforced_lock_exposure"):
+            evidence[f"{study.title()} {name.replace('_', ' ')}"] = document[study][name]
+    common = document.get("common_reference")
+    if common is None:
+        evidence["Common reference"] = "Unavailable"
+    else:
+        evidence["Common reference"] = common["reference"]
+        evidence["Common completeness"] = "Complete" if common["complete"] else "Matched subset only"
+        evidence["Reference exposure"] = common["reference_exposure"]
+        evidence["Matched exposure"] = common["matched_exposure"]
+    return evidence
+
+
+def _paired_catalog_row(
+    row: dict[str, Any], studies: list[dict[str, str]]
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    present = [study for study in studies if row.get(study["study"]) is not None]
+    key = row["key"]
+    identity = {"key": key, "studies": [study["study"] for study in present]}
+    board = _paired_catalog_context(key)
+    return identity, [{**board, **study} for study in present or [{}]]
+
+
+def _paired_row_has_ev(row: dict[str, Any]) -> bool:
+    return any(
+        isinstance(row.get(study), dict) and row[study].get("ev") is not None for study in ("baseline", "scenario")
+    )
+
+
+def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
+    """Index the paired evidence without implying certification or grading."""
+    stat = _verified_location(report.path, report.sha256, MAX_BYTES, cancelled)
+    digest = hashlib.sha256()
+    studies = _paired_study_contexts(report.document)
+    identity = {
+        "studies": studies,
+        **{key: report.document[key] for key in ("utility", "averaging", "weight_definition")},
+    }
+    digest.update(json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    digest.update(b"\n")
+    contexts: list[dict[str, str]] = []
+    seen: set[tuple[tuple[str, str], ...]] = set()
+    rows_with_ev = 0
+    for row in report.rows:
+        if cancelled and cancelled():
+            raise InterruptedError("Analysis indexing cancelled")
+        row_identity, row_contexts = _paired_catalog_row(row, studies)
+        digest.update(
+            json.dumps(row_identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        )
+        digest.update(b"\n")
+        for context in row_contexts:
+            signature = tuple(sorted(context.items()))
+            if signature not in seen:
+                seen.add(signature)
+                contexts.append(context)
+        rows_with_ev += _paired_row_has_ev(row)
+    return SavedAnalysis(
+        path=str(report.path),
+        artifact_sha256=report.sha256,
+        source_sha256=report.sha256,
+        policy_hash="",
+        context_hash=digest.hexdigest(),
+        dimensions={"schema": report.document["schema"], "street": "river"},
+        rows=len(report.rows),
+        rows_with_ev=rows_with_ev,
+        context_status="producer-declared",
+        file_mtime_ns=stat.st_mtime_ns,
+        file_size=stat.st_size,
+        file_device=stat.st_dev,
+        file_inode=stat.st_ino,
+        file_ctime_ns=stat.st_ctime_ns,
+        kind="paired reach report",
+        evidence=_paired_catalog_evidence(report.document),
+        contexts=contexts or studies,
+    )
+
+
 def _reach_contexts(report: ReachReport, cancelled: Callable[[], bool] | None) -> list[dict[str, str]]:
     """Index only explicitly supplied identities, keeping each covered context intact."""
     ranks, suits = "23456789TJQKA", "cdhs"
@@ -465,14 +609,54 @@ def _indexed_publication_manifest(
     return manifest_path, manifest, digest, after
 
 
-def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
-    """Index one verified generation, retaining its manifest rather than the mutable CURRENT pointer."""
-    manifest_path, manifest, digest, after = _indexed_publication_manifest(path, cancelled)
+def _publication_dimensions(manifest: dict[str, Any]) -> dict[str, int | str]:
+    """Index declared context using the same filter names as other saved solves."""
     context = manifest["context"]
     dimensions = {
         key: value if type(value) in (str, int) else json.dumps(value, sort_keys=True, separators=(",", ":"))
         for key, value in context.items()
+        if value is not None
     }
+    if type(context.get("seats")) is int:
+        dimensions["seat_count"] = context["seats"]
+    return dimensions
+
+
+def _publication_inventory_evidence(
+    manifest: dict[str, Any], cancelled: Callable[[], bool] | None
+) -> dict[str, str | int | float]:
+    """Identify verified source inventory independently of the generation manifest."""
+    digest = hashlib.sha256()
+    files = sorted(manifest["files"], key=lambda row: row["path"])
+    for row in files:
+        if cancelled and cancelled():
+            raise InterruptedError("Analysis indexing cancelled")
+        record = [row["path"], row["size"], row["sha256"]]
+        digest.update(json.dumps(record, ensure_ascii=True, separators=(",", ":")).encode("utf-8") + b"\n")
+    target = manifest["context"].get("quality_target")
+    contract = manifest.get("distribution_contract")
+    nodes = contract.get("nodes") if isinstance(contract, dict) else None
+    return {
+        "Source inventory SHA-256": digest.hexdigest(),
+        "Inventory files": len(files),
+        **({"Declared nodes": len(nodes)} if isinstance(nodes, dict) else {}),
+        **(
+            {
+                "Declared quality target": target
+                if isinstance(target, str)
+                else json.dumps(target, sort_keys=True, separators=(",", ":"))
+            }
+            if target is not None
+            else {}
+        ),
+        "Hand coverage": "Not quantified",
+    }
+
+
+def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
+    """Index one verified generation, retaining its manifest rather than the mutable CURRENT pointer."""
+    manifest_path, manifest, digest, after = _indexed_publication_manifest(path, cancelled)
+    dimensions = _publication_dimensions(manifest)
     return SavedAnalysis(
         path=str(manifest_path),
         artifact_sha256=digest,
@@ -490,6 +674,7 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
         file_ctime_ns=after.st_ctime_ns,
         kind="published strategy generation",
         evidence={
+            **_publication_inventory_evidence(manifest, cancelled),
             "Generation": manifest["generation_id"],
             "Source": str(manifest["provenance"]["source"]),
             "Source completion": (

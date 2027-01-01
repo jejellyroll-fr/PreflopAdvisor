@@ -238,6 +238,12 @@ def test_review_and_reference_keep_the_selected_generation_when_current_changes(
     assert descriptors[0]["to_bb"] > 0
     assert descriptors[1]["to_bb"] is None
     assert snapshot.rows[0]["source_context"]["rake"]["percent"] == 5.0
+    # The seat count is optional when the publication declares the seat order.
+    without_count = dict(generation.declared_context)
+    without_count.pop("seats")
+    simulation.generation = replace(generation, declared_context=without_count)
+    assert reference_snapshot(MANIFEST, reviewed[:1], matcher).rows[0]["frequency_eligible"]
+    simulation.generation = generation
     for declared_rake in (
         None,
         {"percent": 4.0, "cap": 3.0, "cap_unit": "bb"},
@@ -246,11 +252,12 @@ def test_review_and_reference_keep_the_selected_generation_when_current_changes(
         {"percent": float("inf"), "cap": 3.0, "cap_unit": "bb"},
         {"percent": 5.0, "cap": None, "cap_unit": "bb"},
     ):
-        simulation.generation = replace(generation, declared_context=generation.declared_context | {"rake": declared_rake})
-        refused = reference_snapshot(MANIFEST, reviewed[:1], matcher).rows[0]
+        publish_reference_fixture(source, repository, rake=declared_rake)
+        simulation.generation = pin_current_generation(repository)
+        fresh_review = review([decisions[0]], matcher)
+        refused = reference_snapshot(MANIFEST, fresh_review, matcher).rows[0]
         assert refused["exclusion_reason"] == "rake_unverified"
         assert not refused["frequency_eligible"]
-    simulation.generation = generation
     for changed_context in (
         {"seat_order": ["BU", "SB", "BB"], "seats": 3},
         {"stack_bb": 50},
@@ -264,6 +271,10 @@ def test_review_and_reference_keep_the_selected_generation_when_current_changes(
         assert refused["exclusion_reason"] == "publication_context_mismatch"
         assert not refused["frequency_eligible"]
     simulation.generation = generation
+    simulation.game = "PLO5"
+    refused = reference_snapshot(MANIFEST, reviewed[:1], matcher).rows[0]
+    assert refused["exclusion_reason"] == "publication_context_mismatch"
+    simulation.game = "PLO"
     unknown_rake = replace(reviewed[0].decision.hand, rake_percent=None, rake_cap=None, rake_profile="")
     unverified = replace(reviewed[0], decision=replace(reviewed[0].decision, hand=unknown_rake))
     refused = reference_snapshot(MANIFEST, [unverified], matcher).rows[0]

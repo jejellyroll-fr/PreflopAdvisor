@@ -1,7 +1,10 @@
 """Contract and view tests for the poker-eval reach report."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
+from threading import Event
+from time import sleep
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel, Qt
@@ -34,6 +37,197 @@ def test_producer_golden_uses_target_weights_and_keeps_context():
     assert selection["source_sha256"] == report.sha256
     assert not selection["certified"]
     assert saved_from_reach(report).kind == "reach report"
+
+
+@pytest.mark.parametrize("stage", ["_validate_totals", "_validate_aggregate", "_validate_coverage"])
+def test_loading_can_cancel_during_validation(monkeypatch, stage):
+    from preflop_advisor import reach_report
+
+    cancelled = False
+    original = getattr(reach_report, stage)
+
+    def cancel_at_stage(*args, **kwargs):
+        nonlocal cancelled
+        cancelled = True
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(reach_report, stage, cancel_at_stage)
+    with pytest.raises(InterruptedError):
+        load_reach_report(GOLDEN, lambda: cancelled)
+
+
+def test_coverage_validation_checks_cancellation_between_records():
+    from preflop_advisor.reach_report import _validate_coverage
+
+    data = document()
+    data["excluded"] = [
+        {"id": "missing", "board": [0, 1, 2], "reason": "missing", "target_mass": 1},
+        {"invalid": "must not be processed"},
+    ]
+    checks = iter((False, False, True))
+    with pytest.raises(InterruptedError):
+        _validate_coverage(data, "flop_jobs", set(), set(), None, 0, {}, lambda: next(checks))
+
+
+def test_cancelled_summary_is_not_cached():
+    report = load_reach_report(GOLDEN)
+    checks = iter((False, False, True))
+    with pytest.raises(InterruptedError):
+        report.prepare_summary(lambda: next(checks))
+    assert "full_summary" not in report.__dict__
+    report.prepare_summary(lambda: False)
+    assert report.summary().frequencies[1][1] == pytest.approx(0.65)
+
+
+def test_filter_options_are_cancellable_and_preserve_exact_keys():
+    from preflop_advisor.reach_report_dialog import _filter_options
+
+    report = load_reach_report(GOLDEN)
+    checks = iter((False, True))
+    with pytest.raises(InterruptedError):
+        _filter_options(report, lambda: next(checks))
+    lines, textures = _filter_options(report, lambda: False)
+    assert len(lines) == 1
+    assert json.loads(lines[0][1]) == report.rows[0]["identity"]["prefix"]
+    assert textures == sorted({tag for row in report.rows for tag in row["textures"]})
+
+
+def test_loading_prepares_filter_options_off_the_ui_thread(qtbot, monkeypatch):
+    from threading import get_ident
+
+    from preflop_advisor import reach_report_dialog
+
+    original = reach_report_dialog._filter_options
+    ui_thread = get_ident()
+    workers = []
+
+    def prepare(report, cancelled):
+        workers.append(get_ident())
+        return original(report, cancelled)
+
+    monkeypatch.setattr(reach_report_dialog, "_filter_options", prepare)
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert workers and all(worker != ui_thread for worker in workers)
+    assert dialog.line.count() == 2
+
+
+def test_export_can_cancel_during_selected_summary(tmp_path, monkeypatch):
+    from preflop_advisor import reach_report
+    from preflop_advisor.reach_report_dialog import _write_reach_selection
+
+    report = load_reach_report(GOLDEN)
+    destination = tmp_path / "selection.json"
+    destination.write_text("previous", encoding="utf-8")
+    original = reach_report._summarize_rows
+    in_summary = False
+    checks = 0
+
+    def summarize(*args, **kwargs):
+        nonlocal in_summary
+        in_summary = True
+        return original(*args, **kwargs)
+
+    def cancelled():
+        nonlocal checks
+        if in_summary:
+            checks += 1
+        return checks >= 3
+
+    monkeypatch.setattr(reach_report, "_summarize_rows", summarize)
+    with pytest.raises(InterruptedError):
+        _write_reach_selection(report, str(destination), [0, 1], cancelled)
+    assert checks == 3
+    assert destination.read_text(encoding="utf-8") == "previous"
+    assert list(tmp_path.iterdir()) == [destination]
+
+
+def test_selection_and_summary_check_cancellation_before_processing():
+    report = load_reach_report(GOLDEN)
+    with pytest.raises(InterruptedError):
+        report.selection([0, 1], lambda: True)
+    with pytest.raises(InterruptedError):
+        report.summary([0, 1], lambda: True)
+    with pytest.raises(InterruptedError):
+        report.summary(None, lambda: True)
+
+
+def test_large_selection_summary_is_cancellable_and_stale_results_are_ignored(qtbot, monkeypatch):
+    from preflop_advisor.reach_report import ReachReport
+    from preflop_advisor.reach_report_dialog import BACKGROUND_SUMMARY_ROWS
+
+    original = ReachReport.summary
+    entered = Event()
+
+    def slow_summary(self, indices=None, cancelled=lambda: False):
+        if indices and len(indices) >= BACKGROUND_SUMMARY_ROWS:
+            entered.set()
+            while not cancelled():
+                sleep(0.005)
+        return original(self, indices, cancelled)
+
+    monkeypatch.setattr(ReachReport, "summary", slow_summary)
+    report = load_reach_report(GOLDEN)
+    report = replace(report, rows=report.rows * BACKGROUND_SUMMARY_ROWS)
+    dialog = ReachReportDialog(None)
+    qtbot.addWidget(dialog)
+    dialog.report = report
+    large = list(range(len(report.rows)))
+    dialog._show_impact_summary(large)
+    qtbot.waitUntil(entered.is_set)
+    assert dialog.cancel.isEnabled()
+    dialog._show_impact_summary([0])
+    qtbot.waitUntil(lambda: dialog.summary_job is None)
+    assert dialog.impact_summary.text().startswith("Selected rows")
+    entered.clear()
+    dialog._show_impact_summary(large)
+    qtbot.waitUntil(entered.is_set)
+    dialog.cancel_operation()
+    qtbot.waitUntil(lambda: dialog.summary_job is None)
+    assert dialog.impact_summary.text() == "Summary cancelled."
+    assert not dialog.cancel.isEnabled()
+
+
+def test_large_selection_summary_returns_weighted_result(qtbot):
+    report = load_reach_report(GOLDEN)
+    report = replace(report, rows=report.rows * 600)
+    dialog = ReachReportDialog(None)
+    qtbot.addWidget(dialog)
+    dialog.report = report
+    dialog._show_impact_summary(list(range(len(report.rows))))
+    qtbot.waitUntil(lambda: dialog.summary_job is None)
+    assert "65.0%" in dialog.impact_summary.text()
+
+
+def test_latest_large_summary_runs_after_cancelled_job(qtbot, monkeypatch):
+    from preflop_advisor.reach_report import ReachReport
+
+    original = ReachReport.summary
+    entered = Event()
+    calls = []
+
+    def summary(self, indices=None, cancelled=lambda: False):
+        calls.append(indices)
+        if len(calls) == 1:
+            entered.set()
+            while not cancelled():
+                sleep(0.005)
+        return original(self, indices, cancelled)
+
+    monkeypatch.setattr(ReachReport, "summary", summary)
+    report = load_reach_report(GOLDEN)
+    report = replace(report, rows=report.rows * 600)
+    dialog = ReachReportDialog(None)
+    qtbot.addWidget(dialog)
+    dialog.report = report
+    first, latest = list(range(1000)), list(range(1100))
+    dialog._show_impact_summary(first)
+    qtbot.waitUntil(entered.is_set)
+    dialog._show_impact_summary(latest)
+    qtbot.waitUntil(lambda: dialog.summary_job is None)
+    assert calls == [first, latest]
+    assert "Exposure 2200" in dialog.impact_summary.text()
 
 
 @pytest.mark.parametrize("change", ["weight", "aggregate", "action", "duplicate", "blocker", "generation"])
