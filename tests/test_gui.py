@@ -3561,11 +3561,15 @@ def test_review_error_filter_uses_only_priced_action_differences(review):
         entries[0],
         match=replace(entries[0].match, status="exact", taken_action="Fold"),
         score=Score(0.5, "Raise3", 1, 1.5),
+        taken_kind=None,
+        best_kind=None,
     )
     entries[1] = replace(
         entries[1],
         match=replace(entries[1].match, status="exact", taken_action="Raise3"),
         score=Score(0.2, "AllIn", 1, 1.2),
+        taken_kind=None,
+        best_kind=None,
     )
     entries[2] = replace(
         entries[2], match=replace(entries[2].match, taken_action="Call"), score=Score(None, None, None, None)
