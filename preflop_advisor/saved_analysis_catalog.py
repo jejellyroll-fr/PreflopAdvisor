@@ -185,12 +185,29 @@ class SavedAnalysis:
         if field_name in {"kind", "artifact_scope", "source_sha256", "policy_hash", "context_status"}:
             value = getattr(self, field_name)
         elif field_name.startswith("dimension:"):
-            value = self.dimensions.get(field_name.removeprefix("dimension:"))
+            key = field_name.removeprefix("dimension:")
+            value = self._dimension_value(key)
         elif field_name.startswith("evidence:"):
             value = self.evidence.get(field_name.removeprefix("evidence:"))
         else:
             return None
+        if (
+            self.kind == "published strategy generation"
+            and field_name in {"evidence:Declared nodes", "evidence:Declared quality target"}
+            and value == "Unknown"
+        ):
+            return None
         return str(value) if value is not None and value != "" else None
+
+    def _dimension_value(self, key: str) -> str | int | float | None:
+        if self.kind == "published strategy generation" and key == "generation":
+            return self.evidence.get("Generation")
+        if self.kind == "published strategy generation" and key == "seat_count":
+            return self.dimensions.get("seats", self.dimensions.get(key))
+        value = self.dimensions.get(key)
+        if self.kind == "published strategy generation" and value == "null":
+            return None
+        return value
 
     def filter_values(self, field_name: str) -> set[str | None]:
         """Return all indexed values for a field, including missing context values."""
@@ -228,12 +245,17 @@ class SavedAnalysis:
             "Rows with EV": "Unknown"
             if self.kind in {"published strategy generation", NATIVE_CHECKPOINT_KIND}
             else f"{self.rows_with_ev}/{self.rows}",
-            "Quality target": "Unknown",
+            **({"Quality target": "Unknown"} if self.kind != "published strategy generation" else {}),
             "Context identity": self.context_hash or "Unknown",
             **{f"Context {key}": value for key, value in self.dimensions.items()},
         }
         facts.update(_covered_context_facts(self.contexts))
         facts.update({f"Evidence {key}": value for key, value in self.evidence.items()})
+        if self.kind == "published strategy generation":
+            facts["Declared quality target"] = self.evidence.get("Declared quality target", "Unknown")
+            facts.pop("Evidence Declared quality target", None)
+            facts["Declared nodes"] = self.evidence.get("Declared nodes", "Unknown")
+            facts.pop("Evidence Declared nodes", None)
         return "\n".join(f"{key}: {value}" for key, value in facts.items())
 
 
@@ -466,6 +488,14 @@ def _paired_catalog_evidence(document: dict[str, Any]) -> dict[str, str | int | 
     for study in ("baseline", "scenario"):
         for name in ("generation", "tree", "exposure", "policy_exposure", "enforced_lock_exposure"):
             evidence[f"{study.title()} {name.replace('_', ' ')}"] = document[study][name]
+    common = document.get("common_reference")
+    if common is None:
+        evidence["Common reference"] = "Unavailable"
+    else:
+        evidence["Common reference"] = common["reference"]
+        evidence["Common completeness"] = "Complete" if common["complete"] else "Matched subset only"
+        evidence["Reference exposure"] = common["reference_exposure"]
+        evidence["Matched exposure"] = common["matched_exposure"]
     return evidence
 
 
@@ -579,14 +609,54 @@ def _indexed_publication_manifest(
     return manifest_path, manifest, digest, after
 
 
-def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
-    """Index one verified generation, retaining its manifest rather than the mutable CURRENT pointer."""
-    manifest_path, manifest, digest, after = _indexed_publication_manifest(path, cancelled)
+def _publication_dimensions(manifest: dict[str, Any]) -> dict[str, int | str]:
+    """Index declared context using the same filter names as other saved solves."""
     context = manifest["context"]
     dimensions = {
         key: value if type(value) in (str, int) else json.dumps(value, sort_keys=True, separators=(",", ":"))
         for key, value in context.items()
+        if value is not None
     }
+    if type(context.get("seats")) is int:
+        dimensions["seat_count"] = context["seats"]
+    return dimensions
+
+
+def _publication_inventory_evidence(
+    manifest: dict[str, Any], cancelled: Callable[[], bool] | None
+) -> dict[str, str | int | float]:
+    """Identify verified source inventory independently of the generation manifest."""
+    digest = hashlib.sha256()
+    files = sorted(manifest["files"], key=lambda row: row["path"])
+    for row in files:
+        if cancelled and cancelled():
+            raise InterruptedError("Analysis indexing cancelled")
+        record = [row["path"], row["size"], row["sha256"]]
+        digest.update(json.dumps(record, ensure_ascii=True, separators=(",", ":")).encode("utf-8") + b"\n")
+    target = manifest["context"].get("quality_target")
+    contract = manifest.get("distribution_contract")
+    nodes = contract.get("nodes") if isinstance(contract, dict) else None
+    return {
+        "Source inventory SHA-256": digest.hexdigest(),
+        "Inventory files": len(files),
+        **({"Declared nodes": len(nodes)} if isinstance(nodes, dict) else {}),
+        **(
+            {
+                "Declared quality target": target
+                if isinstance(target, str)
+                else json.dumps(target, sort_keys=True, separators=(",", ":"))
+            }
+            if target is not None
+            else {}
+        ),
+        "Hand coverage": "Not quantified",
+    }
+
+
+def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
+    """Index one verified generation, retaining its manifest rather than the mutable CURRENT pointer."""
+    manifest_path, manifest, digest, after = _indexed_publication_manifest(path, cancelled)
+    dimensions = _publication_dimensions(manifest)
     return SavedAnalysis(
         path=str(manifest_path),
         artifact_sha256=digest,
@@ -604,6 +674,7 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
         file_ctime_ns=after.st_ctime_ns,
         kind="published strategy generation",
         evidence={
+            **_publication_inventory_evidence(manifest, cancelled),
             "Generation": manifest["generation_id"],
             "Source": str(manifest["provenance"]["source"]),
             "Source completion": (

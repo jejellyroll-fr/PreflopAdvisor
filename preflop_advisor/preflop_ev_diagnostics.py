@@ -91,6 +91,11 @@ def _manifest(record: dict[str, Any]) -> None:
         or record["players"] < 2
         or not isinstance(record.get("game"), str)
         or not re.fullmatch(r"0x[0-9a-fA-F]{16}", str(record.get("context_identity", "")))
+        or record.get("scope") not in ("strategy-report", "complete-board-query")
+        or type(record.get("solver_infosets")) is not int
+        or record["solver_infosets"] < 0
+        or type(record.get("report_row_limit")) is not int
+        or record["report_row_limit"] < 0
     ):
         raise ValueError("Unsupported preflop EV manifest or capability declaration")
 
@@ -161,11 +166,19 @@ def _decision(record: dict[str, Any], players: int) -> bool:
     return estimated
 
 
-def _summary(record: dict[str, Any], count: int) -> None:
+def _summary(record: dict[str, Any], count: int, manifest: dict[str, Any]) -> None:
     if type(record.get("emitted_rows")) is not int or record["emitted_rows"] != count:
         raise ValueError("Preflop EV summary count differs")
     if type(record.get("scope_complete")) is not bool:
         raise ValueError("Invalid preflop EV coverage status")
+    if count > manifest["solver_infosets"]:
+        raise ValueError("Preflop EV rows exceed solver infosets")
+    if manifest["scope"] == "strategy-report":
+        limit = manifest["report_row_limit"]
+        if limit and count > limit:
+            raise ValueError("Preflop EV rows exceed report limit")
+        if record["scope_complete"] and count != manifest["solver_infosets"]:
+            raise ValueError("Complete preflop EV report omits solver infosets")
 
 
 def _decision_key(record: dict[str, Any], seen: set[str]) -> None:
@@ -197,7 +210,7 @@ class _InspectionState:
         if kind == "decision":
             self._add_decision(record)
         elif kind == "summary":
-            _summary(record, self.count)
+            _summary(record, self.count, self.manifest)
             self.summary = record
         else:
             raise ValueError("Unexpected preflop EV record")

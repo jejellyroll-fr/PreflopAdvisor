@@ -265,6 +265,7 @@ class SavedAnalysisDialog(QDialog):
         self.output_configs = output_configs or {}
         self.history = history
         self.job: AnalysisIndexJob | None = None
+        self.pending_publication: Path | None = None
         self.operation = ""
         self.target: SavedAnalysis | None = None
         self.entries: dict[str, SavedAnalysis] = {}
@@ -479,7 +480,11 @@ class SavedAnalysisDialog(QDialog):
     def rescan(self) -> None:
         entry = self.selected()
         if entry:
-            self.start_scan(entry.path, "index", entry if entry.kind == NATIVE_TURN_KIND else None)
+            path = Path(entry.path)
+            if entry.kind == "published strategy generation":
+                self.start_scan(str(path), "rescan publication", entry)
+            else:
+                self.start_scan(str(path), "index", entry if entry.kind == NATIVE_TURN_KIND else None)
 
     def relocate(self) -> None:
         entry = self.selected()
@@ -633,6 +638,16 @@ class SavedAnalysisDialog(QDialog):
         else:
             old_key = self.target.key if self.operation == "relocate" and self.target else None
             save_analysis(self.config, entry, old_key)
+            if self.operation == "rescan publication":
+                path = Path(entry.path)
+                root = path.parent.parent.parent
+                if (
+                    path.name == MANIFEST_NAME
+                    and path.parent.parent.name == "generations"
+                    and entry.evidence.get("Generation") == path.parent.name
+                    and (root / "CURRENT").is_file()
+                ):
+                    self.pending_publication = root
             self.update_filter_fields()
             self.refresh()
             self.status.setText("Analysis indexed.")
@@ -641,12 +656,16 @@ class SavedAnalysisDialog(QDialog):
         self.status.setText(f"Analysis unavailable: {message}")
 
     def scan_finished(self) -> None:
+        interrupted = self.job is not None and self.job.isInterruptionRequested()
         if self.job is not None:
             if self.job.isInterruptionRequested():
                 self.status.setText("Scan cancelled.")
             self.job.deleteLater()
             self.job = None
         self.cancel.setEnabled(False)
+        pending, self.pending_publication = self.pending_publication, None
+        if pending is not None and not interrupted:
+            self.start_scan(str(pending), "index", None)
 
     def cancel_scan(self) -> None:
         if self.job is not None:

@@ -79,6 +79,40 @@ def test_cancelled_summary_is_not_cached():
     assert report.summary().frequencies[1][1] == pytest.approx(0.65)
 
 
+def test_filter_options_are_cancellable_and_preserve_exact_keys():
+    from preflop_advisor.reach_report_dialog import _filter_options
+
+    report = load_reach_report(GOLDEN)
+    checks = iter((False, True))
+    with pytest.raises(InterruptedError):
+        _filter_options(report, lambda: next(checks))
+    lines, textures = _filter_options(report, lambda: False)
+    assert len(lines) == 1
+    assert json.loads(lines[0][1]) == report.rows[0]["identity"]["prefix"]
+    assert textures == sorted({tag for row in report.rows for tag in row["textures"]})
+
+
+def test_loading_prepares_filter_options_off_the_ui_thread(qtbot, monkeypatch):
+    from threading import get_ident
+
+    from preflop_advisor import reach_report_dialog
+
+    original = reach_report_dialog._filter_options
+    ui_thread = get_ident()
+    workers = []
+
+    def prepare(report, cancelled):
+        workers.append(get_ident())
+        return original(report, cancelled)
+
+    monkeypatch.setattr(reach_report_dialog, "_filter_options", prepare)
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.report is not None and dialog.job is None, timeout=5000)
+    assert workers and all(worker != ui_thread for worker in workers)
+    assert dialog.line.count() == 2
+
+
 def test_export_can_cancel_during_selected_summary(tmp_path, monkeypatch):
     from preflop_advisor import reach_report
     from preflop_advisor.reach_report_dialog import _write_reach_selection

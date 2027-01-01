@@ -12,12 +12,15 @@ import hashlib
 import json
 import math
 import re
+import sqlite3
 import sys
 import tempfile
 import threading
 import weakref
 from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
@@ -476,7 +479,6 @@ class _InspectionState:
     row_count: int = 0
     rows_with_ev: int = 0
     exact_reach_mass: float = 0.0
-    seen_hand_ids: set[str] = field(default_factory=set)
 
     def accept(self, row: AnalysisRow, metadata: dict[str, Any], line: int) -> None:
         descriptors = tuple(action.descriptor for action in row.actions)
@@ -484,9 +486,6 @@ class _InspectionState:
             self._remember_first(row, metadata, descriptors)
         else:
             self._check_consistency(row, metadata, descriptors, line)
-        if row.hand_id in self.seen_hand_ids:
-            raise AnalysisImportError("duplicate hand ID makes the mapping ambiguous", line)
-        self.seen_hand_ids.add(row.hand_id)
         if row.reach_usable:
             if row.reach_weight > 1 + 1e-9:
                 raise AnalysisImportError("exact joint reach mass exceeds one for this context", line)
@@ -545,15 +544,43 @@ class _InspectionState:
             self.ev_provenance_sha = metadata["ev_provenance_sha256"]
 
 
+@contextmanager
+def _hand_id_index() -> Iterator[sqlite3.Connection]:
+    """Keep exact duplicate detection on disk with a bounded SQLite page cache."""
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="analysis-hand-index-") as directory,
+            closing(sqlite3.connect(str(Path(directory) / "hands.sqlite"))) as index,
+        ):
+            # The index is private, disposable and never reused after validation.
+            index.execute("PRAGMA journal_mode=OFF")
+            index.execute("PRAGMA synchronous=OFF")
+            index.execute("PRAGMA cache_size=-2048")
+            index.execute("PRAGMA mmap_size=0")
+            index.execute("CREATE TABLE hands (id TEXT PRIMARY KEY) WITHOUT ROWID")
+            yield index
+    except sqlite3.Error as error:
+        raise AnalysisImportError(f"cannot validate hand identities: {error}") from error
+
+
+def _record_hand_id(index: sqlite3.Connection, hand_id: str, line: int) -> None:
+    try:
+        index.execute("INSERT INTO hands VALUES (?)", (hand_id,))
+    except sqlite3.IntegrityError as error:
+        raise AnalysisImportError("duplicate hand ID makes the mapping ambiguous", line) from error
+
+
 def _validate_analysis_snapshot(
     snapshot: _AnalysisSnapshot, cancelled: Callable[[], bool] | None = None
 ) -> _InspectionState:
     state = _InspectionState()
-    for line, raw in enumerate(snapshot.lines(), start=1):
-        if cancelled is not None and line % 100 == 1 and cancelled():
-            raise InterruptedError("strategy analysis import cancelled")
-        row = _parse_analysis_line(raw, line, state.row_count)
-        state.accept(*row, line)
+    with _hand_id_index() as index:
+        for line, raw in enumerate(snapshot.lines(), start=1):
+            if cancelled is not None and line % 100 == 1 and cancelled():
+                raise InterruptedError("strategy analysis import cancelled")
+            row, metadata = _parse_analysis_line(raw, line, state.row_count)
+            state.accept(row, metadata, line)
+            _record_hand_id(index, row.hand_id, line)
     return state
 
 
@@ -771,11 +798,22 @@ def _parse_actions(
         raise AnalysisImportError("action probability count disagrees with legal actions", line)
     ev_available, ev_units = _parse_ev_declaration(item, line)
     actions = [_parse_action(row, ev_available, line) for row in action_rows]
-    if len({action.descriptor for action in actions}) != len(actions):
-        raise AnalysisImportError("action descriptors must be unique", line)
+    if len({_action_identity(action.descriptor) for action in actions}) != len(actions):
+        raise AnalysisImportError("action descriptors must be semantically unique", line)
     if not math.isclose(sum(action.probability for action in actions), 1.0, rel_tol=0.0, abs_tol=1e-9):
         raise AnalysisImportError("action probabilities do not sum to one", line)
     return actions, ev_units, ev_available
+
+
+def _action_identity(descriptor: str) -> tuple[str, Decimal | None, str, str]:
+    """Compare validated descriptors by exact size while retaining action and reopening semantics."""
+    match = _SIZED_ACTION.fullmatch(descriptor)
+    if match is None:
+        return descriptor, None, "", ""
+    parts = descriptor.split(":")
+    amount = match.group(1) or match.group(2)
+    unit = parts[1][len(amount) :]
+    return parts[0], Decimal(amount), "chips" if unit == "chip" else unit, parts[2] if len(parts) > 2 else ""
 
 
 def _parse_ev_declaration(item: dict[str, Any], line: int) -> tuple[bool, str | None]:
