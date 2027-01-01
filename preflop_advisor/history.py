@@ -523,6 +523,16 @@ class FrequencyBrierSnapshot:
     mean_loss: float | None
 
 
+@dataclass(frozen=True)
+class AttemptSummary:
+    """Economic loss for first and repeated answers in verified practice contexts."""
+
+    first_answers: int = 0
+    repeat_answers: int = 0
+    first_mean_loss: float | None = None
+    repeat_mean_loss: float | None = None
+
+
 def default_path(directory: str | os.PathLike[str]) -> str:
     """Where the history lives, given the directory the user's configuration is in.
 
@@ -1029,6 +1039,40 @@ class TrainingHistory:
             scored_answers=int(row["scored"]),
             mean_loss=float(row["mean_loss"]) if row["mean_loss"] is not None else None,
         )
+
+    def attempt_summary(self, filters: HistoryFilter | None = None) -> AttemptSummary:
+        """Separate first answers from repeats within the same verified hand and node.
+
+        Rank over the full history before applying the display filter, so an older
+        attempt outside the selected period still counts as a prior answer.
+        """
+        where, parameters = (filters or HistoryFilter()).where()
+        rows = self.connection.execute(
+            f"""
+            WITH ranked AS (
+                SELECT a.*, ROW_NUMBER() OVER (
+                    PARTITION BY a.simulation, a.simulation_id, a.game, a.stack_bb,
+                        a.table_size, a.ante_bb, a.chips_per_bb, a.grading_version,
+                        a.strategy_revision, a.economic_context_id, a.node_id, a.hand_key,
+                        a.exercise_mode, a.source_decision_id
+                    ORDER BY a.answered_at, a.id
+                ) AS attempt
+                FROM answers a
+                WHERE a.identity_status = 'verified'
+                  AND length(trim(a.strategy_revision)) > 0
+                  AND length(trim(a.economic_context_id)) > 0
+            )
+            SELECT CASE WHEN a.attempt = 1 THEN 1 ELSE 0 END AS first_attempt,
+                   COUNT(*) AS count, AVG(a.ev_loss) AS mean_loss
+            FROM ranked a WHERE {where}
+            GROUP BY first_attempt
+            """,
+            parameters,
+        )
+        groups = {bool(row["first_attempt"]): (int(row["count"]), float(row["mean_loss"])) for row in rows}
+        first_count, first_loss = groups.get(True, (0, None))
+        repeat_count, repeat_loss = groups.get(False, (0, None))
+        return AttemptSummary(first_count, repeat_count, first_loss, repeat_loss)
 
     def simulations(self) -> list[str]:
         """Every simulation the history holds answers for, in a stable order.

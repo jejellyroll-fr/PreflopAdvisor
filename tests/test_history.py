@@ -94,6 +94,26 @@ def test_an_unreadable_hand_is_kept_rather_than_refused():
     assert answer(hand="nonsense").hand_key == "nonsense"
 
 
+def test_attempt_summary_separates_repeats_and_revisions_before_period_filter(history):
+    context = {"identity_status": "verified", "strategy_revision": "generation-a", "economic_context_id": "context-a"}
+    history.record(answer(answered_at="2026-08-01T10:00:00+00:00", ev_loss=0.6, **context))
+    history.record(answer(hand="AdKc4d3c", answered_at="2026-08-02T10:00:00+00:00", ev_loss=0.2, **context))
+    history.record(
+        answer(
+            answered_at="2026-08-03T10:00:00+00:00", ev_loss=0.4, **(context | {"strategy_revision": "generation-b"})
+        )
+    )
+    history.record(answer(answered_at="2026-08-04T10:00:00+00:00", ev_loss=1.0))
+
+    all_attempts = history.attempt_summary()
+    assert (all_attempts.first_answers, all_attempts.repeat_answers) == (2, 1)
+    assert all_attempts.first_mean_loss == pytest.approx(0.5)
+    assert all_attempts.repeat_mean_loss == pytest.approx(0.2)
+    recent = history.attempt_summary(HistoryFilter(since="2026-08-02T00:00:00+00:00"))
+    assert (recent.first_answers, recent.repeat_answers) == (1, 1)
+    assert recent.first_mean_loss == pytest.approx(0.4)
+
+
 def test_a_verdict_the_grader_cannot_produce_is_refused(history):
     with pytest.raises(ValueError, match="not one of"):
         history.record(answer(verdict="Almost"))
