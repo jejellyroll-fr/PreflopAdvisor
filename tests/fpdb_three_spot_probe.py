@@ -2,21 +2,21 @@
 
 import json
 import sys
+from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
+from fpdb_3_legacy.research_advisor_reference import AdvisorRake, read_advisor_response, references_from_advisor
 from fpdb_3_legacy.research_matched_frequency import (
     ActionDescriptor,
     DecisionRules,
-    ReferenceDecision,
     compare_matched_frequency,
-    observed_from_export,
 )
 
 folder = Path(sys.argv[1]).parent
 document = json.loads((folder / "opportunities.json").read_text())
 manifest = json.loads((folder / "manifest.json").read_text())
-response = json.loads(Path(sys.argv[2]).read_text())
+response = read_advisor_response(Path(sys.argv[2]))
 assert response["source_manifest_digest"] == manifest["content_hash"]
 assert response["schema"] == "preflopadvisor.fpdb-frequency-reference" and response["schema_version"] == 2
 
@@ -45,12 +45,28 @@ def rules(facts):
     )
 
 
-observed = observed_from_export(document, manifest, rules_for=rules)
+generation, context_id = sys.argv[3:5]
+rake = AdvisorRake(Decimal(5), Decimal(3), "bb", "test")
+
+
+def validate(candidate):
+    return references_from_advisor(
+        document,
+        manifest,
+        candidate,
+        rules_for=rules,
+        rake_for=lambda _ctx: rake,
+        generation=generation,
+        context_id=context_id,
+    )
+
+
+reordered = deepcopy(response)
+reordered["rows"].reverse()
+observed, references = validate(reordered)
 by_ref = {row.context.row_ref: row for row in observed}
 assert len(by_ref) == len(observed) == 3
 hands = {row["hand_id"]: row["review"] for row in document["decisions"]}
-generation = sys.argv[3]
-references = []
 for reply in reversed(response["rows"]):
     observation = by_ref[reply["row_reference"]]
     context = observation.context
@@ -92,7 +108,56 @@ for reply in reversed(response["rows"]):
         for action in context.legal_actions
     }
     assert len(probabilities) == len(expected) and dict(probabilities) == expected
-    references.append(ReferenceDecision(context, reply["generation"], reply["compatibility"], probabilities))
+
+
+def invalid_responses():
+    for field in ("generation", "context_id", "action_index"):
+        changed = deepcopy(response)
+        changed["rows"][0][field] = -1 if field == "action_index" else "foreign"
+        yield field, changed
+    changed = deepcopy(response)
+    changed["source_manifest_digest"] = "sha256:" + "0" * 64
+    yield "manifest", changed
+    changed = deepcopy(response)
+    changed["rows"].append(deepcopy(changed["rows"][0]))
+    yield "duplicate", changed
+    changed = deepcopy(response)
+    changed["counts"]["frequency_eligible"] -= 1
+    yield "counts", changed
+    changed = deepcopy(response)
+    changed["rows"][0]["action_descriptors"][0]["to_bb"] = "999"
+    yield "sizing", changed
+    changed = deepcopy(response)
+    changed["rows"][0]["action_index"] = True
+    yield "boolean index", changed
+    changed = deepcopy(response)
+    changed["rows"][0]["chosen_action"] = "unknown"
+    yield "chosen action", changed
+    changed = deepcopy(response)
+    changed["rows"][0]["actions"][0]["probability"] = -0.1
+    yield "negative probability", changed
+
+
+for label, invalid in invalid_responses():
+    try:
+        validate(invalid)
+    except ValueError:
+        continue
+    raise AssertionError(f"FPDB accepted invalid response: {label}")
+
+partial = deepcopy(response)
+partial["rows"][0]["actions"].pop()
+partial_observed, partial_references = validate(partial)
+assert sum(reference.compatibility == "unmatched" for reference in partial_references) == 1
+partial_result = compare_matched_frequency(
+    partial_observed,
+    partial_references,
+    manifest_digest=manifest["content_hash"],
+    generation=generation,
+    target="Raise",
+)
+assert partial_result.matched_count == 2
+
 
 result = compare_matched_frequency(
     observed, references, manifest_digest=manifest["content_hash"], generation=generation, target="Raise"
