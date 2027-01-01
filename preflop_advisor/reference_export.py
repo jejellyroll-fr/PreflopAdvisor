@@ -18,7 +18,7 @@ from .hand_review import NodeMatcher, ReviewedDecision, generations_of
 from .monker_provider import MonkerRangeProvider
 from .scoring import distribution_issue
 from .simulation_catalog import EXACT, Rake, _provider_action_kind, raise_to_bb
-from .strategy import StrategyProvider
+from .strategy import StrategyProvider, publication_context_mismatch
 from .strategy_generation import GenerationError, PinnedGeneration, require_output_outside_publications
 
 
@@ -244,8 +244,10 @@ def _reference_evidence(
     reason = _exclusion_reason(comparison, pinned, entry, legal)
     if reason:
         return reason, None, []
+    if pinned is None or provider is None or publication_context_mismatch(pinned.declared_context, provider.metadata()):
+        return "publication_context_mismatch", None, []
     rake = _verified_rake(entry, matcher)
-    if rake is None:
+    if rake is None or pinned is None or not _published_rake_matches(pinned, rake):
         return "rake_unverified", None, []
     descriptors = _action_descriptors(entry, provider)
     if descriptors is None:
@@ -266,6 +268,19 @@ def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher) -> Rake | None
     if not _matching_rakes(source, observed):
         return None
     return source
+
+
+def _published_rake_matches(pinned: PinnedGeneration, observed: Rake) -> bool:
+    declared = pinned.declared_context.get("rake")
+    if not isinstance(declared, dict):
+        return False
+    percent, cap, unit = declared.get("percent"), declared.get("cap"), declared.get("cap_unit")
+    if type(percent) not in (int, float) or type(cap) not in (int, float) or not isinstance(unit, str):
+        return False
+    try:
+        return _matching_rakes(Rake(percent, cap, unit), observed)
+    except OverflowError:
+        return False
 
 
 def _matching_rakes(source: Rake, observed: Rake) -> bool:
