@@ -161,3 +161,98 @@ def test_rebuild_keeps_open_readers_on_their_original_index(tmp_path, monkeypatc
         first.close()
         rebuilt.close()
         changed.close()
+
+
+def _open_csv_in_process(folder, start, builds, results):
+    import time
+
+    index = CsvIndex(folder, chips_per_bb=100, ev_unit="bb")
+    build = index._build
+
+    def counted_build(files, wanted):
+        with builds.get_lock():
+            builds.value += 1
+        time.sleep(0.3)
+        build(files, wanted)
+
+    index._build = counted_build
+    try:
+        start.wait(timeout=20)
+        report = index.ready()
+        results.put((index.db_path, report.built, index.strategy(index.nodes[0].node_id, "(3K)(4A)")[0].frequency))
+    finally:
+        index.close()
+
+
+def test_processes_build_one_index_for_the_same_csv_identity(tmp_path):
+    import multiprocessing
+
+    write_table(tmp_path, rows=ROWS)
+    context = multiprocessing.get_context("spawn")
+    start = context.Barrier(3)
+    builds = context.Value("i", 0)
+    results = context.Queue()
+    processes = [
+        context.Process(target=_open_csv_in_process, args=(str(tmp_path), start, builds, results)) for _ in range(3)
+    ]
+    try:
+        for process in processes:
+            process.start()
+        records = [results.get(timeout=30) for _ in processes]
+        for process in processes:
+            process.join(timeout=10)
+        assert all(process.exitcode == 0 for process in processes)
+        assert builds.value == 1
+        assert len({path for path, _, _ in records}) == 1
+        assert sum(built for _, built, _ in records) == 1
+        assert all(frequency == pytest.approx(0.6) for _, _, frequency in records)
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+            process.join()
+        results.close()
+
+
+def test_source_change_while_waiting_for_builder_is_refused(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from preflop_advisor import csv_provider
+
+    source = Path(write_table(tmp_path, rows=ROWS))
+    original_lock = csv_provider.csv_build_lock
+
+    @contextmanager
+    def changed_source_lock(cache):
+        with original_lock(cache):
+            # Another builder publishes the old identity while this importer waits.
+            other = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+            files = csv_provider.csv_files(tmp_path)
+            wanted = csv_provider.fingerprint(files, {}, 100, "bb")
+            other.db_path = str(cache / "other.db")
+            other._build(files, wanted)
+            _rewrite_same_stat(source)
+            yield
+
+    monkeypatch.setattr(csv_provider, "csv_build_lock", changed_source_lock)
+    index = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+    with pytest.raises(CsvImportError, match="changed while waiting"):
+        index.ready()
+    assert len(list((tmp_path / "preflop-csv.db.cache").rglob("*.db"))) == 1
+
+
+def test_unavailable_build_lock_reports_retry_without_publishing(tmp_path, monkeypatch):
+    import sqlite3
+
+    from preflop_advisor import csv_provider
+
+    write_table(tmp_path, rows=ROWS)
+
+    def unavailable(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(csv_provider.sqlite3, "connect", unavailable)
+    index = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+    with pytest.raises(CsvImportError, match="Could not lock CSV cache.*Retry"):
+        index.ready()
+    assert not list((tmp_path / "preflop-csv.db.cache").rglob("*.db"))
