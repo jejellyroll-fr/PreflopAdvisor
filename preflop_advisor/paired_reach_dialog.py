@@ -334,7 +334,7 @@ def _common_summary(common: dict[str, Any] | None, unit: str) -> str:
         study = common[name]
         frequencies = study["frequencies"]
         values = "Unavailable" if frequencies is None else " / ".join(f"{p:.1%}" for p in frequencies)
-        evs = study["conditional_action_ev"]
+        evs = study.get("conditional_action_ev")
         ev = "Unavailable" if evs is None else " / ".join(f"{value:.6g} {unit}" for value in evs)
         lines.append(f"{name.title()} at common exposure · frequencies {values} · conditional EVs {ev}")
     return "\n".join(lines)

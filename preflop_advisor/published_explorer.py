@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, TypeGuard
 
 from .settings import ConfigSource, normalize
-from .strategy_generation import PinnedGeneration, publication_source_complete
+from .strategy_generation import PinnedGeneration, publication_seats_valid, publication_source_complete
 
 EXPLORER_AVAILABLE = "Available"
 LEGACY_EXPLORER_AVAILABLE = "Available (read only)"
@@ -21,12 +21,7 @@ class PublishedExplorer:
 
 def _seat_order(context: dict[str, Any]) -> list[str]:
     seats = context.get("seat_order")
-    known = {"UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BU", "BTN", "SB", "BB"}
-    if not isinstance(seats, list) or not 2 <= len(seats) <= 9:
-        raise ValueError("Explorer requires a supported game and an explicit seat_order in acting order.")
-    if any(not isinstance(seat, str) or seat not in known for seat in seats):
-        raise ValueError("Explorer requires a supported game and an explicit seat_order in acting order.")
-    if len(set(seats)) != len(seats) or seats[-2:] != ["SB", "BB"] or context.get("seats", len(seats)) != len(seats):
+    if not isinstance(seats, list) or not publication_seats_valid(context):
         raise ValueError("Explorer requires a supported game and an explicit seat_order in acting order.")
     return seats
 

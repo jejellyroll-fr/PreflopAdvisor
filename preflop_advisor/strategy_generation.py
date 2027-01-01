@@ -13,9 +13,11 @@ import math
 import os
 import shutil
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -81,20 +83,21 @@ class PinnedGeneration:
 
     def check_available(self) -> None:
         """Check the pinned manifest without rescanning the strategy tree."""
+        path = self.directory / MANIFEST_NAME
         try:
-            digest = _sha256(self.directory / MANIFEST_NAME)
+            version = _file_version(path)
+            unchanged = self.manifest_version == version and self._matches_file(path, self.manifest_digest, version)
         except OSError as error:
             raise GenerationError("Pinned strategy generation is unavailable; start a new study.") from error
-        if digest != self.manifest_digest:
+        if not unchanged:
             raise GenerationError("Pinned strategy manifest changed; start a new study.")
 
     def manifest_unchanged(self) -> bool:
-        """Check the pinned manifest's file version without rereading it per hand."""
+        """Check the pinned manifest, including files with coarse timestamps."""
         try:
-            return (
-                self.manifest_version is not None
-                and _file_version(self.directory / MANIFEST_NAME) == self.manifest_version
-            )
+            path = self.directory / MANIFEST_NAME
+            version = _file_version(path)
+            return self.manifest_version == version and self._matches_file(path, self.manifest_digest, version)
         except OSError:
             return False
 
@@ -123,18 +126,32 @@ class PinnedGeneration:
     def _check_file(self, name: str) -> bool:
         path = self.directory / name
         version = _file_version(path)
+        return self._matches_file(path, self.file_hashes.get(name), version)
+
+    def _matches_file(self, path: Path, digest: str | None, version: tuple[int, int, int, int, int]) -> bool:
+        name = path.name
         previous = self.file_versions.get(name)
         if previous is not None:
             return previous == version
-        if _sha256(path) != self.file_hashes.get(name) or _file_version(path) != version:
+        stable = _version_is_stable(version)
+        if _sha256(path) != digest or _file_version(path) != version:
             return False
-        self.file_versions[name] = version
+        # Some filesystems give successive same-size writes identical mtime and
+        # ctime values. Recheck recent files until the timestamp window has
+        # passed, then cache the verified version for subsequent hand reads.
+        if stable:
+            self.file_versions[name] = version
         return True
 
 
 def _file_version(path: Path) -> tuple[int, int, int, int, int]:
     stat = path.stat()
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _version_is_stable(version: tuple[int, int, int, int, int]) -> bool:
+    """Wait past coarse filesystem timestamp ticks before trusting metadata."""
+    return time.time_ns() - max(version[3:]) >= 3_000_000_000
 
 
 def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGeneration:
@@ -186,22 +203,32 @@ def _pin_verified_generation(
         publication_source_complete(manifest),
         nodes,
         hashes,
+        file_versions={MANIFEST_NAME: version} if _version_is_stable(version) else {},
         manifest_version=version,
         source=str(manifest["provenance"]["source"]),
         declared_context=dict(manifest["context"]),
     )
 
 
-def _publication_seats_valid(context: Mapping[str, Any]) -> bool:
+def _seats_in_acting_order(seats: list[str] | tuple[str, ...]) -> bool:
+    """Compare positions using a shared index for the button aliases."""
+    order = ("UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BTN", "SB", "BB")
+    positions = {seat: index for index, seat in enumerate(order)}
+    positions["BU"] = positions["BTN"]
+    if not all(isinstance(seat, str) and seat in positions for seat in seats):
+        return False
+    if tuple(seats[-2:]) != ("SB", "BB"):
+        return False
+    indices = [positions[seat] for seat in seats]
+    return all(first < second for first, second in pairwise(indices))
+
+
+def publication_seats_valid(context: Mapping[str, Any]) -> bool:
+    """Validate distinct positions in preflop acting order, treating BU and BTN as aliases."""
     seats = context.get("seat_order")
-    known_seats = {"UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BU", "BTN", "SB", "BB"}
-    if (
-        not isinstance(seats, (list, tuple))
-        or not 2 <= len(seats) <= 9
-        or not all(isinstance(seat, str) and seat in known_seats for seat in seats)
-        or len(set(seats)) != len(seats)
-        or tuple(seats[-2:]) != ("SB", "BB")
-    ):
+    if not isinstance(seats, (list, tuple)) or not 2 <= len(seats) <= 9:
+        return False
+    if not _seats_in_acting_order(seats):
         return False
     count = context.get("seats", len(seats))
     return type(count) is int and count == len(seats)
@@ -219,7 +246,7 @@ def _finite_context_number(value: Any, *, allow_zero: bool = False) -> bool:
 def publication_economic_context_complete(context: Mapping[str, Any]) -> bool:
     """Require the producer to declare the seats and units used to price EVs."""
     return (
-        _publication_seats_valid(context)
+        publication_seats_valid(context)
         and _finite_context_number(context.get("stack_bb"))
         and _finite_context_number(context.get("chips_per_bb"))
         and _finite_context_number(context.get("ante_bb"), allow_zero=True)

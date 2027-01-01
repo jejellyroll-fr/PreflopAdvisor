@@ -79,6 +79,27 @@ def test_hashing_replay_inputs_can_be_cancelled(tmp_path):
     inputs = inputs_at(tmp_path)
     with pytest.raises(InterruptedError, match="cancelled"):
         poker_eval_replay._input_digests(inputs, lambda: True)
+    with pytest.raises(InterruptedError, match="cancelled"):
+        poker_eval_replay._snapshot_inputs(inputs, tmp_path, lambda: True)
+
+
+def test_replay_uses_snapshot_when_original_changes_and_is_restored(tmp_path, monkeypatch):
+    path = Path(write_rows(tmp_path, [exact_reach_row(0, "0x0000000000000f00", 0.5, [0.2, 0.3, 0.5])]))
+    inputs = inputs_at(tmp_path)
+
+    def replay(command, *_args, **_kwargs):
+        inputs.reach_game.write_bytes(b"temporary replacement")
+        try:
+            game = Path(command[command.index("--reach-game") + 1])
+            assert game != inputs.reach_game
+            assert game.read_bytes() == b"game"
+            shutil.copyfile(path, command[command.index("--analysis-jsonl") + 1])
+        finally:
+            inputs.reach_game.write_bytes(b"game")
+
+    monkeypatch.setattr(poker_eval_replay, "_run_producer", replay)
+    proof = verify_analysis_replay(path, inputs)
+    assert dict(proof.input_sha256)["reach_game"] == poker_eval_replay._file_sha256(inputs.reach_game)
 
 
 def test_replay_refuses_unverified_input_and_handles_timeout(tmp_path, monkeypatch):

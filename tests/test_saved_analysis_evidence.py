@@ -6,9 +6,11 @@ from pathlib import Path
 import pytest
 
 from preflop_advisor.config_store import LayeredConfig
+from preflop_advisor.native_pilot import ORACLE_SOURCE_SHA256
 from preflop_advisor.poker_eval_analysis import inspect_analysis_jsonl
 from preflop_advisor.reach_report import load_reach_report
 from preflop_advisor.saved_analysis_catalog import (
+    filter_analyses,
     save_analysis,
     saved_analyses,
     saved_from_inspection,
@@ -19,6 +21,29 @@ from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
 from .test_poker_eval_analysis import producer_eligibility, row, write_rows
 
 GOLDEN = Path(__file__).parent / "fixtures/poker-eval/reach/flop-jobs-v1.json"
+NATIVE = Path(__file__).parent / "fixtures/poker-eval/plo4_profile_native_v1.jsonl"
+
+
+def test_native_pilot_evidence_survives_catalogue_restart_without_grading(tmp_path, qtbot):
+    artifact = tmp_path / "copied.jsonl"
+    artifact.write_bytes(NATIVE.read_bytes())
+    entry = saved_from_inspection(inspect_analysis_jsonl(artifact))
+    preset, user = tmp_path / "preset.ini", tmp_path / "user.ini"
+    save_analysis(LayeredConfig(preset, user), entry)
+    config = LayeredConfig(preset, user)
+    (restored,) = saved_analyses(config)
+    assert restored.evidence["Independent oracle SHA-256"] == ORACLE_SOURCE_SHA256
+    assert "independent PLO4 enumeration" in restored.evidence["Independent display"]
+    assert "unverified" in restored.evidence["Independent weighted summary"]
+    assert "unsupported" in restored.evidence["Independent economic grading"]
+    assert "single row" in restored.evidence["Independent tree navigation"]
+    assert restored.evidence["Economic grading"] == "Unavailable"
+    assert restored.evidence["Tree navigation"] == "Unavailable"
+    assert filter_analyses([restored], {"evidence:Independent oracle SHA-256": ORACLE_SOURCE_SHA256}) == [restored]
+    dialog = SavedAnalysisDialog(config, None)
+    qtbot.addWidget(dialog)
+    dialog.table.selectRow(0)
+    assert "Independent display" in dialog.details.toPlainText()
 
 
 def test_reach_evidence_is_searchable_and_persisted(tmp_path, qtbot):
@@ -46,6 +71,7 @@ def test_jsonl_evidence_does_not_infer_capabilities(tmp_path):
     assert entry.evidence["Producer display"] == "Refused"
     assert entry.evidence["Economic grading"] == "Unavailable"
     assert entry.evidence["Tree navigation"] == "Unavailable"
+    assert "Independent display" not in entry.evidence
     assert "Unknown" in entry.details()
 
 
