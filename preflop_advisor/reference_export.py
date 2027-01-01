@@ -33,6 +33,48 @@ def row_reference(manifest_digest: str, hand_id: int | str, action_index: int) -
 
 
 @dataclass(frozen=True)
+class ReferenceSource:
+    """Local bytes used to construct a reference, never included in the response."""
+
+    path: Path
+    size: int
+    sha256: str
+
+    def check_available(self, cancelled: Callable[[], bool] | None = None) -> None:
+        try:
+            size, digest, stable = _source_digest(self.path, self.size, cancelled)
+        except InterruptedError:
+            raise
+        except OSError as error:
+            raise ValueError("FPDB source unavailable. Reimport the opportunity export.") from error
+        if not stable or size != self.size or digest != self.sha256:
+            raise ValueError("FPDB source changed. Reimport the opportunity export.")
+
+
+def _source_digest(path: Path, limit: int, cancelled: Callable[[], bool] | None) -> tuple[int, str, bool]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as source:
+        before = _source_version(os.fstat(source.fileno()))
+        while True:
+            if cancelled is not None and cancelled():
+                raise InterruptedError("frequency reference export cancelled")
+            chunk = source.read(min(1024 * 1024, limit + 1 - size))
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > limit:
+                break
+            digest.update(chunk)
+        after = _source_version(os.fstat(source.fileno()))
+    return size, digest.hexdigest(), before == after == _source_version(path.stat())
+
+
+def _source_version(stat: os.stat_result) -> tuple[int, int, int, int, int]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@dataclass(frozen=True)
 class ReferenceSnapshot:
     """A response captured with the review, retaining its publication handles."""
 
@@ -41,8 +83,11 @@ class ReferenceSnapshot:
     generations: tuple[PinnedGeneration, ...]
     action_files: tuple[tuple[PinnedGeneration, tuple[str, ...]], ...] = ()
     source_paths: tuple[Path, ...] = field(default=(), repr=False, compare=False)
+    source_files: tuple[ReferenceSource, ...] = field(default=(), repr=False, compare=False)
 
-    def check_available(self) -> None:
+    def check_available(self, cancelled: Callable[[], bool] | None = None) -> None:
+        for source in self.source_files:
+            source.check_available(cancelled)
         for generation in self.generations:
             generation.check_available()
         for generation, names in self.action_files:
@@ -76,6 +121,7 @@ def reference_snapshot(
     *,
     source_hand_ids: Mapping[tuple[str, int], int | str] | None = None,
     source_paths: Sequence[Path] = (),
+    source_files: Sequence[ReferenceSource] = (),
     cancelled: Callable[[], bool] | None = None,
 ) -> ReferenceSnapshot:
     def check_cancelled() -> None:
@@ -111,8 +157,9 @@ def reference_snapshot(
         generations,
         action_files=tuple((generation, names) for (_, names), generation in action_files.items()),
         source_paths=protected,
+        source_files=tuple(source_files),
     )
-    snapshot.check_available()
+    snapshot.check_available(cancelled)
     check_cancelled()
     return snapshot
 
@@ -358,7 +405,7 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
             raise InterruptedError("frequency reference export cancelled")
 
     check_cancelled()
-    snapshot.check_available()
+    snapshot.check_available(cancelled)
     check_cancelled()
     destination = Path(path)
     _check_reference_destination(snapshot, destination)
@@ -372,7 +419,7 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
                 output.write(chunk)
             output.write("\n")
         check_cancelled()
-        snapshot.check_available()
+        snapshot.check_available(cancelled)
         check_cancelled()
         _check_reference_destination(snapshot, destination)
         os.replace(temporary, destination)

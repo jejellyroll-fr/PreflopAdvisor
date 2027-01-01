@@ -96,3 +96,8 @@ FPDB_SOURCE=/path/to/fpdb FPDB_PYTHON=/path/to/fpdb-venv/bin/python \
   uv run pytest --no-cov tests/test_fpdb_positive_reference.py tests/test_fpdb_reference_golden.py \
   tests/test_fpdb_three_spot_reference.py
 ```
+
+Frequency reference export rechecks the exact bytes of both imported FPDB
+files before and after writing the temporary response. If either file changed
+or disappeared, the export is refused and the existing destination is kept.
+Reimport the opportunity export to use the new source.
