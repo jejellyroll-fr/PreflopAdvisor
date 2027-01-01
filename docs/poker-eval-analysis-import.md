@@ -38,6 +38,11 @@ if summary.weighted_action_probabilities is not None:
     print(summary.weighted_action_probabilities, summary.weighted_ev_coverage)
 ```
 
+In **Saved analyses → Inspect**, use **Next page** and **Previous page** to
+inspect all rows in bounded pages. Pages read the same validated snapshot even
+if the original file changes after opening. Page loads can be cancelled.
+Reopen the report to inspect a newer revision. The viewer remains read-only.
+
 Validation copies and hashes at most 64 MiB into a private temporary file in
 1 MiB chunks, then checks at most 100,000 rows with a 1 MiB line limit. The
 iterator reads from that same validated snapshot, so later file changes cannot

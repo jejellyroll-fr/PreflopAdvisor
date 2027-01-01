@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from itertools import islice
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QThread, Signal
@@ -30,7 +29,13 @@ from .native_turn_policy import NativeTurnInspection, inspect_native_turn_policy
 from .node_explorer_panel import NodeExplorerPanel
 from .paired_reach import load_paired_reach
 from .paired_reach_dialog import PairedReachDialog
-from .poker_eval_analysis import AnalysisInspection, AnalysisRow, inspect_analysis_jsonl, is_analysis_jsonl
+from .poker_eval_analysis import (
+    AnalysisInspection,
+    AnalysisPage,
+    AnalysisRow,
+    inspect_analysis_jsonl,
+    is_analysis_jsonl,
+)
 from .preflop_ev_diagnostics import PreflopEVDiagnostics, inspect_preflop_ev, is_preflop_ev
 from .preflop_ev_dialog import PreflopEVDialog
 from .published_explorer import PublishedExplorer, published_explorer
@@ -69,6 +74,29 @@ class AnalysisPreview:
     hand_mapping: str
     weight_status: str
     ev_units: str | None
+    inspection: AnalysisInspection | None = None
+    next_offset: int = 0
+
+
+class AnalysisPageJob(QThread):
+    loaded = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, parent: QWidget, inspection: AnalysisInspection, start: int, offset: int) -> None:
+        super().__init__(parent)
+        self.inspection, self.start_ordinal, self.offset = inspection, start, offset
+
+    def run(self) -> None:
+        try:
+            page = self.inspection.read_page(
+                self.start_ordinal, self.offset, PREVIEW_ROWS, cancelled=self.isInterruptionRequested
+            )
+            if not self.isInterruptionRequested():
+                self.loaded.emit(page)
+        except InterruptedError:
+            pass
+        except (ValueError, OSError) as error:
+            self.failed.emit(str(error))
 
 
 class AnalysisPreviewDialog(QDialog):
@@ -78,9 +106,16 @@ class AnalysisPreviewDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Analysis diagnostics")
         self.resize(900, 500)
+        self.preview = preview
+        self.page_start = 0
+        self.offsets = {0: 0, len(preview.rows): preview.next_offset}
+        self.job: AnalysisPageJob | None = None
+        self.close_pending = False
+        self.page_error = ""
+        self.page_cancelled = False
         layout = QVBoxLayout(self)
         details = QLabel(
-            f"Read-only · Showing {len(preview.rows)} of {entry.rows} rows\n"
+            f"Read-only · Validated snapshot · {entry.rows} rows\n"
             f"Artifact: {entry.artifact_sha256}\n"
             f"Mapping: {preview.hand_mapping} · Reach: {preview.weight_status} · "
             f"EV units: {preview.ev_units or 'unknown'}\n"
@@ -88,10 +123,27 @@ class AnalysisPreviewDialog(QDialog):
         )
         details.setWordWrap(True)
         layout.addWidget(details)
-        self.table = QTableWidget(len(preview.rows), 4, self)
+        self.table = QTableWidget(0, 4, self)
         self.table.setHorizontalHeaderLabels(("Row", "Hand identity", "Action frequencies", "Conditional EVs"))
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        for index, row in enumerate(preview.rows):
+        self._show_rows(preview.rows)
+        layout.addWidget(self.table)
+        controls = QHBoxLayout()
+        self.previous = QPushButton("Previous page")
+        self.next = QPushButton("Next page")
+        self.cancel = QPushButton("Cancel page load")
+        self.page_status = QLabel()
+        self.previous.clicked.connect(self.previous_page)
+        self.next.clicked.connect(self.next_page)
+        self.cancel.clicked.connect(self.cancel_page)
+        for widget in (self.previous, self.next, self.cancel, self.page_status):
+            controls.addWidget(widget)
+        layout.addLayout(controls)
+        self._update_controls()
+
+    def _show_rows(self, rows: tuple[AnalysisRow, ...]) -> None:
+        self.table.setRowCount(len(rows))
+        for index, row in enumerate(rows):
             frequencies = " / ".join(f"{a.descriptor} {a.probability:.2%}" for a in row.actions)
             evs = " / ".join(
                 f"{a.descriptor} {a.conditional_ev:g}" for a in row.actions if a.conditional_ev is not None
@@ -99,7 +151,73 @@ class AnalysisPreviewDialog(QDialog):
             for column, value in enumerate((str(row.ordinal), row.hand_id, frequencies, evs or "Unavailable")):
                 self.table.setItem(index, column, QTableWidgetItem(value))
         self.table.resizeColumnsToContents()
-        layout.addWidget(self.table)
+
+    def _update_controls(self) -> None:
+        inspection = self.preview.inspection
+        busy = self.job is not None
+        self.previous.setEnabled(inspection is not None and self.page_start > 0 and not busy)
+        self.next.setEnabled(
+            inspection is not None and self.page_start + PREVIEW_ROWS < inspection.row_count and not busy
+        )
+        self.cancel.setEnabled(busy)
+        total = inspection.row_count if inspection else len(self.preview.rows)
+        self.page_status.setText(
+            f"Rows {self.page_start + 1 if total else 0}–{min(self.page_start + PREVIEW_ROWS, total)} of {total}"
+        )
+
+    def _load_page(self, start: int) -> None:
+        if self.job or self.preview.inspection is None or start not in self.offsets:
+            return
+        job = AnalysisPageJob(self, self.preview.inspection, start, self.offsets[start])
+        self.job = job
+        self.page_error = ""
+        self.page_cancelled = False
+        job.loaded.connect(self._page_loaded)
+        job.failed.connect(self._page_failed)
+        job.finished.connect(self._page_finished)
+        self._update_controls()
+        self.page_status.setText("Loading page…")
+        job.start()
+
+    def _page_loaded(self, page: AnalysisPage) -> None:
+        if self.job is None or self.page_cancelled or self.job.isInterruptionRequested():
+            return
+        self.page_start = page.start
+        self.offsets[page.start + len(page.rows)] = page.next_offset
+        self._show_rows(page.rows)
+
+    def _page_finished(self) -> None:
+        if self.job:
+            if self.page_cancelled:
+                self.page_error = "Page load cancelled."
+            self.job.deleteLater()
+            self.job = None
+        self._update_controls()
+        if self.page_error:
+            self.page_status.setText(self.page_error)
+        if self.close_pending:
+            super().reject()
+
+    def _page_failed(self, reason: str) -> None:
+        self.page_error = f"Page unavailable: {reason}"
+
+    def next_page(self) -> None:
+        self._load_page(self.page_start + PREVIEW_ROWS)
+
+    def previous_page(self) -> None:
+        self._load_page(max(0, self.page_start - PREVIEW_ROWS))
+
+    def cancel_page(self) -> None:
+        if self.job:
+            self.page_cancelled = True
+            self.job.requestInterruption()
+
+    def reject(self) -> None:
+        if self.job:
+            self.close_pending = True
+            self.cancel_page()
+            return
+        super().reject()
 
 
 class NativeTurnPreviewDialog(QDialog):
@@ -243,11 +361,14 @@ class AnalysisIndexJob(QThread):
         if eligibility is not None and not eligibility.display:
             reasons = ", ".join(eligibility.refusal_reasons) or "no reason supplied"
             raise ValueError(f"Producer does not permit display: {reasons}")
+        page = inspection.read_page(0, 0, PREVIEW_ROWS, cancelled=self.isInterruptionRequested)
         return AnalysisPreview(
-            tuple(islice(inspection.iter_rows(cancelled=self.isInterruptionRequested), PREVIEW_ROWS)),
+            page.rows,
             inspection.hand_mapping,
             inspection.weight_semantics_status,
             inspection.conditional_ev_units,
+            inspection,
+            page.next_offset,
         )
 
 
@@ -639,7 +760,9 @@ class SavedAnalysisDialog(QDialog):
             return
         self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
         if isinstance(preview, AnalysisPreview):
-            AnalysisPreviewDialog(entry, preview, self).exec()
+            dialog = AnalysisPreviewDialog(entry, preview, self)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.exec()
         elif isinstance(preview, PreflopEVDiagnostics):
             PreflopEVDialog(preview, self).exec()
         elif isinstance(preview, NativeTurnInspection):
