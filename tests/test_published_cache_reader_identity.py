@@ -167,3 +167,34 @@ def test_different_cache_formats_can_remain_open_together(tmp_path, monkeypatch)
         first.close()
         if second is not None:
             second.close()
+
+
+@pytest.mark.parametrize("explicit_pin", [False, True])
+def test_published_store_reopens_when_manifest_digest_changes(tmp_path, monkeypatch, explicit_pin):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    generation = current_generation(repository)
+    manifest_path = generation / "generation.json"
+    monkeypatch.setattr(sqlite_store, "_PROGRESS_FACTORY", None)
+    sqlite_store.clear_stores()
+    try:
+        first_digest = sqlite_store._manifest_digest(manifest_path)
+        first = sqlite_store.get_store(str(generation), ".rng", published_manifest_digest=first_digest)
+        assert first is not None
+        # A manifest can have a different byte identity while range file stats stay unchanged.
+        manifest_path.write_bytes(manifest_path.read_bytes() + b" ")
+        verify_generation(generation)
+        second_digest = sqlite_store._manifest_digest(manifest_path)
+        assert second_digest != first_digest
+        second = sqlite_store.get_store(
+            str(generation), ".rng", published_manifest_digest=second_digest if explicit_pin else None
+        )
+        assert second is not None and second is not first
+        assert not first.is_open
+        assert second._cache_manifest_digest == second_digest
+        assert second.db_path != first.db_path
+        assert second.lookup_hand("0.rng", "(3K)(4A)") == (0.25, -100.0)
+        assert sqlite_store.get_store(str(generation), ".rng", published_manifest_digest=first_digest) is None
+    finally:
+        sqlite_store.clear_stores()

@@ -100,6 +100,27 @@ ANY_FAMILY = "Any line"
 ANY_CLASS = "Any hand"
 
 
+def _apply_study_key_identity(
+    context: dict[str, Any], recorded: StudyGenerationContext | None, logical: bool, published: bool
+) -> None:
+    """Apply recorded provenance or retain only the logical request identity."""
+    if recorded is not None:
+        identity = f"{recorded.generation_id}:{recorded.manifest_digest}"
+        context.update(
+            generation=identity,
+            strategy_revision=identity,
+            economic_context_id=recorded.context_id,
+            identity_status=recorded.validator_status,
+            provider_directory=recorded.provider_directory,
+            source=recorded.source,
+        )
+    if logical:
+        for field in ("strategy_revision", "economic_context_id", "identity_status", "provider_directory", "source"):
+            context.pop(field, None)
+        if published:
+            context["generation"] = "published"
+
+
 class TrainerPanel(QWidget):
     """One question at a time, with the session's running tally beside it."""
 
@@ -975,7 +996,15 @@ class TrainerPanel(QWidget):
         )
         return selected
 
-    def study_context_key(self, seed: int, budget: int, *, legacy: bool = False) -> str:
+    def study_context_key(
+        self,
+        seed: int,
+        budget: int,
+        *,
+        legacy: bool = False,
+        logical: bool = False,
+        recorded: StudyGenerationContext | None = None,
+    ) -> str:
         """Key one shared three-arm assignment to the selected tree and trainer filters."""
         context = {
             "simulation_id": self.simulation_id,
@@ -997,8 +1026,10 @@ class TrainerPanel(QWidget):
         if not legacy:
             context["provider_directory"] = str(self.study_generation.directory) if self.study_generation else None
             context["source"] = self.study_generation.source if self.study_generation else None
+        _apply_study_key_identity(context, recorded, logical, self.study_generation is not None)
         digest = hashlib.sha256(json.dumps(context, sort_keys=True).encode("utf-8")).hexdigest()
-        return f"trainer-study-{'v1' if legacy else 'v2'}:{digest}"
+        version = "request-v1" if logical else "v1" if legacy else "v2"
+        return f"trainer-study-{version}:{digest}"
 
     @staticmethod
     def study_item_id(question: Question) -> str:
@@ -1074,8 +1105,24 @@ class TrainerPanel(QWidget):
             return
         self.study_generation = generation
         key = self.study_context_key(seed, budget)
+        request_key = self.study_context_key(seed, budget, logical=True)
+        linked = self.history.study_link(request_key) if generation is not None else None
+        if generation is not None and linked is None:
+            try:
+                linked = self.recover_study_link(request_key, seed, budget)
+            except ValueError as error:
+                self.study_status_label.setText(f"Saved study state is invalid: {error}")
+                return
+        if linked is not None and linked != key:
+            self.study_status_label.setText(
+                "The saved study belongs to a different generation. Start a new study with a different seed or budget."
+            )
+            return
         study_state = self.load_study_assignment(key, unique, seed, budget)
         if study_state is None:
+            return
+        if generation is not None and self.history.bind_study(request_key, key) != key:
+            self.study_status_label.setText("Another generation already owns this study request. Start a new study.")
             return
         if generation is not None:
             self.study_source_tree = source_tree
@@ -1084,6 +1131,15 @@ class TrainerPanel(QWidget):
         resumed = any(progress is not None and progress.completed > 0 for progress in arms.values())
         policy = cast(StudyPolicy, self.study_policy_choice.currentData())
         self.activate_study(key, assignment, arms, policy, budget, seed, resumed=resumed)
+
+    def recover_study_link(self, request_key: str, seed: int, budget: int) -> str | None:
+        """Associate a pre-link study with this request using its recorded identity."""
+        if self.history is None:
+            return None
+        for key, context in self.history.study_generations(seed, budget):
+            if self.study_context_key(seed, budget, recorded=context) == key:
+                return self.history.bind_study(request_key, key)
+        return None
 
     def prepare_study_context(self) -> None:
         """Clear the previous question and review provenance before changing tree context."""

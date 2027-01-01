@@ -14,10 +14,69 @@ from preflop_advisor.simulation_catalog import Rake
 from preflop_advisor.strategy import StrategyResult
 from preflop_advisor.strategy_generation import GenerationError, pin_current_generation, publish_generation
 
+from .publication_fixtures import PROVENANCE, declaration
 from .reference_publication_fixture import publish_reference_fixture
 from .test_hand_review import FakeSimulation, act, hand_of, matcher_over
 
 MANIFEST = {"content_hash": "sha256:" + "a" * 64}
+
+
+def test_reference_cannot_label_a_review_with_a_different_publication(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    repository = tmp_path / "repository"
+    publish_reference_fixture(source, repository)
+    first = pin_current_generation(repository)
+    simulation = FakeSimulation(strategy={"Raise75": (0.6, None), "Call": (0.4, None), "Fold": (0.0, None)})
+    simulation.generation = first
+    matcher = matcher_over(simulation)
+    catalog_entry = matcher.catalog.entries[0]
+    matcher.catalog.entries[0] = replace(
+        catalog_entry, meta=replace(catalog_entry.meta, rake=Rake(5.0, 3.0, "bb", "test"))
+    )
+    call = replace(act("SB", "Call"), to_call_bb=0.5)
+    hand = hand_of(call, rake_percent=5.0, rake_cap=3.0, rake_cap_unit="bb", rake_profile="test")
+    reviewed = review(hand.decisions(), matcher)
+    assert reference_snapshot(MANIFEST, reviewed, matcher).rows[0]["frequency_eligible"]
+
+    (source / "0.rng").write_text("(3K)(4A)\n0.75;-100\n", encoding="utf-8")
+    (source / "2.rng").write_text("(3K)(4A)\n0.25;1500\n", encoding="utf-8")
+    publish_generation(
+        source,
+        repository,
+        context=first.declared_context,
+        provenance=PROVENANCE,
+        completion=declaration(source) | {"context_id": first.context_id},
+    )
+    second = pin_current_generation(repository)
+    assert second.identity != first.identity
+    simulation.generation = second
+    row = reference_snapshot(MANIFEST, reviewed, matcher).rows[0]
+    assert not row["frequency_eligible"]
+    assert not row["ev_eligible"]
+    assert row["exclusion_reason"] == "review_generation_mismatch"
+    assert row["actions"] == []
+    assert row["generation"] == first.identity
+    assert row["context_id"] is None
+
+    simulation.generation = None
+    unpinned = review(hand.decisions(), matcher)
+    simulation.generation = second
+    row = reference_snapshot(MANIFEST, unpinned, matcher).rows[0]
+    assert row["exclusion_reason"] == "review_generation_unverified"
+
+    simulation.generation = first
+
+    def changing_batch():
+        yield hand.decisions()[0]
+        simulation.generation = second
+        yield hand.decisions()[0]
+
+    batch = review(changing_batch(), matcher)
+    assert batch[0].generation_identity == first.identity
+    assert batch[1].status == "no node"
+    assert "generation changed" in batch[1].match.note
+    assert not batch[1].mix
 
 
 @pytest.mark.parametrize("digest", [None, "", "sha256:abc", "sha256:" + "g" * 64])
@@ -179,6 +238,43 @@ def test_review_and_reference_keep_the_selected_generation_when_current_changes(
     assert descriptors[0]["to_bb"] > 0
     assert descriptors[1]["to_bb"] is None
     assert snapshot.rows[0]["source_context"]["rake"]["percent"] == 5.0
+    # The seat count is optional when the publication declares the seat order.
+    without_count = dict(generation.declared_context)
+    without_count.pop("seats")
+    simulation.generation = replace(generation, declared_context=without_count)
+    assert reference_snapshot(MANIFEST, reviewed[:1], matcher).rows[0]["frequency_eligible"]
+    simulation.generation = generation
+    for declared_rake in (
+        None,
+        {"percent": 4.0, "cap": 3.0, "cap_unit": "bb"},
+        {"percent": 5.0, "cap": 3.0, "cap_unit": "USD"},
+        {"percent": True, "cap": 3.0, "cap_unit": "bb"},
+        {"percent": float("inf"), "cap": 3.0, "cap_unit": "bb"},
+        {"percent": 5.0, "cap": None, "cap_unit": "bb"},
+    ):
+        publish_reference_fixture(source, repository, rake=declared_rake)
+        simulation.generation = pin_current_generation(repository)
+        fresh_review = review([decisions[0]], matcher)
+        refused = reference_snapshot(MANIFEST, fresh_review, matcher).rows[0]
+        assert refused["exclusion_reason"] == "rake_unverified"
+        assert not refused["frequency_eligible"]
+    for changed_context in (
+        {"seat_order": ["BU", "SB", "BB"], "seats": 3},
+        {"stack_bb": 50},
+        {"ante_bb": 1},
+        {"chips_per_bb": 2000},
+    ):
+        publish_reference_fixture(source, repository, context_overrides=changed_context)
+        simulation.generation = pin_current_generation(repository)
+        fresh_review = review([decisions[0]], matcher)
+        refused = reference_snapshot(MANIFEST, fresh_review, matcher).rows[0]
+        assert refused["exclusion_reason"] == "publication_context_mismatch"
+        assert not refused["frequency_eligible"]
+    simulation.generation = generation
+    simulation.game = "PLO5"
+    refused = reference_snapshot(MANIFEST, reviewed[:1], matcher).rows[0]
+    assert refused["exclusion_reason"] == "publication_context_mismatch"
+    simulation.game = "PLO"
     unknown_rake = replace(reviewed[0].decision.hand, rake_percent=None, rake_cap=None, rake_profile="")
     unverified = replace(reviewed[0], decision=replace(reviewed[0].decision, hand=unknown_rake))
     refused = reference_snapshot(MANIFEST, [unverified], matcher).rows[0]

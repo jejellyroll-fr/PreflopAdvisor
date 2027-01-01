@@ -2,6 +2,7 @@
 
 import pytest
 
+from preflop_advisor.csv_format import parse_frequency
 from preflop_advisor.sampler import difficulty
 from preflop_advisor.scoring import score_choice
 from preflop_advisor.strategy import Node
@@ -75,3 +76,66 @@ def test_complete_source_combos_remain_scoreable(tmp_path):
         ],
     )
     assert score.eligible and score.chosen_ev_bb == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize(("value", "expected"), [("0%", 0), ("0.5%", 0.005), ("1%", 0.01), ("100%", 1)])
+def test_explicit_percentage_frequencies_use_percent_units(value, expected):
+    assert parse_frequency(value) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("value", ["101%", "1%%", "-1%"])
+def test_invalid_percentage_frequencies_are_refused(value):
+    with pytest.raises(ValueError):
+        parse_frequency(value)
+
+
+def test_one_percent_is_not_a_complete_single_action_distribution(tmp_path):
+    _, score = _score(tmp_path, [_row(HAND, "call", "1%", "1")])
+    assert not score.eligible
+    assert score.reason == "incomplete_frequency_distribution"
+
+
+def test_small_explicit_percentages_remain_scoreable_when_complete(tmp_path):
+    results, score = _score(tmp_path, [_row(HAND, "call", "0.5%", "1"), _row(HAND, "fold", "99.5%", "0")])
+    assert score.eligible
+    assert {result.action: result.frequency for result in results} == pytest.approx({"Call": 0.005, "Fold": 0.995})
+
+
+@pytest.mark.parametrize("invalid", [_row(HAND, "fold", "101%", "0"), _row(HAND, "fold", "0%", "inf")])
+def test_rejected_csv_row_cannot_make_remaining_action_scoreable(tmp_path, invalid):
+    _, score = _score(tmp_path, [_row(HAND, "call", "100%", "1"), invalid])
+    assert not score.eligible
+    assert score.reason.startswith("csv_source_row_unreadable:")
+    reopened = provider_for(tmp_path)
+    assert not score_choice(
+        reopened.strategy(NODE, HAND), "Call", 100, legal_actions=reopened.legal_actions(NODE)
+    ).eligible
+
+
+def test_rejected_csv_row_does_not_block_an_unrelated_node(tmp_path):
+    write_table(
+        tmp_path,
+        rows=[_row(HAND, "call", "100%", "1"), ("SB:raise 2.5bb", "BB", "AcAdKhKs", "fold", "101%", "0", "1")],
+    )
+    provider = provider_for(tmp_path)
+    results = provider.strategy(NODE, HAND)
+    assert score_choice(results, "Call", 100, legal_actions=provider.legal_actions(NODE)).eligible
+
+
+def test_unidentifiable_rejected_row_blocks_scoring_when_its_node_is_unknown(tmp_path):
+    _, score = _score(tmp_path, [_row(HAND, "call", "100%", "1"), ("", "", HAND, "fold", "0%", "0", "1")])
+    assert not score.eligible and score.reason.startswith("csv_source_row_unreadable:")
+
+
+def test_rejected_row_is_scoped_to_its_nonroot_node(tmp_path):
+    write_table(
+        tmp_path,
+        rows=[
+            ("SB:raise 2.5bb", "BB", HAND, "call", "100%", "1", "1"),
+            ("SB:raise 2.5bb", "BB", HAND, "fold", "101%", "0", "1"),
+        ],
+    )
+    provider = provider_for(tmp_path)
+    node = Node("BB", [("SB", "Raise2.5bb")])
+    results = provider.strategy(node, HAND)
+    assert results and results[0].economic_refusal.startswith("csv_source_row_unreadable:")

@@ -461,6 +461,8 @@ class ReviewedDecision:
     taken_ev: float | None = None
     best_ev: float | None = None
     score: Score | None = None
+    #: The publication actually read for this decision, when one was pinned.
+    generation_identity: str | None = None
 
     @property
     def status(self) -> str:
@@ -1520,12 +1522,16 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
     than with a zero that would rank it as perfectly played.
     """
     reviewed: list[ReviewedDecision] = []
+    selected_generations = {
+        candidate.name: _generation_identity(candidate.provider) for candidate in matcher.candidates
+    }
     for decision in decisions:
         match = matcher.match(decision)
         mix: tuple[StrategyResult, ...] = ()
         taken_ev: float | None = None
         best_ev: float | None = None
         score = Score(None, None, None, None, "unmatched_or_incomparable")
+        generation_identity = None
         # Only a match the catalog judged close enough is priced. An approximate simulation is
         # still shown and drillable -- the frequencies are worth reading -- and an EV loss
         # computed across the gap it admits to would be exactly the number this layer exists
@@ -1534,10 +1540,19 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
             provider = _provider_of(matcher, match.simulation)
             if provider is not None:
                 node = match.node
-                reading = read_strategy(provider, node, decision.hand.hero_cards)
-                if reading.diagnostic:
+                generation_identity = _generation_identity(provider)
+                diagnostic: str | None
+                if generation_identity != selected_generations.get(match.simulation):
+                    reading = None
+                    diagnostic = "strategy generation changed during review"
+                else:
+                    reading = read_strategy(provider, node, decision.hand.hero_cards)
+                    diagnostic = reading.diagnostic
+                    if _generation_identity(provider) != generation_identity:
+                        diagnostic = "strategy generation changed during review"
+                if diagnostic or reading is None:
                     match = replace(
-                        match, status="no node", taken_action=None, note=f"strategy unavailable: {reading.diagnostic}"
+                        match, status="no node", taken_action=None, note=f"strategy unavailable: {diagnostic}"
                     )
                     score = Score(None, None, None, None, "strategy_unavailable")
                     reviewed.append(ReviewedDecision(decision=decision, match=match, score=score))
@@ -1561,9 +1576,15 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
                 taken_ev=taken_ev,
                 best_ev=best_ev,
                 score=score,
+                generation_identity=generation_identity,
             )
         )
     return reviewed
+
+
+def _generation_identity(provider: StrategyProvider) -> str | None:
+    generation = getattr(provider, "generation", None)
+    return generation.identity if isinstance(generation, PinnedGeneration) else None
 
 
 def _provider_of(matcher: NodeMatcher, name: str) -> StrategyProvider | None:

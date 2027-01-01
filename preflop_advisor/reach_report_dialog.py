@@ -35,11 +35,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .reach_report import ReachReport, board_changes, load_reach_report
+from .reach_report import ReachReport, ReachSummary, board_changes, load_reach_report
 from .strategy_generation import require_output_outside_publications
 
 DISPLAY = Qt.ItemDataRole.DisplayRole
 SORT = Qt.ItemDataRole.UserRole
+BACKGROUND_SUMMARY_ROWS = 1000
 HEADERS = (
     "Target",
     "Board",
@@ -289,7 +290,7 @@ class ReachLoadJob(QThread):
     def run(self) -> None:
         try:
             report = load_reach_report(self.path, self.isInterruptionRequested)
-            report.summary()
+            report.prepare_summary(self.isInterruptionRequested)
             if not self.isInterruptionRequested():
                 self.loaded.emit(report)
         except InterruptedError:
@@ -328,7 +329,7 @@ def _write_reach_selection(report: ReachReport, path: str, indices: list[int], c
 
 def _serialize_selection(output: Any, report: ReachReport, indices: list[int], cancelled: Callable[[], bool]) -> None:
     encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, indent=2)
-    for index, chunk in enumerate(encoder.iterencode(report.selection(indices))):
+    for index, chunk in enumerate(encoder.iterencode(report.selection(indices, cancelled))):
         if index % 1024 == 0 and cancelled():
             raise InterruptedError()
         output.write(chunk)
@@ -352,6 +353,25 @@ class ReachExportJob(QThread):
             self.failed.emit(str(error))
 
 
+class ReachSummaryJob(QThread):
+    completed = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, report: ReachReport, indices: list[int], scope: str, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.report, self.indices, self.scope = report, indices, scope
+
+    def run(self) -> None:
+        try:
+            summary = self.report.summary(self.indices, self.isInterruptionRequested)
+            if not self.isInterruptionRequested():
+                self.completed.emit(summary)
+        except InterruptedError:
+            pass
+        except (ValueError, TypeError, KeyError) as error:
+            self.failed.emit(str(error))
+
+
 class ReachReportDialog(QDialog):
     """Inspect covered rows only. No continuation or training is inferred."""
 
@@ -362,6 +382,9 @@ class ReachReportDialog(QDialog):
         self.report: ReachReport | None = None
         self.job: ReachLoadJob | None = None
         self.export_job: ReachExportJob | None = None
+        self.summary_job: ReachSummaryJob | None = None
+        self._summary_pending: tuple[ReachReport, list[int], str] | None = None
+        self._summary_current = False
         self.expected_sha256 = expected_sha256
         self.model: ReachModel | None = None
         self.proxy: ReachFilter | None = None
@@ -446,6 +469,7 @@ class ReachReportDialog(QDialog):
     def load(self, path: str) -> None:
         if self.job is not None or self.export_job is not None:
             return
+        self._stop_summary()
         # A failed or cancelled replacement must not leave the previous report
         # available for export under the newly selected source.
         old_model, old_proxy = self.model, self.proxy
@@ -502,27 +526,77 @@ class ReachReportDialog(QDialog):
     def _show_impact_summary(self, indices: list[int]) -> None:
         if self.report is None:
             return
+        self._stop_summary()
         if indices:
             scope = "Selected rows"
-            summary = self.report.summary(indices)
         elif self.proxy is not None and self.proxy.rowCount() != len(self.report.rows):
             scope = "Visible rows"
-            visible = [self.proxy.mapToSource(self.proxy.index(i, 0)).row() for i in range(self.proxy.rowCount())]
-            summary = self.report.summary(visible)
+            indices = [self.proxy.mapToSource(self.proxy.index(i, 0)).row() for i in range(self.proxy.rowCount())]
         else:
             scope = "All supplied rows"
-            summary = self.report.summary()
-        comparison = "Independent board jobs" if self.report.document["mode"] == "flop_jobs" else "Shared prefix"
+        if len(indices) >= BACKGROUND_SUMMARY_ROWS:
+            self._summary_pending = self.report, indices, scope
+            self.impact_summary.setText("Calculating summary…")
+            self._start_summary()
+            return
+        summary = self.report.summary(None if scope == "All supplied rows" else indices)
+        self._render_summary(self.report, scope, summary)
+
+    def _render_summary(self, report: ReachReport, scope: str, summary: ReachSummary) -> None:
+        comparison = "Independent board jobs" if report.document["mode"] == "flop_jobs" else "Shared prefix"
         frequencies = _frequency_text(summary.frequencies)
         evs = _ev_text(summary.conditional_evs)
         coverage = "Unknown" if summary.ev_coverage is None else f"{summary.ev_coverage:.1%}"
-        utility = self.report.rows[0]["identity"]["utility"] if self.report.rows else "unknown"
+        utility = report.rows[0]["identity"]["utility"] if report.rows else "unknown"
         self.impact_summary.setText(
             f"{scope} · {comparison} · Exposure {summary.exposure:.6g}\n"
             f"Exposure-weighted frequencies {frequencies} · EV coverage {coverage}\n"
             f"Conditional EV over supplied EV rows ({utility}) {evs}. "
             "Δ is the largest action difference from the full report mean, in percentage points."
         )
+
+    def _stop_summary(self) -> None:
+        self._summary_pending = None
+        self._summary_current = False
+        if self.summary_job:
+            self.summary_job.requestInterruption()
+        self._update_cancel()
+
+    def _start_summary(self) -> None:
+        if self.summary_job or self._summary_pending is None:
+            return
+        report, indices, scope = self._summary_pending
+        self._summary_pending = None
+        if report is not self.report:
+            return
+        self.summary_job = ReachSummaryJob(report, indices, scope, self)
+        self._summary_current = True
+        self.summary_job.completed.connect(self._summary_completed)
+        self.summary_job.failed.connect(self._summary_failed)
+        self.summary_job.finished.connect(self._summary_finished)
+        self.summary_job.start()
+        self._update_cancel()
+
+    def _summary_completed(self, summary: ReachSummary) -> None:
+        job = self.summary_job
+        if self._summary_current and job and not job.isInterruptionRequested() and job.report is self.report:
+            self._render_summary(job.report, job.scope, summary)
+
+    def _summary_failed(self, message: str) -> None:
+        if self._summary_current and self.summary_job and not self.summary_job.isInterruptionRequested():
+            self.impact_summary.setText(f"Summary unavailable: {message}")
+
+    def _summary_finished(self) -> None:
+        if self.summary_job:
+            self.summary_job.deleteLater()
+            self.summary_job = None
+        self._summary_current = False
+        self._start_summary()
+        self._update_cancel()
+
+    def _update_cancel(self) -> None:
+        jobs = (self.job, self.export_job, self.summary_job)
+        self.cancel.setEnabled(any(job is not None and not job.isInterruptionRequested() for job in jobs))
 
     def filter_changed(self, *_: Any) -> None:
         if self.proxy is None:
@@ -616,7 +690,7 @@ class ReachReportDialog(QDialog):
             self.export_job = None
         self.open_button.setEnabled(True)
         self.export.setEnabled(bool(self.selected_indices()))
-        self.cancel.setEnabled(False)
+        self._update_cancel()
 
     def show_coverage(self) -> None:
         if self.report:
@@ -633,16 +707,20 @@ class ReachReportDialog(QDialog):
             self.job.deleteLater()
             self.job = None
         self.open_button.setEnabled(True)
-        self.cancel.setEnabled(False)
+        self._update_cancel()
 
     def cancel_operation(self) -> None:
-        job = self.job or self.export_job
-        if job:
-            job.requestInterruption()
-            self.cancel.setEnabled(False)
+        if self.job:
+            self.job.requestInterruption()
+        if self.export_job:
+            self.export_job.requestInterruption()
+        if self.summary_job:
+            self._stop_summary()
+            self.impact_summary.setText("Summary cancelled.")
+        self._update_cancel()
 
     def reject(self) -> None:
-        if self.job or self.export_job:
+        if self.job or self.export_job or self.summary_job:
             self.cancel_operation()
             return
         super().reject()

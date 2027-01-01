@@ -19,6 +19,7 @@ from preflop_advisor.trainer_panel import TrainerPanel
 
 from .conftest import REFERENCE_HAND
 from .publication_fixtures import PROVENANCE, declaration, setup_source
+from .reference_publication_fixture import REFERENCE_RAKE
 from .test_hand_review import act, hand_of, matcher_over
 
 
@@ -35,6 +36,7 @@ def test_saved_selection_stays_pinned_across_review_export_and_study(
         "stack_bb": 100,
         "chips_per_bb": 2000,
         "ante_bb": 0,
+        "rake": REFERENCE_RAKE,
     }
 
     def publish():
