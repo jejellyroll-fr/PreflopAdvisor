@@ -188,6 +188,12 @@ class SavedAnalysis:
             value = self.evidence.get(field_name.removeprefix("evidence:"))
         else:
             return None
+        if (
+            self.kind == "published strategy generation"
+            and field_name in {"evidence:Declared nodes", "evidence:Declared quality target"}
+            and value == "Unknown"
+        ):
+            return None
         return str(value) if value is not None and value != "" else None
 
     def _dimension_value(self, key: str) -> str | int | float | None:
@@ -233,12 +239,17 @@ class SavedAnalysis:
             "Rows with EV": "Unknown"
             if self.kind in {"published strategy generation", NATIVE_CHECKPOINT_KIND}
             else f"{self.rows_with_ev}/{self.rows}",
-            "Quality target": "Unknown",
+            **({"Quality target": "Unknown"} if self.kind != "published strategy generation" else {}),
             "Context identity": self.context_hash or "Unknown",
             **{f"Context {key}": value for key, value in self.dimensions.items()},
         }
         facts.update(_covered_context_facts(self.contexts))
         facts.update({f"Evidence {key}": value for key, value in self.evidence.items()})
+        if self.kind == "published strategy generation":
+            facts["Declared quality target"] = self.evidence.get("Declared quality target", "Unknown")
+            facts.pop("Evidence Declared quality target", None)
+            facts["Declared nodes"] = self.evidence.get("Declared nodes", "Unknown")
+            facts.pop("Evidence Declared nodes", None)
         return "\n".join(f"{key}: {value}" for key, value in facts.items())
 
 
@@ -574,19 +585,23 @@ def _publication_inventory_evidence(
         if cancelled and cancelled():
             raise InterruptedError("Analysis indexing cancelled")
         record = [row["path"], row["size"], row["sha256"]]
-        digest.update(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+        digest.update(json.dumps(record, ensure_ascii=True, separators=(",", ":")).encode("utf-8") + b"\n")
     target = manifest["context"].get("quality_target")
+    contract = manifest.get("distribution_contract")
+    nodes = contract.get("nodes") if isinstance(contract, dict) else None
     return {
         "Source inventory SHA-256": digest.hexdigest(),
         "Inventory files": len(files),
-        "Declared nodes": len(manifest["distribution_contract"]["nodes"])
-        if publication_source_complete(manifest)
-        else "Unknown",
-        "Declared quality target": (
-            target if isinstance(target, str) else json.dumps(target, sort_keys=True, separators=(",", ":"))
-        )
-        if target is not None
-        else "Unknown",
+        **({"Declared nodes": len(nodes)} if isinstance(nodes, dict) else {}),
+        **(
+            {
+                "Declared quality target": target
+                if isinstance(target, str)
+                else json.dumps(target, sort_keys=True, separators=(",", ":"))
+            }
+            if target is not None
+            else {}
+        ),
         "Hand coverage": "Not quantified",
     }
 
