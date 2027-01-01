@@ -185,7 +185,11 @@ class AnalysisPreviewDialog(QDialog):
             lines.append(f"Weight {inspection.weight_kind} · {inspection.weight_semantics_status}")
             lines.append(f"Context {inspection.decision_context_hash}")
         for action in row.actions:
-            ev = "Unavailable" if action.conditional_ev is None else f"{action.conditional_ev:.8g} {row.conditional_ev_units or 'unknown units'}"
+            ev = (
+                "Unavailable"
+                if action.conditional_ev is None
+                else f"{action.conditional_ev:.8g} {row.conditional_ev_units or 'unknown units'}"
+            )
             error = "" if action.standard_error is None else f" · standard error {action.standard_error:.6g}"
             lines.append(f"{action.descriptor} · {action.probability:.2%} · EV {ev}{error}")
         self.row_evidence.setPlainText("\n".join(lines))
@@ -435,7 +439,9 @@ class SelectGenerationJob(AnalysisIndexJob):
                 raise ValueError("Publication location changed. Rescan before selecting it.")
             generation = Path(self.entry.path).parent.name
             select_generation(
-                repository, generation, expected_manifest_digest=self.entry.artifact_sha256,
+                repository,
+                generation,
+                expected_manifest_digest=self.entry.artifact_sha256,
                 cancelled=self.isInterruptionRequested,
             )
             self.committed = True
@@ -656,10 +662,12 @@ class SavedAnalysisDialog(QDialog):
         if self.job is not None or entry is None or repository is None:
             return
         answer = QMessageBox.question(
-            self, "Select current generation",
+            self,
+            "Select current generation",
             f"Select generation {Path(entry.path).parent.name} as CURRENT in {repository}?\n"
             "Future readers will use this generation. Existing pinned readers remain unchanged.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
