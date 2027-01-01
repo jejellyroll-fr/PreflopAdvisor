@@ -128,8 +128,17 @@ from .simulation_catalog import (
     raise_to_bb,
 )
 from .sizings import Sizing
-from .strategy import Node, SimulationMetadata, StrategyProvider, StrategyResult, node_for, node_identity, read_strategy
-from .strategy_generation import PinnedGeneration
+from .strategy import (
+    Node,
+    SimulationMetadata,
+    StrategyProvider,
+    StrategyResult,
+    node_for,
+    node_identity,
+    read_strategy,
+    review_source_identity,
+)
+from .strategy_generation import GenerationError, PinnedGeneration
 from .table_state import BIG_BLIND, SMALL_BLIND
 from .trainer import Spot
 from .trainer_filters import family_of
@@ -1535,9 +1544,7 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
     selected_generations = {
         candidate.name: _generation_identity(candidate.provider) for candidate in matcher.candidates
     }
-    selected_legacy = {
-        candidate.name: getattr(candidate.provider, "review_identity", None) for candidate in matcher.candidates
-    }
+    selected_legacy: dict[str, str | None] = {}
     for decision in decisions:
         match = matcher.match(decision)
         mix: tuple[StrategyResult, ...] = ()
@@ -1545,6 +1552,11 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
         best_ev: float | None = None
         score = Score(None, None, None, None, "unmatched_or_incomparable")
         generation_identity = selected_generations.get(match.simulation) if match.matched else None
+        if match.matched and match.simulation and match.simulation not in selected_legacy:
+            selected_provider = _provider_of(matcher, match.simulation)
+            selected_legacy[match.simulation] = (
+                review_source_identity(selected_provider) if selected_provider is not None else None
+            )
         # Only a match the catalog judged close enough is priced. An approximate simulation is
         # still shown and drillable -- the frequencies are worth reading -- and an EV loss
         # computed across the gap it admits to would be exactly the number this layer exists
@@ -1593,6 +1605,12 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
                 legacy_source_identity=selected_legacy.get(match.simulation) if match.matched else None,
             )
         )
+    # A legacy source can change after the last strategy read while its legal
+    # actions are being checked. Do not return a partially coherent batch.
+    for name, identity in selected_legacy.items():
+        provider = _provider_of(matcher, name)
+        if provider is not None and review_source_identity(provider) != identity:
+            raise GenerationError("Strategy source changed during review. Review the hands again.")
     return reviewed
 
 

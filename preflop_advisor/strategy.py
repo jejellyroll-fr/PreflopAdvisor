@@ -173,6 +173,16 @@ class StrategyRead:
     diagnostic: str | None = None
 
 
+def review_source_identity(provider: StrategyProvider) -> str | None:
+    """Pin a legacy source when supported and return its review identity."""
+    pin = getattr(provider, "pin_review_identity", None)
+    if callable(pin):
+        identity = pin()
+    else:
+        identity = getattr(provider, "review_identity", None)
+    return identity if isinstance(identity, str) else None
+
+
 def read_strategy(provider: StrategyProvider, node: Node, hand: str) -> StrategyRead:
     """Read a decision and capture the provider's diagnostic on the same thread."""
     results = provider.strategy(node, hand)
