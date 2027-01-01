@@ -246,7 +246,9 @@ def test_review_and_reference_keep_the_selected_generation_when_current_changes(
         {"percent": float("inf"), "cap": 3.0, "cap_unit": "bb"},
         {"percent": 5.0, "cap": None, "cap_unit": "bb"},
     ):
-        simulation.generation = replace(generation, declared_context=generation.declared_context | {"rake": declared_rake})
+        simulation.generation = replace(
+            generation, declared_context=generation.declared_context | {"rake": declared_rake}
+        )
         refused = reference_snapshot(MANIFEST, reviewed[:1], matcher).rows[0]
         assert refused["exclusion_reason"] == "rake_unverified"
         assert not refused["frequency_eligible"]
