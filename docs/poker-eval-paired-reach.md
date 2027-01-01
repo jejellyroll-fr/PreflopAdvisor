@@ -44,3 +44,12 @@ from the EV mean. When a common reference is supplied, the viewer also
 reports the matched subset using the same weights for both policies.
 The export includes this selected summary separately from the full-report
 assumptions. Calculation and source verification can be cancelled.
+
+## Filtered decisions
+
+Use **Summarize filtered…** or **Export filtered…** to process every row
+matching the current filters, including rows outside the visible scroll area.
+The calculation uses the same exposure and coverage rules as a selection.
+The export records the filters and identifies the summary as `filtered_rows`.
+Rows are exported in source order regardless of table sorting. Changing a filter
+clears the displayed summary. Both operations verify the source and can be cancelled.
