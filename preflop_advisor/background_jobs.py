@@ -87,10 +87,14 @@ class HandReviewJob(QThread):
                     return
                 chunk = review_hands(hands[start : start + self.chunk_size], matcher)
                 reviewed.extend(chunk)
-                pending.extend(chunk)
-                while len(pending) >= 100:
-                    self.batch.emit(self.request_id, pending[:100], report, candidate_labels)
-                    del pending[:100]
+                # Pinned results become usable only after the final generation
+                # check. A later retirement must not expose an actionable partial
+                # review. Legacy sources retain their existing preview behavior.
+                if not generations:
+                    pending.extend(chunk)
+                    while len(pending) >= 100:
+                        self.batch.emit(self.request_id, pending[:100], report, candidate_labels)
+                        del pending[:100]
                 self.progress.emit(min(start + self.chunk_size, total), total)
             if self.isInterruptionRequested():
                 self.cancelled.emit(self.request_id)
