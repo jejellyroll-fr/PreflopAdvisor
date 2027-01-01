@@ -73,6 +73,9 @@ def test_moving_the_same_generation_does_not_reset_attempts(tmp_path):
         assert not observed_nodes(history, scope(), "passive", "first")
         evidence = observed_nodes(history, scope(), "passive", "repeat")
         assert evidence["SB:"].repeat_errors == 1
+        summary = history.attempt_summary(scope())
+        assert summary.first_answers == 1
+        assert summary.repeat_answers == 1
 
 
 @pytest.mark.parametrize("database", ["yes", "no"])
