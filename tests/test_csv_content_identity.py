@@ -256,3 +256,29 @@ def test_unavailable_build_lock_reports_retry_without_publishing(tmp_path, monke
     with pytest.raises(CsvImportError, match="Could not lock CSV cache.*Retry"):
         index.ready()
     assert not list((tmp_path / "preflop-csv.db.cache").rglob("*.db"))
+
+
+@pytest.mark.parametrize("damage", ["changed_rows", "missing_table", "missing_checksum"])
+def test_corrupt_index_with_valid_metadata_is_rebuilt(tmp_path, damage):
+    import sqlite3
+
+    write_table(tmp_path, rows=ROWS)
+    first = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+    first.ready()
+    original = Path(first.db_path)
+    first.close()
+    if damage == "missing_checksum":
+        Path(f"{original}.sha256").unlink()
+    else:
+        with sqlite3.connect(original) as connection:
+            if damage == "changed_rows":
+                connection.execute("UPDATE strategies SET frequency = 0.1")
+            else:
+                connection.execute("DROP TABLE strategies")
+    second = CsvIndex(str(tmp_path), chips_per_bb=100, ev_unit="bb")
+    try:
+        assert second.ready().built
+        assert Path(second.db_path) != original
+        assert second.strategy(second.nodes[0].node_id, "(3K)(4A)")[0].frequency == pytest.approx(0.6)
+    finally:
+        second.close()

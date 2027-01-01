@@ -265,6 +265,24 @@ def path_of(text: str) -> tuple[tuple[str, str], ...]:
     return tuple(steps)
 
 
+def csv_index_digest(path: Path) -> str:
+    """Hash a finished index without loading it into memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def csv_index_checksum_valid(path: Path) -> bool:
+    """Refuse an incomplete or modified cache, even when its metadata still looks valid."""
+    try:
+        expected = Path(f"{path}.sha256").read_text(encoding="ascii").strip()
+        return len(expected) == 64 and csv_index_digest(path) == expected
+    except (OSError, UnicodeError):
+        return False
+
+
 @contextmanager
 def csv_build_lock(cache: Path) -> Iterator[None]:
     """Coordinate cache builders across processes without locking any reader index."""
@@ -329,7 +347,12 @@ class CsvIndex:
         cache = Path(self.folder) / (self.db_name + ".cache") / hashlib.sha256(wanted.encode("utf-8")).hexdigest()
         current = self.db_path
         found = False
-        if not rebuild and self._connection is not None and self._connection_matches(wanted):
+        if (
+            not rebuild
+            and self._connection is not None
+            and self._connection_matches(wanted)
+            and csv_index_checksum_valid(Path(self.db_path))
+        ):
             found = True
         elif not rebuild:
             found = self._cached_index(cache, wanted)
@@ -365,7 +388,7 @@ class CsvIndex:
             return False
         for candidate in sorted(cache.glob("*.db")):
             self.db_path = str(candidate)
-            if self._stored_fingerprint() == wanted:
+            if self._stored_fingerprint() == wanted and csv_index_checksum_valid(candidate):
                 return True
         return False
 
@@ -453,7 +476,10 @@ class CsvIndex:
                 current = csv_files(self.folder)
                 if fingerprint(current, self.declared, self.chips_per_bb, self.ev_unit) != wanted:
                     raise CsvImportError("CSV sources changed during indexing. Retry the import.")
+                checksum = Path(directory) / "index.sha256"
+                checksum.write_text(csv_index_digest(Path(temporary)) + "\n", encoding="ascii")
                 os.replace(temporary, self.db_path)
+                os.replace(checksum, f"{self.db_path}.sha256")
         except (OSError, sqlite3.Error) as error:
             raise CsvImportError(f"Could not index {self.folder}: {error}") from error
         self.close()
