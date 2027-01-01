@@ -713,7 +713,7 @@ class SavedAnalysisDialog(QDialog):
             native_manifest=native_manifest,
             native_digest=native_digest,
             relocate_generation=(
-                Path(target.path).parent.name
+                str(target.evidence["Generation"])
                 if operation == "relocate" and target is not None and target.kind == "published strategy generation"
                 else None
             ),
@@ -793,7 +793,11 @@ class SavedAnalysisDialog(QDialog):
             return
         self.status.setText(f"Validated report · {entry.rows} rows · {entry.context_status}. Diagnostic only.")
         if isinstance(preview, AnalysisPreview):
-            AnalysisPreviewDialog(entry, preview, self).exec()
+            dialog = AnalysisPreviewDialog(entry, preview, self)
+            try:
+                dialog.exec()
+            finally:
+                dialog.deleteLater()
         elif isinstance(preview, PreflopEVDiagnostics):
             PreflopEVDialog(preview, self).exec()
         elif isinstance(preview, NativeTurnInspection):
