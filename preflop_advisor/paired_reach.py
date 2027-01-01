@@ -133,7 +133,9 @@ def _selection_common(rows: list[dict[str, Any]], reference: str, cancelled: Cal
     }
 
 
-def _selection_policy(policies: list[tuple[dict[str, Any], float]], mass: float, cancelled: Callable[[], bool]):
+def _selection_policy(
+    policies: list[tuple[dict[str, Any], float]], mass: float, cancelled: Callable[[], bool]
+) -> tuple[list[float] | None, list[float] | None, float]:
     if not mass:
         return None, None, 0.0
     count = len(policies[0][0]["frequencies"])
