@@ -179,6 +179,7 @@ class TrainerPanel(QWidget):
         #: How the next question is chosen out of what the filters leave.
         self.sampling = sampler.MODES[0]
         self.selection_reason = ""
+        self.observed_empty_reason = ""
         #: The reviewed hand this session was started from, when it was started from one.
         self.source = ""
         self.exercise_mode = "node-practice"
@@ -1131,6 +1132,7 @@ class TrainerPanel(QWidget):
 
     def draw_observed_error(self, provider: StrategyProvider, spots: list[Spot], cards: int) -> Question | None:
         """Resample a gradeable hand at a node with matching, verified historical errors."""
+        self.observed_empty_reason = ""
         generation = getattr(provider, "generation", None)
         if (
             not isinstance(generation, PinnedGeneration)
@@ -1138,6 +1140,7 @@ class TrainerPanel(QWidget):
             or generation.identity != self.strategy_revision
             or generation.context_id != self.economic_context_id
         ):
+            self.observed_empty_reason = "Observed errors require a verified, economically eligible pinned generation."
             return None
         scope = HistoryFilter(
             simulation_id=self.simulation_id or None,
@@ -1154,17 +1157,30 @@ class TrainerPanel(QWidget):
             self.history, scope, cast(ErrorKind, self.error_filter.currentData()),
             cast(AttemptKind, self.attempt_filter.currentData()),
         )
+        if not nodes:
+            self.observed_empty_reason = "No scored errors match the selected generation, error type and attempt filter."
+            return None
         eligible = []
         for spot in spots:
             node = provider.resolve(node_for(spot.hero, spot.line))
             if node is not None and node_identity(node) in nodes:
                 eligible.append(spot)
         self.rng.shuffle(eligible)
-        pool = [
-            question for question in self.candidates(provider, eligible, cards, self.pool_size())
-            if self.gradable(question.results, question.legal_actions)
-        ]
+        pool = []
+        skipped = 0
+        for spot in eligible:
+            question = self.candidate(provider, spot, cards)
+            if question is None or not self.gradable(question.results, question.legal_actions):
+                skipped += 1
+                continue
+            pool.append(question)
+            if len(pool) >= self.pool_size():
+                break
         if not pool:
+            self.observed_empty_reason = (
+                f"No gradeable hand is available at the {skipped} matching nodes in the selected filters."
+                if skipped else "No recorded error node matches the selected seats and situations."
+            )
             return None
         selected = self.rng.choice(pool)
         node = selected.node or node_for(selected.spot.hero, selected.spot.line)
@@ -1173,7 +1189,7 @@ class TrainerPanel(QWidget):
         self.selection_reason = (
             f"Observed errors · {evidence.first_errors} first and {evidence.repeat_errors} repeat answers "
             f"at this node in the selected generation · {evidence.total_loss:.2f} bb recorded loss. "
-            "A new hand is sampled at the node."
+            f"A new hand is sampled at the node. {skipped} matching nodes skipped without a gradeable hand."
         )
         return selected
 
@@ -1732,7 +1748,7 @@ class TrainerPanel(QWidget):
     def nothing_to_ask(self) -> str:
         """Why no question came back, in the terms the player chose."""
         if self.sampling == "observed-errors":
-            return "No gradeable preflop node matches the observed errors for this source generation and filters."
+            return self.observed_empty_reason or "No gradeable preflop node matches the observed errors."
         if self.filter.active():
             return f"Nothing matches {self.filter.describe()}; widen the filters or pick another tree."
         chosen = self.spot_choice.currentText()

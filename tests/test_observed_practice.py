@@ -92,14 +92,22 @@ def test_trainer_samples_only_matching_verified_nodes(tmp_path, tree_configs, ou
         assert question.spot.hero == "SB"
         assert "1 first" in panel.selection_reason
         assert panel.exercise_mode == "observed-error-practice"
+        with monkeypatch.context() as patch:
+            patch.setattr(panel, "candidate", lambda *_: None)
+            assert panel.draw_observed_error(provider, spots, 4) is None
+            assert "matching nodes" in panel.nothing_to_ask()
+        assert panel.draw_observed_error(provider, [spots[1]], 4) is None
+        assert "selected seats" in panel.nothing_to_ask()
         panel.error_filter.setCurrentIndex(panel.error_filter.findData("aggressive"))
         assert panel.draw_observed_error(provider, spots, 4) is None
+        assert "No scored errors" in panel.nothing_to_ask()
         panel.error_filter.setCurrentIndex(panel.error_filter.findData("passive"))
         panel.attempt_filter.setCurrentIndex(panel.attempt_filter.findData("repeat"))
         assert panel.draw_observed_error(provider, spots, 4) is None
         with monkeypatch.context() as patch:
             patch.setattr(provider, "generation", None)
             assert panel.draw_observed_error(provider, spots, 4) is None
+            assert "verified" in panel.nothing_to_ask()
         panel.note_simulation(tree)
         assert panel.identity_status == "unverified"
         assert panel.draw_observed_error(provider, spots, 4) is None
