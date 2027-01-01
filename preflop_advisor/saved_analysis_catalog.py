@@ -60,6 +60,8 @@ FILTER_LABELS = {
     "dimension:actor": "Actor",
     "dimension:line": "Action prefix",
     "dimension:generation": "Generation",
+    "dimension:study": "Study",
+    "dimension:tree": "Tree",
     "dimension:stack_bb": "Stack (bb)",
     "dimension:ante_bb": "Ante (bb)",
     "dimension:seat_order": "Seat order",
@@ -444,6 +446,14 @@ def _paired_catalog_context(key: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _paired_study_contexts(document: dict[str, Any]) -> list[dict[str, str]]:
+    """Keep the study name bound to its own generation and tree."""
+    return [
+        {"study": study, "generation": document[study]["generation"], "tree": document[study]["tree"]}
+        for study in ("baseline", "scenario")
+    ]
+
+
 def _paired_catalog_evidence(document: dict[str, Any]) -> dict[str, str | int | float]:
     evidence: dict[str, str | int | float] = {
         "Utility": document["utility"],
@@ -459,27 +469,50 @@ def _paired_catalog_evidence(document: dict[str, Any]) -> dict[str, str | int | 
     return evidence
 
 
+def _paired_catalog_row(
+    row: dict[str, Any], studies: list[dict[str, str]]
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    present = [study for study in studies if row.get(study["study"]) is not None]
+    key = row["key"]
+    identity = {"key": key, "studies": [study["study"] for study in present]}
+    board = _paired_catalog_context(key)
+    return identity, [{**board, **study} for study in present or [{}]]
+
+
+def _paired_row_has_ev(row: dict[str, Any]) -> bool:
+    return any(
+        isinstance(row.get(study), dict) and row[study].get("ev") is not None for study in ("baseline", "scenario")
+    )
+
+
 def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
     """Index the paired evidence without implying certification or grading."""
     stat = _verified_location(report.path, report.sha256, MAX_BYTES, cancelled)
     digest = hashlib.sha256()
+    studies = _paired_study_contexts(report.document)
+    identity = {
+        "studies": studies,
+        **{key: report.document[key] for key in ("utility", "averaging", "weight_definition")},
+    }
+    digest.update(json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    digest.update(b"\n")
     contexts: list[dict[str, str]] = []
     seen: set[tuple[tuple[str, str], ...]] = set()
     rows_with_ev = 0
     for row in report.rows:
         if cancelled and cancelled():
             raise InterruptedError("Analysis indexing cancelled")
-        key = row["key"]
-        digest.update(json.dumps(key, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
-        digest.update(b"\n")
-        context = _paired_catalog_context(key)
-        signature = tuple(sorted(context.items()))
-        if signature not in seen:
-            seen.add(signature)
-            contexts.append(context)
-        rows_with_ev += any(
-            isinstance(row.get(study), dict) and row[study].get("ev") is not None for study in ("baseline", "scenario")
+        row_identity, row_contexts = _paired_catalog_row(row, studies)
+        digest.update(
+            json.dumps(row_identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         )
+        digest.update(b"\n")
+        for context in row_contexts:
+            signature = tuple(sorted(context.items()))
+            if signature not in seen:
+                seen.add(signature)
+                contexts.append(context)
+        rows_with_ev += _paired_row_has_ev(row)
     return SavedAnalysis(
         path=str(report.path),
         artifact_sha256=report.sha256,
@@ -497,7 +530,7 @@ def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[]
         file_ctime_ns=stat.st_ctime_ns,
         kind="paired reach report",
         evidence=_paired_catalog_evidence(report.document),
-        contexts=contexts,
+        contexts=contexts or studies,
     )
 
 

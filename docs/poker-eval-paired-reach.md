@@ -10,7 +10,7 @@ The **Policy TV** column compares the two supplied conditional action distributi
 
 ## Saved analyses
 
-Index a paired JSON report from **Saved analyses** to keep its source digest, decision contexts, study identities, exposures and warnings in the local catalog. Inspect opens the paired viewer after verifying that the file still matches the indexed digest. If it changed, rescan to index the new revision. Earlier revisions remain listed. Relocation requires the same artifact bytes. Catalog entries remain descriptive and cannot enable economic grading or tree navigation.
+Index a paired JSON report from **Saved analyses** to keep its source digest, decision contexts, study identities, exposures and warnings in the local catalog. Filter by study, generation, tree or board to find matching evidence. Combined context filters must match the same study and decision. A missing study row does not establish coverage for that board. Inspect opens the paired viewer after verifying that the file still matches the indexed digest. If it changed, rescan to index the new revision. Earlier revisions remain listed. Relocation requires the same artifact bytes. Catalog entries remain descriptive and cannot enable economic grading or tree navigation.
 
 ## Fixture provenance
 
@@ -20,3 +20,5 @@ The synthetic fixtures under `tests/fixtures/poker-eval/paired-reach-upstream/` 
 python3 -m research.runout_strategy_reports.paired input.json > output.json
 python3 -m research.runout_strategy_reports.paired input-missing-policy.json > output-missing-policy.json
 ```
+
+The missing-pair fixture was generated from [poker-eval commit d21b165](https://github.com/jejellyroll-fr/poker-eval/commit/d21b16587556fcb1420260fde0c1307c9bdada8b) using the supplied `input-missing-pair.json` and `--reference baseline`. The scenario omits the second decision.
