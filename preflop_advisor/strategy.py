@@ -132,6 +132,9 @@ class StrategyResult:
     economic_refusal: str | None = None
     #: A source integrity failure also makes the displayed distribution unavailable.
     source_issue: str | None = None
+    #: Optional absolute EV error bound in the same units as `ev`. A standard
+    #: error alone is not a bound and must not be supplied here.
+    ev_uncertainty: float | None = None
 
 
 #: A node that exists but holds nothing for the hand asked: the read paths return exactly
