@@ -32,3 +32,28 @@ The scope-complete flag covers the solver's visited infosets, not all PLO4 hands
 
 Set `POKER_EVAL_PREFLOP_SOLVE` to the built executable at the pinned revision
 to run the optional byte-for-byte regeneration test.
+
+## Reproduce the native export
+
+With Git, CMake, Ninja, a C compiler and the Advisor test environment installed,
+the following builds the pinned CPU solver in a separate temporary directory.
+Run the commands from the Advisor repository root on macOS or Linux.
+
+```sh
+work=$(mktemp -d)
+git init "$work/source"
+git -C "$work/source" remote add origin https://github.com/jejellyroll-fr/poker-eval.git
+git -C "$work/source" fetch --depth 1 origin 01b5f3f7c23837ced2788ced6890c58751e9969f
+git -C "$work/source" checkout --detach FETCH_HEAD
+cmake -S "$work/source" -B "$work/build" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF -DBUILD_GPU=OFF \
+  -DBUILD_BINDINGS=OFF -DBUILD_EXAMPLES=OFF -DENABLE_LTO=OFF \
+  -DENABLE_OPENMP=OFF -DBUILD_SHARED_LIBS=OFF
+cmake --build "$work/build" --target pe-preflop-solve --parallel
+POKER_EVAL_PREFLOP_SOLVE="$work/build/tools/pe-preflop-solve" \
+  python -m pytest --no-cov -q tests/test_native_plo4_preflop_ev.py tests/test_native_showdown.py
+```
+
+The regeneration test compares the output bytes with the checked-in JSONL.
+A passing result reproduces the diagnostic artifact and fixed-holding checks.
+It does not establish complete decision context, reach or policy certification.
