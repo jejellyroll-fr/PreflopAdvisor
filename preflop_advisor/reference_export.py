@@ -144,9 +144,9 @@ def reference_snapshot(
         digest,
         tuple(rows),
         generations,
-        tuple((generation, names) for (_, names), generation in action_files.items()),
-        protected,
-        tuple(source_files),
+        action_files=tuple((generation, names) for (_, names), generation in action_files.items()),
+        source_paths=protected,
+        source_files=tuple(source_files),
     )
     snapshot.check_available(cancelled)
     check_cancelled()
