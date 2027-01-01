@@ -66,6 +66,15 @@ def test_scopes_errors_and_preserves_first_attempt_order(tmp_path):
         assert observed_nodes(history, scope(), "aggressive", "all")["SB:"].first_errors == 1
 
 
+def test_moving_the_same_generation_does_not_reset_attempts(tmp_path):
+    with TrainingHistory(str(tmp_path / "history.db")) as history:
+        history.record(answer(chosen="RaisePot", best="RaisePot", ev_loss=0, verdict="Correct"))
+        history.record(answer(simulation="/new/location"))
+        assert not observed_nodes(history, scope(), "passive", "first")
+        evidence = observed_nodes(history, scope(), "passive", "repeat")
+        assert evidence["SB:"].repeat_errors == 1
+
+
 @pytest.mark.parametrize("database", ["yes", "no"])
 def test_trainer_samples_only_matching_verified_nodes(tmp_path, tree_configs, output_configs, qtbot, monkeypatch, database):
     source = setup_source(tmp_path)
