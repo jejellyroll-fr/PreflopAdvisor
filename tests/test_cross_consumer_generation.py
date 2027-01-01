@@ -251,3 +251,50 @@ def test_study_restart_restores_only_the_matching_publication(tmp_path, tree_con
     finally:
         history.close()
         sqlite_store.clear_stores()
+
+
+@pytest.mark.parametrize("database", ["yes", "no"])
+def test_failed_reference_replace_preserves_previous_export_and_pinned_generation(
+    tmp_path, tree_configs, monkeypatch, database
+):
+    """An interrupted final publish can be retried without losing the previous export."""
+    import os
+    from pathlib import Path
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish_with_rake(source, repository)
+    selected = saved_from_publication(repository)
+    generation, manifest = pin_saved_generation(selected.path, selected.artifact_sha256)
+    configs = dict(tree_configs) | {"usedatabase": database}
+    explorer = published_explorer(generation, manifest, configs)
+    matcher = matcher_over(provider_for(explorer.tree, configs))
+    entry = matcher.catalog.entries[0]
+    matcher.catalog.entries[0] = replace(entry, meta=replace(entry.meta, rake=Rake(5.0, 3.0, "bb", "test")))
+    rake = {"rake_percent": 5.0, "rake_cap": 3.0, "rake_cap_unit": "bb", "rake_profile": "test"}
+    reviewed = review(hand_of(act("SB", "Fold"), **rake).decisions(), matcher)
+    snapshot = reference_snapshot({"content_hash": "sha256:" + "a" * 64}, reviewed, matcher)
+    assert snapshot.rows[0]["frequency_eligible"]
+    destination = tmp_path / "reference.json"
+    destination.write_text("previous export", encoding="utf-8")
+    attempted = []
+
+    def interrupted_replace(temporary, target):
+        assert Path(target) == destination
+        attempted.append(json.loads(Path(temporary).read_text(encoding="utf-8")))
+        raise OSError("simulated interruption before replacement")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "replace", interrupted_replace)
+            with pytest.raises(OSError, match="simulated interruption"):
+                write_reference(snapshot, destination)
+        assert len(attempted) == 1
+        assert destination.read_text(encoding="utf-8") == "previous export"
+        assert not list(tmp_path.glob(".frequency-reference-*"))
+        generation.check_available()
+        write_reference(snapshot, destination)
+        assert json.loads(destination.read_text(encoding="utf-8")) == attempted[0]
+        assert not list(tmp_path.glob(".frequency-reference-*"))
+    finally:
+        sqlite_store.clear_stores()
