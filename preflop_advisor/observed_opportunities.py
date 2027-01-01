@@ -180,8 +180,10 @@ def _validate_selection(document: Mapping[str, Any]) -> tuple[Mapping[str, Any],
     if not isinstance(selection, Mapping) or selection.get("method") != "all_eligible":
         raise ValueError("only the all_eligible observed-opportunity selection is supported")
     spots = selection.get("spots")
-    if not isinstance(spots, list) or not spots or any(
-        not isinstance(spot, str) or spot not in SUPPORTED_SPOTS for spot in spots
+    if (
+        not isinstance(spots, list)
+        or not spots
+        or any(not isinstance(spot, str) or spot not in SUPPORTED_SPOTS for spot in spots)
     ):
         raise ValueError("the export contains no supported spots or names an unsupported spot")
     if len(set(spots)) != len(spots):
