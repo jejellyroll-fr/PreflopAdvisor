@@ -17,6 +17,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -206,16 +207,21 @@ def _pin_verified_generation(
     )
 
 
-def _publication_seats_valid(context: Mapping[str, Any]) -> bool:
+def publication_seats_valid(context: Mapping[str, Any]) -> bool:
+    """Validate distinct positions in preflop acting order, treating BU and BTN as aliases."""
     seats = context.get("seat_order")
-    known_seats = {"UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BU", "BTN", "SB", "BB"}
+    order = ("UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BTN", "SB", "BB")
+    positions = {seat: index for index, seat in enumerate(order)}
+    positions["BU"] = positions["BTN"]
     if (
         not isinstance(seats, (list, tuple))
         or not 2 <= len(seats) <= 9
-        or not all(isinstance(seat, str) and seat in known_seats for seat in seats)
-        or len(set(seats)) != len(seats)
+        or not all(isinstance(seat, str) and seat in positions for seat in seats)
         or tuple(seats[-2:]) != ("SB", "BB")
     ):
+        return False
+    indices = [positions[seat] for seat in seats]
+    if any(first >= second for first, second in pairwise(indices)):
         return False
     count = context.get("seats", len(seats))
     return type(count) is int and count == len(seats)
@@ -233,7 +239,7 @@ def _finite_context_number(value: Any, *, allow_zero: bool = False) -> bool:
 def publication_economic_context_complete(context: Mapping[str, Any]) -> bool:
     """Require the producer to declare the seats and units used to price EVs."""
     return (
-        _publication_seats_valid(context)
+        publication_seats_valid(context)
         and _finite_context_number(context.get("stack_bb"))
         and _finite_context_number(context.get("chips_per_bb"))
         and _finite_context_number(context.get("ante_bb"), allow_zero=True)

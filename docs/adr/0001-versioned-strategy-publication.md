@@ -102,6 +102,9 @@ Source-declared complete publications also require a declared seat order, stack,
 ante in big blinds and chips per big blind for economic scoring. An unknown
 ante remains unknown, even when the local table defaults to zero. Incomplete economic contexts remain
 inspectable and refuse scoring with `source_context_unverified`.
+Seat labels must follow preflop acting order within
+`UTG, UTG1, UTG2, UTG3, MP, HJ, CO, BTN, SB, BB`. `BU` is accepted as
+an alternative to `BTN`, and both labels cannot appear in the same order.
 A stable fingerprint and a frequency sum cannot detect an EV-only transition.
 
 An exporter may pass its own completion declaration to `publish_generation`.
