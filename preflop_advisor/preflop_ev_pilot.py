@@ -62,16 +62,20 @@ def _matches_sample(report: PreflopEVDiagnostics) -> bool:
         (root, "QdKdAhAs", ("fold", "all-in"), (1.5, 1.0)),
         (facing, "QcJhQhJs", ("fold", "call"), (51.0, 50.0)),
     )
-    for row, hand, actions, pot in expected_rows:
-        if (
-            row.get("hand") != hand
-            or (row.get("pot_bb"), row.get("to_call_bb")) != pot
-            or tuple(a.get("descriptor") for a in row["actions"]) != actions
-            or tuple(a.get("probability") for a in row["actions"]) != (0.5, 0.5)
-            or any(a.get("samples") != 128 for a in row["actions"])
-        ):
-            return False
+    if not all(_matches_row(*expected) for expected in expected_rows):
+        return False
     return bool(root["actions"][0].get("ev_bb") == -0.5 and facing["actions"][0].get("ev_bb") == -1)
+
+
+def _matches_row(row: dict[str, Any], hand: str, actions: tuple[str, str], pot: tuple[float, float]) -> bool:
+    actual = row["actions"]
+    return bool(
+        row.get("hand") == hand
+        and (row.get("pot_bb"), row.get("to_call_bb")) == pot
+        and tuple(action.get("descriptor") for action in actual) == actions
+        and tuple(action.get("probability") for action in actual) == (0.5, 0.5)
+        and all(action.get("samples") == 128 for action in actual)
+    )
 
 
 def preflop_pilot_evidence(report: PreflopEVDiagnostics) -> PreflopPilotEvidence | None:
