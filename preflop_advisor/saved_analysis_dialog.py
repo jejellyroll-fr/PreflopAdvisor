@@ -479,7 +479,15 @@ class SavedAnalysisDialog(QDialog):
     def rescan(self) -> None:
         entry = self.selected()
         if entry:
-            self.start_scan(entry.path, "index", entry if entry.kind == NATIVE_TURN_KIND else None)
+            path = Path(entry.path)
+            if (
+                entry.kind == "published strategy generation"
+                and path.name == MANIFEST_NAME
+                and path.parent.parent.name == "generations"
+                and entry.evidence.get("Generation") == path.parent.name
+            ):
+                path = path.parent.parent.parent
+            self.start_scan(str(path), "index", entry if entry.kind == NATIVE_TURN_KIND else None)
 
     def relocate(self) -> None:
         entry = self.selected()
