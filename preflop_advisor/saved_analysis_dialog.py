@@ -518,6 +518,13 @@ class SavedAnalysisDialog(QDialog):
                 policy, manifest, digest = selection
                 self.start_scan(policy, "relocate", entry, native_manifest=manifest, native_digest=digest)
             return
+        if entry.kind == "published strategy generation":
+            directory = QFileDialog.getExistingDirectory(self, "Locate the same publication repository or generation")
+            if directory:
+                # A historical generation need not be the repository's current one.
+                manifest_path = Path(directory) / MANIFEST_NAME
+                self.start_scan(str(manifest_path) if manifest_path.is_file() else directory, "relocate", entry)
+            return
         path, _ = QFileDialog.getOpenFileName(
             self, "Locate the same analysis", "", "Analysis reports (*.jsonl *.json);;All files (*)"
         )
