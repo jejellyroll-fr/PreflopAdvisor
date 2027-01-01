@@ -576,6 +576,7 @@ def test_filtered_summary_and_keyboard_inspection_keep_source_identity(qtbot, mo
     dialog.show()
     dialog.inspect.setFocus()
     qtbot.keyClick(dialog.inspect, Qt.Key.Key_Space)
+    qtbot.waitUntil(lambda: dialog.inspect_job is None, timeout=5000)
     assert opened == ["Covered decision · b"]
     assert dialog.selected_indices() == [1]
 
@@ -762,11 +763,62 @@ def test_keyboard_inspection_uses_sorted_source_identity_and_returns_to_selectio
     before = dialog.selected_indices()
     dialog.table.setFocus()
     qtbot.keyClick(dialog.table, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: dialog.inspect_job is None, timeout=5000)
     assert len(opened) == 1
     assert opened[0]["rows"] == [dialog.report.rows[before[0]]]
     assert opened[0]["source_sha256"] == dialog.report.sha256
     assert opened[0]["certified"] is False
     assert dialog.selected_indices() == before
+
+
+def test_inspection_rejects_replaced_source_without_losing_selection(tmp_path, qtbot, monkeypatch):
+    from preflop_advisor.reach_report_dialog import ReachRowDialog
+
+    path = write_report(tmp_path, document())
+    dialog = ReachReportDialog(None, str(path))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.job is None and dialog.proxy is not None, timeout=5000)
+    dialog.table.selectRow(0)
+    selected = dialog.selected_indices()
+    assert selected
+    opened = []
+    monkeypatch.setattr(ReachRowDialog, "exec", lambda window: opened.append(window))
+    path.write_text("replacement", encoding="utf-8")
+    dialog.inspect_selected()
+    qtbot.waitUntil(lambda: dialog.inspect_job is None, timeout=5000)
+    assert not opened
+    assert "Source changed" in dialog.status.text()
+    assert dialog.selected_indices() == selected
+
+
+def test_inspection_can_be_cancelled_before_opening(qtbot, monkeypatch):
+    from preflop_advisor.reach_report import ReachReport
+    from preflop_advisor.reach_report_dialog import ReachRowDialog
+
+    started = Event()
+    release = Event()
+    opened = []
+
+    def verify(_report, cancelled):
+        started.set()
+        assert release.wait(timeout=5)
+        if cancelled():
+            raise InterruptedError()
+        return True
+
+    monkeypatch.setattr(ReachReport, "unchanged", verify)
+    monkeypatch.setattr(ReachRowDialog, "exec", lambda window: opened.append(window))
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.job is None and dialog.proxy is not None, timeout=5000)
+    dialog.table.selectRow(0)
+    dialog.inspect_selected()
+    qtbot.waitUntil(started.is_set, timeout=5000)
+    dialog.cancel_operation()
+    release.set()
+    qtbot.waitUntil(lambda: dialog.inspect_job is None, timeout=5000)
+    assert not opened
+    assert "cancelled" in dialog.status.text()
 
 
 @pytest.mark.parametrize("with_ev", [False, True])
@@ -793,3 +845,44 @@ def test_covered_decision_displays_actions_and_evidence(qtbot, with_ev):
     assert json.loads(dialog.details.toPlainText())["rows"] == [row]
     dialog.raw_toggle.click()
     assert dialog.details.isHidden()
+
+
+def test_report_rejects_retargeted_selected_symlink(tmp_path):
+    original = write_report(tmp_path, document())
+    other = tmp_path / "other.json"
+    other.write_bytes(original.read_bytes())
+    selected = tmp_path / "selected.json"
+    selected.symlink_to(original)
+    report = load_reach_report(selected)
+    assert report.unchanged()
+    selected.unlink()
+    selected.symlink_to(other)
+    assert not report.unchanged()
+
+
+def test_export_and_inspection_cannot_overlap(qtbot, monkeypatch):
+    started, release = Event(), Event()
+
+    def verify(_report, _cancelled):
+        started.set()
+        assert release.wait(timeout=5)
+        return False
+
+    from preflop_advisor.reach_report import ReachReport
+
+    monkeypatch.setattr(ReachReport, "unchanged", verify)
+    dialog = ReachReportDialog(None, str(GOLDEN))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.job is None and dialog.proxy is not None, timeout=5000)
+    dialog.table.selectRow(0)
+    try:
+        dialog.inspect_selected()
+        qtbot.waitUntil(started.is_set, timeout=5000)
+        assert not dialog.open_button.isEnabled()
+        assert not dialog.export.isEnabled()
+        dialog.export_selected()
+        assert dialog.export_job is None
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: dialog.inspect_job is None, timeout=5000)
+    assert dialog.open_button.isEnabled() and dialog.export.isEnabled()
