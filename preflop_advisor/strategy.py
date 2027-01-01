@@ -77,6 +77,26 @@ class SimulationMetadata:
     infos: str = ""
 
 
+def publication_context_mismatch(context: dict[str, Any], metadata: SimulationMetadata) -> str:
+    """Prevent a published strategy from being interpreted in a different game or unit."""
+    game = str(context.get("game", "")).upper()
+    if {"PLO4": "PLO"}.get(game, game) != {"PLO4": "PLO"}.get(metadata.game.upper(), metadata.game.upper()):
+        return "game"
+    for key, actual in (
+        ("seats", metadata.num_players),
+        ("stack_bb", metadata.stack_bb),
+        ("chips_per_bb", metadata.chips_per_bb),
+        ("ante_bb", metadata.ante_bb),
+    ):
+        expected = context.get(key)
+        if expected is not None and (isinstance(expected, bool) or expected != actual):
+            return key
+    seats = context.get("seat_order")
+    if seats is not None and (not isinstance(seats, (list, tuple)) or tuple(seats) != metadata.seats):
+        return "seat_order"
+    return ""
+
+
 @dataclass(frozen=True)
 class Node:
     """One decision point: a line of play, and the seat whose turn it is.
