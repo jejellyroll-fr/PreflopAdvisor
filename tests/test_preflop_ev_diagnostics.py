@@ -1,4 +1,7 @@
+import hashlib
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -6,6 +9,35 @@ import pytest
 from preflop_advisor.preflop_ev_diagnostics import inspect_preflop_ev, is_preflop_ev
 
 FIXTURE = Path(__file__).parent / "fixtures/poker-eval/preflop-ev-v1/holdem-seed42.jsonl"
+BOARD_QUERY = FIXTURE.with_name("holdem-board-query-seed42.jsonl")
+BOARD_QUERY_OPTIONS = [
+    "--game",
+    "holdem",
+    "--range0",
+    "QhQs",
+    "--range1",
+    "JcJd",
+    "--street",
+    "flop",
+    "--board",
+    "AsKd2c",
+    "--pot",
+    "4",
+    "--to-act",
+    "0",
+    "--iterations",
+    "2",
+    "--samples",
+    "2",
+    "--ev-samples",
+    "2",
+    "--report-rows",
+    "1",
+    "--query-board",
+    "AsKd2c",
+    "--seed",
+    "42",
+]
 
 
 def records():
@@ -81,12 +113,38 @@ def test_inconsistent_solver_coverage_is_refused(tmp_path, change):
         inspect_preflop_ev(write_records(tmp_path / "report.jsonl", rows))
 
 
-def test_board_query_completeness_is_scoped_to_the_requested_board(tmp_path):
+def test_synthetic_board_query_uses_separate_scope_rules(tmp_path):
     rows = records()
     rows[0].update(scope="complete-board-query", solver_infosets=3, report_row_limit=1)
     report = inspect_preflop_ev(write_records(tmp_path / "report.jsonl", rows))
     assert report.summary["scope_complete"] is True
     assert report.row_count == 2
+
+
+def test_native_board_query_preserves_board_and_ignores_report_cap():
+    assert hashlib.sha256(BOARD_QUERY.read_bytes()).hexdigest() == (
+        "163de5b2db773875b71e6c9c3483b02c3847e82df84bb8ffe9b66184e768ccc0"
+    )
+    report = inspect_preflop_ev(BOARD_QUERY)
+    assert report.manifest["scope"] == "complete-board-query"
+    assert report.manifest["report_row_limit"] == 1
+    assert report.row_count == 4 and report.summary["scope_complete"] is True
+    assert {row["board"] for row in report.preview} == {"2cKdAs"}
+    assert report.manifest["trainer_compatible"] is False
+
+
+def test_regenerate_native_board_query(tmp_path):
+    executable = os.environ.get("POKER_EVAL_PREFLOP_SOLVE")
+    if not executable:
+        pytest.skip("Set POKER_EVAL_PREFLOP_SOLVE to the pinned poker-eval executable")
+    output = tmp_path / "board-query.jsonl"
+    subprocess.run(
+        [executable, *BOARD_QUERY_OPTIONS, "--ev-output", str(output)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    assert output.read_bytes() == BOARD_QUERY.read_bytes()
 
 
 def test_capped_strategy_report_can_remain_incomplete(tmp_path):
