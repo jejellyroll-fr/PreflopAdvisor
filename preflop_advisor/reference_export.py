@@ -17,7 +17,7 @@ from typing import Any
 from .hand_review import NodeMatcher, ReviewedDecision, generations_of
 from .scoring import distribution_issue
 from .simulation_catalog import EXACT, Rake, _provider_action_kind, raise_to_bb
-from .strategy import StrategyProvider
+from .strategy import StrategyProvider, publication_context_mismatch
 from .strategy_generation import PinnedGeneration, require_output_outside_publications
 
 
@@ -183,6 +183,8 @@ def _reference_evidence(
     reason = _exclusion_reason(comparison, pinned, entry, legal)
     if reason:
         return reason, None, []
+    if not _publication_context_matches(pinned, provider):
+        return "publication_context_mismatch", None, []
     rake = _verified_rake(entry, matcher, pinned)
     if rake is None:
         return "rake_unverified", None, []
@@ -190,6 +192,14 @@ def _reference_evidence(
     if descriptors is None:
         return "action_sizing_unavailable", None, []
     return "", rake, descriptors
+
+
+def _publication_context_matches(pinned: PinnedGeneration | None, provider: StrategyProvider | None) -> bool:
+    return (
+        pinned is not None
+        and provider is not None
+        and not publication_context_mismatch(pinned.declared_context, provider.metadata())
+    )
 
 
 def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher, pinned: PinnedGeneration | None) -> Rake | None:

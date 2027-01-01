@@ -27,6 +27,9 @@ The optional `profile` is a label. The declared percentage, cap and unit
 must agree with both the catalog and the observed hand. Missing, invalid or
 different values exclude the row with `rake_unverified`. A catalog profile
 alone cannot establish the rake used to produce a publication.
+The provider's game, acting seat order, stack, ante and chips per big blind
+must also agree with the publication context. A disagreement excludes the
+row with `publication_context_mismatch`.
 The serialized decimal probabilities must sum to exactly one for FPDB's
 normalized comparison. Vectors that only meet the local floating-point tolerance
 are excluded with `frequency_precision_incompatible`; the exporter does not
