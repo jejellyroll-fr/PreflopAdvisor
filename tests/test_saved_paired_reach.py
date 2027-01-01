@@ -68,6 +68,23 @@ def test_paired_index_cancellation_and_changed_source(tmp_path):
         saved_from_paired_reach(report)
 
 
+def test_catalog_preserves_common_reference_coverage_without_inventing_values(tmp_path):
+    folder = GOLDEN.parent
+    partial = saved_from_paired_reach(load_paired_reach(folder / "output-common-scenario-missing.json"))
+    legacy = saved_from_paired_reach(load_paired_reach(GOLDEN))
+    assert partial.evidence["Common reference"] == "scenario"
+    assert partial.evidence["Common completeness"] == "Matched subset only"
+    assert partial.evidence["Matched exposure"] == pytest.approx(0.01)
+    assert legacy.evidence["Common reference"] == "Unavailable"
+    assert "Matched exposure" not in legacy.evidence
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    save_analysis(config, partial)
+    save_analysis(config, legacy)
+    restored = saved_analyses(config)
+    assert filter_analyses(restored, {"evidence:Common completeness": "Matched subset only"}) == [partial]
+    assert filter_analyses(restored, {"evidence:Common reference": "Unavailable"}) == [legacy]
+
+
 def test_paired_catalog_filters_bind_generation_to_study_and_board(tmp_path, qtbot):
     report = load_paired_reach(GOLDEN)
     entry = saved_from_paired_reach(report)

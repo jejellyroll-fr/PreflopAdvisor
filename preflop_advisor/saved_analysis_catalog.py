@@ -466,6 +466,14 @@ def _paired_catalog_evidence(document: dict[str, Any]) -> dict[str, str | int | 
     for study in ("baseline", "scenario"):
         for name in ("generation", "tree", "exposure", "policy_exposure", "enforced_lock_exposure"):
             evidence[f"{study.title()} {name.replace('_', ' ')}"] = document[study][name]
+    common = document.get("common_reference")
+    if common is None:
+        evidence["Common reference"] = "Unavailable"
+    else:
+        evidence["Common reference"] = common["reference"]
+        evidence["Common completeness"] = "Complete" if common["complete"] else "Matched subset only"
+        evidence["Reference exposure"] = common["reference_exposure"]
+        evidence["Matched exposure"] = common["matched_exposure"]
     return evidence
 
 
