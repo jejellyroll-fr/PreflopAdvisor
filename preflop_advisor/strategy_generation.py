@@ -83,11 +83,13 @@ class PinnedGeneration:
 
     def check_available(self) -> None:
         """Check the pinned manifest without rescanning the strategy tree."""
+        path = self.directory / MANIFEST_NAME
         try:
-            digest = _sha256(self.directory / MANIFEST_NAME)
+            version = _file_version(path)
+            unchanged = self.manifest_version == version and self._matches_file(path, self.manifest_digest, version)
         except OSError as error:
             raise GenerationError("Pinned strategy generation is unavailable; start a new study.") from error
-        if digest != self.manifest_digest:
+        if not unchanged:
             raise GenerationError("Pinned strategy manifest changed; start a new study.")
 
     def manifest_unchanged(self) -> bool:
@@ -201,6 +203,7 @@ def _pin_verified_generation(
         publication_source_complete(manifest),
         nodes,
         hashes,
+        file_versions={MANIFEST_NAME: version} if _version_is_stable(version) else {},
         manifest_version=version,
         source=str(manifest["provenance"]["source"]),
         declared_context=dict(manifest["context"]),
