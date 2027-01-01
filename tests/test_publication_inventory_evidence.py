@@ -29,5 +29,6 @@ def test_inventory_identity_tracks_source_bytes_not_generation(tmp_path):
     publish_generation(source, repository, context=CONTEXT, provenance=PROVENANCE)
     changed = saved_from_publication(repository)
     assert changed.evidence["Source inventory SHA-256"] != digest
-    assert changed.evidence["Declared nodes"] == "Unknown"
-    assert changed.evidence["Declared quality target"] == "Unknown"
+    assert "Declared nodes" not in changed.evidence
+    assert "Declared quality target" not in changed.evidence
+    assert filter_analyses([first, changed], {"evidence:Declared quality target": None}) == [changed]
