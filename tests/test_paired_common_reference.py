@@ -4,14 +4,68 @@ import json
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QItemSelectionModel
 
-from preflop_advisor.paired_reach import _check_paired_chance, _common_weights, load_paired_reach
+from preflop_advisor.paired_reach import (
+    _check_paired_chance,
+    _common_weights,
+    load_paired_reach,
+    paired_selection_summary,
+)
 from preflop_advisor.paired_reach_dialog import PairedReachDialog, write_paired_selection
 
 FIXTURES = Path(__file__).parent / "fixtures/poker-eval/paired-reach-upstream"
 BASELINE = FIXTURES / "output-common-baseline-ev.json"
 SCENARIO = FIXTURES / "output-common-scenario-ev.json"
 MISSING = FIXTURES / "output-common-scenario-missing.json"
+
+
+def test_selected_summary_recomputes_each_study_and_common_reference():
+    report = load_paired_reach(BASELINE)
+    summary = paired_selection_summary(report, [0, 1, 0])
+    assert summary["rows"] == 2
+    for name in ("baseline", "scenario"):
+        assert summary[name]["frequencies"] == pytest.approx(report.document[name]["frequencies"])
+        assert summary[name]["exposure"] == pytest.approx(report.document[name]["exposure"])
+    common = summary["common_reference"]
+    assert common["complete"]
+    assert common["scenario"]["frequencies"] == pytest.approx([0.12, 0.88, 0])
+    assert common["scenario"]["conditional_action_ev"] == pytest.approx([2.8, 4.8, 6.8])
+    one = paired_selection_summary(report, [0])
+    assert one["baseline"]["exposure"] == pytest.approx(0.1)
+    assert one["scenario"]["exposure"] == pytest.approx(0.02)
+    assert one["common_reference"]["scenario"]["frequencies"] == pytest.approx([0.2, 0.8, 0])
+
+
+def test_selected_summary_preserves_missing_evidence_and_cancellation():
+    report = load_paired_reach(MISSING)
+    summary = paired_selection_summary(report, [0, 1])
+    assert not summary["common_reference"]["complete"]
+    assert summary["common_reference"]["matched_exposure"] == pytest.approx(0.01)
+    assert paired_selection_summary(report, [])["baseline"]["frequencies"] is None
+    with pytest.raises(ValueError, match="Invalid selected row"):
+        paired_selection_summary(report, [True])
+    with pytest.raises(InterruptedError):
+        paired_selection_summary(report, [0], lambda: True)
+
+
+def test_dialog_summarizes_selected_rows_with_separate_denominators(qtbot):
+    dialog = PairedReachDialog(None)
+    qtbot.addWidget(dialog)
+    dialog.load(str(BASELINE))
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    assert dialog.proxy is not None
+    dialog.table.selectionModel().select(
+        dialog.proxy.index(0, 0), QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+    )
+    dialog.summarize_selected()
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    text = dialog.selection_summary.text()
+    assert "Selected rows · 1 decisions" in text
+    assert "each study uses its own exposure" in text
+    assert "Common reference baseline" in text
+    dialog.table.clearSelection()
+    assert not dialog.selection_summary.text()
 
 
 def test_common_reference_matches_upstream_with_distinct_weights_and_evs():

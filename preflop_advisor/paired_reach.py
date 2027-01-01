@@ -12,7 +12,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .reach_report import MAX_BYTES, _cards, _is_finite_number, _number, _read_report_bytes, _same_mass, _validate_ev
+from .reach_report import (
+    MAX_BYTES,
+    _cards,
+    _is_finite_number,
+    _number,
+    _read_report_bytes,
+    _same_mass,
+    _validate_ev,
+    _weighted_ev,
+)
 
 SCHEMA = "pe-paired-reach/v1"
 WEIGHT = "board chance * conditional decision reach * exact bet probability"
@@ -57,6 +66,109 @@ def _report_digest(path: Path, cancelled: Callable[[], bool]) -> str | None:
     if cancelled():
         raise InterruptedError()
     return digest.hexdigest()
+
+
+def paired_selection_summary(
+    report: PairedReachReport, indices: list[int], cancelled: Callable[[], bool] = lambda: False
+) -> dict[str, Any]:
+    """Summarize selected decisions using each study's own exposure."""
+    rows = []
+    seen: set[int] = set()
+    for index in indices:
+        if cancelled():
+            raise InterruptedError()
+        if type(index) is not int or not 0 <= index < len(report.rows):
+            raise ValueError("Invalid selected row.")
+        if index not in seen:
+            rows.append(report.rows[index])
+            seen.add(index)
+    result = {
+        "scope": "selected_rows",
+        "rows": len(rows),
+        "baseline": _selection_study(rows, "baseline", cancelled),
+        "scenario": _selection_study(rows, "scenario", cancelled),
+    }
+    common = report.document.get("common_reference")
+    if common is not None:
+        result["common_reference"] = _selection_common(rows, common["reference"], cancelled)
+    return result
+
+
+def _common_row(row: dict[str, Any], reference: str) -> tuple[float | None, dict[str, Any] | None]:
+    ref = row.get(reference)
+    if ref is None:
+        return None, None
+    weight = ref["chance"] * ref["reach"] * ref["bet_probability"]
+    if any(row.get(name) is None or row[name].get("frequencies") is None for name in ("baseline", "scenario")):
+        return weight, None
+    weights = {key: ref[key] for key in ("chance", "reach", "bet_probability")}
+    return weight, {name: row[name] | weights for name in ("baseline", "scenario")}
+
+
+def _selection_common(rows: list[dict[str, Any]], reference: str, cancelled: Callable[[], bool]) -> dict[str, Any]:
+    reference_weights = []
+    matched = []
+    complete = True
+    for row in rows:
+        if cancelled():
+            raise InterruptedError()
+        weight, pair = _common_row(row, reference)
+        if weight is None:
+            complete = False
+        else:
+            reference_weights.append(weight)
+            if pair is not None:
+                matched.append(pair)
+            elif weight > 0:
+                complete = False
+    return {
+        "reference": reference,
+        "reference_exposure": math.fsum(reference_weights),
+        "matched_exposure": math.fsum(
+            row["baseline"]["chance"] * row["baseline"]["reach"] * row["baseline"]["bet_probability"] for row in matched
+        ),
+        "complete": complete,
+        "baseline": _selection_study(matched, "baseline", cancelled),
+        "scenario": _selection_study(matched, "scenario", cancelled),
+    }
+
+
+def _selection_policy(
+    policies: list[tuple[dict[str, Any], float]], mass: float, cancelled: Callable[[], bool]
+) -> tuple[list[float] | None, list[float] | None, float]:
+    if not mass:
+        return None, None, 0.0
+    count = len(policies[0][0]["frequencies"])
+    frequencies = [
+        math.fsum(weight / mass * value["frequencies"][i] for value, weight in policies) for i in range(count)
+    ]
+    priced = [{"exposure": weight, "ev": value["ev"]} for value, weight in policies if value.get("ev") is not None]
+    ev_mass = math.fsum(row["exposure"] for row in priced)
+    evs = [_weighted_ev(priced, i, ev_mass, cancelled) for i in range(count)] if ev_mass else None
+    return frequencies, evs, ev_mass
+
+
+def _selection_study(rows: list[dict[str, Any]], study: str, cancelled: Callable[[], bool]) -> dict[str, Any]:
+    evidence = []
+    for row in rows:
+        if cancelled():
+            raise InterruptedError()
+        value = row.get(study)
+        if value is not None:
+            weight = value["chance"] * value["reach"] * value["bet_probability"]
+            evidence.append((value, weight))
+    exposure = math.fsum(weight for _, weight in evidence)
+    policies = [(value, weight) for value, weight in evidence if weight > 0 and value.get("frequencies") is not None]
+    policy_mass = math.fsum(weight for _, weight in policies)
+    frequencies, evs, ev_mass = _selection_policy(policies, policy_mass, cancelled)
+    return {
+        "exposure": exposure,
+        "policy_exposure": policy_mass,
+        "ev_exposure": ev_mass,
+        "ev_coverage_of_policy": ev_mass / policy_mass if policy_mass else None,
+        "frequencies": frequencies,
+        "conditional_action_ev": evs,
+    }
 
 
 def paired_policy_deltas(row: dict[str, Any]) -> tuple[float, ...] | None:

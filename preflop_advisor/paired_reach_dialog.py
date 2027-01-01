@@ -33,7 +33,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .paired_reach import PairedReachReport, load_paired_reach, paired_policy_deltas, paired_policy_distance
+from .paired_reach import (
+    PairedReachReport,
+    load_paired_reach,
+    paired_policy_deltas,
+    paired_policy_distance,
+    paired_selection_summary,
+)
 from .reach_report import board_changes
 from .reach_report_dialog import _board, _line
 from .strategy_generation import require_output_outside_publications
@@ -256,6 +262,7 @@ def write_paired_selection(
         "certified": False,
         "assumptions": {k: v for k, v in report.document.items() if k != "rows"},
         "rows": _selected_rows(report, indices, cancelled),
+        "selected_summary": paired_selection_summary(report, indices, cancelled),
     }
     temporary = _write_selection_file(result, destination, cancelled)
     try:
@@ -310,6 +317,54 @@ class PairedJob(QThread):
             self.failed.emit(str(error))
 
 
+class PairedSummaryJob(PairedJob):
+    summarized = Signal(object)
+
+    def run(self) -> None:
+        try:
+            if self.report is None:
+                return
+            _verify_source(self.report, self.isInterruptionRequested)
+            summary = paired_selection_summary(self.report, self.indices, self.isInterruptionRequested)
+            _verify_source(self.report, self.isInterruptionRequested)
+            if not self.isInterruptionRequested():
+                self.summarized.emit(summary)
+        except InterruptedError:
+            pass
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+            self.failed.emit(str(error))
+
+
+def _selection_summary_text(summary: dict[str, Any], unit: str) -> str:
+    lines = [f"Selected rows · {summary['rows']} decisions · each study uses its own exposure"]
+    lines.extend(_selection_study_text(name.title(), summary[name], unit) for name in ("baseline", "scenario"))
+    common = summary.get("common_reference")
+    if common is not None:
+        scope = "complete" if common["complete"] else "matched subset"
+        lines.append(
+            f"Common reference {common['reference']} · {scope} · "
+            f"matched {common['matched_exposure']:.6g} / {common['reference_exposure']:.6g}"
+        )
+        lines.extend(
+            _selection_study_text(f"{name.title()} at common exposure", common[name], unit)
+            for name in ("baseline", "scenario")
+        )
+    return "\n".join(lines)
+
+
+def _selection_study_text(name: str, study: dict[str, Any], unit: str) -> str:
+    frequencies = study["frequencies"]
+    evs = study["conditional_action_ev"]
+    coverage = study["ev_coverage_of_policy"]
+    policy_text = "Unavailable" if frequencies is None else " / ".join(f"{p:.1%}" for p in frequencies)
+    ev_text = "Unavailable" if evs is None else " / ".join(f"{ev:.6g} {unit}" for ev in evs)
+    coverage_text = "Unknown" if coverage is None else f"{coverage:.1%}"
+    return (
+        f"{name} · exposure {study['exposure']:.6g} · policy exposure {study['policy_exposure']:.6g} · "
+        f"frequencies {policy_text}\nConditional EVs {ev_text} · EV coverage of policy {coverage_text}"
+    )
+
+
 def _summary(name: str, study: dict[str, Any]) -> str:
     frequencies = study["frequencies"]
     values = "Unavailable" if frequencies is None else " / ".join(f"{p:.1%}" for p in frequencies)
@@ -361,6 +416,8 @@ class PairedReachDialog(QDialog):
         self.previous_filters: tuple[int, str, int, int] | None = None
         self.focused_index: int | None = None
         self._inspect_target: tuple[PairedReachReport, int] | None = None
+
+        self._summary_indices: list[int] | None = None
         layout = QVBoxLayout(self)
         buttons = QHBoxLayout()
         self.open_button = QPushButton("Open paired report…")
@@ -374,12 +431,18 @@ class PairedReachDialog(QDialog):
         self.inspect = QPushButton("Inspect selected…")
         self.inspect.setEnabled(False)
         self.inspect.clicked.connect(self.inspect_selected)
-        for button in (self.open_button, self.cancel, self.inspect, self.export):
+        self.summarize = QPushButton("Summarize selected…")
+        self.summarize.setEnabled(False)
+        self.summarize.clicked.connect(self.summarize_selected)
+        for button in (self.open_button, self.cancel, self.inspect, self.summarize, self.export):
             buttons.addWidget(button)
         layout.addLayout(buttons)
         self.summary = QLabel("No report loaded.")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
+        self.selection_summary = QLabel("")
+        self.selection_summary.setWordWrap(True)
+        layout.addWidget(self.selection_summary)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter board, actor, line or lock status")
         self.search.textChanged.connect(self.filter_changed)
@@ -448,6 +511,8 @@ class PairedReachDialog(QDialog):
         self.focus.setEnabled(False)
         self.back.setEnabled(False)
         self.export.setEnabled(False)
+        self.summarize.setEnabled(False)
+        self.selection_summary.clear()
         self.summary.setText("Validating report…")
         self.detail.clear()
         self.start_job(PairedJob(self, path, expected_sha256=expected_sha256))
@@ -457,6 +522,8 @@ class PairedReachDialog(QDialog):
         self.open_button.setEnabled(False)
         self.export.setEnabled(False)
         self.inspect.setEnabled(False)
+
+        self.summarize.setEnabled(False)
         self.cancel.setEnabled(True)
         job.loaded.connect(self.loaded)
         job.failed.connect(self.failed)
@@ -490,6 +557,8 @@ class PairedReachDialog(QDialog):
 
     def selection_changed(self, *_: Any) -> None:
         indices = self.selected_indices()
+        self.selection_summary.clear()
+        self.summarize.setEnabled(bool(indices) and self.job is None)
         self.export.setEnabled(bool(indices) and self.job is None)
         self.inspect.setEnabled(len(indices) == 1 and self.job is None)
         self.focus.setEnabled(len(indices) == 1 and self.family is None and self.job is None)
@@ -605,6 +674,23 @@ class PairedReachDialog(QDialog):
             dialog.exec()
             self.table.setFocus()
 
+    def summarize_selected(self) -> None:
+        indices = self.selected_indices()
+        if self.report is None or not indices or self.job is not None:
+            return
+        self._summary_indices = indices
+        self.selection_summary.setText("Calculating selected evidence…")
+        job = PairedSummaryJob(self, "", self.report, indices)
+        job.summarized.connect(self.summary_ready)
+        self.start_job(job)
+        self.summarize.setEnabled(False)
+
+    def summary_ready(self, summary: dict[str, Any]) -> None:
+        if self.job is None or self.job.isInterruptionRequested() or self.report is None:
+            return
+        if self._summary_indices == self.selected_indices():
+            self.selection_summary.setText(_selection_summary_text(summary, self.report.document["utility"]))
+
     def failed(self, reason: str) -> None:
         self.status.setText(reason)
         if self.report is None:
@@ -628,6 +714,11 @@ class PairedReachDialog(QDialog):
         self.export.setEnabled(bool(self.selected_indices()))
         self.inspect.setEnabled(len(self.selected_indices()) == 1)
         self._inspect_target = None
+
+        self.summarize.setEnabled(bool(self.selected_indices()))
+        if self.selection_summary.text() == "Calculating selected evidence…":
+            self.selection_summary.clear()
+        self._summary_indices = None
 
     def reject(self) -> None:
         if self.job:
