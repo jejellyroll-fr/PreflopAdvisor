@@ -207,21 +207,25 @@ def _pin_verified_generation(
     )
 
 
-def publication_seats_valid(context: Mapping[str, Any]) -> bool:
-    """Validate distinct positions in preflop acting order, treating BU and BTN as aliases."""
-    seats = context.get("seat_order")
+def _seats_in_acting_order(seats: list[str] | tuple[str, ...]) -> bool:
+    """Compare positions using a shared index for the button aliases."""
     order = ("UTG", "UTG1", "UTG2", "UTG3", "MP", "HJ", "CO", "BTN", "SB", "BB")
     positions = {seat: index for index, seat in enumerate(order)}
     positions["BU"] = positions["BTN"]
-    if (
-        not isinstance(seats, (list, tuple))
-        or not 2 <= len(seats) <= 9
-        or not all(isinstance(seat, str) and seat in positions for seat in seats)
-        or tuple(seats[-2:]) != ("SB", "BB")
-    ):
+    if not all(isinstance(seat, str) and seat in positions for seat in seats):
+        return False
+    if tuple(seats[-2:]) != ("SB", "BB"):
         return False
     indices = [positions[seat] for seat in seats]
-    if any(first >= second for first, second in pairwise(indices)):
+    return all(first < second for first, second in pairwise(indices))
+
+
+def publication_seats_valid(context: Mapping[str, Any]) -> bool:
+    """Validate distinct positions in preflop acting order, treating BU and BTN as aliases."""
+    seats = context.get("seat_order")
+    if not isinstance(seats, (list, tuple)) or not 2 <= len(seats) <= 9:
+        return False
+    if not _seats_in_acting_order(seats):
         return False
     count = context.get("seats", len(seats))
     return type(count) is int and count == len(seats)
