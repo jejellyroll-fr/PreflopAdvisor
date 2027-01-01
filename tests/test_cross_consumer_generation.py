@@ -19,7 +19,14 @@ from preflop_advisor.trainer_panel import TrainerPanel
 
 from .conftest import REFERENCE_HAND
 from .publication_fixtures import CONTEXT, PROVENANCE, declaration, publish, setup_source
+from .reference_publication_fixture import REFERENCE_RAKE
 from .test_hand_review import act, hand_of, matcher_over
+
+
+def publish_with_rake(source, repository):
+    context = CONTEXT | {"rake": REFERENCE_RAKE}
+    completion = declaration(source) | {"context_id": _context_id(context)}
+    return publish_generation(source, repository, context=context, provenance=PROVENANCE, completion=completion)
 
 
 @pytest.mark.parametrize("database", ["yes", "no"])
@@ -73,7 +80,7 @@ def test_reference_rejects_changed_published_action_before_replacing_output(
 def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_configs, database, eviction):
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
-    publish(source, repository, declaration(source))
+    publish_with_rake(source, repository)
     tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
     configs = dict(tree_configs) | {"usedatabase": database}
     pinned_tree, generation = pin_monker_tree(tree)
@@ -115,7 +122,7 @@ def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_conf
         yield first
         (source / "0.rng").write_text("(3K)(4A)\n0.6;-100\n", encoding="utf-8")
         (source / "2.rng").write_text("(3K)(4A)\n0.4;1500\n", encoding="utf-8")
-        publish(source, repository, declaration(source))
+        publish_with_rake(source, repository)
         if eviction == "clear":
             sqlite_store.clear_stores()
         else:
@@ -218,6 +225,10 @@ def test_study_restart_restores_only_the_matching_publication(tmp_path, tree_con
         (source / "0.rng").write_text("(3K)(4A)\n0.6;-100\n", encoding="utf-8")
         (source / "2.rng").write_text("(3K)(4A)\n0.4;1500\n", encoding="utf-8")
         publish(source, repository, declaration(source))
+        restored.start_study()
+        assert restored.study_progress is None
+        assert "different generation" in restored.study_status_label.text()
+        restored.study_seed.setValue(124)
         restored.start_study()
         assert restored.study_key != key
         assert restored.study_progress is not None

@@ -1,0 +1,261 @@
+{
+  "baseline": {
+    "averaging": "own-reach",
+    "game": "plo4-high-hu",
+    "generation": "baseline",
+    "rows": [
+      {
+        "bet_probability": 1,
+        "chance": 0.2,
+        "frequencies": [
+          0.4,
+          0.6,
+          0
+        ],
+        "key": {
+          "actions": [
+            "fold",
+            "call",
+            "raise:pot"
+          ],
+          "actor": 0,
+          "board": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "prefix": [
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "bet:pot"
+            ]
+          ]
+        },
+        "lock": "none",
+        "reach": 0.5
+      },
+      {
+        "bet_probability": 1,
+        "chance": 0.8,
+        "frequencies": [
+          0.9,
+          0.09999999999999998,
+          0
+        ],
+        "key": {
+          "actions": [
+            "fold",
+            "call",
+            "raise:pot"
+          ],
+          "actor": 0,
+          "board": [
+            0,
+            1,
+            2,
+            3,
+            5
+          ],
+          "prefix": [
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "bet:pot"
+            ]
+          ]
+        },
+        "lock": "none",
+        "reach": 0.5
+      }
+    ],
+    "tree": "synthetic-river-tree",
+    "utility": "bb"
+  },
+  "scenario": {
+    "averaging": "own-reach",
+    "game": "plo4-high-hu",
+    "generation": "locked",
+    "rows": [
+      {
+        "bet_probability": 1,
+        "chance": 0.2,
+        "frequencies": [
+          0.4,
+          0.6,
+          0
+        ],
+        "key": {
+          "actions": [
+            "fold",
+            "call",
+            "raise:pot"
+          ],
+          "actor": 0,
+          "board": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "prefix": [
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "check"
+            ],
+            [
+              0,
+              "check"
+            ],
+            [
+              1,
+              "bet:pot"
+            ]
+          ]
+        },
+        "lock": "enforced",
+        "reach": 0.5
+      }
+    ],
+    "tree": "synthetic-river-tree",
+    "utility": "bb"
+  },
+  "schema": "pe-paired-input/v1",
+  "selection": [
+    {
+      "actions": [
+        "fold",
+        "call",
+        "raise:pot"
+      ],
+      "actor": 0,
+      "board": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "prefix": [
+        [
+          0,
+          "check"
+        ],
+        [
+          1,
+          "check"
+        ],
+        [
+          0,
+          "check"
+        ],
+        [
+          1,
+          "check"
+        ],
+        [
+          0,
+          "check"
+        ],
+        [
+          1,
+          "bet:pot"
+        ]
+      ]
+    },
+    {
+      "actions": [
+        "fold",
+        "call",
+        "raise:pot"
+      ],
+      "actor": 0,
+      "board": [
+        0,
+        1,
+        2,
+        3,
+        5
+      ],
+      "prefix": [
+        [
+          0,
+          "check"
+        ],
+        [
+          1,
+          "check"
+        ],
+        [
+          0,
+          "check"
+        ],
+        [
+          1,
+          "check"
+        ],
+        [
+          0,
+          "check"
+        ],
+        [
+          1,
+          "bet:pot"
+        ]
+      ]
+    }
+  ]
+}

@@ -41,6 +41,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby
+from threading import local
 from typing import Any
 
 from .csv_format import (
@@ -64,8 +65,8 @@ logger = logging.getLogger(__name__)
 #: The index of a CSV simulation, written beside the tables it indexes.
 DB_NAME = "preflop-csv.db"
 #: Bumped when the schema or the ingestion changes in a way that invalidates an earlier
-#: index. Version 2 retains the original hand identity for completeness checks.
-SCHEMA_VERSION = "2"
+#: index. Version 3 retains rejected rows and reads explicit percentages correctly.
+SCHEMA_VERSION = "4"
 #: What a Monker export counts a big blind in, when the tree entry does not say. The CSV
 #: reader shares it: nothing about a table declares its chips, and converting a column of big
 #: blinds needs one number.
@@ -107,6 +108,14 @@ CREATE TABLE IF NOT EXISTS problems (
     message TEXT NOT NULL,
     fatal   INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS rejected_rows (
+    node TEXT,
+    hand TEXT,
+    file TEXT NOT NULL,
+    line INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rejected_node ON rejected_rows(node);
 
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
@@ -436,6 +445,11 @@ class CsvIndex:
             "INSERT INTO problems(file, line, message, fatal) VALUES (?, ?, ?, ?)",
             (problem.file, problem.line, problem.message, int(problem.fatal)),
         )
+        if problem.line > 0:
+            connection.execute(
+                "INSERT INTO rejected_rows(node, hand, file, line) VALUES (?, ?, ?, ?)",
+                (problem.node, hand_key_of(problem.hand) if problem.hand else None, problem.file, problem.line),
+            )
 
     def _write(self, connection: sqlite3.Connection, rows: Iterable[CsvRow]) -> None:
         """Write accepted rows, naming each node once and numbering the actions within it."""
@@ -575,12 +589,22 @@ class CsvIndex:
                 frequency=float(row["frequency"]),
                 ev=None if row["ev"] is None else float(row["ev"]),
                 economic_refusal=refusal or None,
+                source_issue=refusal or None,
             )
             for row in rows
         )
 
     def _hand_distribution_issue(self, node_id: int, hand: str) -> str:
         """Check each source hand before averaging it into a canonical hand class."""
+        # A rejected row may be the only evidence of a legal action at this node.
+        # Refuse the node even if the remaining rows happen to sum to one.
+        rejected = self.connection.execute(
+            "SELECT file, line FROM rejected_rows WHERE node IS NULL OR "
+            "node = (SELECT hero || ':' || path FROM nodes WHERE id = ?) LIMIT 1",
+            (node_id,),
+        ).fetchone()
+        if rejected is not None:
+            return f"csv_source_row_unreadable:{rejected['file']}:{rejected['line']}"
         expected = self.action_names(node_id)
         rows = self.connection.execute(
             "SELECT raw_hand, action, frequency FROM strategies WHERE node_id = ? AND hand = ? "
@@ -593,6 +617,16 @@ class CsvIndex:
             if issue:
                 return f"csv_source_hand_{issue}"
         return ""
+
+    def rejected_hand_issue(self, node_id: int, hand: str) -> str:
+        """Identify rejected evidence for a hand with no accepted rows."""
+        row = self.connection.execute(
+            "SELECT file, line FROM rejected_rows WHERE "
+            "(node IS NULL OR node = (SELECT hero || ':' || path FROM nodes WHERE id = ?)) "
+            "AND (hand IS NULL OR hand = ?) LIMIT 1",
+            (node_id, hand),
+        ).fetchone()
+        return f"csv_source_row_unreadable:{row['file']}:{row['line']}" if row else ""
 
     def hands_at(self, node_id: int) -> list[str]:
         """The hand keys this node holds, sorted."""
@@ -624,6 +658,7 @@ class CsvStrategyProvider:
         self.chips_per_bb = chips_per_bb_of(settings)
         self.index = CsvIndex(folder, _declared_columns(tree_infos), self.chips_per_bb, _ev_unit(settings))
         self.report = self.index.ready()
+        self._diagnostics = local()
         self._config_seats(settings, int(tree_infos.get("plrs", 0) or 0))
         self._index_seats()
 
@@ -740,11 +775,21 @@ class CsvStrategyProvider:
 
     def strategy(self, node: Node, hand: str) -> tuple[StrategyResult, ...]:
         """The node's whole strategy for one hand: every action, and what each is worth."""
+        self._diagnostics.issue = None
         resolved = self.resolve(node)
         node_id = None if resolved is None else self._node_id(resolved)
         if node_id is None:
             return EMPTY_NODE
-        return self.index.strategy(node_id, hand_key_of(hand))
+        key = hand_key_of(hand)
+        results = self.index.strategy(node_id, key)
+        if not results:
+            self._diagnostics.issue = self.index.rejected_hand_issue(node_id, key) or None
+        return results
+
+    @property
+    def last_diagnostic(self) -> str | None:
+        """Return the latest refusal on this thread, including entirely rejected hands."""
+        return getattr(self._diagnostics, "issue", None)
 
     def legal_actions(self, node: Node) -> tuple[str, ...]:
         """Every action the export declares at this node, regardless of one hand's rows."""

@@ -11,8 +11,9 @@ where required, conditional reach and weighted totals. Independent jobs retain
 their individual tree and generation identities. A source change requires
 reindexing before reopening a saved report.
 
-Loading is limited to 128 MiB. Cancellation is checked between 1 MiB reads
-and during row validation. The JSON decoding step runs as one operation.
+Loading is limited to 128 MiB. Cancellation is checked between 1 MiB reads,
+during row and coverage validation, and while calculating the initial summary.
+The JSON decoding step runs as one operation.
 
 The table displays action IDs and frequencies, conditional reach, exposure,
 declared sampling status, conditional EVs and the source utility. Missing EVs
@@ -45,6 +46,8 @@ selections have no frequency or EV estimate. The report is
 descriptive. It cannot establish a full continuation or enable economic grading
 or training without an independently eligible provider. Missing EVs remain
 unavailable.
+Cancellation is checked while selecting and summarizing rows as well as while
+writing the export. A cancelled export leaves the destination unchanged.
 
 The synthetic golden fixture in `tests/fixtures/poker-eval/reach` was produced
 from `research/runout_strategy_reports/example.json` at poker-eval commit

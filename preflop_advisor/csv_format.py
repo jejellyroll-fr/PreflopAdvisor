@@ -32,6 +32,7 @@ back. :func:`parse_action` produces them, :func:`action_size` gives back what th
 from __future__ import annotations
 
 import logging
+import math
 import re
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
@@ -198,20 +199,23 @@ def detect_columns(header: Sequence[str]) -> ColumnMapping:
 def parse_frequency(text: Any) -> float:
     """A share of one, from what a table wrote.
 
-    ``0.5``, ``50``, ``50%`` and ``.5`` are one value. A number larger than one is read as a
-    percentage, which is what makes a column of ``50;30;20`` readable without a declaration
-    -- and what makes ``1.5`` an error rather than a share of one and a half.
+    ``0.5``, ``50``, ``50%`` and ``.5`` are one value. An explicit percent sign
+    always selects percentage units. Without it, numbers above one are read as
+    percentages, allowing columns such as ``50;30;20``.
 
     :raises ValueError: on a value that is not a number, or not between zero and one.
     """
-    raw = str(text).strip().rstrip("%")
+    raw = str(text).strip()
+    percent = raw.endswith("%")
+    if percent:
+        raw = raw[:-1].strip()
     if raw.lower() in BLANKS:
         raise ValueError("no frequency")
     try:
         share = float(raw)
     except (TypeError, ValueError) as error:
         raise ValueError(f"{text!r} is not a frequency") from error
-    if share > 1.0:
+    if percent or share > 1.0:
         share /= 100.0
     if not 0.0 <= share <= 1.0:
         raise ValueError(f"{share:g} is not a share of one")
@@ -238,7 +242,9 @@ def parse_ev(text: Any, chips_per_bb: float = 1.0, unit: str = "auto", header: s
         raise ValueError(f"{text!r} is not an EV") from error
     resolved = _unit_of(header) if unit == "auto" else unit
     if resolved == "bb":
-        return value * chips_per_bb
+        value *= chips_per_bb
+    if not math.isfinite(value):
+        raise ValueError(f"{text!r} is not a finite EV")
     return value
 
 
@@ -466,6 +472,9 @@ class RowProblem:
     #: reported rather than refused by default: one unreadable line of a hundred thousand is
     #: a row to look at, not a reason to read none of them.
     fatal: bool = False
+    #: The affected node, when the row identifies one reliably.
+    node: str | None = None
+    hand: str | None = None
 
     def __str__(self) -> str:
         return f"{self.file}:{self.line}: {self.message}"
@@ -537,7 +546,16 @@ def read_rows(
         try:
             parsed = _read_row(row, mapping, chips_per_bb, ev_unit)
         except ValueError as error:
-            problems.append(RowProblem(file=file, line=line, message=str(error), fatal=strict))
+            problems.append(
+                RowProblem(
+                    file=file,
+                    line=line,
+                    message=str(error),
+                    fatal=strict,
+                    node=_problem_node(row, mapping),
+                    hand=str(cell_of(row, mapping, "hand") or "").strip() or None,
+                )
+            )
             continue
         accepted.append(parsed)
         totals[(parsed.identity, parsed.hand)] = totals.get((parsed.identity, parsed.hand), 0.0) + parsed.frequency
@@ -556,6 +574,21 @@ def read_rows(
                 )
             )
     return accepted, problems
+
+
+def _problem_node(row: Mapping[str, Any], mapping: ColumnMapping) -> str | None:
+    """Identify the affected node even when another field in the row is invalid."""
+    hero = str(cell_of(row, mapping, "hero") or "").strip()
+    if not hero:
+        return None
+    try:
+        path = canonical_path(parse_line(cell_of(row, mapping, "line"), hero))
+    except ValueError:
+        return None
+    if path and path[-1][0] == hero:
+        return None
+    line = ";".join(f"{seat} {action}" for seat, action in path)
+    return f"{hero}:{line}"
 
 
 def _read_row(

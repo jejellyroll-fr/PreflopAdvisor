@@ -9,7 +9,7 @@ import os
 import re
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -18,7 +18,7 @@ from .hand_review import NodeMatcher, ReviewedDecision, generations_of
 from .monker_provider import MonkerRangeProvider
 from .scoring import distribution_issue
 from .simulation_catalog import EXACT, Rake, _provider_action_kind, raise_to_bb
-from .strategy import StrategyProvider
+from .strategy import StrategyProvider, publication_context_mismatch
 from .strategy_generation import GenerationError, PinnedGeneration, require_output_outside_publications
 
 
@@ -40,6 +40,7 @@ class ReferenceSnapshot:
     rows: tuple[dict[str, Any], ...]
     generations: tuple[PinnedGeneration, ...]
     action_files: tuple[tuple[PinnedGeneration, tuple[str, ...]], ...] = ()
+    source_paths: tuple[Path, ...] = field(default=(), repr=False, compare=False)
 
     def check_available(self) -> None:
         for generation in self.generations:
@@ -74,6 +75,7 @@ def reference_snapshot(
     matcher: NodeMatcher,
     *,
     source_hand_ids: Mapping[tuple[str, int], int | str] | None = None,
+    source_paths: Sequence[Path] = (),
     cancelled: Callable[[], bool] | None = None,
 ) -> ReferenceSnapshot:
     def check_cancelled() -> None:
@@ -102,8 +104,13 @@ def reference_snapshot(
                 names = provider.publication_action_files(entry.match.node)
                 action_files[(pinned.identity, names)] = pinned
     check_cancelled()
+    protected = tuple(dict.fromkeys(path for source in source_paths for path in (source.absolute(), source.resolve())))
     snapshot = ReferenceSnapshot(
-        digest, tuple(rows), generations, tuple((generation, names) for (_, names), generation in action_files.items())
+        digest,
+        tuple(rows),
+        generations,
+        action_files=tuple((generation, names) for (_, names), generation in action_files.items()),
+        source_paths=protected,
     )
     snapshot.check_available()
     check_cancelled()
@@ -194,7 +201,9 @@ def _reference_evidence(
     reason = _exclusion_reason(comparison, pinned, entry, legal)
     if reason:
         return reason, None, []
-    rake = _verified_rake(entry, matcher)
+    if not _publication_context_matches(pinned, provider):
+        return "publication_context_mismatch", None, []
+    rake = _verified_rake(entry, matcher, pinned)
     if rake is None:
         return "rake_unverified", None, []
     descriptors = _action_descriptors(entry, provider)
@@ -203,8 +212,19 @@ def _reference_evidence(
     return "", rake, descriptors
 
 
-def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher) -> Rake | None:
-    """Require a known, matching rake before exporting a frequency as exact."""
+def _publication_context_matches(pinned: PinnedGeneration | None, provider: StrategyProvider | None) -> bool:
+    return (
+        pinned is not None
+        and provider is not None
+        and not publication_context_mismatch(pinned.declared_context, provider.metadata())
+    )
+
+
+def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher, pinned: PinnedGeneration | None) -> Rake | None:
+    """Require agreement between the publication, catalog and observed rake."""
+    publication_rake = _declared_rake(pinned)
+    if publication_rake is None:
+        return None
     catalog_entry = matcher.catalog.entry(entry.match.simulation)
     if catalog_entry is None:
         return None
@@ -213,9 +233,30 @@ def _verified_rake(entry: ReviewedDecision, matcher: NodeMatcher) -> Rake | None
     observed = Rake(hand.rake_percent, hand.rake_cap, hand.rake_cap_unit, hand.rake_profile).resolved(
         matcher.catalog.profiles
     )
-    if not _matching_rakes(source, observed):
+    if not _matching_rakes(source, publication_rake) or not _matching_rakes(source, observed):
         return None
     return source
+
+
+def _declared_rake(pinned: PinnedGeneration | None) -> Rake | None:
+    declared = pinned.declared_context.get("rake") if pinned else None
+    if not isinstance(declared, Mapping):
+        return None
+    percent, cap, unit = declared.get("percent"), declared.get("cap"), declared.get("cap_unit")
+    if (
+        not isinstance(percent, (int, float))
+        or isinstance(percent, bool)
+        or not isinstance(cap, (int, float))
+        or isinstance(cap, bool)
+        or not isinstance(unit, str)
+    ):
+        return None
+    if not unit.strip():
+        return None
+    try:
+        return Rake(float(percent), float(cap), unit)
+    except (ValueError, OverflowError):
+        return None
 
 
 def _matching_rakes(source: Rake, observed: Rake) -> bool:
@@ -320,7 +361,7 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
     snapshot.check_available()
     check_cancelled()
     destination = Path(path)
-    require_output_outside_publications(destination)
+    _check_reference_destination(snapshot, destination)
     fd, temporary = tempfile.mkstemp(prefix=".frequency-reference-", dir=destination.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
@@ -333,7 +374,15 @@ def write_reference(snapshot: ReferenceSnapshot, path: str | Path, cancelled: Ca
         check_cancelled()
         snapshot.check_available()
         check_cancelled()
-        require_output_outside_publications(destination)
+        _check_reference_destination(snapshot, destination)
         os.replace(temporary, destination)
     finally:
         Path(temporary).unlink(missing_ok=True)
+
+
+def _check_reference_destination(snapshot: ReferenceSnapshot, destination: Path) -> None:
+    require_output_outside_publications(destination)
+    resolved = destination.resolve()
+    for source in snapshot.source_paths:
+        if resolved == source.resolve() or (destination.exists() and source.exists() and destination.samefile(source)):
+            raise ValueError("Choose a destination other than the FPDB opportunity export or manifest")
