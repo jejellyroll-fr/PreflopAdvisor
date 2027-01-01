@@ -11,10 +11,18 @@ from preflop_advisor import sqlite_store
 from preflop_advisor.hand_review import review
 from preflop_advisor.history import TrainingHistory
 from preflop_advisor.practice_study import StudyAssignment, StudyCandidate, StudyProgress
+from preflop_advisor.published_explorer import published_explorer
 from preflop_advisor.reference_export import reference_snapshot, write_reference
+from preflop_advisor.saved_analysis_catalog import saved_from_publication
 from preflop_advisor.simulation_catalog import Rake
 from preflop_advisor.strategy import node_for, provider_for
-from preflop_advisor.strategy_generation import GenerationError, _context_id, pin_monker_tree, publish_generation
+from preflop_advisor.strategy_generation import (
+    GenerationError,
+    _context_id,
+    pin_monker_tree,
+    pin_saved_generation,
+    publish_generation,
+)
 from preflop_advisor.trainer_panel import TrainerPanel
 
 from .conftest import REFERENCE_HAND
@@ -81,10 +89,11 @@ def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_conf
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
     publish_with_rake(source, repository)
-    tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
     configs = dict(tree_configs) | {"usedatabase": database}
-    pinned_tree, generation = pin_monker_tree(tree)
-    assert generation is not None
+    selected = saved_from_publication(repository)
+    generation, manifest = pin_saved_generation(selected.path, selected.artifact_sha256)
+    explorer = published_explorer(generation, manifest, configs)
+    pinned_tree = explorer.tree
     provider = provider_for(pinned_tree, configs)
     matcher = matcher_over(provider)
     entry = matcher.catalog.entries[0]
@@ -145,9 +154,11 @@ def test_real_provider_keeps_one_generation_across_consumers(tmp_path, tree_conf
         assert snapshot.rows[0]["actions"] == snapshot.rows[1]["actions"]
         assert provider.strategy(node, REFERENCE_HAND) == original
         assert TrainerPanel.study_context_key(panel, 123, 10) == study_key
-        newer_tree, newer = pin_monker_tree(tree)
-        assert newer is not None and newer.identity != generation.identity
-        assert provider_for(newer_tree, configs).strategy(node, REFERENCE_HAND) != original
+        newer_entry = saved_from_publication(repository)
+        newer, newer_manifest = pin_saved_generation(newer_entry.path, newer_entry.artifact_sha256)
+        newer_explorer = published_explorer(newer, newer_manifest, configs)
+        assert newer.identity != generation.identity
+        assert provider_for(newer_explorer.tree, configs).strategy(node, REFERENCE_HAND) != original
         panel.study_generation = newer
         newer_key = TrainerPanel.study_context_key(panel, 123, 10)
         assert newer_key != study_key
