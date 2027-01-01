@@ -459,7 +459,7 @@ def _range_version(stat: os.stat_result) -> RangeVersion:
 def _range_versions(folder: str, ending: str) -> dict[str, RangeVersion]:
     with os.scandir(folder) as entries:
         return {
-            entry.name: _range_version(entry.stat())
+            entry.name: _range_version(os.stat(entry.path))
             for entry in entries
             if entry.name.endswith(ending) and entry.is_file()
         }

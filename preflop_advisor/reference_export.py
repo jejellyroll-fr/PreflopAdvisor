@@ -14,6 +14,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from .file_identity import read_is_current
 from .hand_review import NodeMatcher, ReviewedDecision, generations_of
 from .monker_provider import MonkerRangeProvider
 from .scoring import distribution_issue
@@ -54,8 +55,9 @@ class ReferenceSource:
 def _source_digest(path: Path, limit: int, cancelled: Callable[[], bool] | None) -> tuple[int, str, bool]:
     digest = hashlib.sha256()
     size = 0
+    path_before = path.stat()
     with path.open("rb") as source:
-        before = _source_version(os.fstat(source.fileno()))
+        before_stat = os.fstat(source.fileno())
         while True:
             if cancelled is not None and cancelled():
                 raise InterruptedError("frequency reference export cancelled")
@@ -66,12 +68,11 @@ def _source_digest(path: Path, limit: int, cancelled: Callable[[], bool] | None)
             if size > limit:
                 break
             digest.update(chunk)
-        after = _source_version(os.fstat(source.fileno()))
-    return size, digest.hexdigest(), before == after == _source_version(path.stat())
-
-
-def _source_version(stat: os.stat_result) -> tuple[int, int, int, int, int]:
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+        after_stat = os.fstat(source.fileno())
+    stable = size <= limit and read_is_current(
+        path, path_before, before_stat, after_stat, digest.hexdigest(), cancelled
+    )
+    return size, digest.hexdigest(), stable
 
 
 @dataclass(frozen=True)

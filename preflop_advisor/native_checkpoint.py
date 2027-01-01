@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+from .file_identity import read_is_current
+
 MAGIC = b"PECHKPT2"
 FOOTER = b"PEENDV2!"
 MAX_CHECKPOINT_BYTES = 8 * 1024**3
@@ -106,6 +108,7 @@ def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool]
     """
     location = Path(path).resolve()
     digest = hashlib.sha256()
+    path_before = location.stat()
     with location.open("rb") as source:
         before = os.fstat(source.fileno())
         if not HEADER.size + 16 <= before.st_size <= MAX_CHECKPOINT_BYTES:
@@ -119,7 +122,7 @@ def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool]
         after = os.fstat(source.fileno())
     if cancelled is not None and cancelled():
         raise InterruptedError("checkpoint inspection cancelled")
-    if _version(before) != _version(after) or _version(after) != _version(location.stat()):
+    if not read_is_current(location, path_before, before, after, digest.hexdigest(), cancelled):
         raise ValueError("Checkpoint changed during inspection")
     return CheckpointInspection(
         location,
@@ -131,5 +134,5 @@ def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool]
         game,
         tree,
         weighted,
-        _version(after),
+        _version(path_before),
     )
