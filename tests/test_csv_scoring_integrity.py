@@ -2,11 +2,14 @@
 
 import pytest
 
+from preflop_advisor import trainer_panel
+from preflop_advisor.analytics import StrategySurvey
 from preflop_advisor.csv_format import parse_frequency
+from preflop_advisor.node_explorer import NodeExplorer
 from preflop_advisor.sampler import difficulty
 from preflop_advisor.scoring import score_choice
 from preflop_advisor.strategy import Node
-from preflop_advisor.trainer import gradable, grade
+from preflop_advisor.trainer import Spot, gradable, grade
 from preflop_advisor.tree_reader import TreeReader
 
 from .test_csv_strategy import READER, provider_for, tree_of, write_table
@@ -158,6 +161,13 @@ def test_advisor_hides_refused_csv_distributions(tmp_path, bad):
     assert result.diagnostic and result.diagnostic.startswith("csv_source_")
     grid = reader.get_results()
     assert grid[1][0]["Diagnostic"] == result.diagnostic
+    explorer = NodeExplorer(reader.provider)
+    view = explorer.describe(NODE, HAND)
+    assert not view.gradable
+    assert all(action.frequency is None and action.ev_bb is None for action in view.actions)
+    assert any(result.diagnostic in note for note in view.notes)
+    reading = StrategySurvey(explorer).read(NODE)
+    assert not reading.graded and not reading.mix and reading.diagnostic
 
 
 def test_advisor_keeps_complete_csv_distributions_visible(tmp_path):
@@ -165,3 +175,16 @@ def test_advisor_keeps_complete_csv_distributions_visible(tmp_path):
     result = TreeReader(HAND, "SB", tree_of(tmp_path), READER).node_results([], "SB")
     assert len(result) == 2
     assert not result.diagnostic
+
+
+def test_trainer_does_not_deal_a_refused_csv_distribution(tmp_path, qtbot, output_configs, monkeypatch):
+    write_table(tmp_path, rows=[_row(HAND, "call", "60", "1"), _row(HAND, "fold", "20", "0")])
+    tree = tree_of(tmp_path)
+    panel = trainer_panel.TrainerPanel(lambda: tree, READER, output_configs)
+    qtbot.addWidget(panel)
+    panel.pinned_spot = Spot("SB first in", "SB", [])
+    monkeypatch.setattr(trainer_panel, "deal", lambda *_: HAND)
+    panel.next_hand()
+    assert panel.question is None
+    assert panel.session.hands == 0
+    assert "csv_source_" in panel.spot_label.text()
