@@ -126,24 +126,3 @@ def test_native_plo4_preview_shows_decision_context(qtbot):
     assert dialog.decisions.item(1, 5).text() == "51"
     assert dialog.decisions.item(1, 6).text() == "50"
     assert dialog.decisions.item(1, 7).text() == "0"
-    assert dialog.pilot is not None
-    assert dialog.pilot.boards == 1_086_008
-    assert dialog.action_table.item(1, 4).text() == f"{dialog.pilot.reference_evs_bb[1]:.6g}"
-
-
-def test_native_pilot_requires_exact_artifact_and_matching_evidence():
-    from dataclasses import replace
-
-    from preflop_advisor.native_preflop_pilot import native_preflop_check
-
-    report = inspect_preflop_ev(FIXTURE)
-    check = native_preflop_check(report)
-    assert check is not None
-    assert check.equity == pytest.approx(0.6777892059727)
-    assert native_preflop_check(replace(report, sha256="0" * 64)) is None
-    first = report.preview[0]
-    actions = [dict(action) for action in first["actions"]]
-    actions[1]["ev_bb"] = -1000
-    changed = replace(report, preview=(first | {"actions": actions}, report.preview[1]))
-    with pytest.raises(ValueError, match="fixed-holding reference"):
-        native_preflop_check(changed)

@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
 
-from .native_preflop_pilot import native_preflop_check
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
+from .preflop_ev_pilot import EQUITY, preflop_pilot_evidence
 
 
 class PreflopEVDialog(QDialog):
     def __init__(self, report: PreflopEVDiagnostics, parent: QWidget) -> None:
         super().__init__(parent)
         self.report = report
-        self.pilot = native_preflop_check(report)
+        self.pilot = preflop_pilot_evidence(report)
         self.setWindowTitle("Poker-eval preflop EV diagnostics")
         self.resize(960, 600)
         layout = QVBoxLayout(self)
@@ -30,15 +30,6 @@ class PreflopEVDialog(QDialog):
         )
         heading.setWordWrap(True)
         layout.addWidget(heading)
-        if self.pilot is not None:
-            evidence = QLabel(
-                f"Independent fixed-holding showdown · {self.pilot.boards:,} boards · "
-                f"Hero equity {self.pilot.equity:.4%}\n"
-                "Reference EVs assume the fixture's half-fold, half-call response to a shove. "
-                "This checks the fixed-holding example only."
-            )
-            evidence.setWordWrap(True)
-            layout.addWidget(evidence)
         layout.addWidget(QLabel(f"Showing {len(report.preview)} of {report.row_count} decisions"))
         self.decisions = QTableWidget(len(report.preview), 8, self)
         self.decisions.setHorizontalHeaderLabels(
@@ -48,7 +39,7 @@ class PreflopEVDialog(QDialog):
         self.decisions.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.decisions.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         for index, row in enumerate(report.preview):
-            values: tuple[str, ...] = (
+            values = (
                 row["hand"],
                 str(row["actor"]),
                 row.get("board") or "Preflop",
@@ -63,12 +54,15 @@ class PreflopEVDialog(QDialog):
         self.decisions.resizeColumnsToContents()
         layout.addWidget(self.decisions)
         headers = ["Action", "Probability", "EV (bb)", "Standard error (bb)"]
-        if self.pilot is not None:
+        if self.pilot:
             headers.append("Fixed-holding reference (bb)")
         self.action_table = QTableWidget(0, len(headers), self)
         self.action_table.setHorizontalHeaderLabels(headers)
         self.action_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         layout.addWidget(self.action_table)
+        self.pilot_label = QLabel(self.pilot.description if self.pilot else "No independent pilot evidence")
+        self.pilot_label.setWordWrap(True)
+        layout.addWidget(self.pilot_label)
         self.decisions.currentCellChanged.connect(self.show_actions)
         if report.preview:
             self.decisions.setCurrentCell(0, 0)
@@ -80,6 +74,14 @@ class PreflopEVDialog(QDialog):
         if not 0 <= row < len(self.report.preview):
             self.action_table.setRowCount(0)
             return
+        if self.pilot:
+            comparison = self.pilot.comparisons[row]
+            self.pilot_label.setText(
+                f"{self.pilot.description}\n{comparison.action}: reference {comparison.expected_bb:.4f} bb · "
+                f"estimate {comparison.observed_bb:.4f} bb · "
+                f"comparison tolerance {comparison.tolerance_bb:.4f} bb\n"
+                f"Hero equity {EQUITY:.4%} · reference assumes a half-fold, half-call response to the shove."
+            )
         actions = self.report.preview[row]["actions"]
         self.action_table.setRowCount(len(actions))
         for index, action in enumerate(actions):
@@ -90,8 +92,8 @@ class PreflopEVDialog(QDialog):
                 f"{ev:.6g}" if ev is not None else "Unavailable",
                 f"{error:.6g} ({action['samples']} samples)" if error is not None else "Unavailable",
             )
-            if self.pilot is not None:
-                reference = (-0.5 if row == 0 else -1.0) if index == 0 else self.pilot.reference_evs_bb[row]
+            if self.pilot:
+                reference = (-0.5 if row == 0 else -1.0) if index == 0 else self.pilot.comparisons[row].expected_bb
                 values += (f"{reference:.6g}",)
             for column, value in enumerate(values):
                 self.action_table.setItem(index, column, QTableWidgetItem(value))

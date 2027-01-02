@@ -213,9 +213,15 @@ exact enumeration is reproducible using the command in the linked fixture
 README. The sample has no verified decision identity or reach and cannot
 enable grading or navigation.
 
-For the byte-identical preflop fixture, the diagnostics dialog shows
-fixed-holding reference EVs derived from the independently enumerated showdown
-counts. These values assume the fixture's half-fold, half-call response to a
-shove and 50 bb committed per player. The comparison allows for the producer's
-sampled equity and reported continuation error. Other artifacts receive no
-reference values. This check grants no training or economic scoring capability.
+For the byte-identical PLO4 sample, the diagnostic viewer and saved catalog
+also expose the fixed-holding comparison. The viewer shows the independent
+reference, producer estimate and comparison tolerance for each non-fold
+action. The reference uses the exact showdown counts documented in the
+fixture README and the sample's 50/50 response policy. The tolerance includes
+the producer's 4,096-board equity estimate and reported continuation error.
+Other report bytes receive no pilot evidence. This comparison does not
+establish complete context, verified reach, convergence or grading eligibility.
+
+The diagnostic action table also shows the fixed-holding reference beside each
+action, including the posted-blind fold value. The comparison label states the
+hero's exact showdown equity and the assumed half-fold, half-call shove response.
