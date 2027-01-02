@@ -115,6 +115,7 @@ class MkrStrategyProvider:
 
     def __init__(self, path: str, configs: ConfigSource, declared_ante: float | None = None) -> None:
         self.path = path
+        self.last_diagnostic: str | None = None
         #: The ante the tree entry declares, used only where the save cannot say its own.
         self.declared_ante = declared_ante
         self.structure, source_digest = _read_identified_structure(path)
@@ -341,6 +342,7 @@ class MkrStrategyProvider:
         each action on its own. A hand the file holds nothing for comes back empty rather
         than uniform: "nothing stored here" is an answer, and a uniform strategy is not it.
         """
+        self.last_diagnostic = None
         index = self._index_of(node)
         hand_class = self._class_of(hand)
         if index is None or hand_class is None:
@@ -348,6 +350,13 @@ class MkrStrategyProvider:
         frequencies = self.structure.frequencies(index, hand_class)
         if frequencies is None:
             return EMPTY_NODE
+        # Calculation saves use a uniform fallback for a zero-count block.
+        # Keep the native representation available for format inspection, but
+        # never treat that fallback as an observed strategy or a scoring target.
+        counts = self.structure.raw(index, hand_class) if self.structure.mode == "calculation" else ()
+        issue = "native_unreached_strategy" if counts and not any(counts) else None
+        if issue:
+            self.last_diagnostic = f"{issue}: source={self.path} node={node} hand={hand} (zero accumulated counts)"
         evs = self.structure.evs(index, hand_class) or (None,) * len(frequencies)
         total = sum(frequencies)
         tree = self.structure.tree
@@ -356,7 +365,11 @@ class MkrStrategyProvider:
             name = action_name(tree.nodes[child].action or 0)
             if name is None:  # pragma: no cover - refused by the action-code check
                 return EMPTY_NODE
-            results.append(StrategyResult(action=name, frequency=frequency / total, ev=ev))
+            results.append(
+                StrategyResult(
+                    action=name, frequency=frequency / total, ev=ev, economic_refusal=issue, source_issue=issue
+                )
+            )
         return tuple(results)
 
     def legal_actions(self, node: Node) -> tuple[str, ...]:

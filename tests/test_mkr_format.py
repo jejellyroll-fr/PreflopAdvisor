@@ -1344,6 +1344,40 @@ def test_both_kinds_of_save_answer_the_same_hand_the_same_way(run_path, calc_pat
     assert "saved for calculation" in calculated.metadata().infos
 
 
+def test_unreached_calculation_fallback_cannot_be_scored_or_displayed(calc_path, monkeypatch):
+    from preflop_advisor.analytics import StrategySurvey
+    from preflop_advisor.node_explorer import NodeExplorer
+    from preflop_advisor.scoring import distribution_issue, score_choice
+    from preflop_advisor.strategy import read_strategy
+    from preflop_advisor.trainer import gradable
+    from preflop_advisor.tree_reader import TreeReader
+
+    provider = MkrStrategyProvider(calc_path, SEATS)
+    node = Node(hero="SB", path=())
+    assert provider.raw_frequencies(node, "7h2c") == (0, 0)
+    fallback = provider.strategy(node, "7h2c")
+    assert [action.frequency for action in fallback] == [0.5, 0.5]
+    assert all(action.ev is not None for action in fallback)
+    assert distribution_issue(fallback) == "native_unreached_strategy"
+    assert not score_choice(fallback, "Fold", provider.metadata().chips_per_bb).eligible
+    reading = read_strategy(provider, node, "7h2c")
+    assert not reading.results
+    assert reading.diagnostic and "native_unreached_strategy" in reading.diagnostic
+    assert not gradable(fallback, provider.metadata().chips_per_bb, provider.legal_actions(node))
+    view = NodeExplorer(provider).describe(node, "7h2c")
+    assert not view.gradable and all(action.frequency is None for action in view.actions)
+    explorer = NodeExplorer(provider)
+    monkeypatch.setattr(explorer, "example_hand", lambda _: "7h2c")
+    reading = StrategySurvey(explorer).read(node)
+    assert not reading.graded and not reading.mix and reading.diagnostic
+    advisor = TreeReader("7h2c", "SB", {"kind": "mkr", "folder": str(calc_path), "plrs": 2}, SEATS)
+    cell = advisor.node_results([], "SB")
+    assert not cell and "native_unreached_strategy" in cell.diagnostic
+    assert str(calc_path) in reading.diagnostic
+    assert read_strategy(provider, node, "AsAd").results
+    assert provider.last_diagnostic is None
+
+
 def test_a_hand_the_calculation_never_weighted_has_no_ev(tmp_path):
     ev_groups = [None] * 8
     ev_groups[0] = _hand_rows(
