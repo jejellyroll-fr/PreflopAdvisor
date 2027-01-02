@@ -209,8 +209,11 @@ def test_observed_candidate_searches_past_frequency_only_hands(tree_configs, out
     incomplete = (StrategyResult("Fold", 0.5), StrategyResult("Call", 0.5))
     complete = (StrategyResult("Fold", 0.5, 0), StrategyResult("Call", 0.5, 100))
     provider = SimpleNamespace(
-        resolve=lambda _: object(), has_node=lambda _: True, legal_actions=lambda _: ("Fold", "Call"),
-        hands_at=lambda _: list(hands), strategy=lambda _, hand: incomplete if hand == hands[0] else complete,
+        resolve=lambda _: object(),
+        has_node=lambda _: True,
+        legal_actions=lambda _: ("Fold", "Call"),
+        hands_at=lambda _: list(hands),
+        strategy=lambda _, hand: incomplete if hand == hands[0] else complete,
     )
     monkeypatch.setattr(trainer_panel, "deal", lambda *_: hands[0])
     monkeypatch.setattr(trainer_panel, "hand_for_key", lambda key, _: key)

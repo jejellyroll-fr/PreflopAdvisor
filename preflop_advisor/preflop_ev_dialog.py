@@ -163,8 +163,13 @@ class PreflopEVDialog(QDialog):
             self.decisions.setRowCount(len(self.page_rows))
             for index, row in enumerate(self.page_rows):
                 values = (
-                    row["hand"], str(row["actor"]), row.get("board") or "Preflop", row["infoset_key"],
-                    row["status"], f"{row['pot_bb']:.6g}", f"{row['to_call_bb']:.6g}",
+                    row["hand"],
+                    str(row["actor"]),
+                    row.get("board") or "Preflop",
+                    row["infoset_key"],
+                    row["status"],
+                    f"{row['pot_bb']:.6g}",
+                    f"{row['to_call_bb']:.6g}",
                     "Generated" if row["tree_node_index"] == -1 else str(row["tree_node_index"]),
                 )
                 for column, value in enumerate(values):
