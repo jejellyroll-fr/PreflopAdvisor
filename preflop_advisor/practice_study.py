@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from .practice_scoring import mix_total_variation
+from .study_presentations import StudyPhase, StudyPresentation, validate_presentations
 
 StudyPolicy = Literal["fixed", "random", "adaptive"]
 POLICIES: tuple[StudyPolicy, ...] = ("fixed", "random", "adaptive")
@@ -125,6 +126,38 @@ class StudyProgress:
     assessment_results: dict[str, tuple[float, float | None, float | None]] = field(default_factory=dict)
     mix_counts_by_item: dict[str, dict[str, int]] = field(default_factory=dict)
     generation_context: StudyGenerationContext | None = None
+    presentations: list[StudyPresentation] = field(default_factory=list)
+
+    def interrupt_presentations(self) -> None:
+        """Retain unanswered prompts as interruptions, including after a restart."""
+        for row in self.presentations:
+            if row.answered_at is None:
+                row.interrupted = True
+
+    def present(
+        self,
+        item_id: str,
+        phase: StudyPhase,
+        targets: dict[str, float],
+        now: datetime,
+        reference_evs_bb: dict[str, float] | None = None,
+    ) -> StudyPresentation:
+        index = self.completed if phase == "training" else None
+        if phase == "training":
+            if len(self.presented_ids) != self.completed + 1 or self.presented_ids[-1] != item_id:
+                raise ValueError("Presentation does not match the pending training item")
+        elif item_id not in self.assessment_ids(now) or item_id in self.assessment_results:
+            raise ValueError("Presentation is not an available assessment item")
+        row = StudyPresentation.start(item_id, phase, index, targets, now, reference_evs_bb)
+        self.interrupt_presentations()
+        self.presentations.append(row)
+        return row
+
+    def presentation(self, presentation_id: str) -> StudyPresentation:
+        for row in reversed(self.presentations):
+            if row.presentation_id == presentation_id:
+                return row
+        raise ValueError("Unknown study presentation")
 
     @classmethod
     def start(cls, assignment: StudyAssignment, policy: StudyPolicy) -> StudyProgress:
@@ -273,6 +306,7 @@ class StudyProgress:
                 },
                 "mix_counts_by_item": self.mix_counts_by_item,
                 "generation_context": asdict(self.generation_context) if self.generation_context else None,
+                "presentations": [asdict(row) for row in self.presentations],
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -497,6 +531,7 @@ def _parse_study_progress(raw: object) -> StudyProgress:
         generation_context=StudyGenerationContext(**raw["generation_context"])
         if raw.get("generation_context") is not None
         else None,
+        presentations=[StudyPresentation(**row) for row in raw.get("presentations", [])],
     )
 
 
@@ -507,6 +542,13 @@ def _validate_progress(progress: StudyProgress) -> None:
     _validate_progress_completion(progress)
     _validate_assessments(progress)
     _validate_mix_counts(progress)
+    validate_presentations(
+        progress.presentations,
+        progress.presented_ids,
+        progress.completed,
+        progress.assignment.holdout_ids,
+        progress.assessment_results,
+    )
 
 
 def _validate_assessments(progress: StudyProgress) -> None:

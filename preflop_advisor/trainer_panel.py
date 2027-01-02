@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDoubleSpinBox,
+    QFileDialog,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -69,6 +70,7 @@ from .strategy import (
 )
 from .strategy_generation import GenerationError, PinnedGeneration, pin_monker_tree
 from .strategy_knowledge_dialog import open_strategy_knowledge
+from .study_export import write_study_presentations
 from .table_state import table_state
 from .trainer import Question, Session, Spot, Verdict, deal, gradable, grade, hand_for_key
 from .trainer_filters import FilterOptions, TrainerFilter, filtered_spots
@@ -208,6 +210,7 @@ class TrainerPanel(QWidget):
         self.study_question_phase: str = "training"
         self.pending_study_item_id: str | None = None
         self.question_study_item_id: str | None = None
+        self.question_presentation_id: str | None = None
 
         # What the table is worth, replaced by whichever tree the next hand comes from.
         # Held from the start rather than only once a hand has been dealt: a panel whose
@@ -381,6 +384,10 @@ class TrainerPanel(QWidget):
         self.start_study_button = QPushButton("Start / resume selected arm")
         self.start_study_button.clicked.connect(self.start_study)
         study_controls.addWidget(self.start_study_button)
+        self.export_study_button = QPushButton("Export study presentations…")
+        self.export_study_button.setToolTip("Export raw local study evidence for all arms.")
+        self.export_study_button.clicked.connect(self.export_study_presentations)
+        study_controls.addWidget(self.export_study_button)
         self.knowledge_button = QPushButton("Open strategy knowledge examples…")
         self.knowledge_button.setToolTip("Verify a local PLO4 bundle and compare its evidence-linked examples.")
         self.knowledge_button.clicked.connect(lambda: open_strategy_knowledge(self.study_dialog))
@@ -749,6 +756,29 @@ class TrainerPanel(QWidget):
         self.question = question
         self.question_study_item_id = self.pending_study_item_id
         self.pending_study_item_id = None
+        self.question_presentation_id = None
+        if self.study_progress is not None and self.question_study_item_id is not None and self.history is not None:
+            targets = self.target_frequencies(question)
+            if targets:
+                phase = "delayed_assessment" if self.study_question_phase == "assessment" else "training"
+                evs = None
+                if (
+                    self.study_generation is not None
+                    and self.study_generation.economic_eligible
+                    and self.chips_per_bb > 0
+                ):
+                    values = {
+                        result.action: result.ev / self.chips_per_bb
+                        for result in question.results
+                        if result.ev is not None
+                    }
+                    if values.keys() == targets.keys():
+                        evs = values
+                presentation = self.study_progress.present(
+                    self.question_study_item_id, phase, targets, datetime.now(timezone.utc), evs
+                )
+                self.question_presentation_id = presentation.presentation_id
+                self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)
         self.question_source = self.source
         self.question_exercise_mode = self.exercise_mode
         self.question_source_decision_id = self.source_decision_id
@@ -1523,11 +1553,42 @@ class TrainerPanel(QWidget):
         self.study_dialog.raise_()
         self.study_dialog.activateWindow()
 
+    def export_study_presentations(self) -> None:
+        """Export the current study's raw presentations for every schedule arm."""
+        if self.history is None or self.study_key is None:
+            self.study_status_label.setText("Start or resume a study before exporting presentations.")
+            return
+        try:
+            arms: dict[StudyPolicy, StudyProgress] = {}
+            for policy in POLICIES:
+                arm = self.history.load_study(f"{self.study_key}:{policy}")
+                if arm is None:
+                    raise ValueError("A study arm is missing.")
+                arms[policy] = arm
+            if any(
+                arm.completed != arm.assignment.budget or set(arm.assessment_results) != set(arm.assignment.holdout_ids)
+                for arm in arms.values()
+            ):
+                raise ValueError("Finish all delayed assessments before exporting answers.")
+            destination, _ = QFileDialog.getSaveFileName(
+                self.study_dialog, "Export raw study presentations", "", "JSON files (*.json)"
+            )
+            if not destination:
+                return
+            write_study_presentations(destination, arms, history_path=self.history.path)
+        except (OSError, ValueError, TypeError, sqlite3.Error) as error:
+            self.study_status_label.setText(f"Study export failed: {error}")
+            return
+        self.study_status_label.setText(
+            "Raw study presentations exported. Baseline and certification remain unavailable."
+        )
+
     def pause_study(self, reason: str) -> None:
         """Stop study scoring while preserving its unanswered item for resumption."""
         if self.study_progress is None or self.study_key is None or self.history is None:
             return
         progress = self.study_progress
+        progress.interrupt_presentations()
         self.history.save_study(f"{self.study_key}:{progress.policy}", progress)
         self.study_progress = None
         self.study_key = None
@@ -1535,6 +1596,7 @@ class TrainerPanel(QWidget):
         self.study_source_tree = None
         self.study_tree = None
         self.question_study_item_id = None
+        self.question_presentation_id = None
         self.pending_study_item_id = None
         self.study_status_label.setText(f"Study paused: {reason} Open Study to resume the pending item.")
 
@@ -1996,6 +2058,11 @@ class TrainerPanel(QWidget):
                     target_frequencies=target_frequencies or None,
                     answered_at=answered_at,
                 )
+            if self.question_presentation_id is not None:
+                presentation = self.study_progress.presentation(self.question_presentation_id)
+                phase = "delayed_assessment" if self.study_question_phase == "assessment" else "training"
+                if presentation.item_id == study_item_id and presentation.phase == phase:
+                    presentation.answer(action, self.frequency_estimate if target_frequencies else None, answered_at)
             self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)
             self.study_status_label.setText(
                 f"{self.study_progress.policy.title()} arm · "
@@ -2017,6 +2084,17 @@ class TrainerPanel(QWidget):
         for button in self.buttons:
             button.setEnabled(False)
         self.reveal(question, chosen=action)
+        if (
+            self.study_progress is not None
+            and self.study_key is not None
+            and self.history is not None
+            and self.question_presentation_id is not None
+            and self.study_question_phase == "training"
+        ):
+            presentation = self.study_progress.presentation(self.question_presentation_id)
+            if presentation.phase == "training" and presentation.answered_at is not None:
+                presentation.feedback(datetime.now(timezone.utc))
+                self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)
         # Nothing given up is worth saying as nothing, not as a signed zero.
         cost = "" if verdict.loss < 0.005 else f"   -{verdict.loss:.2f} bb"
         self.verdict_label.setText(f"{verdict.label}{cost}")

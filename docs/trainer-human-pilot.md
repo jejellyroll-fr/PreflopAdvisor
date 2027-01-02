@@ -193,11 +193,22 @@ metadata, and an explanation for every exclusion.
 
 ## Current implementation boundary
 
-The Trainer currently persists a resumable study assignment and aggregate
-scores in its history. It does not export the item-level CSV above, retain raw
-frequency allocations per item, or retain each answer and timestamp as a
-study export. The delayed-assessment state does not record chosen actions, so
-delayed mixed-strategy fidelity is not currently available from the Trainer.
+The Trainer persists raw training and delayed-assessment presentations with
+unique IDs, prompt and answer timestamps, chosen actions, optional learner
+frequency allocations and the target frequencies shown by the provider.
+Complete EV vectors are retained only for an eligible pinned publication.
+Interrupted prompts remain recorded without an answer. After all three arms
+complete their delayed assessments, **Study → Export study presentations**
+writes a local `preflopadvisor-study-presentations/v1` JSON file. The export
+contains the assignment and generation context alongside each arm's raw rows.
+Earlier studies cannot recover responses that were never captured.
+
+This export is still incomplete for the pilot v2 contract. Baseline
+presentations, participant and scenario metadata, application environment
+metadata and independent evidence references remain to be implemented.
+The export is marked `pilot_v2_complete=false`. Delayed mixed-strategy
+fidelity requires repeated choices for the same item and is unavailable for a
+single presentation.
 The `scripts/validate_trainer_pilot.py` validator checks an operator-assembled
 manifest and item-level CSV; it does not create that export or enable scoring.
 The synthetic rehearsal validates the data contract and gates only, not the
