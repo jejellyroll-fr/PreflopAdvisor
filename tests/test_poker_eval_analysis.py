@@ -781,6 +781,9 @@ def test_rejects_an_oversized_line_with_a_bounded_read(tmp_path):
         ("raise_to:2bb", "raise_to:2.00bb"),
         ("bet:.5pot", "bet:0.500pot"),
         ("bet:5chip", "bet:5.0chips"),
+        ("bet:50%pot", "bet:0.5pot"),
+        ("all_in_raise_by:25%pot:reopens", "all_in_raise_by:0.25pot:reopens"),
+        ("bet:12.345678901234567890123456789%pot", "bet:0.12345678901234567890123456789pot"),
         ("all_in_raise_to:2bb:reopens", "all_in_raise_to:2.0bb:reopens"),
     ],
 )
@@ -799,3 +802,12 @@ def test_distinct_sizes_and_action_semantics_remain_separate(tmp_path):
         action["action"] = descriptor
     inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
     assert inspection.action_descriptors == descriptors
+
+
+def test_native_action_descriptor_length_limit(tmp_path):
+    item = row(0)
+    item["action_probabilities"][2]["action"] = "bet:" + "1" * 54 + "chips"
+    assert inspect_analysis_jsonl(write_rows(tmp_path, [item])).action_descriptors[-1].startswith("bet:")
+    item["action_probabilities"][2]["action"] = "bet:" + "1" * 55 + "chips"
+    with pytest.raises(AnalysisImportError, match="action descriptor"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))

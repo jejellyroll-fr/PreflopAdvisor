@@ -863,7 +863,14 @@ def _action_identity(descriptor: str) -> tuple[str, Decimal | None, str, str]:
     parts = descriptor.split(":")
     amount = match.group(1) or match.group(2)
     unit = parts[1][len(amount) :]
-    return parts[0], Decimal(amount), "chips" if unit == "chip" else unit, parts[2] if len(parts) > 2 else ""
+    value = Decimal(amount)
+    if unit == "%pot":
+        # Match the producer's exact decimal normalization without rounding
+        # long values through the current Decimal context.
+        digits = value.as_tuple()
+        value = Decimal((digits.sign, digits.digits, int(digits.exponent) - 2))
+        unit = "pot"
+    return parts[0], value, "chips" if unit == "chip" else unit, parts[2] if len(parts) > 2 else ""
 
 
 def _parse_ev_declaration(item: dict[str, Any], line: int) -> tuple[bool, str | None]:
@@ -997,6 +1004,8 @@ def _finite_number(value: Any, label: str, line: int) -> float:
 
 
 def _valid_action_descriptor(value: str) -> bool:
+    if len(value) >= 64:  # Native descriptor storage includes the terminating NUL.
+        return False
     if value in {"fold", "check", "call", "all_in_call"}:
         return True
     match = _SIZED_ACTION.fullmatch(value)
