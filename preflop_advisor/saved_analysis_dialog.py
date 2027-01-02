@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
@@ -35,9 +35,11 @@ from .poker_eval_analysis import (
     AnalysisInspection,
     AnalysisPage,
     AnalysisRow,
+    WeightedAnalysisSummary,
     inspect_analysis_jsonl,
     is_analysis_jsonl,
 )
+from .poker_eval_replay import EXACT_REACH, ReplayInputs, verify_analysis_replay
 from .preflop_ev_diagnostics import PreflopEVDiagnostics, inspect_preflop_ev, is_preflop_ev
 from .preflop_ev_dialog import PreflopEVDialog
 from .published_explorer import PublishedExplorer, published_explorer
@@ -97,6 +99,7 @@ class AnalysisPreview:
     ev_units: str | None
     inspection: AnalysisInspection | None = None
     next_offset: int = 0
+    verified_summary: WeightedAnalysisSummary | None = None
 
 
 class AnalysisPageJob(QThread):
@@ -144,6 +147,32 @@ class AnalysisPreviewDialog(QDialog):
         )
         details.setWordWrap(True)
         layout.addWidget(details)
+        if preview.verified_summary is not None:
+            summary = preview.verified_summary
+            evidence = QLabel(
+                f"Local producer replay · {summary.weighted_status} · supplied rows only · "
+                f"EV reach coverage: {summary.weighted_ev_coverage:.2%}"
+                if summary.weighted_ev_coverage is not None
+                else f"Local producer replay · {summary.weighted_status} · supplied rows only · EV coverage unavailable"
+            )
+            evidence.setWordWrap(True)
+            layout.addWidget(evidence)
+            weighted = dict(summary.weighted_action_probabilities or ())
+            evs = dict(summary.weighted_conditional_action_evs or ())
+            table = QTableWidget(len(summary.row_mean_action_probabilities), 3)
+            table.setHorizontalHeaderLabels(["Action", "Replay-weighted frequency", "EV over covered reach"])
+            table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            for index, (action, _) in enumerate(summary.row_mean_action_probabilities):
+                ev = evs.get(action)
+                values = (
+                    action,
+                    f"{weighted[action]:.2%}" if action in weighted else "Unavailable",
+                    f"{ev:.4f}" if ev is not None else "Unavailable",
+                )
+                for column, value in enumerate(values):
+                    table.setItem(index, column, QTableWidgetItem(value))
+            table.resizeColumnsToContents()
+            layout.addWidget(table)
         self.table = QTableWidget(0, 4, self)
         self.table.setHorizontalHeaderLabels(("Row", "Hand identity", "Action frequencies", "Conditional EVs"))
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -331,6 +360,8 @@ class AnalysisIndexJob(QThread):
         native_manifest: str | None = None,
         native_digest: str | None = None,
         relocate_generation: str | None = None,
+        replay_inputs: ReplayInputs | None = None,
+        expected_sha256: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.path = path
@@ -340,6 +371,8 @@ class AnalysisIndexJob(QThread):
         self.native_manifest = native_manifest
         self.native_digest = native_digest
         self.relocate_generation = relocate_generation
+        self.replay_inputs = replay_inputs
+        self.expected_sha256 = expected_sha256
 
     def run(self) -> None:
         try:
@@ -364,7 +397,17 @@ class AnalysisIndexJob(QThread):
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
                 return
+            if self.expected_sha256 is not None and inspection.artifact_sha256 != self.expected_sha256:
+                raise ValueError("The file differs from the indexed report. Rescan to add a new revision.")
             preview = self._analysis_preview(inspection) if self.preview else None
+            if self.replay_inputs is not None:
+                proof = verify_analysis_replay(
+                    Path(self.path), self.replay_inputs, cancelled=self.isInterruptionRequested
+                )
+                summary = inspection.weighted_summary(replay=proof, cancelled=self.isInterruptionRequested)
+                if preview is None:
+                    raise ValueError("Replay requires a display-eligible analysis")
+                preview = replace(preview, verified_summary=summary)
             self._complete(saved_from_inspection(inspection, cancelled=self.isInterruptionRequested), preview)
         except InterruptedError:
             return
@@ -571,6 +614,10 @@ class SavedAnalysisDialog(QDialog):
             button = QPushButton(label)
             button.clicked.connect(action)
             buttons.addWidget(button)
+        self.verify_replay = QPushButton("Verify exact reach…")
+        self.verify_replay.setEnabled(False)
+        self.verify_replay.clicked.connect(self.verify_selected_replay)
+        buttons.addWidget(self.verify_replay)
         self.explore = QPushButton("Open in Explorer")
         self.explore.setEnabled(False)
         self.explore.setToolTip("Open the selected published generation read only.")
@@ -759,6 +806,26 @@ class SavedAnalysisDialog(QDialog):
         )
         self.select_current.setEnabled(self.job is None and _publication_repository(entry) is not None)
         self.select_current.setToolTip("Verify and select this retained generation for future readers.")
+        self.verify_replay.setEnabled(
+            self.job is None
+            and entry is not None
+            and entry.kind == "partial analysis report"
+            and entry.evidence.get("Reach semantics") == EXACT_REACH
+        )
+
+    def verify_selected_replay(self) -> None:
+        """Replay only an explicitly selected local producer against the indexed artifact."""
+        entry = self.selected()
+        if self.job is not None or entry is None or not self.verify_replay.isEnabled():
+            return
+        directory = QFileDialog.getExistingDirectory(self, "Select replay input bundle")
+        if not directory:
+            return
+        tool, _ = QFileDialog.getOpenFileName(self, "Select trusted pe-solution-report executable")
+        if not tool:
+            return
+        inputs = ReplayInputs.from_directory(Path(directory), Path(tool))
+        self.start_scan(entry.path, "verify", entry, replay_inputs=inputs)
 
     def select_current_generation(self) -> None:
         entry = self.selected()
@@ -879,6 +946,7 @@ class SavedAnalysisDialog(QDialog):
         *,
         native_manifest: str | None = None,
         native_digest: str | None = None,
+        replay_inputs: ReplayInputs | None = None,
     ) -> None:
         if self.job is not None:
             return
@@ -889,7 +957,9 @@ class SavedAnalysisDialog(QDialog):
         self.job = AnalysisIndexJob(
             path,
             self,
-            preview=operation == "inspect",
+            preview=operation in {"inspect", "verify"},
+            replay_inputs=replay_inputs,
+            expected_sha256=target.artifact_sha256 if operation == "verify" and target else None,
             explore_target=target if operation == "explore" else None,
             tree_reader_configs=self.tree_reader_configs,
             native_manifest=native_manifest,
@@ -904,7 +974,7 @@ class SavedAnalysisDialog(QDialog):
         self.job.failed.connect(self.scan_failed)
         self.job.finished.connect(self.scan_finished)
         self.select_current.setEnabled(False)
-        self.status.setText("Validating analysis…")
+        self.status.setText("Replaying local producer evidence…" if operation == "verify" else "Validating analysis…")
         self.cancel.setEnabled(True)
         self.job.start()
 
@@ -985,7 +1055,7 @@ class SavedAnalysisDialog(QDialog):
             NativeTurnPreviewDialog(preview, self).exec()
 
     def _matches_selected_artifact(self, entry: SavedAnalysis) -> bool:
-        if self.operation not in {"inspect", "relocate", "explore"} or self.target is None:
+        if self.operation not in {"inspect", "relocate", "explore", "verify"} or self.target is None:
             return True
         return entry.artifact_sha256 == self.target.artifact_sha256 and (
             self.target.kind != NATIVE_TURN_KIND or entry.context_hash == self.target.context_hash
@@ -1009,7 +1079,7 @@ class SavedAnalysisDialog(QDialog):
         if self.operation == "explore" and isinstance(preview, PublishedExplorer):
             self.show_published_explorer(preview)
             return
-        if self.operation == "inspect":
+        if self.operation in {"inspect", "verify"}:
             self.show_inspection(entry, preview)
         else:
             old_key = self.target.key if self.operation == "relocate" and self.target else None
