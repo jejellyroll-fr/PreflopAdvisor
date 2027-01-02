@@ -15,6 +15,7 @@ import random
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
+from itertools import permutations
 from typing import Literal
 
 from .practice_scoring import mix_total_variation
@@ -77,9 +78,15 @@ class StudyAssignment:
     practice_ids: tuple[str, ...]
     holdout_ids: tuple[str, ...]
     assessment_delay_seconds: int
+    baseline_required: bool = False
 
     def __post_init__(self) -> None:
         _validate_assignment(self)
+
+    @property
+    def arm_order(self) -> tuple[StudyPolicy, ...]:
+        """Assign one of the six arm orders from the saved seed."""
+        return tuple(permutations(POLICIES))[self.seed % 6]
 
     @classmethod
     def create(
@@ -90,6 +97,7 @@ class StudyAssignment:
         budget: int,
         holdout_share: float = DEFAULT_HOLDOUT_SHARE,
         assessment_delay: timedelta = DEFAULT_DELAY,
+        baseline_required: bool = False,
     ) -> StudyAssignment:
         """Split whole families once so every arm uses the same unseen holdout.
 
@@ -108,6 +116,7 @@ class StudyAssignment:
             practice_ids=practice_ids,
             holdout_ids=holdout_ids,
             assessment_delay_seconds=int(assessment_delay.total_seconds()),
+            baseline_required=baseline_required,
         )
 
 
@@ -127,6 +136,33 @@ class StudyProgress:
     mix_counts_by_item: dict[str, dict[str, int]] = field(default_factory=dict)
     generation_context: StudyGenerationContext | None = None
     presentations: list[StudyPresentation] = field(default_factory=list)
+    baseline_results: dict[str, tuple[float, float | None, float | None]] = field(default_factory=dict)
+
+    def next_baseline_item_id(self) -> str | None:
+        """Return the next seeded blind holdout, before any training begins."""
+        if not self.assignment.baseline_required:
+            return None
+        return next((item for item in self.baseline_order() if item not in self.baseline_results), None)
+
+    def baseline_order(self) -> tuple[str, ...]:
+        ids = list(self.assignment.holdout_ids)
+        random.Random(self.assignment.seed ^ 0xB45E).shuffle(ids)  # nosec B311
+        return tuple(ids)
+
+    def record_baseline(
+        self,
+        item_id: str,
+        loss_bb: float,
+        *,
+        frequency_brier: float | None = None,
+        answered_at: datetime | None = None,
+    ) -> None:
+        """Record one blind baseline response without exposing its feedback."""
+        _answer_time(answered_at)
+        if item_id != self.next_baseline_item_id() or self.presented_ids:
+            raise ValueError("Baseline item is unavailable or training has already started")
+        _validate_response_scores(loss_bb, frequency_brier, None)
+        self.baseline_results[item_id] = (loss_bb, frequency_brier, None)
 
     def interrupt_presentations(self) -> None:
         """Retain unanswered prompts as interruptions, including after a restart."""
@@ -144,8 +180,13 @@ class StudyProgress:
     ) -> StudyPresentation:
         index = self.completed if phase == "training" else None
         if phase == "training":
+            if self.next_baseline_item_id() is not None:
+                raise ValueError("Complete the blind baseline before training")
             if len(self.presented_ids) != self.completed + 1 or self.presented_ids[-1] != item_id:
                 raise ValueError("Presentation does not match the pending training item")
+        elif phase == "baseline":
+            if item_id != self.next_baseline_item_id() or self.presented_ids:
+                raise ValueError("Baseline item is unavailable")
         elif item_id not in self.assessment_ids(now) or item_id in self.assessment_results:
             raise ValueError("Presentation is not an available assessment item")
         row = StudyPresentation.start(item_id, phase, index, targets, now, reference_evs_bb)
@@ -181,6 +222,8 @@ class StudyProgress:
 
     def next_item_id(self) -> str | None:
         """Return the next item, keeping an unanswered item stable across restarts."""
+        if self.next_baseline_item_id() is not None:
+            return None
         if len(self.presented_ids) > self.completed:
             return self.presented_ids[-1]
         if self.completed == self.assignment.budget:
@@ -231,6 +274,8 @@ class StudyProgress:
         answered_at: datetime | None = None,
     ) -> None:
         """Record one response and any separately eligible frequency/mix scores."""
+        if self.next_baseline_item_id() is not None:
+            raise ValueError("Complete the blind baseline before training")
         _validate_response_cursor(self)
         _validate_response_scores(loss_bb, frequency_brier, mix_tv)
         moment = _answer_time(answered_at)
@@ -292,6 +337,7 @@ class StudyProgress:
                     "practice_ids": list(self.assignment.practice_ids),
                     "holdout_ids": list(self.assignment.holdout_ids),
                     "assessment_delay_seconds": self.assignment.assessment_delay_seconds,
+                    "baseline_required": self.assignment.baseline_required,
                 },
                 "policy": self.policy,
                 "scheduled_ids": list(self.scheduled_ids),
@@ -307,6 +353,7 @@ class StudyProgress:
                 "mix_counts_by_item": self.mix_counts_by_item,
                 "generation_context": asdict(self.generation_context) if self.generation_context else None,
                 "presentations": [asdict(row) for row in self.presentations],
+                "baseline_results": {key: list(value) for key, value in self.baseline_results.items()},
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -407,6 +454,8 @@ def _validate_assignment_limits(assignment: StudyAssignment) -> None:
         raise ValueError("A study budget must be positive")
     if not isinstance(assignment.assessment_delay_seconds, int) or assignment.assessment_delay_seconds < 0:
         raise ValueError("The assessment delay cannot be negative")
+    if type(assignment.baseline_required) is not bool:
+        raise ValueError("The baseline requirement must be a boolean")
 
 
 def _validated_families(
@@ -488,20 +537,11 @@ def _parse_study_progress(raw: object) -> StudyProgress:
         raise TypeError("Study state must be a JSON object")
     if raw["version"] != 1:
         raise ValueError("Unsupported study state version")
-    raw_assessments = raw.get("assessment_results", {})
+    assessments = _parse_score_rows(raw.get("assessment_results", {}))
+    baselines = _parse_score_rows(raw.get("baseline_results", {}))
     raw_mix_counts = raw.get("mix_counts_by_item", {})
-    if not isinstance(raw_assessments, dict) or not isinstance(raw_mix_counts, dict):
+    if not isinstance(raw_mix_counts, dict):
         raise TypeError("Study assessment and mix counts must be JSON objects")
-    assessments: dict[str, tuple[float, float | None, float | None]] = {}
-    for item_id, scores in raw_assessments.items():
-        if not isinstance(scores, list) or len(scores) != 3:
-            raise TypeError("Study assessment scores must be three-value lists")
-        loss, brier, mix = scores
-        assessments[str(item_id)] = (
-            float(loss),
-            None if brier is None else float(brier),
-            None if mix is None else float(mix),
-        )
     mix_counts: dict[str, dict[str, int]] = {}
     for item_id, counts in raw_mix_counts.items():
         if not isinstance(counts, dict):
@@ -516,6 +556,7 @@ def _parse_study_progress(raw: object) -> StudyProgress:
         practice_ids=tuple(source["practice_ids"]),
         holdout_ids=tuple(source["holdout_ids"]),
         assessment_delay_seconds=int(source["assessment_delay_seconds"]),
+        baseline_required=source.get("baseline_required", False),
     )
     return StudyProgress(
         assignment=assignment,
@@ -532,7 +573,24 @@ def _parse_study_progress(raw: object) -> StudyProgress:
         if raw.get("generation_context") is not None
         else None,
         presentations=[StudyPresentation(**row) for row in raw.get("presentations", [])],
+        baseline_results=baselines,
     )
+
+
+def _parse_score_rows(raw: object) -> dict[str, tuple[float, float | None, float | None]]:
+    if not isinstance(raw, dict):
+        raise TypeError("Study assessment scores must be a JSON object")
+    result: dict[str, tuple[float, float | None, float | None]] = {}
+    for item_id, scores in raw.items():
+        if not isinstance(scores, list) or len(scores) != 3:
+            raise TypeError("Study assessment scores must be three-value lists")
+        loss, brier, mix = scores
+        result[str(item_id)] = (
+            float(loss),
+            None if brier is None else float(brier),
+            None if mix is None else float(mix),
+        )
+    return result
 
 
 def _validate_progress(progress: StudyProgress) -> None:
@@ -541,6 +599,17 @@ def _validate_progress(progress: StudyProgress) -> None:
     _validate_progress_schedule(progress)
     _validate_progress_completion(progress)
     _validate_assessments(progress)
+    if (
+        not progress.assignment.baseline_required
+        and progress.baseline_results
+        or not set(progress.baseline_results) <= set(progress.assignment.holdout_ids)
+        or progress.assignment.baseline_required
+        and progress.presented_ids
+        and set(progress.baseline_results) != set(progress.assignment.holdout_ids)
+    ):
+        raise ValueError("Study baseline is inconsistent with training")
+    for scores in progress.baseline_results.values():
+        _validate_response_scores(*scores)
     _validate_mix_counts(progress)
     validate_presentations(
         progress.presentations,
@@ -548,7 +617,37 @@ def _validate_progress(progress: StudyProgress) -> None:
         progress.completed,
         progress.assignment.holdout_ids,
         progress.assessment_results,
+        progress.baseline_results,
     )
+    _validate_baseline_presentations(progress)
+
+
+def _validate_baseline_presentations(progress: StudyProgress) -> None:
+    if not progress.assignment.baseline_required:
+        if any(row.phase == "baseline" for row in progress.presentations):
+            raise ValueError("This study has no baseline")
+        return
+    expected = progress.baseline_order()[: len(progress.baseline_results)]
+    if set(expected) != set(progress.baseline_results):
+        raise ValueError("Baseline responses differ from the seeded order")
+    _validate_baseline_order(progress, expected)
+
+
+def _validate_baseline_order(progress: StudyProgress, expected: tuple[str, ...]) -> None:
+    answered = [row for row in progress.presentations if row.phase == "baseline" and row.answered_at is not None]
+    if tuple(row.item_id for row in answered) != expected:
+        raise ValueError("Baseline presentations differ from the seeded order")
+    _validate_baseline_chronology(progress, answered)
+
+
+def _validate_baseline_chronology(progress: StudyProgress, answered: list[StudyPresentation]) -> None:
+    if answered:
+        latest = max(datetime.fromisoformat(row.answered_at) for row in answered if row.answered_at is not None)
+        if any(
+            row.phase != "baseline" and datetime.fromisoformat(row.prompted_at) < latest
+            for row in progress.presentations
+        ):
+            raise ValueError("Training or assessment precedes the baseline")
 
 
 def _validate_assessments(progress: StudyProgress) -> None:
