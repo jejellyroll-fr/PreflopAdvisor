@@ -1288,6 +1288,11 @@ class AnalyticsPanel(QWidget):
         contexts = self.history.verified_contexts(simulation) if self.history is not None else []
         self._historical_contexts = contexts
         self._historical_simulation = simulation
+        self._set_historical_context_choices(contexts, previous)
+
+    def _set_historical_context_choices(
+        self, contexts: list[tuple[str, str]], previous: tuple[str, str] | None
+    ) -> None:
         self.historical_context_choice.blockSignals(True)
         try:
             self.historical_context_choice.clear()
