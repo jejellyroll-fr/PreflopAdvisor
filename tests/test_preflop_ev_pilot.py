@@ -30,16 +30,35 @@ def test_native_pilot_compares_both_decisions_without_enabling_grading(qtbot):
     dialog = PreflopEVDialog(report, None)
     qtbot.addWidget(dialog)
     assert "all-in: reference" in dialog.pilot_label.text()
-    assert "Hero equity" in dialog.pilot_label.text()
+    assert f"Actor 0 AsAhKdQd {EQUITY:.4%}" in dialog.pilot_label.text()
+    assert f"Actor 1 QcQhJsJh {1 - EQUITY:.4%}" in dialog.pilot_label.text()
     assert dialog.action_table.item(0, 4).text() == "-0.5"
     assert dialog.action_table.item(1, 4).text() == f"{first.expected_bb:.6g}"
     dialog.decisions.selectRow(1)
     assert "call: reference" in dialog.pilot_label.text()
+    assert "Actor 1 QcQhJsJh" in dialog.pilot_label.text()
+    assert "Grading remains unavailable" in dialog.pilot_label.text()
     assert dialog.action_table.item(0, 4).text() == "-1"
     assert dialog.action_table.item(1, 4).text() == f"{second.expected_bb:.6g}"
 
 
-@pytest.mark.parametrize("change", ["digest", "game", "hand", "probability", "ev", "nan", "error", "fold"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "digest",
+        "game",
+        "hand",
+        "probability",
+        "ev",
+        "nan",
+        "error",
+        "fold",
+        "trainer",
+        "identity",
+        "row_identity",
+        "actor",
+    ],
+)
 def test_pilot_refuses_changed_identity_or_inconsistent_evidence(change):
     report = inspect_preflop_ev(FIXTURE)
     rows = copy.deepcopy(report.preview)
@@ -48,6 +67,14 @@ def test_pilot_refuses_changed_identity_or_inconsistent_evidence(change):
         report = replace(report, sha256="0" * 64)
     elif change == "game":
         manifest["game"] = "holdem"
+    elif change == "trainer":
+        manifest["trainer_compatible"] = True
+    elif change == "identity":
+        manifest["context_identity_complete"] = True
+    elif change == "row_identity":
+        rows[0]["context_identity"] = "invented"
+    elif change == "actor":
+        rows[0]["actor"] = 1
     elif change == "hand":
         rows[0]["hand"] = "AsAhKdQc"
     elif change == "probability":

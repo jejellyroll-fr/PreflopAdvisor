@@ -80,7 +80,8 @@ class PreflopEVDialog(QDialog):
                 f"{self.pilot.description}\n{comparison.action}: reference {comparison.expected_bb:.4f} bb · "
                 f"estimate {comparison.observed_bb:.4f} bb · "
                 f"comparison tolerance {comparison.tolerance_bb:.4f} bb\n"
-                f"Hero equity {EQUITY:.4%} · reference assumes a half-fold, half-call response to the shove."
+                f"Actor 0 AsAhKdQd {EQUITY:.4%} · Actor 1 QcQhJsJh {1 - EQUITY:.4%}\n"
+                "Diagnostic reference assumes a half-fold, half-call response to the shove. Grading remains unavailable."
             )
         actions = self.report.preview[row]["actions"]
         self.action_table.setRowCount(len(actions))
