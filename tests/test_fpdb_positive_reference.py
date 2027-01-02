@@ -80,14 +80,15 @@ def test_synthetic_published_reference_has_two_distinct_exact_probabilities(posi
     assert [row["actions"][0]["probability"] for row in response["rows"][:2]] == [0.2, 0.8]
 
 
-def test_fpdb_comparator_on_positive_reference(positive_reference):
-    source = os.environ.get("FPDB_SOURCE")
+@pytest.mark.parametrize("source_variable", ["FPDB_SOURCE", "FPDB_COMPAT_SOURCE"])
+def test_fpdb_comparator_on_positive_reference(positive_reference, source_variable):
+    source = os.environ.get(source_variable)
     if not source:
-        pytest.skip("Set FPDB_SOURCE to a prepared FPDB checkout for the cross-reader test")
+        pytest.skip(f"Set {source_variable} to a prepared FPDB checkout for the cross-reader test")
     path, output, _response = positive_reference
     probe = Path(__file__).with_name("fpdb_reference_probe.py").read_text(encoding="utf-8")
     result = subprocess.run(
-        [fpdb_python(), "-c", probe, str(path), str(output)],
+        [fpdb_python(source_variable), "-c", probe, str(path), str(output)],
         cwd=source,
         env=fpdb_environment(),
         capture_output=True,

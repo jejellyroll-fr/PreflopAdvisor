@@ -4,7 +4,9 @@ import os
 import sys
 
 
-def fpdb_python() -> str:
+def fpdb_python(source_variable: str = "FPDB_SOURCE") -> str:
+    if source_variable == "FPDB_COMPAT_SOURCE":
+        return os.environ.get("FPDB_COMPAT_PYTHON", sys.executable)
     return os.environ.get("FPDB_PYTHON", sys.executable)
 
 
