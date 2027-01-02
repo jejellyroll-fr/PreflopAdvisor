@@ -472,7 +472,11 @@ def _read_document(path: str | Path, cancelled: Callable[[], bool]) -> tuple[Pat
         raise ValueError("unsupported reach report mode")
     if document.get("weight_definition") != "target_mass * conditional_reach" or document.get("certified") is not False:
         raise ValueError("unsupported weight or certification convention")
-    if document.get("chance_model") not in ("uniform_given_dead", "declared_conditional", "declared_target_weights"):
+    chance_model = document.get("chance_model")
+    supported_models = {"uniform_given_dead", "declared_conditional", "declared_target_weights"}
+    if mode in {"next_card", "ordered_runout"}:
+        supported_models.add("joint_private_deals_uniform_remaining_deck")
+    if not isinstance(chance_model, str) or chance_model not in supported_models:
         raise ValueError("unsupported chance model")
     rows = document.get("rows")
     if not isinstance(rows, list):

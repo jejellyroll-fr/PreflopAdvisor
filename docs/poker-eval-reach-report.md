@@ -35,6 +35,18 @@ where required, conditional reach and weighted totals. Independent jobs retain
 their individual tree and generation identities. A source change requires
 reindexing before reopening a saved report.
 
+Next-card and ordered-runout reports also accept the producer's
+`joint_private_deals_uniform_remaining_deck` chance model. It derives public
+chance from weighted private deals and the remaining deck. The viewer retains
+that model in selections and uses the reported target mass and conditional
+reach once each. The model does not certify the underlying policy. Independent
+flop jobs cannot claim this shared-prefix chance model.
+
+The synthetic joint-chance fixtures were generated with poker-eval commit
+`6fab91d77d10ce24851cacc0efa8d2af98551376`. To regenerate them, run
+`tests/fixtures/poker-eval/reach/generate_joint.py` with that checkout on
+`PYTHONPATH`.
+
 Loading is limited to 128 MiB. Cancellation is checked between 1 MiB reads,
 during row and coverage validation, and while calculating the initial summary.
 The JSON decoding step runs as one operation.

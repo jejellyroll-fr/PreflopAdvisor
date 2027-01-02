@@ -39,6 +39,27 @@ def test_producer_golden_uses_target_weights_and_keeps_context():
     assert saved_from_reach(report).kind == "reach report"
 
 
+@pytest.mark.parametrize("name", ["joint-next-card-v1.json", "joint-ordered-v1.json"])
+def test_joint_producer_reports_preserve_chance_and_exposure(name):
+    report = load_reach_report(GOLDEN.parent / name)
+    assert report.document["chance_model"] == "joint_private_deals_uniform_remaining_deck"
+    assert report.document["exposure"] == pytest.approx(0.6875)
+    assert report.summary().exposure == pytest.approx(0.6875)
+    assert dict(report.summary().frequencies)["bet:1pot"] == pytest.approx(0.25)
+    assert report.selection([0])["assumptions"]["chance_model"] == report.document["chance_model"]
+    if report.document["mode"] == "ordered_runout":
+        rows = {tuple(row["id"]): row for row in report.rows}
+        assert rows[11, 12]["frequencies"] != rows[12, 11]["frequencies"]
+
+
+@pytest.mark.parametrize("model", ["joint_private_deals_uniform_remaining_deck", [], None])
+def test_independent_flop_jobs_cannot_claim_joint_card_chance(tmp_path, model):
+    data = document()
+    data["chance_model"] = model
+    with pytest.raises(ValueError, match="chance model"):
+        load_reach_report(write_report(tmp_path, data))
+
+
 @pytest.mark.parametrize("stage", ["_validate_totals", "_validate_aggregate", "_validate_coverage"])
 def test_loading_can_cancel_during_validation(monkeypatch, stage):
     from preflop_advisor import reach_report
