@@ -1357,9 +1357,16 @@ class TrainerPanel(QWidget):
                 # Count each skipped node once, using the most specific reason
                 # observed among its matching hands.
                 reason = next(
-                    (label for label in (
-                        "strategy filter", "economic grading unavailable", "strategy unavailable", "no strategy rows"
-                    ) if label in rejections),
+                    (
+                        label
+                        for label in (
+                            "strategy filter",
+                            "economic grading unavailable",
+                            "strategy unavailable",
+                            "no strategy rows",
+                        )
+                        if label in rejections
+                    ),
                     "hand filter or no matching hands",
                 )
                 if question is not None:
@@ -1897,7 +1904,11 @@ class TrainerPanel(QWidget):
         )
 
     def candidate(
-        self, provider: StrategyProvider, spot: Spot, cards: int, rejections: set[str] | None = None,
+        self,
+        provider: StrategyProvider,
+        spot: Spot,
+        cards: int,
+        rejections: set[str] | None = None,
         require_gradeable: bool = False,
     ) -> Question | None:
         """A question this spot can answer, or ``None`` when the filters leave it nothing.
@@ -1943,8 +1954,14 @@ class TrainerPanel(QWidget):
         return None
 
     def candidate_hand(
-        self, provider: StrategyProvider, node: Node, spot: Spot, hand: str, legal_actions: Sequence[str],
-        rejections: set[str] | None, require_gradeable: bool,
+        self,
+        provider: StrategyProvider,
+        node: Node,
+        spot: Spot,
+        hand: str,
+        legal_actions: Sequence[str],
+        rejections: set[str] | None,
+        require_gradeable: bool,
     ) -> Question | None:
         reading = read_strategy(provider, node, hand)
         if reading.diagnostic:
@@ -1957,8 +1974,12 @@ class TrainerPanel(QWidget):
         return None
 
     def note_candidate_rejection(
-        self, rejections: set[str], hand: str, results: tuple[StrategyResult, ...],
-        legal_actions: Sequence[str], diagnostic: str | None,
+        self,
+        rejections: set[str],
+        hand: str,
+        results: tuple[StrategyResult, ...],
+        legal_actions: Sequence[str],
+        diagnostic: str | None,
     ) -> None:
         """Record why a hand passing the hand filter cannot be practiced."""
         if not self.filter.allows_hand(hand):
