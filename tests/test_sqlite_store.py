@@ -817,6 +817,10 @@ def test_cache_hit_after_clear_does_not_return_the_detached_store(small_tree, mo
 
     class PausingStore:
         @property
+        def _cache_manifest_digest(self):
+            return cached._cache_manifest_digest
+
+        @property
         def fingerprint(self):
             fingerprint_read.set()
             assert allow_fingerprint.wait(timeout=5)
