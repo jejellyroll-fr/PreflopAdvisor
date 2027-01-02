@@ -386,7 +386,7 @@ class AnalysisIndexJob(QThread):
                 self._complete(saved_from_checkpoint(checkpoint), None)
                 return
             if is_preflop_ev(self.path):
-                ev_report = inspect_preflop_ev(self.path, cancelled=self.isInterruptionRequested)
+                ev_report = inspect_preflop_ev(self.path, cancelled=self.isInterruptionRequested, snapshot=self.preview)
                 entry = saved_from_preflop_ev(self.path, ev_report, cancelled=self.isInterruptionRequested)
                 if not self.isInterruptionRequested():
                     self._complete(entry, ev_report if self.preview else None)

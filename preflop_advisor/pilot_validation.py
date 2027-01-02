@@ -10,7 +10,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
-from preflop_advisor.pilot_validation_chronology import record_presentation
+from preflop_advisor.pilot_validation_chronology import record_presentation, superseded_presentations
 from preflop_advisor.pilot_validation_contract import (
     PHASES,
     SCENARIOS,
@@ -56,6 +56,7 @@ def validate_pilot_data(manifest: dict[str, Any], rows: list[dict[str, Any]]) ->
     context = validate_manifest_header(manifest, errors)
     items = validate_manifest_items(manifest, errors)
     state = _new_row_state()
+    state["superseded"] = superseded_presentations(rows)
     for index, row in enumerate(rows, start=2):
         _validate_response_row(row, index, manifest, context, items, errors, state)
     if not rows:
@@ -68,6 +69,7 @@ def _new_row_state() -> dict[str, Any]:
     return {
         "counts": Counter(),
         "seen": set(),
+        "answered_assessments": set(),
         "presentation_ids": set(),
         "phases_by_arm": set(),
         "phase_scenarios": set(),

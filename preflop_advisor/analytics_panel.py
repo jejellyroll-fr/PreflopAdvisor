@@ -489,6 +489,11 @@ class AnalyticsPanel(QWidget):
         if inspection.hand_card_count is not None:
             mapping += f" ({inspection.hand_card_count} cards)"
         ev_units = inspection.conditional_ev_units or "not supplied"
+        ev_binding = inspection.conditional_ev_status or "not supplied"
+        ev_digest_status = (
+            "not supplied" if inspection.ev_source_digest_verified is None
+            else "producer verified" if inspection.ev_source_digest_verified else "producer unverified"
+        )
         eligibility = inspection.producer_eligibility
         if eligibility is None:
             capability_line = "Producer eligibility: not supplied; consumer view remains diagnostic-only."
@@ -516,6 +521,10 @@ class AnalyticsPanel(QWidget):
                 f"{inspection.rows_with_ev:,}/{inspection.row_count:,} rows, {ev_units}; "
                 f"{inspection.scoring_state}, trainer_compatible={inspection.trainer_compatible}. "
                 "No economic grade or adjacent-tree navigation is available."
+            ),
+            (
+                f"EV binding: {ev_binding} · source digest: {ev_digest_status} · "
+                f"provenance: {inspection.conditional_ev_provenance_sha256 or 'not supplied'}."
             ),
             capability_line,
             (
@@ -1288,6 +1297,11 @@ class AnalyticsPanel(QWidget):
         contexts = self.history.verified_contexts(simulation) if self.history is not None else []
         self._historical_contexts = contexts
         self._historical_simulation = simulation
+        self._set_historical_context_choices(contexts, previous)
+
+    def _set_historical_context_choices(
+        self, contexts: list[tuple[str, str]], previous: tuple[str, str] | None
+    ) -> None:
         self.historical_context_choice.blockSignals(True)
         try:
             self.historical_context_choice.clear()
