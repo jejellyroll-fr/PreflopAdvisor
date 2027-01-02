@@ -53,8 +53,15 @@ swap in bytes that were not checked. It rejects mixed contexts, changed action o
 non-finite numbers, invalid masks, incomplete action vectors, numerically duplicate sized actions, and unsupported
 schema or evidence states. Rows must share the context artifact manifest and
 weight provenance digests. Supplied conditional EVs must also share their
-provenance digest. The temporary file is released with the inspection.
+provenance digest, binding status, source-digest verification status and units.
+Rows without EV remain valid. The catalogue and Analytics show the producer's
+declared verification status and provenance digest. This declaration alone
+does not establish local verification or enable grading. The temporary file is released with the inspection.
 Duplicate hand IDs are checked using a private temporary SQLite index with a bounded page cache. The index is removed after validation, including on cancellation or failure. The validated byte snapshot remains available for streaming.
+
+Action probabilities must sum to one within the native `1e-6` tolerance used by
+`valid_analysis_row` in poker-eval at `6fab91d7`. The reader preserves the supplied
+values and rejects sums outside that tolerance.
 
 ### Replaying exact-reach evidence
 
@@ -92,6 +99,9 @@ to a private temporary directory while their hashes are computed. Allow enough
 temporary disk space for these files. The producer verifies referenced context
 artifacts against the copied context hashes. Temporary copies are removed after
 replay, including on failure or cancellation.
+Input copies and identity hashes reject files that change during the read.
+On Windows, uncertain change times require a digest check while writes and
+replacement are denied.
 Replaying runs in a cancellable background job. A changed input or mismatched replay cannot
 unlock weighted results.
 
@@ -194,10 +204,11 @@ practice, economic grading or tree navigation.
 Analytics → Inspect poker-eval analysis also accepts the
 `pe-preflop-action-ev/v1` JSONL output from `pe-preflop-solve --ev-output`.
 The reader validates the manifest, decision vectors and final row count while
-streaming at most 64 MiB, 100,000 rows and 1 MiB per line. The UI retains the
-first 100 decisions and shows action probabilities, estimated values in big
-blinds, standard errors and sample counts. The artifact SHA-256 identifies
-the inspected bytes.
+streaming at most 64 MiB, 100,000 rows and 1 MiB per line. The UI pages through
+validated decisions in groups of 100 and shows action probabilities, estimated
+values in big blinds, standard errors and sample counts. Pages read from a
+temporary snapshot, so replacing the source file does not change the displayed
+decisions. The artifact SHA-256 identifies the inspected bytes.
 
 The producer declares incomplete context identity and no trainer compatibility.
 These estimates cannot enable grading, reach aggregation or tree navigation.
@@ -212,3 +223,16 @@ with independent sampled and exact fixed-holding Omaha showdown equity. The
 exact enumeration is reproducible using the command in the linked fixture
 README. The sample has no verified decision identity or reach and cannot
 enable grading or navigation.
+
+For the byte-identical PLO4 sample, the diagnostic viewer and saved catalog
+also expose the fixed-holding comparison. The viewer shows the independent
+reference, producer estimate and comparison tolerance for each non-fold
+action. The reference uses the exact showdown counts documented in the
+fixture README and the sample's 50/50 response policy. The tolerance includes
+the producer's 4,096-board equity estimate and reported continuation error.
+Other report bytes receive no pilot evidence. This comparison does not
+establish complete context, verified reach, convergence or grading eligibility.
+
+The diagnostic action table also shows the fixed-holding reference beside each
+action, including the posted-blind fold value. The comparison label states the
+hero's exact showdown equity and the assumed half-fold, half-call shove response.

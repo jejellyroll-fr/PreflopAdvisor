@@ -1434,3 +1434,33 @@ def test_review_error_type_preserves_provider_defined_raise_kind(played, strateg
     entry = review([decision], matcher_over(simulation))[0]
     assert entry.ev_loss_bb == pytest.approx(1.7)
     assert entry.error_type == expected
+
+
+def test_prior_raise_with_unavailable_hand_does_not_use_another_hand(monkeypatch):
+    from preflop_advisor.simulation_catalog import action_set
+    from preflop_advisor.strategy import node_for
+
+    simulation = FakeSimulation(actions=("raise75", "fold"), strategy={"raise75": (0.5, 100), "fold": (0.5, 0)})
+    original = simulation.strategy
+
+    def read(node, hand):
+        if hand == REFERENCE_HAND:
+            simulation.last_diagnostic = "invalid source distribution"
+            return ()
+        simulation.last_diagnostic = None
+        return original(node, hand)
+
+    monkeypatch.setattr(simulation, "strategy", read)
+    monkeypatch.setattr("preflop_advisor.simulation_catalog.hand_for_key", lambda key: "another hand")
+    node = node_for("SB", [])
+    assert action_set(simulation, node, REFERENCE_HAND) == ()
+    matcher = matcher_over(simulation)
+    name, status, note = matcher._identify_sizing(
+        simulation, [], act("SB", "Raise", 2.5), REFERENCE_HAND, simulation.metadata(), simulation.sizings()
+    )
+    assert name is None and status == "no node"
+    assert "invalid source distribution" in note
+    decision = hand_of(act("SB", "Raise", 2.5), act("BB", "Fold"), hero="BB").decisions()[-1]
+    match = matcher.match(decision)
+    assert not match.matched
+    assert "invalid source distribution" in match.note

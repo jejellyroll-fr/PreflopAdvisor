@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from collections import OrderedDict
 
 import pytest
@@ -553,15 +554,15 @@ def test_manifest_changed_during_verification_cannot_be_pinned(tmp_path, monkeyp
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
     publish(source, repository, declaration(source))
-    verify = strategy_generation.verify_generation
+    verify = strategy_generation._verify_generation_with_digest
 
-    def replace_manifest_after_verification(directory):
-        manifest = verify(directory)
+    def replace_manifest_after_verification(directory, **kwargs):
+        manifest = verify(directory, **kwargs)
         path = directory / "generation.json"
         path.write_bytes(path.read_bytes() + b" ")
         return manifest
 
-    monkeypatch.setattr(strategy_generation, "verify_generation", replace_manifest_after_verification)
+    monkeypatch.setattr(strategy_generation, "_verify_generation_with_digest", replace_manifest_after_verification)
     resolve = (
         strategy_generation.current_generation if operation == "current" else strategy_generation.pin_current_generation
     )
@@ -578,6 +579,52 @@ def test_cancelled_distribution_verification_is_never_cached(tmp_path, monkeypat
     with pytest.raises(InterruptedError):
         strategy_generation.verify_generation(generation, cancelled=lambda: True)
     assert not strategy_generation._VALIDATED_DISTRIBUTIONS
+
+
+@pytest.mark.parametrize("filename", ["0.rng", "generation.json"])
+def test_windows_rechecks_published_bytes_when_stat_is_unchanged(tmp_path, monkeypatch, filename):
+    from preflop_advisor import file_identity
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    target = strategy_generation.current_generation(repository) / filename
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    if os.name != "nt":
+        monkeypatch.setattr(file_identity, "_open_windows_locked", lambda path: path.open("rb"))
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda _: None)
+    version = strategy_generation._file_version(target)
+    original_version = strategy_generation._file_version
+    monkeypatch.setattr(
+        strategy_generation, "_file_version", lambda path: version if path == target else original_version(path)
+    )
+    generation = pin_current_generation(repository)
+    assert generation.check_node(["0.rng", "2.rng"])
+    assert generation.check_node(["0.rng", "2.rng"])
+    contents = target.read_bytes()
+    target.write_bytes(bytes([contents[0] ^ 1]) + contents[1:])
+    assert not generation.check_node(["0.rng", "2.rng"])
+
+
+def test_windows_change_time_reuses_verified_files_and_detects_rewrites(tmp_path, monkeypatch):
+    from preflop_advisor import file_identity
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    target = strategy_generation.current_generation(repository) / "0.rng"
+    changes = {target: 10}
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    if os.name != "nt":
+        monkeypatch.setattr(file_identity, "_open_windows_locked", lambda path: path.open("rb"))
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda path: changes.get(path, 10))
+    monkeypatch.setattr(strategy_generation, "_version_is_stable", lambda _: True)
+    generation = pin_current_generation(repository)
+    assert generation.check_node(["0.rng", "2.rng"])
+    monkeypatch.setattr(strategy_generation, "_sha256", lambda *_: pytest.fail("unexpected full-file hash"))
+    assert generation.check_node(["0.rng", "2.rng"])
+    changes[target] = 11
+    assert not generation.check_node(["0.rng", "2.rng"])
 
 
 def test_sql_validation_can_be_interrupted():

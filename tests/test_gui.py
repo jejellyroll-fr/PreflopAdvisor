@@ -2796,13 +2796,16 @@ def analytics_tree(folder):
 
 
 @pytest.fixture
-def analytics(qtbot, main_window, tmp_path):
+def analytics(qtbot, main_window, tmp_path, monkeypatch):
     """The window's Analytics tab, over a simulation of this test's own.
 
     The tree source of the tab *and* of the Explorer is replaced: the dashboard hands a
     decision over to the Explorer, so both have to be looking at the same tree for that
     handoff to mean anything.
     """
+    # These presentation tests supply synthetic verified history directly.
+    # Publication verification is exercised separately against real manifests.
+    monkeypatch.setattr("preflop_advisor.analytics_panel.verified_publication_identity", lambda _tree: True)
     (tmp_path / "solution.csv").write_text(ANALYTICS_TABLE, encoding="utf-8")
     tree = analytics_tree(tmp_path)
     panel = main_window.analytics
@@ -2811,6 +2814,65 @@ def analytics(qtbot, main_window, tmp_path):
     panel.survey_tree()
     qtbot.waitUntil(lambda: panel.survey is not None, timeout=5000)
     return panel
+
+
+def test_analytics_does_not_trust_a_tree_identity_label(qtbot, main_window, tmp_path):
+    (tmp_path / "solution.csv").write_text(ANALYTICS_TABLE, encoding="utf-8")
+    tree = analytics_tree(tmp_path)
+    panel = main_window.analytics
+    panel.tree_source = lambda: tree
+    panel.survey_tree()
+    filters = panel.active_context_filters()
+    assert filters is not None
+    assert filters.strategy_revision == ""
+    assert filters.economic_context_id == ""
+    qtbot.waitUntil(lambda: panel._survey_job is not None and not panel._survey_job.isRunning(), timeout=5000)
+    assert panel.active_context_filters().strategy_revision == ""
+
+
+def test_analytics_history_uses_the_worker_pinned_publication(qtbot, main_window, tmp_path):
+    from preflop_advisor.strategy_generation import pin_current_generation
+
+    from .publication_fixtures import setup_source
+    from .reference_publication_fixture import publish_reference_fixture
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish_reference_fixture(source, repository)
+    generation = pin_current_generation(repository)
+    tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "ante": 0}
+    panel = main_window.analytics
+    panel.tree_source = lambda: tree
+    main_window.history.record(
+        TrainingAnswer(
+            hero="SB",
+            line=[],
+            hand=REFERENCE_HAND,
+            chosen="Fold",
+            best="RaisePot",
+            ev_loss=0.4,
+            verdict="Mistake",
+            simulation=str(repository),
+            simulation_id=str(repository),
+            game="PLO",
+            stack_bb=100,
+            table_size=2,
+            ante_bb=0,
+            strategy_revision=generation.identity,
+            economic_context_id=generation.context_id,
+            identity_status="verified",
+        )
+    )
+    panel.survey_tree()
+    # The tab can refresh before the worker's pinned signal is delivered.
+    panel.refresh_performance()
+    assert panel.training_record.snapshot.hands == 0
+    qtbot.waitUntil(lambda: panel.active_context_filters().strategy_revision == generation.identity, timeout=10000)
+    assert panel.active_context_filters().economic_context_id == generation.context_id
+    assert panel.training_record.snapshot.hands == 1
+    assert panel.breakdown_table.rowCount() == 1
+    assert panel.trend_table.rowCount() == 1
+    qtbot.waitUntil(lambda: panel._survey_job is not None and not panel._survey_job.isRunning(), timeout=10000)
 
 
 ANALYTICS_OPEN = "SB:"

@@ -31,6 +31,7 @@ from .sampler import TrackRecord
 from .settings import ConfigSource
 from .simulation_catalog import Rake, candidates_of, catalog_of
 from .strategy import provider_for
+from .strategy_generation import pin_monker_tree
 
 
 class HandReviewJob(QThread):
@@ -217,6 +218,7 @@ class StrategySurveyJob(QThread):
     """Build a provider and survey its tree away from the GUI thread."""
 
     progress = Signal(int, int)
+    pinned = Signal(int, object)
     completed = Signal(int, object)
     failed = Signal(int, str)
     cancelled = Signal(int)
@@ -239,7 +241,12 @@ class StrategySurveyJob(QThread):
             if self.isInterruptionRequested():
                 self.cancelled.emit(self.request_id)
                 return
-            provider = provider_for(self.tree, self.configs)
+            tree, _ = pin_monker_tree(self.tree, cancelled=self.isInterruptionRequested)
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+                return
+            self.pinned.emit(self.request_id, tree)
+            provider = provider_for(tree, self.configs)
             explorer = NodeExplorer(provider)
             survey = StrategySurvey(explorer, record=self.record).run(
                 cancelled=self.isInterruptionRequested,
@@ -249,5 +256,10 @@ class StrategySurveyJob(QThread):
                 self.cancelled.emit(self.request_id)
                 return
             self.completed.emit(self.request_id, survey)
+        except InterruptedError as error:
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+            else:
+                self.failed.emit(self.request_id, str(error))
         except Exception as error:  # noqa: BLE001 - delivered to the owning panel
             self.failed.emit(self.request_id, str(error))

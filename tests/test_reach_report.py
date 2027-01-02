@@ -39,6 +39,47 @@ def test_producer_golden_uses_target_weights_and_keeps_context():
     assert saved_from_reach(report).kind == "reach report"
 
 
+@pytest.mark.parametrize("name", ["joint-next-card-v1.json", "joint-ordered-v1.json"])
+def test_joint_producer_reports_preserve_chance_and_exposure(name):
+    report = load_reach_report(GOLDEN.parent / name)
+    assert report.document["chance_model"] == "joint_private_deals_uniform_remaining_deck"
+    assert report.document["exposure"] == pytest.approx(0.6875)
+    assert report.summary().exposure == pytest.approx(0.6875)
+    assert dict(report.summary().frequencies)["bet:1pot"] == pytest.approx(0.25)
+    assert report.selection([0])["assumptions"]["chance_model"] == report.document["chance_model"]
+    if report.document["mode"] == "ordered_runout":
+        rows = {tuple(row["id"]): row for row in report.rows}
+        assert rows[11, 12]["frequencies"] != rows[12, 11]["frequencies"]
+
+
+@pytest.mark.parametrize("model", ["joint_private_deals_uniform_remaining_deck", [], None])
+def test_independent_flop_jobs_cannot_claim_joint_card_chance(tmp_path, model):
+    data = document()
+    data["chance_model"] = model
+    with pytest.raises(ValueError, match="chance model"):
+        load_reach_report(write_report(tmp_path, data))
+
+
+def test_missing_row_ev_remains_unavailable_instead_of_crashing(tmp_path):
+    data = json.loads((GOLDEN.parent / "joint-next-card-v1.json").read_text(encoding="utf-8"))
+    row = next(row for row in data["rows"] if row["exposure"] > 0)
+    row.pop("ev")
+    report = load_reach_report(write_report(tmp_path, data))
+    assert report.summary().conditional_evs is None
+    assert report.summary().ev_coverage == 0
+    data["ev"] = [0, 0]
+    with pytest.raises(ValueError, match="ev must be unavailable"):
+        load_reach_report(write_report(tmp_path, data))
+
+
+@pytest.mark.parametrize("street", [None, [], {}, True])
+def test_invalid_street_types_are_reported_as_invalid_identity(tmp_path, street):
+    data = document()
+    data["rows"][0]["identity"]["street"] = street
+    with pytest.raises(ValueError, match="invalid actor or street"):
+        load_reach_report(write_report(tmp_path, data))
+
+
 @pytest.mark.parametrize("stage", ["_validate_totals", "_validate_aggregate", "_validate_coverage"])
 def test_loading_can_cancel_during_validation(monkeypatch, stage):
     from preflop_advisor import reach_report
@@ -264,10 +305,59 @@ def test_censored_and_zero_reach_remain_visible(tmp_path):
     data["censored_mass"] = 2
     data["expected_mass"] = 6
     data["censored"] = [{"id": "c", "board": [2, 3, 4], "target_mass": 2, "reason": "missing_record"}]
+    data["censored_mass_by_reason"] = {"missing_record": 2}
     report = load_reach_report(write_report(tmp_path, data))
     assert report.rows[0]["exposure"] == 0
     assert report.document["censored_mass"] == 2
     assert report.document["ev"] is None
+    assert report.coverage_by_reason() == {"censored": {"missing_record": 2}, "excluded": {}}
+
+
+@pytest.mark.parametrize("breakdown", [{"wrong": 2}, {"missing_record": 1}, {"missing_record": -2}, None])
+def test_censored_reason_breakdown_must_match_records(tmp_path, breakdown):
+    data = document()
+    data.update(censored_mass=2, expected_mass=6, censored_mass_by_reason=breakdown)
+    data["censored"] = [{"id": "c", "board": [2, 3, 4], "target_mass": 2, "reason": "missing_record"}]
+    with pytest.raises(ValueError, match="censored mass by reason"):
+        load_reach_report(write_report(tmp_path, data))
+
+
+def test_legacy_report_without_reason_breakdown_still_displays_reasons(tmp_path, qtbot):
+    data = document()
+    del data["censored_mass_by_reason"]
+    data.update(censored_mass=2, expected_mass=6)
+    data["censored"] = [{"id": "c", "board": [2, 3, 4], "target_mass": 2, "reason": "missing_record"}]
+    dialog = ReachReportDialog(None, str(write_report(tmp_path, data)))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.job is None and dialog.report is not None, timeout=5000)
+    dialog.show_coverage()
+    assert '"missing_record" · 2' in dialog.detail.toPlainText()
+
+
+def test_legacy_coverage_rejects_nonfinite_accurate_sum_on_load(tmp_path):
+    from sys import float_info
+
+    data = document()
+    del data["censored_mass_by_reason"]
+    data.update(censored_mass=float_info.max, expected_mass=float_info.max)
+    data["censored"] = [
+        {"id": str(i), "board": [3, 4, 5 + i], "target_mass": mass, "reason": "missing"}
+        for i, mass in enumerate((float_info.max, 5e291, 5e291))
+    ]
+    with pytest.raises(ValueError, match="numeric sum"):
+        load_reach_report(write_report(tmp_path, data))
+
+
+def test_coverage_labels_escape_separators(tmp_path, qtbot):
+    data = document()
+    del data["censored_mass_by_reason"]
+    data.update(censored_mass=2, expected_mass=6)
+    data["censored"] = [{"id": "c", "board": [2, 3, 4], "target_mass": 2, "reason": "missing,\nother"}]
+    dialog = ReachReportDialog(None, str(write_report(tmp_path, data)))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.job is None and dialog.report is not None, timeout=5000)
+    dialog.show_coverage()
+    assert '"missing,\\nother" · 2' in dialog.detail.toPlainText()
 
 
 @pytest.mark.parametrize("reach, target, exposure", [(0, 1, 1e-14), (1e-100, 1e-300, 0), (1, 0, 1e-14)])
@@ -383,6 +473,15 @@ def test_board_change_filters_use_rank_and_suit():
     assert "overcard" in board_changes([0, 1, 2, 3])
     assert "flush change" in board_changes([0, 1, 2, 3])
     assert "straight change" in board_changes([0, 1, 3, 4])
+
+
+def test_straight_change_detects_new_windows_without_a_larger_global_count():
+    # 2-3-5 already occupies one window. The river 7 creates a second
+    # three-rank window with 5 and 8, without increasing the global maximum.
+    assert "straight change" in board_changes([0, 1, 3, 6, 5])
+    assert "straight change" in board_changes([0, 1, 4, 12])  # Ace completes a wheel draw.
+    assert "straight change" not in board_changes([0, 1, 2, 8, 11])
+    assert "straight change" not in board_changes([0, 1, 3, 6, 16])  # Repeated rank.
 
 
 def test_exposure_weighted_summary_and_partial_ev_coverage(tmp_path):
@@ -626,6 +725,7 @@ def test_coverage_targets_must_match_the_report_parent_and_cards(tmp_path, mode)
     board = [5, 6, 7, 8, 9]
     key = 9 if mode == "next_card" else [8, 9]
     data["censored"] = [{"id": key, "board": board, "target_mass": 1, "reason": "missing"}]
+    data["censored_mass_by_reason"] = {"missing": 1}
     with pytest.raises(ValueError, match="parent"):
         load_reach_report(write_report(tmp_path, data))
     data["censored"][0]["board"] = [0, 1, 2, 3, 9]

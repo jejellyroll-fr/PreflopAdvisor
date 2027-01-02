@@ -298,7 +298,26 @@ class MonkerRangeProvider:
         if resolved is None:
             return ()
         sequences = self.processor.action_sequences_at(list(resolved.path), resolved.hero)
-        return tuple(self.processor.get_filename(sequence) for sequence in sequences)
+        names = [self.processor.get_filename(sequence) for sequence in sequences]
+        if self.generation is not None:
+            # The pinned navigation index cannot see actions added after pinning.
+            # Probe only this node's configured candidates, avoiding a tree scan.
+            prefix = self.processor.find_valid_raise_sizes(
+                self.processor.get_action_sequence(list(resolved.path)), self.processor._nodes
+            )
+            for candidate in self.processor._action_candidates(resolved.hero):
+                name = self.processor.get_filename(self.processor.get_action_sequence([*prefix, candidate]))
+                if not name or name in names:
+                    continue
+                try:
+                    (self.generation.directory / name).lstat()
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    # An inaccessible candidate cannot establish a complete inventory.
+                    pass
+                names.append(name)
+        return tuple(names)
 
     def strategy(self, node: Node, hand: str) -> tuple[StrategyResult, ...]:
         """The node's whole strategy for one hand, in the model's own terms.

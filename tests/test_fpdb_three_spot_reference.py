@@ -92,15 +92,16 @@ def test_three_spots_export_exact_complete_references(three_spot_reference):
         assert tuple(action["probability"] for action in row["actions"]) == expected
 
 
-def test_fpdb_compares_three_spot_references(three_spot_reference):
-    source = os.environ.get("FPDB_SOURCE")
+@pytest.mark.parametrize("source_variable", ["FPDB_SOURCE", "FPDB_COMPAT_SOURCE"])
+def test_fpdb_compares_three_spot_references(three_spot_reference, source_variable):
+    source = os.environ.get(source_variable)
     if not source:
-        pytest.skip("Set FPDB_SOURCE to a prepared FPDB checkout for the cross-reader test")
+        pytest.skip(f"Set {source_variable} to a prepared FPDB checkout for the cross-reader test")
     path, output, _, generation = three_spot_reference
     context_id = pin_current_generation(path.parent / "published").context_id
     probe = Path(__file__).with_name("fpdb_three_spot_probe.py").read_text(encoding="utf-8")
     result = subprocess.run(
-        [fpdb_python(), "-c", probe, str(path), str(output), generation, context_id],
+        [fpdb_python(source_variable), "-c", probe, str(path), str(output), generation, context_id],
         cwd=source,
         env=fpdb_environment(),
         capture_output=True,

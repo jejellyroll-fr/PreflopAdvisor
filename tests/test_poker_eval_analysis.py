@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -276,6 +277,41 @@ def test_conditional_ev_provenance_is_pinned_after_missing_rows(tmp_path):
     with pytest.raises(AnalysisImportError, match="conditional EV provenance"):
         inspect_analysis_jsonl(write_rows(tmp_path, rows))
 
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("conditional_action_ev_status", "bound_to_solution_context_and_actions", "EV binding status"),
+        ("ev_source_digest_verified", False, "EV source digest status"),
+    ],
+)
+@pytest.mark.parametrize("leading_missing", [False, True])
+def test_ev_provenance_status_is_consistent_across_available_rows(tmp_path, field, value, message, leading_missing):
+    def with_ev(ordinal):
+        return exact_reach_row(ordinal, f"0x{15 << (ordinal * 4):016x}", 0.2, [1.0, 0.0, 0.0], with_ev=True)
+
+    rows = [with_ev(0), with_ev(1)]
+    if leading_missing:
+        rows.insert(0, exact_reach_row(2, "0x0000000000000f00", 0.2, [1.0, 0.0, 0.0]))
+        for ordinal, item in enumerate(rows):
+            item["ordinal"] = ordinal
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, rows))
+    assert inspection.conditional_ev_status == "bound_to_source_context_and_actions"
+    assert inspection.conditional_ev_provenance_sha256 == digest(40)
+    assert inspection.ev_source_digest_verified is True
+    assert list(inspection.iter_rows())[-1].ev_source_digest_verified is True
+    rows[-1][field] = value
+    with pytest.raises(AnalysisImportError, match=message):
+        inspect_analysis_jsonl(write_rows(tmp_path, rows))
+
+
+def test_unavailable_ev_has_no_provenance_status(tmp_path):
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0)]))
+    assert inspection.conditional_ev_status is None
+    assert inspection.conditional_ev_provenance_sha256 is None
+    assert inspection.ev_source_digest_verified is None
+    assert next(inspection.iter_rows()).ev_source_digest_verified is None
 
 def test_unverified_weights_are_not_treated_as_probabilities(tmp_path):
     item = row(0, weight_kind="range_prior", weight_semantics_status="caller_declared_unverified", reach_weight=3.0)
@@ -654,6 +690,42 @@ def test_concrete_mask_must_match_card_count_and_not_overlap_board(tmp_path):
         inspect_analysis_jsonl(write_rows(tmp_path, [overlapping]))
 
 
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"game_id": 0}, "game_id"),
+        ({"game_id": 1 << 32}, "game_id"),
+        ({"variant_id": 1 << 32}, "variant_id"),
+        ({"deck_card_count": 0}, "deck or seat count"),
+        ({"deck_card_count": 65}, "deck or seat count"),
+        ({"seat_count": 9}, "deck or seat count"),
+        ({"seat_count": 10}, "deck or seat count"),
+        ({"acting_seat": 2}, "acting seat"),
+        ({"legal_action_count": 257}, "legal action count"),
+        ({"board_card_count": 8, "board_mask": "0x00000000000000ff"}, "producer limit"),
+    ],
+)
+def test_rejects_contexts_outside_native_domain_limits(tmp_path, changes, reason):
+    item = row(0, decision_context=context() | changes)
+    with pytest.raises(AnalysisImportError, match=reason):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+def test_accepts_native_context_dimension_boundaries():
+    from preflop_advisor.poker_eval_analysis import _validate_context
+
+    largest = context() | {
+        "deck_card_count": 64,
+        "seat_count": 8,
+        "acting_seat": 7,
+        "board_card_count": 7,
+        "board_mask": "0x000000000000007f",
+        "legal_action_count": 256,
+    }
+    _validate_context(largest, 1)
+    _validate_context(context() | {"deck_card_count": 1}, 1)
+
+
 @pytest.mark.parametrize("descriptor", ["raise_to:0bb", "raise_to:2", "all_in_bet:2bb", "raise_to:2bb:reopens"])
 def test_rejects_malformed_or_ambiguous_action_sizes(tmp_path, descriptor):
     item = row(0)
@@ -746,6 +818,9 @@ def test_rejects_an_oversized_line_with_a_bounded_read(tmp_path):
         ("raise_to:2bb", "raise_to:2.00bb"),
         ("bet:.5pot", "bet:0.500pot"),
         ("bet:5chip", "bet:5.0chips"),
+        ("bet:50%pot", "bet:0.5pot"),
+        ("all_in_raise_by:25%pot:reopens", "all_in_raise_by:0.25pot:reopens"),
+        ("bet:12.345678901234567890123456789%pot", "bet:0.12345678901234567890123456789pot"),
         ("all_in_raise_to:2bb:reopens", "all_in_raise_to:2.0bb:reopens"),
     ],
 )
@@ -764,3 +839,65 @@ def test_distinct_sizes_and_action_semantics_remain_separate(tmp_path):
         action["action"] = descriptor
     inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
     assert inspection.action_descriptors == descriptors
+
+
+def test_native_action_descriptor_length_limit(tmp_path):
+    item = row(0)
+    item["action_probabilities"][2]["action"] = "bet:" + "1" * 54 + "chips"
+    assert inspect_analysis_jsonl(write_rows(tmp_path, [item])).action_descriptors[-1].startswith("bet:")
+    item["action_probabilities"][2]["action"] = "bet:" + "1" * 55 + "chips"
+    with pytest.raises(AnalysisImportError, match="action descriptor"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+@pytest.mark.parametrize("value", [[], {}, None, 1, True])
+@pytest.mark.parametrize(
+    ("field", "reason"),
+    [
+        ("weight_kind", "unknown reach-weight semantics"),
+        ("weight_semantics_status", "unknown reach-weight verification status"),
+    ],
+)
+def test_invalid_weight_field_types_report_an_import_error(tmp_path, field, reason, value):
+    item = row(0, **{field: value})
+    with pytest.raises(AnalysisImportError, match=reason) as error:
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+    assert error.value.line == 1
+
+
+@pytest.mark.parametrize("delta", [-0.9e-6, 0.9e-6])
+def test_accepts_native_probability_tolerance_without_renormalizing(tmp_path, delta):
+    item = row(0)
+    item["action_probabilities"][2]["probability"] += delta
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+    assert next(inspection.iter_rows()).actions[2].probability == item["action_probabilities"][2]["probability"]
+
+
+@pytest.mark.parametrize("delta", [-1.1e-6, 1.1e-6])
+def test_rejects_probability_sums_outside_native_tolerance(tmp_path, delta):
+    item = row(0)
+    item["action_probabilities"][2]["probability"] += delta
+    with pytest.raises(AnalysisImportError, match="sum to one"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+@pytest.mark.parametrize("accepted", [True, False])
+def test_native_probability_tolerance_at_adjacent_floats(tmp_path, direction, accepted):
+    # 1e-6 is not exactly representable as a difference from 1.0. Test the
+    # closest representable sums on either side of the native tolerance.
+    inside = 1.0 + direction * 1e-6
+    if abs(inside - 1.0) > 1e-6:
+        inside = math.nextafter(inside, 1.0)
+    outside = math.nextafter(inside, math.inf if direction > 0 else -math.inf)
+    assert abs(inside - 1.0) <= 1e-6 < abs(outside - 1.0)
+    total = inside if accepted else outside
+    item = row(0)
+    for action, probability in zip(item["action_probabilities"], (total / 2, total / 2, 0), strict=True):
+        action["probability"] = probability
+    if accepted:
+        inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+        assert sum(action.probability for action in next(inspection.iter_rows()).actions) == total
+    else:
+        with pytest.raises(AnalysisImportError, match="sum to one"):
+            inspect_analysis_jsonl(write_rows(tmp_path, [item]))

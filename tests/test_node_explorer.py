@@ -277,3 +277,21 @@ def test_numeric_refusal_explains_the_reason_and_hides_nonfinite_evs(
     assert any(expected_note in note for note in view.notes)
     assert tuple(action.ev_bb for action in view.actions) == expected_evs
     assert all(action.frequency == pytest.approx(1 / 3) for action in view.actions)
+
+
+def test_explorer_strategy_with_source_issue_is_unavailable(explorer, monkeypatch):
+    from dataclasses import replace
+
+    node = explorer.root()
+    assert node is not None
+    original = explorer.provider.strategy
+
+    def invalid(node, hand):
+        return tuple(replace(result, source_issue="invalid distribution") for result in original(node, hand))
+
+    monkeypatch.setattr(explorer.provider, "strategy", invalid)
+    assert explorer.strategy(node, REFERENCE_HAND) == ()
+    view = explorer.describe(node, REFERENCE_HAND)
+    assert not view.gradable
+    assert any("invalid distribution" in note for note in view.notes)
+    assert all(action.frequency is None and action.ev_bb is None for action in view.actions)

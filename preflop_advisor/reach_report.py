@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -14,6 +15,8 @@ from functools import cached_property, lru_cache
 from pathlib import Path
 from sys import float_info
 from typing import Any
+
+from .file_identity import read_is_current, read_version
 
 SCHEMA = "pe-reach-report/v1"
 SELECTION_SCHEMA = "preflop-reach-selection/v1"
@@ -73,6 +76,14 @@ class ReachReport:
             return None
         return float(100 * max(abs(value - mean) for value, mean in zip(row["frequencies"], baseline, strict=True)))
 
+    def coverage_by_reason(self) -> dict[str, dict[str, float]]:
+        """Return reconciled missing and excluded target mass, without treating it as reach."""
+        return self._coverage_reasons
+
+    @cached_property
+    def _coverage_reasons(self) -> dict[str, dict[str, float]]:
+        return _coverage_breakdown(self.document, lambda: False)
+
     def reference_deltas(self, index: int, reference: int) -> tuple[tuple[str, float], ...] | None:
         """Return signed percentage-point changes against one supplied decision."""
         row = self.rows[_source_index(index, len(self.rows))]
@@ -91,25 +102,13 @@ class ReachReport:
             selected = self.selected_path or self.path
             if selected.resolve(strict=True) != self.path:
                 return False
-            digest = hashlib.sha256()
-            with self.path.open("rb") as source:
-                total = 0
-                while True:
-                    if cancelled():
-                        raise InterruptedError()
-                    chunk = source.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > MAX_BYTES:
-                        return False
-                    digest.update(chunk)
+            _, digest = _read_report_bytes(self.path, cancelled, collect=False)
             if cancelled():
                 raise InterruptedError()
-            return digest.hexdigest() == self.sha256 and selected.resolve(strict=True) == self.path
+            return digest == self.sha256 and selected.resolve(strict=True) == self.path
         except InterruptedError:
             raise
-        except OSError:
+        except (OSError, ValueError):
             return False
 
     def selection(
@@ -273,7 +272,7 @@ def _identity_fields(value: Any) -> None:
         if not isinstance(value.get(key), str) or not value[key].strip():
             raise ValueError(f"missing identity {key}")
     actor, street = value.get("actor"), value.get("street")
-    if type(actor) is not int or actor not in (0, 1) or street not in STREET_CARDS:
+    if type(actor) is not int or actor not in (0, 1) or not isinstance(street, str) or street not in STREET_CARDS:
         raise ValueError("invalid actor or street")
     board = _cards(value.get("board"))
     if len(board) != STREET_CARDS[street]:
@@ -379,13 +378,6 @@ def _validate_ev(ev: Any, actions: list[str]) -> None:
         raise ValueError("invalid conditional EV vector")
 
 
-def _straight_count(cards: list[int]) -> int:
-    values = {card % 13 for card in cards}
-    if 12 in values:
-        values.add(-1)
-    return max(len(values.intersection(range(start, start + 5))) for start in range(-1, 9))
-
-
 def board_changes(board: list[int]) -> tuple[str, ...]:
     """Describe the last public card using clubs-first rank and suit indices."""
     tags = ["paired board"] if len({card % 13 for card in board}) < len(board) else []
@@ -417,27 +409,48 @@ def flop_family(board: list[int]) -> str:
 
 
 def _with_straight_change(tags: list[str], board: list[int], before: list[int]) -> tuple[str, ...]:
-    if _straight_count(board) >= 3 and _straight_count(board) > _straight_count(before):
+    # A new card can create another three-rank straight window even when a
+    # different window already contains just as many ranks.
+    ranks = {card % 13 for card in before}
+    last = board[-1] % 13
+    if last in ranks:
+        return tuple(tags)
+    if 12 in ranks:
+        ranks.add(-1)
+    added = {-1, 12} if last == 12 else {last}
+    windows = (range(start, start + 5) for start in range(-1, 9))
+    if any(added.intersection(window) and len(ranks.intersection(window)) >= 2 for window in windows):
         tags.append("straight change")
     return tuple(tags)
 
 
-def _read_report_bytes(path: Path, cancelled: Callable[[], bool]) -> tuple[bytearray, str]:
+def _read_report_bytes(path: Path, cancelled: Callable[[], bool], *, collect: bool = True) -> tuple[bytearray, str]:
     raw = bytearray()
     digest = hashlib.sha256()
+    path_before = path.stat()
+    version_before = read_version(path)
+    total = 0
     with path.open("rb") as source:
+        before = os.fstat(source.fileno())
         while True:
             if cancelled():
                 raise InterruptedError()
-            chunk = source.read(min(1024 * 1024, MAX_BYTES + 1 - len(raw)))
+            chunk = source.read(min(1024 * 1024, MAX_BYTES + 1 - total))
             if not chunk:
                 break
-            raw.extend(chunk)
-            if len(raw) > MAX_BYTES:
+            total += len(chunk)
+            if total > MAX_BYTES:
                 raise ValueError("report exceeds the supported size")
+            if collect:
+                raw.extend(chunk)
             digest.update(chunk)
+        after = os.fstat(source.fileno())
     if cancelled():
         raise InterruptedError()
+    if not read_is_current(
+        path, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before
+    ):
+        raise ValueError("Report changed while reading.")
     return raw, digest.hexdigest()
 
 
@@ -464,7 +477,11 @@ def _read_document(path: str | Path, cancelled: Callable[[], bool]) -> tuple[Pat
         raise ValueError("unsupported reach report mode")
     if document.get("weight_definition") != "target_mass * conditional_reach" or document.get("certified") is not False:
         raise ValueError("unsupported weight or certification convention")
-    if document.get("chance_model") not in ("uniform_given_dead", "declared_conditional", "declared_target_weights"):
+    chance_model = document.get("chance_model")
+    supported_models = {"uniform_given_dead", "declared_conditional", "declared_target_weights"}
+    if mode in {"next_card", "ordered_runout"}:
+        supported_models.add("joint_private_deals_uniform_remaining_deck")
+    if not isinstance(chance_model, str) or chance_model not in supported_models:
         raise ValueError("unsupported chance model")
     rows = document.get("rows")
     if not isinstance(rows, list):
@@ -559,7 +576,7 @@ def _validate_aggregate(
     reported = document.get(field)
     positive = [row for row in _checked_rows(rows, cancelled) if row["exposure"] > 0]
     available = exposure > 0 and (
-        field == "frequencies" or all(row["ev"] is not None for row in _checked_rows(positive, cancelled))
+        field == "frequencies" or all(row.get("ev") is not None for row in _checked_rows(positive, cancelled))
     )
     if not available:
         if reported is not None:
@@ -623,25 +640,51 @@ def _validate_coverage(
     censored: float,
     excluded: dict[str, Any],
     cancelled: Callable[[], bool],
-) -> None:
+) -> dict[str, dict[str, float]]:
     if cancelled():
         raise InterruptedError()
     for field in ("excluded", "censored", "warnings"):
         if not isinstance(document.get(field), list):
             raise ValueError(f"missing {field}")
-    rejected_mass: dict[str, float] = {}
     coverage_parent = first_context[2] if first_context is not None else None
-    missing_mass = 0.0
     for field in ("excluded", "censored"):
         for record in _checked_rows(document[field], cancelled):
-            parent, mass = _coverage_target(record, mode, seen, boards)
+            parent, _ = _coverage_target(record, mode, seen, boards)
             coverage_parent = _coverage_parent(mode, coverage_parent, parent)
-            if field == "excluded":
-                reason = record["reason"]
-                rejected_mass[reason] = rejected_mass.get(reason, 0) + mass
-            else:
-                missing_mass += mass
+    breakdown = _coverage_breakdown(document, cancelled)
+    rejected_mass = breakdown["excluded"]
+    missing_mass = _finite_sum(record["target_mass"] for record in _checked_rows(document["censored"], cancelled))
+    _validate_censored_reasons(document, breakdown["censored"], cancelled)
     _coverage_mass(missing_mass, censored, rejected_mass, excluded)
+    return breakdown
+
+
+def _coverage_breakdown(document: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, dict[str, float]]:
+    result: dict[str, dict[str, float]] = {}
+    for field in ("censored", "excluded"):
+        grouped: dict[str, list[float]] = {}
+        for record in _checked_rows(document[field], cancelled):
+            grouped.setdefault(record["reason"], []).append(record["target_mass"])
+        result[field] = {reason: _finite_sum(masses) for reason, masses in sorted(grouped.items())}
+    return result
+
+
+def _validate_censored_reasons(
+    document: dict[str, Any], masses: dict[str, float], cancelled: Callable[[], bool]
+) -> None:
+    """Check the optional producer breakdown against the individual records."""
+    if "censored_mass_by_reason" not in document:
+        return
+    reported = document["censored_mass_by_reason"]
+    if not isinstance(reported, dict) or any(not isinstance(key, str) or not key for key in reported):
+        raise ValueError("invalid censored mass by reason")
+    for reason in set(reported) | set(masses):
+        if cancelled():
+            raise InterruptedError()
+        actual = masses.get(reason, 0)
+        claimed = _number(reported.get(reason, 0), "censored mass by reason")
+        if not _same_mass(actual, claimed):
+            raise ValueError("censored mass by reason does not match records")
 
 
 def _coverage_parent(mode: str, previous: Any, parent: Any) -> Any:
@@ -682,5 +725,7 @@ def load_reach_report(path: str | Path, cancelled: Callable[[], bool] = lambda: 
     rows = document["rows"]
     seen, boards, context = _validate_rows(rows, mode, cancelled)
     censored, excluded = _validate_totals(document, rows, cancelled)
-    _validate_coverage(document, mode, seen, boards, context, censored, excluded, cancelled)
-    return ReachReport(resolved, digest, document, tuple(rows), selected)
+    breakdown = _validate_coverage(document, mode, seen, boards, context, censored, excluded, cancelled)
+    report = ReachReport(resolved, digest, document, tuple(rows), selected)
+    report.__dict__["_coverage_reasons"] = breakdown
+    return report

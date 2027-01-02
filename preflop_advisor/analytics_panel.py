@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -78,6 +79,7 @@ from .preflop_ev_dialog import PreflopEVDialog
 from .reach_report_dialog import ReachReportDialog
 from .reference_export_dialog import ReferenceExportDialog
 from .sampler import VIABLE_GAP_BB, TrackRecord
+from .strategy_generation import PinnedGeneration, verified_publication_identity
 from .trainer import Spot
 
 logger = logging.getLogger(__name__)
@@ -136,8 +138,10 @@ class AnalyticsPanel(QWidget):
     #: The decisions to drill, by their nodes, and where they came from -- the trainer's two
     #: ways of being asked, as the Explorer and the review screen ask it.
     trainRequested = Signal(list, str)
+    trainPublicationRequested = Signal(list, str)
     #: One decision to show in the Explorer, so the dashboard can hand off what it found.
     openRequested = Signal(object)
+    openPublicationRequested = Signal(object, object)
 
     def __init__(
         self,
@@ -166,6 +170,8 @@ class AnalyticsPanel(QWidget):
         self._analysis_dialog: QDialog | None = None
         self.explorer: NodeExplorer | None = None
         self.survey: Survey | None = None
+        self._survey_tree: dict[str, Any] | None = None
+        self._pending_survey_tree: dict[str, Any] | None = None
         self._history_context_filters: HistoryFilter | None = None
         #: Which simulation the survey is of, so opening the tab again does not re-read a
         #: tree that has not changed underneath it.
@@ -483,6 +489,11 @@ class AnalyticsPanel(QWidget):
         if inspection.hand_card_count is not None:
             mapping += f" ({inspection.hand_card_count} cards)"
         ev_units = inspection.conditional_ev_units or "not supplied"
+        ev_binding = inspection.conditional_ev_status or "not supplied"
+        ev_digest_status = (
+            "not supplied" if inspection.ev_source_digest_verified is None
+            else "producer verified" if inspection.ev_source_digest_verified else "producer unverified"
+        )
         eligibility = inspection.producer_eligibility
         if eligibility is None:
             capability_line = "Producer eligibility: not supplied; consumer view remains diagnostic-only."
@@ -510,6 +521,10 @@ class AnalyticsPanel(QWidget):
                 f"{inspection.rows_with_ev:,}/{inspection.row_count:,} rows, {ev_units}; "
                 f"{inspection.scoring_state}, trainer_compatible={inspection.trainer_compatible}. "
                 "No economic grade or adjacent-tree navigation is available."
+            ),
+            (
+                f"EV binding: {ev_binding} · source digest: {ev_digest_status} · "
+                f"provenance: {inspection.conditional_ev_provenance_sha256 or 'not supplied'}."
             ),
             capability_line,
             (
@@ -807,6 +822,19 @@ class AnalyticsPanel(QWidget):
         self.include_unverified.toggled.connect(self.refresh_history_views)
         controls.addWidget(self.include_unverified)
         layout.addLayout(controls)
+        context_controls = QHBoxLayout()
+        self.historical_context_label = QLabel("Historical strategy and economic context:")
+        self.historical_context_choice = QComboBox()
+        self.historical_context_choice.setMinimumContentsLength(24)
+        self.historical_context_choice.setPlaceholderText("No verified context available")
+        self.historical_context_choice.currentIndexChanged.connect(self.refresh_performance)
+        self._historical_contexts: list[tuple[str, str]] = []
+        self._historical_simulation: str | None = None
+        context_controls.addWidget(self.historical_context_label)
+        context_controls.addWidget(self.historical_context_choice, 1)
+        layout.addLayout(context_controls)
+        self.historical_context_label.hide()
+        self.historical_context_choice.hide()
 
         tables = QHBoxLayout()
         self.breakdown_table = QTableWidget(0, 4)
@@ -875,25 +903,20 @@ class AnalyticsPanel(QWidget):
             self.clear(f"Simulation folder was not found: {folder}")
             self.refresh_performance()
             return
-        revision = tree.get("strategy_revision") or tree.get("policy_id")
-        economic_context = tree.get("economic_context_id") or tree.get("context_id")
-        declared_status = str(tree.get("identity_status", "")).lower()
-        identity_status = (
-            "verified"
-            if revision and economic_context and declared_status in {"verified", "complete_references_verified"}
-            else "unverified"
-        )
+        ante = tree.get("ante", tree.get("ante_bb"))
         self._history_context_filters = HistoryFilter(
             simulation_id=str(tree.get("table_key") or tree.get("folder") or tree.get("name") or "") or None,
             game=str(tree.get("game")) if tree.get("game") else None,
             stack_bb=float(cast(float, tree.get("bb"))) if tree.get("bb") is not None else None,
             table_size=int(cast(int, tree.get("plrs"))) if tree.get("plrs") is not None else None,
-            ante_bb=float(cast(float, tree.get("ante_bb"))) if tree.get("ante_bb") is not None else None,
-            strategy_revision=str(revision) if identity_status == "verified" else "",
-            economic_context_id=str(economic_context) if identity_status == "verified" else "",
+            ante_bb=float(cast(float, ante)) if ante is not None else None,
+            strategy_revision="",
+            economic_context_id="",
             identity_status="verified",
+            require_complete_identity=True,
         )
         self._survey_request_id += 1
+        self._pending_survey_tree = None
         request_id = self._survey_request_id
         self._survey_folder = str(tree.get("folder", ""))
         if self._survey_progress is not None:
@@ -909,8 +932,9 @@ class AnalyticsPanel(QWidget):
             request_id,
             tree,
             self.tree_reader_configs,
-            TrackRecord.of(self.history, "node", self.active_context_filters()),
+            None,
         )
+        job.pinned.connect(self.survey_pinned)
         job.progress.connect(self.update_survey_progress)
         job.completed.connect(self.finish_survey)
         job.failed.connect(self.fail_survey)
@@ -921,6 +945,20 @@ class AnalyticsPanel(QWidget):
         self.survey_button.setEnabled(False)
         self._survey_progress.show()
         job.start()
+
+    def survey_pinned(self, request_id: int, tree: dict[str, Any]) -> None:
+        """Use only the publication selected by the survey worker for history."""
+        if request_id != self._survey_request_id or self._history_context_filters is None:
+            return
+        if isinstance(tree.get("_pinned_generation"), PinnedGeneration):
+            self._pending_survey_tree = tree
+        if verified_publication_identity(tree):
+            self._history_context_filters = replace(
+                self._history_context_filters,
+                strategy_revision=str(tree["strategy_revision"]),
+                economic_context_id=str(tree["economic_context_id"]),
+            )
+            self.refresh_performance()
 
     def update_survey_progress(self, done: int, total: int) -> None:
         """Show periodic progress without making the walk's provider cross threads."""
@@ -961,7 +999,8 @@ class AnalyticsPanel(QWidget):
         if tree is None or str(tree.get("folder", "")) != self._survey_folder:
             self.survey_tree()
             return
-        self.survey = survey
+        self.survey = survey.with_record(TrackRecord.of(self.history, "node", self.active_context_filters()))
+        self._survey_tree = self._pending_survey_tree
         self.explorer = None  # The worker-owned provider must never be read from the GUI thread.
         self._surveyed = self._survey_folder
         self.survey_button.setEnabled(True)
@@ -1013,6 +1052,8 @@ class AnalyticsPanel(QWidget):
         self.heading.setText(message)
         self.explorer = None
         self.survey = None
+        self._survey_tree = None
+        self._pending_survey_tree = None
         self._surveyed = None
         self.overview.setText("")
         self.problems.setText("")
@@ -1191,13 +1232,20 @@ class AnalyticsPanel(QWidget):
         """Ask the window to drill the selected decisions, one after another."""
         spots: list[Spot] = [reading.spot for reading in self.selected()]
         if spots:
-            self.trainRequested.emit(spots, "")
+            generation = self._survey_tree.get("_pinned_generation") if self._survey_tree else None
+            if isinstance(generation, PinnedGeneration):
+                self.trainPublicationRequested.emit(spots, generation.identity)
+            else:
+                self.trainRequested.emit(spots, "")
 
     def open_selected(self) -> None:
         """Ask the window to walk the one selected decision."""
         chosen = self.selected()
         if len(chosen) == 1:
-            self.openRequested.emit(chosen[0].node)
+            if self._survey_tree is not None:
+                self.openPublicationRequested.emit(chosen[0].node, self._survey_tree)
+            else:
+                self.openRequested.emit(chosen[0].node)
 
     # ------------------------------------------------------------------
     # The training record
@@ -1208,15 +1256,67 @@ class AnalyticsPanel(QWidget):
         simulation = value_of(self.simulation_choice)
         if self.include_unverified.isChecked():
             return HistoryFilter(simulation=simulation)
+        if self._is_current_simulation(simulation):
+            return self._history_context_filters or HistoryFilter(
+                identity_status="verified", strategy_revision="", require_complete_identity=True
+            )
+        index = self.historical_context_choice.currentIndex()
+        revision, context = (
+            self._historical_contexts[index] if 0 <= index < len(self._historical_contexts) else ("", "")
+        )
+        return HistoryFilter(
+            simulation=simulation,
+            strategy_revision=revision,
+            economic_context_id=context,
+            identity_status="verified",
+            require_complete_identity=True,
+        )
+
+    def _is_current_simulation(self, simulation: str | None) -> bool:
         tree = self.tree_source()
-        current_labels = set()
-        if tree is not None:
-            current_labels = {
-                str(value) for value in (tree.get("folder"), tree.get("name"), tree.get("table_key")) if value
-            }
-        if simulation is None or simulation in current_labels:
-            return self._history_context_filters or HistoryFilter(identity_status="verified")
-        return HistoryFilter(simulation=simulation, identity_status="verified")
+        labels = (
+            {str(value) for value in (tree.get("folder"), tree.get("name"), tree.get("table_key")) if value}
+            if tree
+            else set()
+        )
+        return simulation is None or simulation in labels
+
+    def _refresh_historical_contexts(self, simulation: str | None) -> None:
+        """Keep historical results scoped to one verified publication and economic context."""
+        visible = not self.include_unverified.isChecked() and not self._is_current_simulation(simulation)
+        self.historical_context_label.setVisible(visible)
+        self.historical_context_choice.setVisible(visible)
+        if not visible or simulation is None:
+            return
+        index = self.historical_context_choice.currentIndex()
+        previous = (
+            self._historical_contexts[index]
+            if self._historical_simulation == simulation and 0 <= index < len(self._historical_contexts)
+            else None
+        )
+        contexts = self.history.verified_contexts(simulation) if self.history is not None else []
+        self._historical_contexts = contexts
+        self._historical_simulation = simulation
+        self._set_historical_context_choices(contexts, previous)
+
+    def _set_historical_context_choices(
+        self, contexts: list[tuple[str, str]], previous: tuple[str, str] | None
+    ) -> None:
+        self.historical_context_choice.blockSignals(True)
+        try:
+            self.historical_context_choice.clear()
+            for revision, context in contexts:
+                label = f"{revision[:16]} · {context.removeprefix('sha256:')[:12]}"
+                self.historical_context_choice.addItem(label)
+                self.historical_context_choice.setItemData(
+                    self.historical_context_choice.count() - 1,
+                    f"Strategy {revision}\nEconomic context {context}",
+                    Qt.ItemDataRole.ToolTipRole,
+                )
+            index = contexts.index(previous) if previous in contexts else 0 if contexts else -1
+            self.historical_context_choice.setCurrentIndex(index)
+        finally:
+            self.historical_context_choice.blockSignals(False)
 
     def active_context_filters(self) -> HistoryFilter | None:
         """Context for the current tree, unless the user opted into a combined view."""
@@ -1249,6 +1349,7 @@ class AnalyticsPanel(QWidget):
             self.simulation_choice.setCurrentIndex(max(index, 0))
         finally:
             self._filling = False
+        self._refresh_historical_contexts(value_of(self.simulation_choice))
         self.training_record = performance(self.history, self.performance_filters())
         self.training_summary.setText(self.training_record.summary())
         self.fill_breakdown()

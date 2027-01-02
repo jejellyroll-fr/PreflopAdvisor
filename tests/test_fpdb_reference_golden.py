@@ -35,10 +35,11 @@ def test_real_fpdb_export_preserves_opportunity_identity_and_refuses_missing_str
     assert all(not row["actions"] and row["exclusion_reason"] for row in response["rows"])
 
 
-def test_real_fpdb_reader_agrees_on_exported_row_identities(tmp_path):
-    source = os.environ.get("FPDB_SOURCE")
+@pytest.mark.parametrize("source_variable", ["FPDB_SOURCE", "FPDB_COMPAT_SOURCE"])
+def test_real_fpdb_reader_agrees_on_exported_row_identities(tmp_path, source_variable):
+    source = os.environ.get(source_variable)
     if not source:
-        pytest.skip("Set FPDB_SOURCE to a prepared FPDB checkout to run the cross-reader test")
+        pytest.skip(f"Set {source_variable} to a prepared FPDB checkout to run the cross-reader test")
     report = load_opportunities(FIXTURE / "opportunities.json", NodeMatcher([]))
     assert report.reference is not None
     response = tmp_path / "response.json"
@@ -66,7 +67,7 @@ assert comparison.matched_count == 0 and comparison.expected_rate is None
 print(len(observed))
 """
     result = subprocess.run(
-        [fpdb_python(), "-c", script, str(FIXTURE.resolve()), str(response)],
+        [fpdb_python(source_variable), "-c", script, str(FIXTURE.resolve()), str(response)],
         cwd=source,
         env=fpdb_environment(),
         capture_output=True,

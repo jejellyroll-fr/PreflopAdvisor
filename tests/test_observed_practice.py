@@ -10,8 +10,13 @@ from preflop_advisor.observed_practice import error_kind, observed_nodes
 from preflop_advisor.published_explorer import published_explorer
 from preflop_advisor.scoring import SCORING_VERSION
 from preflop_advisor.strategy import StrategyResult, provider_for
-from preflop_advisor.strategy_generation import pin_current_generation, verify_generation
-from preflop_advisor.trainer import Spot
+from preflop_advisor.strategy_generation import (
+    pin_current_generation,
+    pin_monker_tree,
+    verified_publication_identity,
+    verify_generation,
+)
+from preflop_advisor.trainer import Spot, grade
 from preflop_advisor.trainer_panel import TrainerPanel
 
 from .publication_fixtures import setup_source
@@ -101,6 +106,48 @@ def test_moving_the_same_generation_does_not_reset_attempts(tmp_path):
         summary = history.attempt_summary(scope())
         assert summary.first_answers == 1
         assert summary.repeat_answers == 1
+
+
+def test_correct_low_loss_is_not_an_observed_error_but_counts_as_an_attempt(tmp_path):
+    verdict = grade((StrategyResult("Check", 0.95, 4.51), StrategyResult("Bet", 0.05, 4.50)), "Bet", 1)
+    assert verdict.label == "Correct"
+    assert verdict.loss == pytest.approx(0.01)
+    with TrainingHistory(str(tmp_path / "history.db")) as history:
+        history.record(answer(chosen=verdict.chosen, best=verdict.best, ev_loss=verdict.loss, verdict=verdict.label))
+        assert not observed_nodes(history, scope(), "all", "all")
+        history.record(answer())
+        assert not observed_nodes(history, scope(), "all", "first")
+        assert observed_nodes(history, scope(), "passive", "repeat")["SB:"].repeat_errors == 1
+
+
+def test_trainer_history_identity_requires_an_available_matching_publication(
+    tmp_path, tree_configs, output_configs, qtbot
+):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish_reference_fixture(source, repository)
+    tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
+    pinned, generation = pin_monker_tree(tree)
+    assert generation is not None
+    panel = TrainerPanel(lambda: tree, tree_configs, output_configs)
+    qtbot.addWidget(panel)
+    panel.note_simulation(pinned)
+    assert panel.identity_status == "verified"
+    for spoof in (
+        tree
+        | {
+            "strategy_revision": generation.identity,
+            "economic_context_id": generation.context_id,
+            "identity_status": "verified",
+        },
+        pinned | {"economic_context_id": "different", "identity_status": "verified"},
+    ):
+        assert not verified_publication_identity(spoof)
+        panel.note_simulation(spoof)
+        assert panel.identity_status == "unverified"
+    manifest = generation.directory / "generation.json"
+    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    assert not verified_publication_identity(pinned)
 
 
 @pytest.mark.parametrize("database", ["yes", "no"])

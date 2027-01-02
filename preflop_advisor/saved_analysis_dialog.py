@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QThread, Signal
@@ -34,9 +35,11 @@ from .poker_eval_analysis import (
     AnalysisInspection,
     AnalysisPage,
     AnalysisRow,
+    WeightedAnalysisSummary,
     inspect_analysis_jsonl,
     is_analysis_jsonl,
 )
+from .poker_eval_replay import EXACT_REACH, ReplayInputs, verify_analysis_replay
 from .preflop_ev_diagnostics import PreflopEVDiagnostics, inspect_preflop_ev, is_preflop_ev
 from .preflop_ev_dialog import PreflopEVDialog
 from .published_explorer import PublishedExplorer, published_explorer
@@ -67,6 +70,25 @@ from .trainer_panel import TrainerPanel
 PREVIEW_ROWS = 100
 
 
+class CatalogStatusJob(QThread):
+    """Probe catalog locations away from the UI thread."""
+
+    loaded = Signal(object)
+
+    def __init__(self, parent: QWidget, entries: list[SavedAnalysis]) -> None:
+        super().__init__(parent)
+        self.entries = entries
+
+    def run(self) -> None:
+        snapshots = []
+        for entry in self.entries:
+            if self.isInterruptionRequested():
+                return
+            snapshots.append(entry.with_location_hint(entry.live_location_status()))
+        if not self.isInterruptionRequested():
+            self.loaded.emit(snapshots)
+
+
 @dataclass(frozen=True)
 class AnalysisPreview:
     """A bounded view of the same validated snapshot used for indexing."""
@@ -77,6 +99,7 @@ class AnalysisPreview:
     ev_units: str | None
     inspection: AnalysisInspection | None = None
     next_offset: int = 0
+    verified_summary: WeightedAnalysisSummary | None = None
 
 
 class AnalysisPageJob(QThread):
@@ -124,6 +147,32 @@ class AnalysisPreviewDialog(QDialog):
         )
         details.setWordWrap(True)
         layout.addWidget(details)
+        if preview.verified_summary is not None:
+            summary = preview.verified_summary
+            evidence = QLabel(
+                f"Local producer replay · {summary.weighted_status} · supplied rows only · "
+                f"EV reach coverage: {summary.weighted_ev_coverage:.2%}"
+                if summary.weighted_ev_coverage is not None
+                else f"Local producer replay · {summary.weighted_status} · supplied rows only · EV coverage unavailable"
+            )
+            evidence.setWordWrap(True)
+            layout.addWidget(evidence)
+            weighted = dict(summary.weighted_action_probabilities or ())
+            evs = dict(summary.weighted_conditional_action_evs or ())
+            table = QTableWidget(len(summary.row_mean_action_probabilities), 3)
+            table.setHorizontalHeaderLabels(["Action", "Replay-weighted frequency", "EV over covered reach"])
+            table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            for index, (action, _) in enumerate(summary.row_mean_action_probabilities):
+                ev = evs.get(action)
+                values = (
+                    action,
+                    f"{weighted[action]:.2%}" if action in weighted else "Unavailable",
+                    f"{ev:.4f}" if ev is not None else "Unavailable",
+                )
+                for column, value in enumerate(values):
+                    table.setItem(index, column, QTableWidgetItem(value))
+            table.resizeColumnsToContents()
+            layout.addWidget(table)
         self.table = QTableWidget(0, 4, self)
         self.table.setHorizontalHeaderLabels(("Row", "Hand identity", "Action frequencies", "Conditional EVs"))
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -311,6 +360,8 @@ class AnalysisIndexJob(QThread):
         native_manifest: str | None = None,
         native_digest: str | None = None,
         relocate_generation: str | None = None,
+        replay_inputs: ReplayInputs | None = None,
+        expected_sha256: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.path = path
@@ -320,6 +371,8 @@ class AnalysisIndexJob(QThread):
         self.native_manifest = native_manifest
         self.native_digest = native_digest
         self.relocate_generation = relocate_generation
+        self.replay_inputs = replay_inputs
+        self.expected_sha256 = expected_sha256
 
     def run(self) -> None:
         try:
@@ -333,7 +386,7 @@ class AnalysisIndexJob(QThread):
                 self._complete(saved_from_checkpoint(checkpoint), None)
                 return
             if is_preflop_ev(self.path):
-                ev_report = inspect_preflop_ev(self.path, cancelled=self.isInterruptionRequested)
+                ev_report = inspect_preflop_ev(self.path, cancelled=self.isInterruptionRequested, snapshot=self.preview)
                 entry = saved_from_preflop_ev(self.path, ev_report, cancelled=self.isInterruptionRequested)
                 if not self.isInterruptionRequested():
                     self._complete(entry, ev_report if self.preview else None)
@@ -344,7 +397,17 @@ class AnalysisIndexJob(QThread):
             inspection = inspect_analysis_jsonl(self.path, cancelled=self.isInterruptionRequested)
             if self.isInterruptionRequested():
                 return
+            if self.expected_sha256 is not None and inspection.artifact_sha256 != self.expected_sha256:
+                raise ValueError("The file differs from the indexed report. Rescan to add a new revision.")
             preview = self._analysis_preview(inspection) if self.preview else None
+            if self.replay_inputs is not None:
+                proof = verify_analysis_replay(
+                    Path(self.path), self.replay_inputs, cancelled=self.isInterruptionRequested
+                )
+                summary = inspection.weighted_summary(replay=proof, cancelled=self.isInterruptionRequested)
+                if preview is None:
+                    raise ValueError("Replay requires a display-eligible analysis")
+                preview = replace(preview, verified_summary=summary)
             self._complete(saved_from_inspection(inspection, cancelled=self.isInterruptionRequested), preview)
         except InterruptedError:
             return
@@ -415,7 +478,9 @@ class AnalysisIndexJob(QThread):
 
 
 def _publication_repository(entry: SavedAnalysis | None) -> Path | None:
-    if entry is None or entry.kind != "published strategy generation" or entry.location_status != "available":
+    if entry is None or entry.kind != "published strategy generation":
+        return None
+    if entry.location_status not in {"available", "verification required"}:
         return None
     path = Path(entry.path)
     generation = entry.evidence.get("Generation")
@@ -470,11 +535,17 @@ class SavedAnalysisDialog(QDialog):
         self.output_configs = output_configs or {}
         self.history = history
         self.job: AnalysisIndexJob | None = None
+        self.status_job: CatalogStatusJob | None = None
+        self.catalog: list[SavedAnalysis] = []
+        self._status_pending = False
+        self._close_pending = False
         self.pending_publication: Path | None = None
         self.operation = ""
         self.target: SavedAnalysis | None = None
         self.entries: dict[str, SavedAnalysis] = {}
         self.filters: dict[str, str | None] = {}
+        self.modified_from: date | None = None
+        self.modified_to: date | None = None
         self.setWindowTitle("Saved analysis reports")
         self.resize(1050, 550)
         layout = QVBoxLayout(self)
@@ -498,6 +569,21 @@ class SavedAnalysisDialog(QDialog):
             button.clicked.connect(action)
             filter_row.addWidget(button)
         layout.addLayout(filter_row)
+        period = QHBoxLayout()
+        period.addWidget(QLabel("File modified (UTC)"))
+        self.modified_start = QLineEdit()
+        self.modified_start.setPlaceholderText("From YYYY-MM-DD")
+        self.modified_end = QLineEdit()
+        self.modified_end.setPlaceholderText("To YYYY-MM-DD")
+        period.addWidget(self.modified_start)
+        period.addWidget(self.modified_end)
+        apply_period = QPushButton("Apply period")
+        apply_period.clicked.connect(self.apply_period)
+        period.addWidget(apply_period)
+        layout.addLayout(period)
+        self.period_error = QLabel("")
+        self.period_error.setWordWrap(True)
+        layout.addWidget(self.period_error)
         self.active_filters = QLabel("No structured filters")
         self.active_filters.setWordWrap(True)
         layout.addWidget(self.active_filters)
@@ -528,6 +614,10 @@ class SavedAnalysisDialog(QDialog):
             button = QPushButton(label)
             button.clicked.connect(action)
             buttons.addWidget(button)
+        self.verify_replay = QPushButton("Verify exact reach…")
+        self.verify_replay.setEnabled(False)
+        self.verify_replay.clicked.connect(self.verify_selected_replay)
+        buttons.addWidget(self.verify_replay)
         self.explore = QPushButton("Open in Explorer")
         self.explore.setEnabled(False)
         self.explore.setToolTip("Open the selected published generation read only.")
@@ -545,8 +635,39 @@ class SavedAnalysisDialog(QDialog):
         self.status = QLabel("Reports are read only. Select a file to index it.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.reload_catalog()
+
+    def reload_catalog(self) -> None:
+        """Reload indexed records and refresh their location hints in the background."""
+        entries = saved_analyses(self.config)
+        self.catalog = [entry.with_location_hint("checking") for entry in entries]
         self.update_filter_fields()
         self.refresh()
+        if self.status_job is not None:
+            self._status_pending = True
+            self.status_job.requestInterruption()
+        elif entries:
+            self.status_job = CatalogStatusJob(self, entries)
+            self.status_job.loaded.connect(self.catalog_loaded)
+            self.status_job.finished.connect(self.catalog_status_finished)
+            self.status_job.start()
+
+    def catalog_loaded(self, entries: list[SavedAnalysis]) -> None:
+        if self._status_pending or self._close_pending:
+            return
+        self.catalog = entries
+        self.update_filter_values()
+        self.refresh()
+
+    def catalog_status_finished(self) -> None:
+        if self.status_job is not None:
+            self.status_job.deleteLater()
+            self.status_job = None
+        if self._close_pending:
+            super().reject()
+        elif self._status_pending:
+            self._status_pending = False
+            self.reload_catalog()
 
     def browse_configurations(self) -> None:
         """Browse existing declarations without treating them as solved artifacts."""
@@ -556,7 +677,7 @@ class SavedAnalysisDialog(QDialog):
         selected = self.filter_field.currentData()
         self.filter_field.blockSignals(True)
         self.filter_field.clear()
-        for key, label in analysis_filter_fields(saved_analyses(self.config)).items():
+        for key, label in analysis_filter_fields(self.catalog).items():
             self.filter_field.addItem(label, key)
         index = self.filter_field.findData(selected)
         if index >= 0:
@@ -569,7 +690,7 @@ class SavedAnalysisDialog(QDialog):
         self.filter_value.clear()
         self.filter_value.addItem("Unknown / unavailable", None)
         if key is not None:
-            values = {value for entry in saved_analyses(self.config) for value in entry.filter_values(key)}
+            values = {value for entry in self.catalog for value in entry.filter_values(key)}
             for value in sorted(value for value in values if value is not None):
                 self.filter_value.addItem(value, value)
             if key in self.filters:
@@ -590,19 +711,49 @@ class SavedAnalysisDialog(QDialog):
 
     def clear_filters(self) -> None:
         self.filters.clear()
+        self.modified_from = self.modified_to = None
+        self.modified_start.clear()
+        self.modified_end.clear()
+        self.period_error.clear()
         self.update_filter_values()
+        self.refresh()
+
+    def apply_period(self) -> None:
+        """Apply an inclusive UTC date range without changing the last valid filter on error."""
+
+        def parse(value: str) -> date | None:
+            value = value.strip()
+            if not value:
+                return None
+            parsed = date.fromisoformat(value)
+            if parsed.isoformat() != value:
+                raise ValueError()
+            return parsed
+
+        try:
+            start, end = parse(self.modified_start.text()), parse(self.modified_end.text())
+        except ValueError:
+            self.period_error.setText("Enter dates as YYYY-MM-DD.")
+            return
+        if start and end and start > end:
+            self.period_error.setText("The start date must be on or before the end date.")
+            return
+        self.modified_from, self.modified_to = start, end
+        self.period_error.clear()
         self.refresh()
 
     def refresh(self) -> None:
         selected = self.selected()
         selected_key = selected.key if selected else None
-        catalog = saved_analyses(self.config)
-        entries = filter_analyses(catalog, self.filters, self.search.text())
-        labels = analysis_filter_fields(catalog)
-        self.active_filters.setText(
-            " · ".join(f"{labels.get(key, key)} = {value or 'Unknown'}" for key, value in self.filters.items())
-            or "No structured filters"
+        catalog = self.catalog
+        entries = filter_analyses(
+            catalog, self.filters, self.search.text(), modified_from=self.modified_from, modified_to=self.modified_to
         )
+        labels = analysis_filter_fields(catalog)
+        active = [f"{labels.get(key, key)} = {value or 'Unknown'}" for key, value in self.filters.items()]
+        if self.modified_from or self.modified_to:
+            active.append(f"File modified (UTC) {self.modified_from or '…'} – {self.modified_to or '…'}")
+        self.active_filters.setText(" · ".join(active) or "No structured filters")
         self.entries = {entry.key: entry for entry in entries}
         with QSignalBlocker(self.table):
             self.table.clearSelection()
@@ -655,6 +806,26 @@ class SavedAnalysisDialog(QDialog):
         )
         self.select_current.setEnabled(self.job is None and _publication_repository(entry) is not None)
         self.select_current.setToolTip("Verify and select this retained generation for future readers.")
+        self.verify_replay.setEnabled(
+            self.job is None
+            and entry is not None
+            and entry.kind == "partial analysis report"
+            and entry.evidence.get("Reach semantics") == EXACT_REACH
+        )
+
+    def verify_selected_replay(self) -> None:
+        """Replay only an explicitly selected local producer against the indexed artifact."""
+        entry = self.selected()
+        if self.job is not None or entry is None or not self.verify_replay.isEnabled():
+            return
+        directory = QFileDialog.getExistingDirectory(self, "Select replay input bundle")
+        if not directory:
+            return
+        tool, _ = QFileDialog.getOpenFileName(self, "Select trusted pe-solution-report executable")
+        if not tool:
+            return
+        inputs = ReplayInputs.from_directory(Path(directory), Path(tool))
+        self.start_scan(entry.path, "verify", entry, replay_inputs=inputs)
 
     def select_current_generation(self) -> None:
         entry = self.selected()
@@ -775,6 +946,7 @@ class SavedAnalysisDialog(QDialog):
         *,
         native_manifest: str | None = None,
         native_digest: str | None = None,
+        replay_inputs: ReplayInputs | None = None,
     ) -> None:
         if self.job is not None:
             return
@@ -785,7 +957,9 @@ class SavedAnalysisDialog(QDialog):
         self.job = AnalysisIndexJob(
             path,
             self,
-            preview=operation == "inspect",
+            preview=operation in {"inspect", "verify"},
+            replay_inputs=replay_inputs,
+            expected_sha256=target.artifact_sha256 if operation == "verify" and target else None,
             explore_target=target if operation == "explore" else None,
             tree_reader_configs=self.tree_reader_configs,
             native_manifest=native_manifest,
@@ -800,7 +974,7 @@ class SavedAnalysisDialog(QDialog):
         self.job.failed.connect(self.scan_failed)
         self.job.finished.connect(self.scan_finished)
         self.select_current.setEnabled(False)
-        self.status.setText("Validating analysis…")
+        self.status.setText("Replaying local producer evidence…" if operation == "verify" else "Validating analysis…")
         self.cancel.setEnabled(True)
         self.job.start()
 
@@ -881,7 +1055,7 @@ class SavedAnalysisDialog(QDialog):
             NativeTurnPreviewDialog(preview, self).exec()
 
     def _matches_selected_artifact(self, entry: SavedAnalysis) -> bool:
-        if self.operation not in {"inspect", "relocate", "explore"} or self.target is None:
+        if self.operation not in {"inspect", "relocate", "explore", "verify"} or self.target is None:
             return True
         return entry.artifact_sha256 == self.target.artifact_sha256 and (
             self.target.kind != NATIVE_TURN_KIND or entry.context_hash == self.target.context_hash
@@ -905,7 +1079,7 @@ class SavedAnalysisDialog(QDialog):
         if self.operation == "explore" and isinstance(preview, PublishedExplorer):
             self.show_published_explorer(preview)
             return
-        if self.operation == "inspect":
+        if self.operation in {"inspect", "verify"}:
             self.show_inspection(entry, preview)
         else:
             old_key = self.target.key if self.operation == "relocate" and self.target else None
@@ -920,8 +1094,7 @@ class SavedAnalysisDialog(QDialog):
                     and (root / "CURRENT").is_file()
                 ):
                     self.pending_publication = root
-            self.update_filter_fields()
-            self.refresh()
+            self.reload_catalog()
             self.status.setText("Analysis indexed.")
 
     def scan_failed(self, message: str) -> None:
@@ -949,5 +1122,9 @@ class SavedAnalysisDialog(QDialog):
     def reject(self) -> None:
         if self.job is not None:
             self.cancel_scan()
+            return
+        if self.status_job is not None:
+            self._close_pending = True
+            self.status_job.requestInterruption()
             return
         super().reject()

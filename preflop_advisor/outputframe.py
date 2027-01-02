@@ -393,6 +393,7 @@ class OutputFrame(QWidget):
         # ranges when only the roll changes.
         self.roll: int | None = None
         self._last_render: tuple[Grid, str, str, str] | None = None
+        self._published_reader: TreeReader | None = None
 
         # The grid is only built once a hand is picked, so without this the panel is
         # blank on startup with nothing saying what to do.
@@ -439,6 +440,12 @@ class OutputFrame(QWidget):
         """Applies a randomizer roll and re-highlights the selected actions."""
         self.roll = value
         if self._last_render is not None:
+            if self._published_reader is not None:
+                # The grid may outlive a publication mutation. Recheck the
+                # pinned decisions before highlighting any action, without
+                # resolving CURRENT or scanning the whole generation again.
+                _, hand, position, tree_infos = self._last_render
+                self._last_render = self._published_reader.get_results(), hand, position, tree_infos
             self.render_results(*self._last_render)
 
     def action_for_roll(self, results: list[Result]) -> str | None:
@@ -460,6 +467,7 @@ class OutputFrame(QWidget):
         logger.debug("Updating output frame")
         tree_reader = TreeReader(hand, position, tree, self.tree_reader_configs)
         self.chips_per_bb = tree_reader.chips_per_bb
+        self._published_reader = tree_reader if getattr(tree_reader.provider, "generation", None) is not None else None
         results = tree_reader.get_results()
 
         tree_infos = f"{tree['plrs']}-max {tree['bb']}bb {tree['game']} {tree['infos']}"
