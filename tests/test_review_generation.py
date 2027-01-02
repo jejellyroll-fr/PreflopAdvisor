@@ -84,3 +84,23 @@ def test_review_allows_distinct_publications_and_repeated_pins(tmp_path):
     publish(source, second, declaration(source))
     one, two = pin_current_generation(first), pin_current_generation(second)
     hand_review.check_review_generations((one, one, two))
+
+
+def test_review_allows_relocated_publications_under_generations_directory(tmp_path):
+    import shutil
+
+    from preflop_advisor.strategy_generation import pin_saved_generation
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    first = pin_current_generation(repository)
+    publish(source, repository, declaration(source))
+    second = pin_current_generation(repository)
+    archive = tmp_path / "archive" / "generations"
+    archive.mkdir(parents=True)
+    shutil.copytree(first.directory, archive / "first")
+    shutil.copytree(second.directory, archive / "second")
+    archived_first, _ = pin_saved_generation(archive / "first" / "generation.json", first.manifest_digest)
+    archived_second, _ = pin_saved_generation(archive / "second" / "generation.json", second.manifest_digest)
+    hand_review.check_review_generations((archived_first, archived_second))

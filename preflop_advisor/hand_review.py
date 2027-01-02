@@ -1699,7 +1699,8 @@ def check_review_generation_coherence(generations: Sequence[PinnedGeneration]) -
     selected: dict[Path, str] = {}
     for generation in generations:
         directory = generation.directory.resolve()
-        source = directory.parent if directory.parent.name == "generations" else directory
+        canonical = directory.parent.name == "generations" and directory.name == generation.generation_id
+        source = directory.parent if canonical else directory
         previous = selected.setdefault(source, generation.identity)
         if previous != generation.identity:
             raise GenerationError(
