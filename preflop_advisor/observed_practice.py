@@ -88,7 +88,7 @@ OBSERVED_QUERY = """
               AND a.economic_context_id = :economic_context_id
         )
         SELECT a.node_id, a.chosen, a.best, a.ev_loss, a.attempt
-        FROM ranked a WHERE a.ev_loss > 0
+        FROM ranked a WHERE a.ev_loss > 0 AND a.verdict IN ('Inaccuracy', 'Mistake', 'Blunder')
           AND (:since IS NULL OR a.answered_at >= :since)
           AND (:until IS NULL OR a.answered_at <= :until)
           AND (:simulation IS NULL OR a.simulation = :simulation)
@@ -114,8 +114,8 @@ def observed_nodes(
 ) -> dict[str, ObservedNode]:
     """Return only verified errors from this exact source and economic context.
 
-    Attempt ordering is computed before filtering by error kind so a later mistake
-    is never relabeled as a first answer.
+    Attempt ordering is computed before filtering by verdict or error kind so a
+    later mistake is never relabeled as a first answer.
     """
     if history is None or not _eligible_scope(scope):
         return {}
