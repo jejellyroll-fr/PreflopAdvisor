@@ -27,6 +27,32 @@ def build_pilot_export(
     A manifest must bind the exact publication and explicitly describe every
     captured item. Evidence claims are opt-in and must match captured vectors.
     """
+    plan, arms = _study_assignment(study)
+    output = deepcopy(manifest)
+    context, seats = _pilot_context(study, output, complete)
+    output.update(
+        seed=plan.seed,
+        budget=plan.budget,
+        assessment_delay_seconds=plan.assessment_delay_seconds,
+        export_state="complete" if complete else "partial",
+        arm_order=study.get("arm_order"),
+    )
+    items = _index_items(output.get("items"))
+    _check_splits(items, plan)
+    for item in items.values():
+        _check_item(item, None, seats)
+    if complete:
+        _check_node_metadata(items, context)
+    rows = _collect_rows(arms, output, context, items, seats)
+    _check_baseline_order(rows)
+    output["training_completed_at"] = _training_completion(rows, plan.budget)
+    result = validate_pilot_data(output, rows)
+    if not result.valid:
+        raise ValueError("Invalid pilot export: " + "; ".join(result.errors[:8]))
+    return output, rows
+
+
+def _study_assignment(study: dict[str, Any]) -> tuple[StudyAssignment, dict[str, Any]]:
     if study.get("schema") != "preflopadvisor-study-presentations/v1":
         raise ValueError("Unsupported study presentation schema")
     assignment = study.get("assignment")
@@ -39,7 +65,10 @@ def build_pilot_export(
     plan = _assignment(assignment)
     if study.get("arm_order") not in (list(plan.arm_order), plan.arm_order):
         raise ValueError("Study arm order differs from the seeded assignment")
-    output = deepcopy(manifest)
+    return plan, arms
+
+
+def _pilot_context(study: dict[str, Any], output: dict[str, Any], complete: bool) -> tuple[dict[str, Any], list[str]]:
     if complete:
         environment = output.get("environment")
         if not isinstance(environment, dict) or any(
@@ -50,8 +79,12 @@ def build_pilot_export(
     context = output.get("context")
     if not isinstance(context, dict):
         raise TypeError("Pilot context is required")
-    _check_generation(generation, context)
-    seats = context.get("seat_order")
+    _check_generation(study["generation_context"], context)
+    seats = _check_seats(context, context.get("seat_order"))
+    return context, seats
+
+
+def _check_seats(context: dict[str, Any], seats: Any) -> list[str]:
     if (
         context.get("variant") != "PLO4"
         or str(context.get("players")) != "6"
@@ -63,59 +96,82 @@ def build_pilot_export(
         or seats[4:] != ["SB", "BB"]
     ):
         raise ValueError("Pilot context requires PLO4 and an explicit six-seat action order")
-    output["seed"] = plan.seed
-    output["budget"] = plan.budget
-    output["assessment_delay_seconds"] = plan.assessment_delay_seconds
-    output["export_state"] = "complete" if complete else "partial"
-    output["arm_order"] = study.get("arm_order")
-    items = _index_items(output.get("items"))
-    _check_splits(items, plan)
-    for declared_item in items.values():
-        _check_item(declared_item, None, seats)
-    if complete:
-        _check_node_metadata(items, context)
+    return seats
+
+
+def _collect_rows(
+    arms: dict[str, Any],
+    manifest: dict[str, Any],
+    context: dict[str, Any],
+    items: dict[str, dict[str, Any]],
+    seats: list[str],
+) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    training_times: list[datetime] = []
     references: dict[str, tuple[Any, Any]] = {}
     for arm in POLICIES:
-        presentations = arms[arm]
-        if not isinstance(presentations, list):
-            raise TypeError("Invalid study presentations")
-        for presentation in presentations:
-            if not isinstance(presentation, dict):
-                raise TypeError("Invalid study presentation")
-            item_id = presentation.get("item_id")
-            if not isinstance(item_id, str):
-                raise TypeError("Invalid captured item ID")
-            item = items.get(item_id)
-            if item is None:
-                raise ValueError("A captured item is absent from the pilot manifest")
-            _check_item(item, presentation, seats)
-            reference = (presentation.get("target_frequencies"), presentation.get("reference_evs_bb"))
-            if references.setdefault(item_id, reference) != reference:
-                raise ValueError("Captured references differ for the same pinned item")
-            if presentation.get("interrupted") and presentation.get("answered_at"):
-                raise ValueError("An interrupted presentation cannot contain an answer")
-            row = _response(output, context, item, presentation, arm)
-            rows.append(row)
-            if row["phase"] == "training":
-                for field in ("prompted_at", "answered_at", "feedback_at"):
-                    if row[field]:
-                        moment = timestamp(row[field])
-                        if moment is None:
-                            raise ValueError("Invalid training timestamp")
-                        training_times.append(moment)
-    _check_baseline_order(rows)
+        rows.extend(_arm_rows(arms[arm], manifest, context, items, seats, arm, references))
+    return rows
+
+
+def _arm_rows(
+    presentations: Any,
+    manifest: dict[str, Any],
+    context: dict[str, Any],
+    items: dict[str, dict[str, Any]],
+    seats: list[str],
+    arm: str,
+    references: dict[str, tuple[Any, Any]],
+) -> list[dict[str, Any]]:
+    if not isinstance(presentations, list):
+        raise TypeError("Invalid study presentations")
+    return [_convert_row(row, manifest, context, items, seats, arm, references) for row in presentations]
+
+
+def _convert_row(
+    row: Any,
+    manifest: dict[str, Any],
+    context: dict[str, Any],
+    items: dict[str, dict[str, Any]],
+    seats: list[str],
+    arm: str,
+    references: dict[str, tuple[Any, Any]],
+) -> dict[str, Any]:
+    if not isinstance(row, dict) or not isinstance(row.get("item_id"), str):
+        raise TypeError("Invalid study presentation or item ID")
+    item_id = row["item_id"]
+    item = items.get(item_id)
+    if item is None:
+        raise ValueError("A captured item is absent from the pilot manifest")
+    _check_item(item, row, seats)
+    reference = (row.get("target_frequencies"), row.get("reference_evs_bb"))
+    if references.setdefault(item_id, reference) != reference:
+        raise ValueError("Captured references differ for the same pinned item")
+    if row.get("interrupted") and row.get("answered_at"):
+        raise ValueError("An interrupted presentation cannot contain an answer")
+    return _response(manifest, context, item, row, arm)
+
+
+def _training_completion(rows: list[dict[str, Any]], budget: int) -> str | None:
     training_finished = all(
         sum(row["arm"] == arm and row["phase"] == "training" and row["response_status"] == "answered" for row in rows)
-        == plan.budget
+        == budget
         for arm in POLICIES
     )
-    output["training_completed_at"] = max(training_times).isoformat() if training_finished and training_times else None
-    result = validate_pilot_data(output, rows)
-    if not result.valid:
-        raise ValueError("Invalid pilot export: " + "; ".join(result.errors[:8]))
-    return output, rows
+    times = [
+        _event_time(row[field])
+        for row in rows
+        if row["phase"] == "training"
+        for field in ("prompted_at", "answered_at", "feedback_at")
+        if row[field]
+    ]
+    return max(times).isoformat() if training_finished and times else None
+
+
+def _event_time(value: Any) -> datetime:
+    moment = timestamp(value)
+    if moment is None:
+        raise ValueError("Invalid study timestamp")
+    return moment
 
 
 def _assignment(raw: dict[str, Any]) -> StudyAssignment:
@@ -142,7 +198,7 @@ def _check_splits(items: dict[str, dict[str, Any]], plan: StudyAssignment) -> No
 
 def _check_node_metadata(items: dict[str, dict[str, Any]], context: dict[str, Any]) -> None:
     stack = context.get("effective_stack")
-    if isinstance(stack, bool) or not isinstance(stack, (str, int, float)) or not str(stack).strip():
+    if not _has_metadata(stack):
         raise ValueError("Complete pilot context requires effective_stack")
     for item in items.values():
         if item.get("effective_stack") != stack:
@@ -152,20 +208,19 @@ def _check_node_metadata(items: dict[str, dict[str, Any]], context: dict[str, An
             fields.append("open_size")
         for field in fields:
             value = item.get(field)
-            if isinstance(value, bool) or not isinstance(value, (str, int, float)) or not str(value).strip():
+            if not _has_metadata(value):
                 raise ValueError(f"Complete pilot items require {field}")
 
 
+def _has_metadata(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (str, int, float)) and bool(str(value).strip())
+
+
 def _check_baseline_order(rows: list[dict[str, Any]]) -> None:
-    baseline = [timestamp(row["answered_at"]) for row in rows if row["phase"] == "baseline" and row["answered_at"]]
-    training = [timestamp(row["prompted_at"]) for row in rows if row["phase"] == "training"]
-    if baseline and training and any(time is None for time in (*baseline, *training)):
-        raise ValueError("Invalid study timestamp")
-    if baseline and training:
-        valid_baseline = [time for time in baseline if time is not None]
-        valid_training = [time for time in training if time is not None]
-        if max(valid_baseline) > min(valid_training):
-            raise ValueError("Training began before all blind baselines finished")
+    baseline = [_event_time(row["answered_at"]) for row in rows if row["phase"] == "baseline" and row["answered_at"]]
+    training = [_event_time(row["prompted_at"]) for row in rows if row["phase"] == "training"]
+    if baseline and training and max(baseline) > min(training):
+        raise ValueError("Training began before all blind baselines finished")
 
 
 def _check_generation(generation: dict[str, Any], context: dict[str, Any]) -> None:
@@ -216,25 +271,35 @@ def _check_item(item: dict[str, Any], presentation: dict[str, Any] | None, seats
 
 
 def _scenario_matches(scenario: Any, hero: str, line: Any, seats: list[str]) -> bool:
-    if not isinstance(line, list) or any(
-        not isinstance(step, list) or len(step) != 2 or not all(isinstance(part, str) for part in step) for step in line
-    ):
+    if not _valid_line(line):
         return False
     if scenario in {"BTN_FIRST_IN", "BTN_VS_LIMPERS"}:
-        if hero != seats[3] or [step[0] for step in line] != seats[:3]:
-            return False
-        kinds = [kind_of_action(step[1]) for step in line]
-        return (
-            kinds == ["Fold"] * 3
-            if scenario == "BTN_FIRST_IN"
-            else ("Call" in kinds and all(kind in {"Fold", "Call"} for kind in kinds))
-        )
+        return _button_scenario(scenario, hero, line, seats)
     if scenario == "BB_VS_BTN_OPEN":
-        if hero != seats[5] or [step[0] for step in line] != seats[:5]:
-            return False
-        kinds = [kind_of_action(step[1]) for step in line]
-        return kinds[:3] == ["Fold"] * 3 and kinds[3] == "Raise" and kinds[4] in {"Fold", "Call", "Raise"}
+        return _blind_scenario(hero, line, seats)
     return False
+
+
+def _valid_line(line: Any) -> bool:
+    return isinstance(line, list) and all(
+        isinstance(step, list) and len(step) == 2 and all(isinstance(part, str) for part in step) for step in line
+    )
+
+
+def _button_scenario(scenario: str, hero: str, line: list[list[str]], seats: list[str]) -> bool:
+    if hero != seats[3] or [step[0] for step in line] != seats[:3]:
+        return False
+    kinds = [kind_of_action(step[1]) for step in line]
+    if scenario == "BTN_FIRST_IN":
+        return kinds == ["Fold"] * 3
+    return "Call" in kinds and all(kind in {"Fold", "Call"} for kind in kinds)
+
+
+def _blind_scenario(hero: str, line: list[list[str]], seats: list[str]) -> bool:
+    if hero != seats[5] or [step[0] for step in line] != seats[:5]:
+        return False
+    kinds = [kind_of_action(step[1]) for step in line]
+    return kinds[:3] == ["Fold"] * 3 and kinds[3] == "Raise" and kinds[4] in {"Fold", "Call", "Raise"}
 
 
 def _response(
@@ -259,8 +324,8 @@ def _response(
         "arm": arm,
         "phase": phase,
         "eligible": answered,
-        "exclusion_reason": "" if answered else "interrupted" if row.get("interrupted") else "missing response",
-        "response_status": "answered" if answered else "interrupted" if row.get("interrupted") else "missing",
+        "exclusion_reason": _exclusion_reason(row),
+        "response_status": _response_status(row),
         "prompted_at": row["prompted_at"],
         "answered_at": row.get("answered_at"),
         "feedback_at": feedback,
@@ -276,6 +341,17 @@ def _response(
         "reach_verified": bool(reach),
         "reach_evidence_id": reach,
     }
+
+
+def _response_status(row: dict[str, Any]) -> str:
+    if row.get("answered_at"):
+        return "answered"
+    return "interrupted" if row.get("interrupted") else "missing"
+
+
+def _exclusion_reason(row: dict[str, Any]) -> str:
+    status = _response_status(row)
+    return {"answered": "", "interrupted": "interrupted", "missing": "missing response"}[status]
 
 
 def _evidence(evidence: dict[str, Any], kind: str, captured: Any) -> str:
