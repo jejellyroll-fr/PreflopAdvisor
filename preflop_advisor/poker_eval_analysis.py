@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import sqlite3
 import sys
@@ -24,6 +25,8 @@ from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
+
+from .file_identity import read_is_current, read_version
 
 if TYPE_CHECKING:
     from .poker_eval_replay import ReplayEvidence
@@ -499,7 +502,10 @@ def _read_analysis_snapshot(path: Path, cancelled: Callable[[], bool] | None = N
         snapshot = tempfile.TemporaryFile(mode="w+b")  # noqa: SIM115
         digest = hashlib.sha256()
         size = 0
+        path_before = path.stat()
+        version_before = read_version(path)
         with path.open("rb") as source:
+            before = os.fstat(source.fileno())
             while True:
                 _raise_if_cancelled(cancelled)
                 block = source.read(min(1024 * 1024, MAX_ANALYSIS_BYTES + 1 - size))
@@ -510,6 +516,9 @@ def _read_analysis_snapshot(path: Path, cancelled: Callable[[], bool] | None = N
                     raise AnalysisImportError("document exceeds the 64 MiB limit")
                 digest.update(block)
                 snapshot.write(block)
+            after = os.fstat(source.fileno())
+        if not read_is_current(path, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before):
+            raise AnalysisImportError("source changed while creating the analysis snapshot")
         snapshot.flush()
         return _AnalysisSnapshot(snapshot, digest.hexdigest())
     except InterruptedError:
