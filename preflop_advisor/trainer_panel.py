@@ -63,6 +63,7 @@ from .scoring import SCORING_VERSION, distribution_issue
 from .settings import ConfigSource, get
 from .sizings import Sizing
 from .strategy import (
+    Node,
     StrategyProvider,
     StrategyResult,
     node_for,
@@ -1876,14 +1877,9 @@ class TrainerPanel(QWidget):
 
         hand = deal(cards, self.rng)
         legal_actions = provider.legal_actions(node)
-        reading = read_strategy(provider, node, hand)
-        if reading.diagnostic:
-            self._range_diagnostic = reading.diagnostic
-        results = reading.results
-        if self.asks(results, hand, legal_actions) and (not require_gradeable or self.gradable(results, legal_actions)):
-            return self.question_for(provider, spot, hand, results, legal_actions)
-        if rejections is not None:
-            self.note_candidate_rejection(rejections, hand, results, legal_actions, reading.diagnostic)
+        question = self.candidate_hand(provider, node, spot, hand, legal_actions, rejections, require_gradeable)
+        if question is not None:
+            return question
 
         keys = provider.hands_at(node)
         if not keys:
@@ -1898,14 +1894,23 @@ class TrainerPanel(QWidget):
             held = hand_for_key(key, self.rng)
             if held is None or not self.filter.allows_hand(held):
                 continue
-            reading = read_strategy(provider, node, held)
-            if reading.diagnostic:
-                self._range_diagnostic = reading.diagnostic
-            results = reading.results
-            if self.asks(results, held, legal_actions) and (not require_gradeable or self.gradable(results, legal_actions)):
-                return self.question_for(provider, spot, held, results, legal_actions)
-            if rejections is not None:
-                self.note_candidate_rejection(rejections, held, results, legal_actions, reading.diagnostic)
+            question = self.candidate_hand(provider, node, spot, held, legal_actions, rejections, require_gradeable)
+            if question is not None:
+                return question
+        return None
+
+    def candidate_hand(
+        self, provider: StrategyProvider, node: Node, spot: Spot, hand: str, legal_actions: Sequence[str],
+        rejections: set[str] | None, require_gradeable: bool,
+    ) -> Question | None:
+        reading = read_strategy(provider, node, hand)
+        if reading.diagnostic:
+            self._range_diagnostic = reading.diagnostic
+        results = reading.results
+        if self.asks(results, hand, legal_actions) and (not require_gradeable or self.gradable(results, legal_actions)):
+            return self.question_for(provider, spot, hand, results, legal_actions)
+        if rejections is not None:
+            self.note_candidate_rejection(rejections, hand, results, legal_actions, reading.diagnostic)
         return None
 
     def note_candidate_rejection(
