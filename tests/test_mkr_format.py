@@ -362,6 +362,21 @@ def provider(run_path):
     return MkrStrategyProvider(run_path, SEATS)
 
 
+def test_a_save_changed_during_snapshot_is_refused(run_path, monkeypatch):
+    from preflop_advisor import file_identity
+
+    check_current = file_identity.read_is_current
+
+    def change_before_check(path, *args, **kwargs):
+        with path.open("ab") as source:
+            source.write(b"changed")
+        return check_current(path, *args, **kwargs)
+
+    monkeypatch.setattr(file_identity, "read_is_current", change_before_check)
+    with pytest.raises(NativeFormatError, match="changed while the saved simulation was being read"):
+        MkrStrategyProvider(run_path, SEATS)
+
+
 @pytest.fixture
 def archive_of(tmp_path):
     """An archive holding one stored-strategy entry, for testing that entry on its own."""

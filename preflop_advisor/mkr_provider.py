@@ -52,12 +52,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from . import file_identity
 from .errors import NativeFormatError
 from .hand_classes import CARDS_PER_GAME
 from .mkr_classes import class_of_hand, class_table
@@ -82,12 +84,30 @@ def _read_identified_structure(path: str) -> tuple[MkrStructure, str]:
     """Parse the same private snapshot whose bytes identify the legacy save."""
     digest = hashlib.sha256()
     try:
+        location = Path(path).resolve()
+        path_before = location.stat()
+        location_version = file_identity.file_version(location) if file_identity.WINDOWS else None
+        version_before = file_identity.read_version(location)
         with tempfile.TemporaryDirectory(prefix="preflop-mkr-") as directory:
             snapshot = Path(directory) / "snapshot.mkr"
-            with open(path, "rb") as source, snapshot.open("wb") as target:
-                while chunk := source.read(1024 * 1024):
+            with location.open("rb") as source, snapshot.open("wb") as target:
+                before = os.fstat(source.fileno())
+                remaining = before.st_size
+                while remaining and (chunk := source.read(min(1024 * 1024, remaining))):
                     digest.update(chunk)
                     target.write(chunk)
+                    remaining -= len(chunk)
+                extra = source.read(1)
+                after = os.fstat(source.fileno())
+            if (
+                remaining
+                or extra
+                or not file_identity.read_is_current(
+                    location, path_before, before, after, digest.hexdigest(), version_before=version_before
+                )
+                or (location_version is not None and file_identity.file_version(location) != location_version)
+            ):
+                raise NativeFormatError(f"{path} changed while the saved simulation was being read. Try again.")
             try:
                 structure = read_structure(str(snapshot))
             except NativeFormatError as error:
