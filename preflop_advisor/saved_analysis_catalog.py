@@ -8,7 +8,7 @@ import math
 import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -302,7 +302,7 @@ class SavedAnalysis:
     @property
     def file_date(self) -> str:
         """UTC modification date of the indexed file, not a solve creation date."""
-        return datetime.fromtimestamp(self.file_mtime_ns / 1_000_000_000, timezone.utc).isoformat(timespec="seconds")
+        return datetime.fromtimestamp(self.file_mtime_ns // 1_000_000_000, timezone.utc).isoformat(timespec="seconds")
 
     def details(self) -> str:
         facts: dict[str, str | int | float] = {
@@ -359,14 +359,24 @@ def analysis_filter_fields(entries: list[SavedAnalysis]) -> dict[str, str]:
 
 
 def filter_analyses(
-    entries: list[SavedAnalysis], filters: dict[str, str | None], search: str = ""
+    entries: list[SavedAnalysis],
+    filters: dict[str, str | None],
+    search: str = "",
+    *,
+    modified_from: date | None = None,
+    modified_to: date | None = None,
 ) -> list[SavedAnalysis]:
-    """Apply exact filters together, preserving catalog order."""
+    """Apply filters and an inclusive UTC file modification period in catalog order."""
+    if modified_from and modified_to and modified_from > modified_to:
+        raise ValueError("The start date must be on or before the end date.")
     terms = search.lower().split()
     return [
         entry
         for entry in entries
-        if entry.matches_filters(filters) and all(term in entry.searchable() for term in terms)
+        if entry.matches_filters(filters)
+        and (modified_from is None or entry.file_date[:10] >= modified_from.isoformat())
+        and (modified_to is None or entry.file_date[:10] <= modified_to.isoformat())
+        and all(term in entry.searchable() for term in terms)
     ]
 
 

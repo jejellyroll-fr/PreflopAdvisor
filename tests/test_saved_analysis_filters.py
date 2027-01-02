@@ -1,7 +1,10 @@
 """Exact catalog filters preserve unknown identities and stable ordering."""
 
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
+
+import pytest
 
 from preflop_advisor.config_store import LayeredConfig
 from preflop_advisor.poker_eval_analysis import inspect_analysis_jsonl
@@ -18,6 +21,41 @@ from preflop_advisor.saved_analysis_dialog import SavedAnalysisDialog
 
 from .test_poker_eval_analysis import row, write_rows
 from .test_reach_report import GOLDEN
+
+
+def test_modified_period_is_inclusive_utc_and_combines_with_filters(tmp_path, qtbot):
+    entry = saved_from_inspection(inspect_analysis_jsonl(write_rows(tmp_path, [row(0)])))
+    first = replace(entry, file_mtime_ns=1_704_067_200_000_000_000)
+    second = replace(entry, path=str(tmp_path / "second.jsonl"), file_mtime_ns=1_704_153_600_000_000_000)
+    entries = [first, second]
+    assert filter_analyses(entries, {}, modified_from=date(2024, 1, 1), modified_to=date(2024, 1, 1)) == [first]
+    assert filter_analyses(entries, {}, modified_from=date(2024, 1, 2)) == [second]
+    assert filter_analyses(entries, {}, "second.jsonl", modified_to=date(2024, 1, 1)) == []
+    last_nanosecond = replace(first, file_mtime_ns=second.file_mtime_ns - 1)
+    assert last_nanosecond.file_date.startswith("2024-01-01T23:59:59")
+    assert filter_analyses([last_nanosecond], {}, modified_to=date(2024, 1, 1)) == [last_nanosecond]
+    with pytest.raises(ValueError):
+        filter_analyses(entries, {}, modified_from=date(2024, 1, 2), modified_to=date(2024, 1, 1))
+
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    for item in entries:
+        save_analysis(config, item)
+    dialog = SavedAnalysisDialog(config, None)
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.status_job is None, timeout=10000)
+    dialog.modified_start.setText("2024-01-02")
+    dialog.apply_period()
+    assert dialog.table.rowCount() == 1
+    dialog.modified_end.setText("2024-01-01")
+    dialog.apply_period()
+    assert dialog.period_error.text()
+    assert dialog.table.rowCount() == 1
+    dialog.modified_end.setText("invalid")
+    dialog.apply_period()
+    assert "YYYY-MM-DD" in dialog.period_error.text()
+    dialog.clear_filters()
+    assert dialog.table.rowCount() == 2
+    assert not dialog.period_error.text()
 
 
 def test_refresh_preserves_selected_artifact_or_clears_it_when_filtered(tmp_path, qtbot):
