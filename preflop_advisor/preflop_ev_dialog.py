@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -20,10 +21,33 @@ from .preflop_ev_diagnostics import PREVIEW_ROWS, PreflopEVDiagnostics
 from .preflop_ev_pilot import EQUITY, preflop_pilot_evidence
 
 
+class _PreflopPageJob(QThread):
+    loaded = Signal(int, object)
+    failed = Signal(str)
+
+    def __init__(self, report: PreflopEVDiagnostics, start: int, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.report = report
+        self.start_ordinal = start
+
+    def run(self) -> None:
+        try:
+            if self.isInterruptionRequested():
+                return
+            rows = self.report.read_page(self.start_ordinal)
+            if not self.isInterruptionRequested():
+                self.loaded.emit(self.start_ordinal, rows)
+        except (OSError, ValueError) as error:
+            self.failed.emit(str(error))
+
+
 class PreflopEVDialog(QDialog):
     def __init__(self, report: PreflopEVDiagnostics, parent: QWidget) -> None:
         super().__init__(parent)
-        self.report = report
+        self.report: PreflopEVDiagnostics | None = report
+        self._page_job: _PreflopPageJob | None = None
+        self._pending_result: int | None = None
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.pilot = preflop_pilot_evidence(report)
         self.page_start = 0
         self.page_rows: tuple[dict[str, Any], ...] = ()
@@ -73,13 +97,60 @@ class PreflopEVDialog(QDialog):
         self.decisions.currentCellChanged.connect(self.show_actions)
         self.previous.clicked.connect(lambda: self.load_page(max(0, self.page_start - PREVIEW_ROWS)))
         self.next.clicked.connect(lambda: self.load_page(self.page_start + PREVIEW_ROWS))
-        self.load_page(0)
+        self._render_page(0, report.preview)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
     def load_page(self, start: int) -> None:
-        self.page_rows = self.report.read_page(start)
+        if self.report is None or self._page_job is not None or not 0 <= start < self.report.row_count:
+            return
+        self.previous.setEnabled(False)
+        self.next.setEnabled(False)
+        self.page_label.setText("Loading decisions…")
+        job = _PreflopPageJob(self.report, start, self)
+        self._page_job = job
+        job.loaded.connect(self._page_loaded)
+        job.failed.connect(self._page_failed)
+        job.finished.connect(self._page_finished)
+        job.start()
+
+    def _page_loaded(self, start: int, rows: tuple[dict[str, Any], ...]) -> None:
+        if self._pending_result is None:
+            self._render_page(start, rows)
+
+    def _page_failed(self, message: str) -> None:
+        if self._pending_result is None:
+            self.page_label.setText(f"Page unavailable: {message}")
+
+    def _page_finished(self) -> None:
+        job, self._page_job = self._page_job, None
+        if job is not None:
+            job.deleteLater()
+        if self._pending_result is not None:
+            result, self._pending_result = self._pending_result, None
+            self.done(result)
+        elif self.report is not None:
+            self.previous.setEnabled(self.page_start > 0)
+            self.next.setEnabled(self.page_start + len(self.page_rows) < self.report.row_count)
+
+    def done(self, result: int) -> None:
+        if self._page_job is not None:
+            self._pending_result = result
+            self._page_job.requestInterruption()
+            self.hide()
+            return
+        self.report = None
+        self.page_rows = ()
+        super().done(result)
+
+    def reject(self) -> None:
+        self.done(QDialog.DialogCode.Rejected)
+
+    def _render_page(self, start: int, rows: tuple[dict[str, Any], ...]) -> None:
+        if self.report is None:
+            return
+        self.page_rows = rows
         self.page_start = start
         self.previous.setEnabled(start > 0)
         self.next.setEnabled(start + len(self.page_rows) < self.report.row_count)
@@ -108,7 +179,7 @@ class PreflopEVDialog(QDialog):
             self.action_table.setRowCount(0)
 
     def show_actions(self, row: int, _column: int, _old_row: int, _old_column: int) -> None:
-        if not 0 <= row < len(self.page_rows):
+        if self.report is None or not 0 <= row < len(self.page_rows):
             self.action_table.setRowCount(0)
             return
         if self.pilot:

@@ -102,6 +102,9 @@ def test_paged_decisions_use_the_validated_snapshot(tmp_path, qtbot):
     original = records()
     count = PREVIEW_ROWS + 3
     decisions = [dict(original[1], infoset_key=f"0x{i:016x}", hand=f"hand-{i}") for i in range(count)]
+    decisions[PREVIEW_ROWS] = dict(
+        decisions[PREVIEW_ROWS], actions=[dict(action, ev_bb=123.0) for action in original[1]["actions"]]
+    )
     manifest = dict(original[0], solver_infosets=count, report_row_limit=0)
     summary = dict(original[-1], emitted_rows=count, scope_complete=True)
     path = write_records(tmp_path / "report.jsonl", [manifest, *decisions, summary])
@@ -118,12 +121,75 @@ def test_paged_decisions_use_the_validated_snapshot(tmp_path, qtbot):
     qtbot.addWidget(dialog)
     assert not dialog.previous.isEnabled() and dialog.next.isEnabled()
     dialog.next.click()
+    qtbot.waitUntil(lambda: dialog.page_start == PREVIEW_ROWS and dialog._page_job is None)
     assert dialog.decisions.rowCount() == 3
     assert dialog.decisions.item(0, 0).text() == f"hand-{PREVIEW_ROWS}"
     assert dialog.action_table.rowCount() == len(decisions[PREVIEW_ROWS]["actions"])
+    assert dialog.action_table.item(0, 2).text() == "123"
     assert not dialog.next.isEnabled() and dialog.previous.isEnabled()
     dialog.previous.click()
+    qtbot.waitUntil(lambda: dialog.page_start == 0 and dialog._page_job is None)
     assert dialog.decisions.item(0, 0).text() == "hand-0"
+    assert dialog.action_table.item(0, 2).text() != "123"
+
+
+def test_metadata_only_inspection_needs_no_temporary_storage(monkeypatch):
+    from preflop_advisor import preflop_ev_diagnostics
+
+    def unavailable(**_):
+        raise OSError("temporary storage unavailable")
+
+    monkeypatch.setattr(preflop_ev_diagnostics.tempfile, "TemporaryFile", unavailable)
+    report = inspect_preflop_ev(FIXTURE, snapshot=False)
+    assert report.sha256 == hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
+    assert report.row_count == 2 and len(report.preview) == 2
+    with pytest.raises(ValueError, match="snapshot is unavailable"):
+        report.read_page(0)
+
+
+def test_closing_viewers_releases_only_their_own_report_reference(qtbot):
+    from PySide6.QtWidgets import QWidget
+
+    from preflop_advisor.preflop_ev_dialog import PreflopEVDialog
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    report = inspect_preflop_ev(FIXTURE)
+    for _ in range(3):
+        dialog = PreflopEVDialog(report, parent)
+        dialog.reject()
+        assert dialog.report is None
+    assert report.read_page(0, 1) == report.preview[:1]
+
+
+def test_close_during_page_read_waits_without_blocking_ui(qtbot, monkeypatch):
+    import threading
+
+    from preflop_advisor.preflop_ev_diagnostics import PreflopEVDiagnostics
+    from preflop_advisor.preflop_ev_dialog import PreflopEVDialog
+
+    report = inspect_preflop_ev(FIXTURE)
+    entered, release = threading.Event(), threading.Event()
+    read_page = PreflopEVDiagnostics.read_page
+
+    def slow_read(self, start, limit=100):
+        assert threading.current_thread() is not threading.main_thread()
+        entered.set()
+        assert release.wait(5)
+        return read_page(self, start, limit)
+
+    monkeypatch.setattr(PreflopEVDiagnostics, "read_page", slow_read)
+    dialog = PreflopEVDialog(report, None)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.load_page(1)
+    try:
+        qtbot.waitUntil(entered.is_set)
+        dialog.reject()
+        assert dialog.report is report and dialog._pending_result is not None
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: dialog.report is None)
 
 
 @pytest.mark.parametrize(

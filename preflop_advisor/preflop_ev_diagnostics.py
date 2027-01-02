@@ -268,30 +268,34 @@ def _records(path: str | Path, cancelled: Callable[[], bool]) -> Iterator[bytes]
             yield raw
 
 
-def inspect_preflop_ev(path: str | Path, *, cancelled: Callable[[], bool] = lambda: False) -> PreflopEVDiagnostics:
+def inspect_preflop_ev(
+    path: str | Path, *, cancelled: Callable[[], bool] = lambda: False, snapshot: bool = True
+) -> PreflopEVDiagnostics:
     """Validate the stream and retain a disk snapshot for diagnostic paging."""
     digest = hashlib.sha256()
     state = _InspectionState()
     # Ownership transfers to the report after validation succeeds.
-    snapshot = tempfile.TemporaryFile(mode="w+b")  # noqa: SIM115
+    source = tempfile.TemporaryFile(mode="w+b") if snapshot else None  # noqa: SIM115
     offsets: list[int] = []
     try:
         for raw in _records(path, cancelled):
             digest.update(raw)
             record = _decode(raw)
             state.consume(record)
-            if record.get("record") == "decision":
-                offsets.append(snapshot.tell())
-                snapshot.write(raw if raw.endswith(b"\n") else raw + b"\n")
+            if source is not None and record.get("record") == "decision":
+                offsets.append(source.tell())
+                source.write(raw if raw.endswith(b"\n") else raw + b"\n")
         if cancelled():
             raise InterruptedError("Preflop EV inspection cancelled")
         if state.manifest is None or state.summary is None:
             raise ValueError("Incomplete preflop EV report")
-        snapshot.flush()
+        if source is not None:
+            source.flush()
     except BaseException:
-        snapshot.close()
+        if source is not None:
+            source.close()
         raise
     return PreflopEVDiagnostics(
         digest.hexdigest(), state.manifest, state.summary, state.count, state.with_ev, tuple(state.preview),
-        _DecisionSnapshot(snapshot, offsets),
+        _DecisionSnapshot(source, offsets) if source is not None else None,
     )
