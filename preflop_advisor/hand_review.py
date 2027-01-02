@@ -1565,6 +1565,8 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
     EVs: an unmatched decision, or a tree without prices, comes back with ``None`` rather
     than with a zero that would rank it as perfectly played.
     """
+    generations = generations_of(matcher)
+    check_review_generations(generations)
     reviewed: list[ReviewedDecision] = []
     selected_generations = {
         candidate.name: _generation_identity(candidate.provider) for candidate in matcher.candidates
@@ -1644,6 +1646,7 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
         provider = _provider_of(matcher, name)
         if provider is not None and review_source_identity(provider) != identity:
             raise GenerationError("Strategy source changed during review. Review the hands again.")
+    check_review_generations(generations)
     return reviewed
 
 
@@ -1687,7 +1690,15 @@ def generations_of(matcher: NodeMatcher) -> tuple[PinnedGeneration, ...]:
 
 def check_review_generations(generations: Sequence[PinnedGeneration]) -> None:
     """Fail the whole review if a selected publication has been retired or changed."""
+    selected: dict[Path, str] = {}
     for generation in generations:
+        directory = generation.directory.resolve()
+        source = directory.parent if directory.parent.name == "generations" else directory
+        previous = selected.setdefault(source, generation.identity)
+        if previous != generation.identity:
+            raise GenerationError(
+                "Review selected different generations of the same publication. Select one generation and retry."
+            )
         generation.check_available()
 
 
