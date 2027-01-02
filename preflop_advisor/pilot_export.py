@@ -42,8 +42,6 @@ def build_pilot_export(
     _check_scenario_assignment(items, plan)
     for item in items.values():
         _check_item(item, None, seats)
-    if complete:
-        _check_node_metadata(items, context)
     rows = _collect_rows(arms, output, context, items, seats)
     _check_baseline_order(rows)
     output["training_completed_at"] = _training_completion(rows, plan.budget)
@@ -212,26 +210,6 @@ def _check_scenario_assignment(items: dict[str, dict[str, Any]], plan: StudyAssi
     for item_id, scenario in plan.scenario_by_item:
         if items[item_id].get("scenario_id") != scenario:
             raise ValueError("Pilot scenario differs from the saved assignment")
-
-
-def _check_node_metadata(items: dict[str, dict[str, Any]], context: dict[str, Any]) -> None:
-    stack = context.get("effective_stack")
-    if not _has_metadata(stack):
-        raise ValueError("Complete pilot context requires effective_stack")
-    for item in items.values():
-        if item.get("effective_stack") != stack:
-            raise ValueError("Pilot item effective stack differs from the declared context")
-        fields = ["source_node_id", "pot"]
-        if item.get("scenario_id") == "BB_VS_BTN_OPEN":
-            fields.append("open_size")
-        for field in fields:
-            value = item.get(field)
-            if not _has_metadata(value):
-                raise ValueError(f"Complete pilot items require {field}")
-
-
-def _has_metadata(value: Any) -> bool:
-    return not isinstance(value, bool) and isinstance(value, (str, int, float)) and bool(str(value).strip())
 
 
 def _check_baseline_order(rows: list[dict[str, Any]]) -> None:

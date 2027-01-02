@@ -27,6 +27,7 @@ def pilot_data():
             "blinds": "0.5/1",
             "antes": "0",
             "rake": "none",
+            "effective_stack": "100bb",
         },
         "items": [
             {
@@ -167,7 +168,10 @@ def pilot_data():
             ]
         )
     for item in manifest["items"]:
-        item.update(position="BTN", hero_hand="AsKsQsJs", action_prefix="[]", effective_stack="100bb")
+        item.update(
+            position="BTN", hero_hand="AsKsQsJs", action_prefix="[]", effective_stack="100bb",
+            source_node_id=f"node-{item['item_id']}", pot="1.5bb", open_size="2.5bb",
+        )
     items = {item["item_id"]: item for item in manifest["items"]}
     for row in rows:
         row.update({field: manifest["context"][field] for field in ("variant", "players", "blinds", "antes", "rake")})
@@ -521,3 +525,28 @@ def test_partial_export_checks_declared_completion_and_malformed_fields():
     result = validate_pilot_data(manifest, rows)
     assert not result.valid
     assert any("no earlier than the latest training event" in error for error in result.errors)
+
+
+def test_complete_pilot_requires_actual_node_context():
+    manifest, rows = pilot_data()
+    assert validate_pilot_data(manifest, rows).valid
+    item = next(item for item in manifest["items"] if item["scenario_id"] == "BB_VS_BTN_OPEN")
+    item.pop("source_node_id")
+    item["pot"] = "unknown"
+    item["open_size"] = float("nan")
+    item["effective_stack"] = "50bb"
+    errors = validate_pilot_data(manifest, rows).errors
+    assert any("source_node_id" in error for error in errors)
+    assert any("positive finite pot" in error for error in errors)
+    assert any("positive finite open_size" in error for error in errors)
+    assert any("effective_stack differs" in error for error in errors)
+
+
+def test_partial_pilot_can_omit_unavailable_node_metadata():
+    manifest, rows = pilot_data()
+    manifest["export_state"] = "partial"
+    manifest["context"].pop("effective_stack")
+    for item in manifest["items"]:
+        for field in ("source_node_id", "pot", "open_size"):
+            item.pop(field, None)
+    assert validate_pilot_data(manifest, rows).valid

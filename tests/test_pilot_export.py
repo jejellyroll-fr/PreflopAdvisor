@@ -37,7 +37,7 @@ def pilot_inputs():
                     "action_prefix": json.dumps(line, separators=(",", ":")),
                     "effective_stack": "100bb",
                     "source_node_id": f"synthetic-{scenario}",
-                    "pot": "synthetic",
+                    "pot": "1.5bb",
                     "open_size": "2.5bb",
                     "legal_actions": ["Fold", "RaisePot"],
                     "evidence": {"frequency_id": "synthetic-ref", "frequency": {"Fold": 0.5, "RaisePot": 0.5}},

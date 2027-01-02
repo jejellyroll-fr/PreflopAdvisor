@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 from typing import Any
 
 from preflop_advisor.pilot_cohort import PILOT_SCENARIOS
@@ -12,6 +14,7 @@ SCENARIOS = set(PILOT_SCENARIOS)
 PHASES = {"baseline", "training", "delayed_assessment"}
 GAME_FIELDS = ("variant", "players", "blinds", "antes", "rake")
 ITEM_FIELDS = ("position", "hero_hand", "action_prefix", "effective_stack")
+_AMOUNT = re.compile(r"\s*(?:\d+(?:\.\d*)?|\.\d+)\s*(?:bb|chips?)?\s*", re.IGNORECASE)
 
 
 def validate_manifest_header(manifest: dict[str, Any], errors: list[str]) -> dict[str, Any]:
@@ -103,9 +106,42 @@ def validate_manifest_items(manifest: dict[str, Any], errors: list[str]) -> dict
     items: dict[str, dict[str, Any]] = {}
     for item in raw_items:
         _validate_item(item, items, errors)
+    if manifest.get("export_state") == "complete":
+        _validate_complete_node_metadata(manifest.get("context"), items, errors)
     _validate_family_isolation(items, errors)
     _validate_scenario_coverage(items, errors)
     return items
+
+
+def _positive_amount(value: Any) -> bool:
+    """Accept finite positive amounts, optionally labeled in BB or chips."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return False
+    if isinstance(value, str):
+        if not _AMOUNT.fullmatch(value):
+            return False
+        value = re.sub(r"\s*(?:bb|chips?)\s*$", "", value.strip(), flags=re.IGNORECASE)
+    try:
+        amount = float(value)
+    except (ValueError, OverflowError):
+        return False
+    return math.isfinite(amount) and amount > 0
+
+
+def _validate_complete_node_metadata(context: Any, items: dict[str, dict[str, Any]], errors: list[str]) -> None:
+    stack = context.get("effective_stack") if isinstance(context, dict) else None
+    if not _positive_amount(stack):
+        errors.append("complete pilot context requires a positive finite effective_stack")
+    for item_id, item in items.items():
+        node = item.get("source_node_id")
+        if not isinstance(node, str) or not node.strip():
+            errors.append(f"item {item_id} requires source_node_id")
+        if item.get("effective_stack") != stack:
+            errors.append(f"item {item_id} effective_stack differs from manifest context")
+        fields = ("pot", "open_size") if item.get("scenario_id") == "BB_VS_BTN_OPEN" else ("pot",)
+        for field in fields:
+            if not _positive_amount(item.get(field)):
+                errors.append(f"item {item_id} requires a positive finite {field}")
 
 
 def _validate_item(item: Any, items: dict[str, dict[str, Any]], errors: list[str]) -> None:
