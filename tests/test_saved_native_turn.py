@@ -103,6 +103,22 @@ def test_windows_native_manifest_change_time_is_checked(tmp_path, monkeypatch):
     assert entry.location_status == "changed"
 
 
+def test_native_manifest_known_change_precedes_unavailable_change_time(tmp_path, monkeypatch):
+    from preflop_advisor import file_identity
+    from preflop_advisor.saved_native_turn import saved_from_native_turn
+
+    policy, manifest = tmp_path / "policy.json", tmp_path / "manifest.json"
+    shutil.copy(FIXTURE / "policy.json", policy)
+    shutil.copy(FIXTURE / "manifest.json", manifest)
+    inspection = inspect_native_turn_policy(policy, manifest, trusted_manifest_sha256=MANIFEST_SHA)
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda _: None)
+    entry = saved_from_native_turn(policy, manifest, inspection)
+    assert entry.location_status == "verification required"
+    manifest.write_bytes(manifest.read_bytes() + b" ")
+    assert entry.location_status == "manifest changed"
+
+
 def test_native_turn_cancellation_interrupts_pair_enumeration():
     checks = 0
 

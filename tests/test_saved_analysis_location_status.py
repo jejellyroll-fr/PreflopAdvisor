@@ -86,4 +86,33 @@ def test_windows_catalog_detects_same_stat_rewrite_and_requires_rescan_for_old_e
     change_time[0] = 124
     assert entry.location_status == "changed"
     change_time[0] = None
-    assert entry.location_status == "unverified"
+    assert entry.location_status == "verification required"
+
+
+def test_fresh_windows_scan_without_change_time_can_verify_publication(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from preflop_advisor import file_identity
+    from preflop_advisor.saved_analysis_catalog import saved_from_publication
+    from preflop_advisor.saved_analysis_dialog import _publication_repository
+    from preflop_advisor.strategy_generation import GenerationError, pin_saved_generation
+
+    from .publication_fixtures import declaration, publish, setup_source
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "repository"
+    publish(source, repository, declaration(source))
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda _: None)
+    entry = saved_from_publication(repository)
+    assert entry.file_change_time_ns == -1
+    assert entry.location_status == "verification required"
+    assert entry.explorer_unavailable_reason is None
+    assert _publication_repository(entry) == repository
+    assert replace(entry, file_change_time_ns=None).location_status == "unverified"
+    generation, _ = pin_saved_generation(entry.path, entry.artifact_sha256)
+    assert generation.generation_id == entry.evidence["Generation"]
+    manifest = Path(entry.path)
+    manifest.write_bytes(manifest.read_bytes() + b" ")
+    with pytest.raises(GenerationError, match="differs"):
+        pin_saved_generation(entry.path, entry.artifact_sha256)

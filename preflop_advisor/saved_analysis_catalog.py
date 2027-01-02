@@ -124,6 +124,17 @@ class SavedAnalysis:
     @property
     def location_status(self) -> str:
         """Show a cheap file-version hint. Opening a report still verifies its digest."""
+        hint = getattr(self, "_location_hint", None)
+        return hint if hint is not None else self.live_location_status()
+
+    def with_location_hint(self, status: str) -> SavedAnalysis:
+        """Return a transient UI snapshot. Hints are never serialized to the catalog."""
+        snapshot = replace(self)
+        object.__setattr__(snapshot, "_location_hint", status)
+        return snapshot
+
+    def live_location_status(self) -> str:
+        """Probe the current location. Call from a worker for interactive catalogs."""
         try:
             stat = Path(self.path).stat()
         except OSError:
@@ -135,24 +146,34 @@ class SavedAnalysis:
             return "unverified"
         if (stat.st_dev, stat.st_ino, stat.st_ctime_ns) != identity:
             return "changed"
+        status = "available"
         if file_identity.WINDOWS:
             if self.file_change_time_ns is None:
                 return "unverified"
-            try:
-                change = file_identity.file_version(Path(self.path))[4]
-            except OSError:
-                return "missing"
-            if change == -1:
-                return "unverified"
-            if change != self.file_change_time_ns:
-                return "changed"
+            if self.file_change_time_ns == -1:
+                status = "verification required"
+            else:
+                try:
+                    change = file_identity.file_version(Path(self.path))[4]
+                except OSError:
+                    return "missing"
+                if change == -1:
+                    status = "verification required"
+                elif change != self.file_change_time_ns:
+                    return "changed"
         if self.kind == NATIVE_TURN_KIND:
-            return self._native_manifest_status()
-        return "available"
+            manifest_status = self._native_manifest_status()
+            if manifest_status != "available":
+                return manifest_status
+        return status
 
     @property
     def explorer_unavailable_reason(self) -> str | None:
         """Return why this indexed entry cannot currently open in Explorer."""
+        return self.explorer_reason(self.location_status)
+
+    def explorer_reason(self, status: str) -> str | None:
+        """Use a location hint supplied by the catalog worker when available."""
         if self.kind != "published strategy generation":
             return "Select a published strategy generation."
         availability = self.evidence.get("Explorer availability")
@@ -162,8 +183,7 @@ class SavedAnalysis:
                 if availability
                 else "Rescan to verify Explorer context."
             )
-        status = self.location_status
-        if status != "available":
+        if status not in {"available", "verification required"}:
             return f"Publication location {status}. Rescan or relocate to verify it."
         return None
 
@@ -188,19 +208,23 @@ class SavedAnalysis:
         if None in expected:
             return "manifest unverified"
         actual = (stat.st_size, stat.st_mtime_ns, stat.st_dev, stat.st_ino, stat.st_ctime_ns)
+        if actual != expected:
+            return "manifest changed"
         if file_identity.WINDOWS:
             expected_change = self.evidence.get("Manifest change time ns")
             if expected_change is None:
                 return "manifest unverified"
+            if expected_change == -1:
+                return "verification required"
             try:
                 change = file_identity.file_version(Path(path))[4]
             except OSError:
                 return "manifest missing"
             if change == -1:
-                return "manifest unverified"
+                return "verification required"
             if change != expected_change:
                 return "manifest changed"
-        return "available" if actual == expected else "manifest changed"
+        return "available"
 
     def searchable(self) -> str:
         return " ".join(
@@ -381,7 +405,7 @@ def _verified_location(
         raise ValueError("Analysis file changed during indexing; rescan the file")
     if version is not None and file_identity.file_version(path) != version:
         raise ValueError("Analysis file changed during indexing; rescan the file")
-    change = version[4] if version is not None and version[4] != -1 else None
+    change = version[4] if version is not None else None
     return path_before, change
 
 
