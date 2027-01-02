@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from .file_identity import read_is_current
+from .file_identity import read_is_current, read_version
 from .hand_review import (
     PAYLOAD_SCHEMA,
     PAYLOAD_VERSION,
@@ -110,6 +110,7 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def _read_bounded_bytes(path: Path, cancelled: Callable[[], bool] | None) -> bytearray:
     raw = bytearray()
     path_before = path.stat()
+    version_before = read_version(path)
     with path.open("rb") as source:
         before = os.fstat(source.fileno())
         if before.st_size > MAX_EXPORT_BYTES:
@@ -124,7 +125,7 @@ def _read_bounded_bytes(path: Path, cancelled: Callable[[], bool] | None) -> byt
             if len(raw) > MAX_EXPORT_BYTES:
                 raise ValueError(f"{path.name} exceeds the {MAX_EXPORT_BYTES} byte import limit")
         after = os.fstat(source.fileno())
-    if not read_is_current(path, path_before, before, after, hashlib.sha256(raw).hexdigest(), cancelled):
+    if not read_is_current(path, path_before, before, after, hashlib.sha256(raw).hexdigest(), cancelled, version_before=version_before):
         raise ValueError(f"{path.name} changed during import; reopen the export")
     return raw
 

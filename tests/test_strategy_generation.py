@@ -76,6 +76,40 @@ def test_verifier_rejects_tampered_or_undeclared_files(tmp_path):
         verify_generation(generation)
 
 
+@pytest.mark.parametrize("operation", ["verify", "current", "saved", "select"])
+def test_manifest_replacement_during_verification_is_rejected_even_with_coarse_stat(tmp_path, monkeypatch, operation):
+    from preflop_advisor import strategy_generation as generation_module
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "published"
+    generation_id = _publish(source, repository)
+    directory = repository / "generations" / generation_id
+    manifest_path = directory / "generation.json"
+    original = manifest_path.read_bytes()
+    replacement = original.replace(b"synthetic-test", b"synthetic-best")
+    assert replacement != original and len(replacement) == len(original)
+    original_inventory = generation_module._validate_inventory
+
+    def replace_after_inventory(*args, **kwargs):
+        original_inventory(*args, **kwargs)
+        manifest_path.write_bytes(replacement)
+
+    monkeypatch.setattr(generation_module, "_validate_inventory", replace_after_inventory)
+    monkeypatch.setattr(generation_module, "_file_version", lambda _: (1, 2, len(original), 0, 0))
+    digest = hashlib.sha256(replacement).hexdigest()
+    with pytest.raises(GenerationError, match="manifest changed"):
+        if operation == "verify":
+            verify_generation(directory)
+        elif operation == "current":
+            generation_module.pin_current_generation(repository)
+        elif operation == "saved":
+            generation_module.pin_saved_generation(manifest_path, digest)
+        else:
+            select_generation(repository, generation_id, expected_manifest_digest=digest)
+
+
 def test_verifier_rejects_unsafe_paths_and_manifest_identity_mismatch(tmp_path):
     generation = tmp_path / "generation"
     generation.mkdir()
@@ -405,6 +439,53 @@ def test_published_cache_rebuilds_corruption_without_writing_readonly_generation
         sqlite_store.clear_stores()
         generation.chmod(0o755)
         range_file.chmod(0o644)
+
+
+def test_windows_published_cache_rechecks_bytes_with_unchanged_stat(tmp_path, monkeypatch):
+    import sqlite3
+
+    from preflop_advisor import file_identity, sqlite_store
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("(3K)(4A)\n0.25;-100\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    _publish(source, repository)
+    generation = current_generation(repository)
+    store = sqlite_store.TreeStore(str(generation), ".rng")
+    try:
+        store.ensure_ready()
+        database = Path(store.db_path)
+        version = (*sqlite_store._cache_file_version(database)[:4], -1)
+        monkeypatch.setattr(file_identity, "WINDOWS", True)
+        monkeypatch.setattr(sqlite_store, "_cache_file_version", lambda _: version)
+        store._published_cache_version = version
+        store._published_cache_stable = True
+        store._check_cache_version()
+        contents = database.read_bytes()
+        database.write_bytes(bytes([contents[0] ^ 1]) + contents[1:])
+        with pytest.raises(sqlite3.DatabaseError, match="changed"):
+            store._check_cache_version()
+    finally:
+        store.close()
+
+
+def test_published_cache_uses_settled_change_time_without_rescanning(tmp_path, monkeypatch):
+    from preflop_advisor import sqlite_store
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("(3K)(4A)\n0.25;-100\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    _publish(source, repository)
+    store = sqlite_store.TreeStore(str(current_generation(repository)), ".rng")
+    try:
+        store.ensure_ready()
+        store._published_cache_stable = True
+        monkeypatch.setattr(sqlite_store, "_cache_content_digest", lambda _: pytest.fail("unexpected cache scan"))
+        store._check_cache_version()
+    finally:
+        store.close()
 
 
 def test_published_cache_builds_are_coordinated_and_versioned(tmp_path, monkeypatch):

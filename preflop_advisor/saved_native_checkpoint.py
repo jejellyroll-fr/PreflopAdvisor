@@ -24,6 +24,7 @@ def saved_from_checkpoint(inspection: CheckpointInspection) -> SavedAnalysis:
         file_device=stat.st_dev,
         file_inode=stat.st_ino,
         file_ctime_ns=stat.st_ctime_ns,
+        file_change_time_ns=inspection.change_time_ns,
         kind=NATIVE_CHECKPOINT_KIND,
         evidence={
             "Checkpoint version": inspection.version,
