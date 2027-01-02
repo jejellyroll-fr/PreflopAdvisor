@@ -370,6 +370,12 @@ def saved_from_inspection(
         "Economic grading": "Unavailable",
         "Tree navigation": "Unavailable",
     }
+    if inspection.conditional_ev_status is not None:
+        evidence["EV binding"] = inspection.conditional_ev_status
+        evidence["EV provenance SHA-256"] = inspection.conditional_ev_provenance_sha256 or "Unknown"
+        evidence["EV source digest"] = (
+            "Producer verified" if inspection.ev_source_digest_verified else "Producer unverified"
+        )
     if eligibility is not None:
         evidence["Producer display"] = "Allowed" if eligibility.display else "Refused"
         evidence["Producer weighted aggregation"] = "Allowed" if eligibility.weighted_aggregation else "Refused"

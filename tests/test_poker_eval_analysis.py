@@ -278,6 +278,41 @@ def test_conditional_ev_provenance_is_pinned_after_missing_rows(tmp_path):
         inspect_analysis_jsonl(write_rows(tmp_path, rows))
 
 
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("conditional_action_ev_status", "bound_to_solution_context_and_actions", "EV binding status"),
+        ("ev_source_digest_verified", False, "EV source digest status"),
+    ],
+)
+@pytest.mark.parametrize("leading_missing", [False, True])
+def test_ev_provenance_status_is_consistent_across_available_rows(tmp_path, field, value, message, leading_missing):
+    def with_ev(ordinal):
+        return exact_reach_row(ordinal, f"0x{15 << (ordinal * 4):016x}", 0.2, [1.0, 0.0, 0.0], with_ev=True)
+
+    rows = [with_ev(0), with_ev(1)]
+    if leading_missing:
+        rows.insert(0, exact_reach_row(2, "0x0000000000000f00", 0.2, [1.0, 0.0, 0.0]))
+        for ordinal, item in enumerate(rows):
+            item["ordinal"] = ordinal
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, rows))
+    assert inspection.conditional_ev_status == "bound_to_source_context_and_actions"
+    assert inspection.conditional_ev_provenance_sha256 == digest(40)
+    assert inspection.ev_source_digest_verified is True
+    assert list(inspection.iter_rows())[-1].ev_source_digest_verified is True
+    rows[-1][field] = value
+    with pytest.raises(AnalysisImportError, match=message):
+        inspect_analysis_jsonl(write_rows(tmp_path, rows))
+
+
+def test_unavailable_ev_has_no_provenance_status(tmp_path):
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [row(0)]))
+    assert inspection.conditional_ev_status is None
+    assert inspection.conditional_ev_provenance_sha256 is None
+    assert inspection.ev_source_digest_verified is None
+    assert next(inspection.iter_rows()).ev_source_digest_verified is None
+
 def test_unverified_weights_are_not_treated_as_probabilities(tmp_path):
     item = row(0, weight_kind="range_prior", weight_semantics_status="caller_declared_unverified", reach_weight=3.0)
     inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))

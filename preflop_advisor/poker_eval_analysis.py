@@ -105,6 +105,8 @@ class AnalysisRow:
     conditional_ev_units: str | None
     reach_usable: bool
     ev_diagnostic_only: bool
+    conditional_ev_status: str | None = None
+    ev_source_digest_verified: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -238,6 +240,9 @@ class AnalysisInspection:
     producer_eligibility: AnalysisEligibility | None = None
     trainer_compatible: bool = False
     scoring_state: str = "diagnostic-only"
+    conditional_ev_status: str | None = None
+    conditional_ev_provenance_sha256: str | None = None
+    ev_source_digest_verified: bool | None = None
     _snapshot: _AnalysisSnapshot | None = field(repr=False, compare=False, default=None)
 
     def read_page(
@@ -475,6 +480,9 @@ def inspect_analysis_jsonl(path: str | Path, *, cancelled: Callable[[], bool] | 
         )
         + tuple((f"{key}_hash", hashes[key]) for key in _CONTEXT_HASHES),
         producer_eligibility=state.eligibility,
+        conditional_ev_status=state.ev_status,
+        conditional_ev_provenance_sha256=state.ev_provenance_sha,
+        ev_source_digest_verified=state.ev_source_verified,
         _snapshot=snapshot,
     )
 
@@ -530,6 +538,8 @@ class _InspectionState:
     context_manifest_sha: str | None = None
     weight_provenance_sha: str | None = None
     ev_provenance_sha: str | None = None
+    ev_status: str | None = None
+    ev_source_verified: bool | None = None
     weight_kind: str | None = None
     weight_semantics: str | None = None
     source_sha: str | None = None
@@ -567,6 +577,8 @@ class _InspectionState:
         self.context_manifest_sha = metadata["context_artifact_manifest_sha256"]
         self.weight_provenance_sha = metadata["weight_provenance_sha256"]
         self.ev_provenance_sha = metadata["ev_provenance_sha256"]
+        self.ev_status = row.conditional_ev_status
+        self.ev_source_verified = row.ev_source_digest_verified
         self.weight_kind = metadata["weight_kind"]
         self.weight_semantics = metadata["weight_semantics_status"]
         self.source_sha = metadata["source_sha256"]
@@ -599,6 +611,12 @@ class _InspectionState:
                 raise AnalysisImportError("mixed conditional-EV units in a single-context stream", line)
             if self.ev_provenance_sha is not None and metadata["ev_provenance_sha256"] != self.ev_provenance_sha:
                 raise AnalysisImportError("mixed conditional EV provenance in a single-context stream", line)
+            if self.ev_status is not None and row.conditional_ev_status != self.ev_status:
+                raise AnalysisImportError("mixed conditional EV binding status in a single-context stream", line)
+            if self.ev_source_verified is not None and row.ev_source_digest_verified != self.ev_source_verified:
+                raise AnalysisImportError("mixed EV source digest status in a single-context stream", line)
+            self.ev_status = row.conditional_ev_status
+            self.ev_source_verified = row.ev_source_digest_verified
             self.ev_units = row.conditional_ev_units
             self.ev_provenance_sha = metadata["ev_provenance_sha256"]
 
@@ -712,6 +730,8 @@ def _parse_row(item: Any, line_number: int, expected_ordinal: int) -> tuple[Anal
             and context_verified
         ),
         ev_diagnostic_only=ev_available,
+        conditional_ev_status=item["conditional_action_ev_status"] if ev_available else None,
+        ev_source_digest_verified=item["ev_source_digest_verified"] if ev_available else None,
     )
     return row, {
         "context": context,
