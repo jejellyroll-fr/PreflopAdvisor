@@ -219,3 +219,12 @@ with independent sampled and exact fixed-holding Omaha showdown equity. The
 exact enumeration is reproducible using the command in the linked fixture
 README. The sample has no verified decision identity or reach and cannot
 enable grading or navigation.
+
+For the byte-identical PLO4 sample, the diagnostic viewer and saved catalog
+also expose the fixed-holding comparison. The viewer shows the independent
+reference, producer estimate and comparison tolerance for each non-fold
+action. The reference uses the exact showdown counts documented in the
+fixture README and the sample's 50/50 response policy. The tolerance includes
+the producer's 4,096-board equity estimate and reported continuation error.
+Other report bytes receive no pilot evidence. This comparison does not
+establish complete context, verified reach, convergence or grading eligibility.

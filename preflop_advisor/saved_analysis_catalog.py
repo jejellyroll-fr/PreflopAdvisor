@@ -19,6 +19,7 @@ from .paired_reach import PairedReachReport
 from .poker_eval_analysis import MAX_ANALYSIS_BYTES, AnalysisInspection
 from .preflop_ev_diagnostics import MAX_BYTES as MAX_PREFLOP_EV_BYTES
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
+from .preflop_ev_pilot import preflop_pilot_evidence
 from .published_explorer import EXPLORER_AVAILABLE, LEGACY_EXPLORER_AVAILABLE, explorer_availability
 from .reach_report import MAX_BYTES, ReachReport
 from .strategy_generation import (
@@ -417,6 +418,7 @@ def saved_from_preflop_ev(
     location = Path(path).resolve()
     stat = _verified_location(location, report.sha256, MAX_PREFLOP_EV_BYTES, cancelled)
     manifest = report.manifest
+    pilot = preflop_pilot_evidence(report)
     return SavedAnalysis(
         path=str(location),
         artifact_sha256=report.sha256,
@@ -442,6 +444,7 @@ def saved_from_preflop_ev(
             "Economic grading": "Unavailable",
             "Tree navigation": "Unavailable",
             "Practice": "Unavailable",
+            **({"Independent pilot": pilot.description} if pilot else {}),
         },
     )
 
