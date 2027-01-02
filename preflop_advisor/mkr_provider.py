@@ -87,7 +87,8 @@ def _copy_mkr_snapshot(source: Any, target: Any, digest: Any) -> tuple[os.stat_r
         digest.update(chunk)
         target.write(chunk)
         remaining -= len(chunk)
-    return before, os.fstat(source.fileno()), remaining, source.read(1)
+    extra = source.read(1)
+    return before, os.fstat(source.fileno()), remaining, extra
 
 
 def _read_identified_structure(path: str) -> tuple[MkrStructure, str, Path]:
