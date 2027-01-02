@@ -16,6 +16,16 @@ hole cards and three board cards, and computes the fixed-policy value and both
 information-set best responses for the one-size betting tree. It compares
 those values and NashConv to the native certificate.
 
+`mixed.json` is the output of the same command with `--strategy mixed`.
+The mixed policy varies by information set and combo index. Its independent
+oracle enumerates all pure responses for each player and checks the native
+values. A negative test reverses the showdown winners and confirms that the
+mixed certificate fails the comparison. The uniform policy alone cannot
+detect this reversal because the two ordered deals have equal weight.
+
+The offline checks also bind the certificate to the declared game, including
+rake, weighting, range sizes and betting parameters.
+
 Set `POKER_EVAL_PLO4_CERTIFY` to the trusted native executable to also check
 regeneration. This is a fixed uniform policy on a two-combo game. It does not
 establish a production solve, a strategy-analysis row binding, or Trainer
