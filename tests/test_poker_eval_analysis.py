@@ -663,6 +663,7 @@ def test_concrete_mask_must_match_card_count_and_not_overlap_board(tmp_path):
         ({"deck_card_count": 0}, "deck or seat count"),
         ({"deck_card_count": 65}, "deck or seat count"),
         ({"seat_count": 9}, "deck or seat count"),
+        ({"seat_count": 10}, "deck or seat count"),
         ({"acting_seat": 2}, "acting seat"),
         ({"legal_action_count": 257}, "legal action count"),
         ({"board_card_count": 8, "board_mask": "0x00000000000000ff"}, "producer limit"),
