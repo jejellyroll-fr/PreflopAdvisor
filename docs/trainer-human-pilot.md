@@ -247,8 +247,10 @@ uv run python scripts/validate_trainer_pilot.py \
 ```
 
 This offline conversion does not supply missing source metadata or evidence,
-and does not establish that a human pilot has taken place. Selection rationales
-are not captured in the current raw presentation format.
+and does not establish that a human pilot has taken place. New training
+presentations retain their schedule selection rationale in `selection_reason`.
+Baseline and delayed assessment rows never include a rationale. Older studies
+may have no recorded rationale.
 The `scripts/validate_trainer_pilot.py` validator checks an operator-assembled
 manifest and item-level CSV; it does not create that export or enable scoring.
 The synthetic rehearsal validates the data contract and gates only, not the

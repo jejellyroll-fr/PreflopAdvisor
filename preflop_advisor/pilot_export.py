@@ -144,6 +144,9 @@ def _convert_row(
     if item is None:
         raise ValueError("A captured item is absent from the pilot manifest")
     _check_item(item, row, seats)
+    reason = row.get("selection_reason")
+    if reason is not None and (row.get("phase") != "training" or not isinstance(reason, str) or not reason.strip()):
+        raise ValueError("Selection reasons are only recorded for training presentations")
     reference = (row.get("target_frequencies"), row.get("reference_evs_bb"))
     if references.setdefault(item_id, reference) != reference:
         raise ValueError("Captured references differ for the same pinned item")
@@ -343,6 +346,7 @@ def _response(
         "frequency_verified": bool(frequency),
         "frequency_evidence_id": frequency,
         "reference_evs": row.get("reference_evs_bb"),
+        "selection_reason": row.get("selection_reason"),
         "ev_verified": bool(ev),
         "ev_evidence_id": ev,
         "reach_verified": bool(reach),

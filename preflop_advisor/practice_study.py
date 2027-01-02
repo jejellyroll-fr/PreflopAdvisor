@@ -189,10 +189,15 @@ class StudyProgress:
                 raise ValueError("Baseline item is unavailable")
         elif item_id not in self.assessment_ids(now) or item_id in self.assessment_results:
             raise ValueError("Presentation is not an available assessment item")
-        row = StudyPresentation.start(item_id, phase, index, targets, now, reference_evs_bb)
+        reason = self.selection_reason(item_id) if phase == "training" else None
+        row = StudyPresentation.start(item_id, phase, index, targets, now, reference_evs_bb, selection_reason=reason)
         self.interrupt_presentations()
         self.presentations.append(row)
         return row
+
+    def selection_reason(self, item_id: str) -> str:
+        prior = tuple(loss for selected, loss in zip(self.presented_ids, self.losses_bb) if selected == item_id)
+        return study_selection_reason(self.policy, prior)
 
     def presentation(self, presentation_id: str) -> StudyPresentation:
         for row in reversed(self.presentations):
@@ -487,6 +492,20 @@ def _validate_candidates(candidates: tuple[StudyCandidate, ...]) -> None:
     candidate_ids = [item.item_id for item in candidates]
     if len(set(candidate_ids)) != len(candidate_ids):
         raise ValueError("Study candidate IDs must be unique")
+
+
+def study_selection_reason(policy: StudyPolicy, prior_losses: tuple[float, ...] = ()) -> str:
+    """Describe the actual schedule without revealing the strategy reference."""
+    if policy == "adaptive":
+        detail = (
+            f"prior attempts: {len(prior_losses)}, mean loss {sum(prior_losses) / len(prior_losses):.2f} bb"
+            if prior_losses
+            else "no prior attempts for this item"
+        )
+        return f"Adaptive schedule · seeded sampling weighted by prior loss and exploration · {detail}."
+    if policy == "fixed":
+        return "Fixed schedule · seeded rotation through the practice items."
+    return "Random schedule · seeded uniform sampling with replacement."
 
 
 def _initial_schedule(assignment: StudyAssignment, policy: StudyPolicy) -> tuple[str, ...]:
