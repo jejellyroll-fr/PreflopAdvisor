@@ -128,6 +128,25 @@ def _assert_certificate(certificate, strategy, values):
     assert certificate["br_value"]["chips"] == pytest.approx([br0, br1])
     assert certificate["nashconv"]["chips"] == pytest.approx(br0 + br1)
     assert certificate["exploitability"]["chips"] == pytest.approx((br0 + br1) / 2)
+    gap = [br0 - policy, br1 + policy]
+    expected = {
+        "policy_value": [policy, -policy],
+        "br_value": [br0, br1],
+        "br_gap": gap,
+        "nashconv": br0 + br1,
+        "exploitability": (br0 + br1) / 2,
+    }
+    for field, chips in expected.items():
+        values = certificate[field]
+        if isinstance(chips, list):
+            assert values["chips"] == pytest.approx(chips)
+            assert values["bb"] == pytest.approx([v / 2 for v in chips])
+            assert values["mbb_per_game"] == pytest.approx([v * 500 for v in chips])
+        else:
+            assert values["chips"] == pytest.approx(chips)
+            assert values["bb"] == pytest.approx(chips / 2)
+            assert values["mbb_per_game"] == pytest.approx(chips * 500)
+    assert certificate["exploitability"]["percent_of_reference_pot"] == pytest.approx((br0 + br1) * 5)
 
 
 def test_native_certificate_matches_independent_omaha_and_betting_oracle():
@@ -146,6 +165,7 @@ def test_mixed_policy_detects_reversed_showdown_winners():
     (None, "rake", 1), (None, "big_blind", 1), (None, "converged", False),
     ("input", "weighted", True), ("input", "strategy", "mixed"),
     ("combos", "declared", [3, 2]), ("combos", "live", [1, 2]),
+    ("br_gap", "chips", [0, 0]), ("nashconv", "bb", 0),
 ])
 def test_rejects_mislabeled_game(section, key, value):
     certificate = json.loads(FIXTURE.read_text(encoding="utf-8"))
