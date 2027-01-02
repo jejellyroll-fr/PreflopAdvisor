@@ -13,8 +13,22 @@ from preflop_advisor.native_pilot import _cards, _omaha
 FIXTURE = Path(__file__).parent / "fixtures/poker-eval/native-river-certificate/uniform.json"
 BOARD = "2c7dThJsQc"
 COMMAND = [
-    "--board", BOARD, "--pot", "10", "--invested", "5", "--stack", "5",
-    "--bet-size", "5", "--big-blind", "2", "--combos", "2", "--strategy", "uniform",
+    "--board",
+    BOARD,
+    "--pot",
+    "10",
+    "--invested",
+    "5",
+    "--stack",
+    "5",
+    "--bet-size",
+    "5",
+    "--big-blind",
+    "2",
+    "--combos",
+    "2",
+    "--strategy",
+    "uniform",
 ]
 
 
@@ -97,8 +111,9 @@ def _mixed_values(reverse_showdown=False):
     best = []
     for infosets in ((0, 1), (2, 3)):
         keys = tuple(itertools.product(infosets, range(2)))
-        values = (evaluate(dict(zip(keys, actions, strict=True)))
-                  for actions in itertools.product(range(2), repeat=len(keys)))
+        values = (
+            evaluate(dict(zip(keys, actions, strict=True))) for actions in itertools.product(range(2), repeat=len(keys))
+        )
         best.append(max(values) if infosets[0] == 0 else -min(values))
     return policy, *best
 
@@ -120,8 +135,13 @@ def _assert_certificate(certificate, strategy, values):
     assert certificate["big_blind"] == 2
     assert certificate["combos"] == {"declared": [2, 2], "width": 2, "live": [2, 2], "joint_mass": 2}
     assert certificate["input"] == {
-        "pot": 10, "invested": [5, 5], "stacks": [5, 5], "bet_size": 5,
-        "strategy": strategy, "weighted": False, "max_iterations": 64,
+        "pot": 10,
+        "invested": [5, 5],
+        "stacks": [5, 5],
+        "bet_size": 5,
+        "strategy": strategy,
+        "weighted": False,
+        "max_iterations": 64,
     }
     policy, br0, br1 = values
     assert certificate["policy_value"]["chips"] == pytest.approx([policy, -policy])
@@ -161,12 +181,20 @@ def test_mixed_policy_detects_reversed_showdown_winners():
         _assert_certificate(certificate, "mixed", _mixed_values(reverse_showdown=True))
 
 
-@pytest.mark.parametrize(("section", "key", "value"), [
-    (None, "rake", 1), (None, "big_blind", 1), (None, "converged", False),
-    ("input", "weighted", True), ("input", "strategy", "mixed"),
-    ("combos", "declared", [3, 2]), ("combos", "live", [1, 2]),
-    ("br_gap", "chips", [0, 0]), ("nashconv", "bb", 0),
-])
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        (None, "rake", 1),
+        (None, "big_blind", 1),
+        (None, "converged", False),
+        ("input", "weighted", True),
+        ("input", "strategy", "mixed"),
+        ("combos", "declared", [3, 2]),
+        ("combos", "live", [1, 2]),
+        ("br_gap", "chips", [0, 0]),
+        ("nashconv", "bb", 0),
+    ],
+)
 def test_rejects_mislabeled_game(section, key, value):
     certificate = json.loads(FIXTURE.read_text(encoding="utf-8"))
     (certificate[section] if section else certificate)[key] = value

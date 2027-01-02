@@ -278,7 +278,6 @@ def test_conditional_ev_provenance_is_pinned_after_missing_rows(tmp_path):
         inspect_analysis_jsonl(write_rows(tmp_path, rows))
 
 
-
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
@@ -312,6 +311,7 @@ def test_unavailable_ev_has_no_provenance_status(tmp_path):
     assert inspection.conditional_ev_provenance_sha256 is None
     assert inspection.ev_source_digest_verified is None
     assert next(inspection.iter_rows()).ev_source_digest_verified is None
+
 
 def test_unverified_weights_are_not_treated_as_probabilities(tmp_path):
     item = row(0, weight_kind="range_prior", weight_semantics_status="caller_declared_unverified", reach_weight=3.0)

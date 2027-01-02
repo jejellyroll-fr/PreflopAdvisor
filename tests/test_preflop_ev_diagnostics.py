@@ -162,8 +162,11 @@ def test_closing_viewers_releases_only_their_own_report_reference(qtbot):
     assert report.read_page(0, 1) == report.preview[:1]
 
 
-def test_close_during_page_read_waits_without_blocking_ui(qtbot, monkeypatch):
+@pytest.mark.parametrize("close_method", ["reject", "close"])
+def test_close_during_page_read_waits_without_blocking_ui(qtbot, monkeypatch, close_method):
     import threading
+
+    from shiboken6 import isValid
 
     from preflop_advisor.preflop_ev_diagnostics import PreflopEVDiagnostics
     from preflop_advisor.preflop_ev_dialog import PreflopEVDialog
@@ -181,15 +184,20 @@ def test_close_during_page_read_waits_without_blocking_ui(qtbot, monkeypatch):
     monkeypatch.setattr(PreflopEVDiagnostics, "read_page", slow_read)
     dialog = PreflopEVDialog(report, None)
     qtbot.addWidget(dialog)
+    finished = []
+    dialog.finished.connect(finished.append)
     dialog.show()
     dialog.load_page(1)
     try:
         qtbot.waitUntil(entered.is_set)
-        dialog.reject()
+        getattr(dialog, close_method)()
+        qtbot.wait(20)
+        assert isValid(dialog)
         assert dialog.report is report and dialog._pending_result is not None
+        assert not finished
     finally:
         release.set()
-    qtbot.waitUntil(lambda: dialog.report is None)
+    qtbot.waitUntil(lambda: bool(finished))
 
 
 @pytest.mark.parametrize(

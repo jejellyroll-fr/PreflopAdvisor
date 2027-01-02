@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -147,6 +148,14 @@ class PreflopEVDialog(QDialog):
     def reject(self) -> None:
         self.done(QDialog.DialogCode.Rejected)
 
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._page_job is not None:
+            # WA_DeleteOnClose must not destroy the child thread during read_page.
+            event.ignore()
+            self.reject()
+            return
+        super().closeEvent(event)
+
     def _render_page(self, start: int, rows: tuple[dict[str, Any], ...]) -> None:
         if self.report is None:
             return
@@ -163,8 +172,13 @@ class PreflopEVDialog(QDialog):
             self.decisions.setRowCount(len(self.page_rows))
             for index, row in enumerate(self.page_rows):
                 values = (
-                    row["hand"], str(row["actor"]), row.get("board") or "Preflop", row["infoset_key"],
-                    row["status"], f"{row['pot_bb']:.6g}", f"{row['to_call_bb']:.6g}",
+                    row["hand"],
+                    str(row["actor"]),
+                    row.get("board") or "Preflop",
+                    row["infoset_key"],
+                    row["status"],
+                    f"{row['pot_bb']:.6g}",
+                    f"{row['to_call_bb']:.6g}",
                     "Generated" if row["tree_node_index"] == -1 else str(row["tree_node_index"]),
                 )
                 for column, value in enumerate(values):

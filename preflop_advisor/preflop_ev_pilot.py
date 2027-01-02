@@ -52,15 +52,18 @@ def _comparison(action: dict[str, Any], expected: float, scale: float) -> PilotC
     return PilotComparison(action["descriptor"], expected, float(observed), tolerance)
 
 
+def _matches_manifest(report: PreflopEVDiagnostics) -> bool:
+    if report.manifest.get("game") != "plo4" or report.manifest.get("players") != 2:
+        return False
+    return (
+        report.manifest.get("trainer_compatible") is False and report.manifest.get("context_identity_complete") is False
+    )
+
+
 def _matches_sample(report: PreflopEVDiagnostics) -> bool:
     if report.sha256 != ARTIFACT_SHA256 or report.row_count != 2 or len(report.preview) != 2:
         return False
-    if report.manifest.get("game") != "plo4" or report.manifest.get("players") != 2:
-        return False
-    if (
-        report.manifest.get("trainer_compatible") is not False
-        or report.manifest.get("context_identity_complete") is not False
-    ):
+    if not _matches_manifest(report):
         return False
     root, facing = report.preview
     if root.get("actor") != 0 or facing.get("actor") != 1:
