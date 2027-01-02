@@ -812,3 +812,18 @@ def test_native_action_descriptor_length_limit(tmp_path):
     item["action_probabilities"][2]["action"] = "bet:" + "1" * 55 + "chips"
     with pytest.raises(AnalysisImportError, match="action descriptor"):
         inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+@pytest.mark.parametrize("value", [[], {}, None, 1, True])
+@pytest.mark.parametrize(
+    ("field", "reason"),
+    [
+        ("weight_kind", "unknown reach-weight semantics"),
+        ("weight_semantics_status", "unknown reach-weight verification status"),
+    ],
+)
+def test_invalid_weight_field_types_report_an_import_error(tmp_path, field, reason, value):
+    item = row(0, **{field: value})
+    with pytest.raises(AnalysisImportError, match=reason) as error:
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+    assert error.value.line == 1
