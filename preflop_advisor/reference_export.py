@@ -14,7 +14,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from .file_identity import read_is_current
+from .file_identity import read_is_current, read_version
 from .hand_review import NodeMatcher, ReviewedDecision, generations_of
 from .monker_provider import MonkerRangeProvider
 from .scoring import distribution_issue
@@ -56,6 +56,7 @@ def _source_digest(path: Path, limit: int, cancelled: Callable[[], bool] | None)
     digest = hashlib.sha256()
     size = 0
     path_before = path.stat()
+    version_before = read_version(path)
     with path.open("rb") as source:
         before_stat = os.fstat(source.fileno())
         while True:
@@ -70,7 +71,7 @@ def _source_digest(path: Path, limit: int, cancelled: Callable[[], bool] | None)
             digest.update(chunk)
         after_stat = os.fstat(source.fileno())
     stable = size <= limit and read_is_current(
-        path, path_before, before_stat, after_stat, digest.hexdigest(), cancelled
+        path, path_before, before_stat, after_stat, digest.hexdigest(), cancelled, version_before=version_before
     )
     return size, digest.hexdigest(), stable
 
