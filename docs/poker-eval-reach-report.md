@@ -57,8 +57,9 @@ are labeled unavailable. Selecting a row shows its full source identity.
 Coverage details retain excluded
 and censored targets. Filters use the actor, street, line, supplied texture labels
 and board characteristics. Board characteristics use clubs-first card indices.
-A straight change means the last card increases the maximum number of distinct
-ranks in a five-rank window to at least three. A flush change means the last
+A straight change means the last card adds a distinct rank to a five-rank
+window containing at least two other board ranks, including ace-low windows.
+Another window can already contain as many ranks. A flush change means the last
 card brings its suit to at least three board cards. These are descriptive
 board filters and do not establish strategy or equity.
 

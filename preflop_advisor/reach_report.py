@@ -378,13 +378,6 @@ def _validate_ev(ev: Any, actions: list[str]) -> None:
         raise ValueError("invalid conditional EV vector")
 
 
-def _straight_count(cards: list[int]) -> int:
-    values = {card % 13 for card in cards}
-    if 12 in values:
-        values.add(-1)
-    return max(len(values.intersection(range(start, start + 5))) for start in range(-1, 9))
-
-
 def board_changes(board: list[int]) -> tuple[str, ...]:
     """Describe the last public card using clubs-first rank and suit indices."""
     tags = ["paired board"] if len({card % 13 for card in board}) < len(board) else []
@@ -416,7 +409,17 @@ def flop_family(board: list[int]) -> str:
 
 
 def _with_straight_change(tags: list[str], board: list[int], before: list[int]) -> tuple[str, ...]:
-    if _straight_count(board) >= 3 and _straight_count(board) > _straight_count(before):
+    # A new card can create another three-rank straight window even when a
+    # different window already contains just as many ranks.
+    ranks = {card % 13 for card in before}
+    last = board[-1] % 13
+    if last in ranks:
+        return tuple(tags)
+    if 12 in ranks:
+        ranks.add(-1)
+    added = {-1, 12} if last == 12 else {last}
+    windows = (range(start, start + 5) for start in range(-1, 9))
+    if any(added.intersection(window) and len(ranks.intersection(window)) >= 2 for window in windows):
         tags.append("straight change")
     return tuple(tags)
 
