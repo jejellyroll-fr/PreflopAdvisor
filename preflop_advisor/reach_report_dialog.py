@@ -908,9 +908,8 @@ class ReachReportDialog(QDialog):
             lines = ["Target mass by reason (before conditional reach)"]
             for field in ("censored", "excluded"):
                 reasons = breakdown[field]
-                lines.append(
-                    f"{field.title()} · " + (", ".join(f"{key} {mass:.6g}" for key, mass in reasons.items()) or "None")
-                )
+                lines.append(f"{field.title()} ·" + ("" if reasons else " None"))
+                lines.extend(f"  {json.dumps(key, ensure_ascii=True)} · {mass:.6g}" for key, mass in reasons.items())
             lines.extend(("", "Source coverage details", json.dumps(summary, indent=2, ensure_ascii=False)))
             self.detail.setPlainText("\n".join(lines))
 

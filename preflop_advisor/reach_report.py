@@ -75,13 +75,11 @@ class ReachReport:
 
     def coverage_by_reason(self) -> dict[str, dict[str, float]]:
         """Return reconciled missing and excluded target mass, without treating it as reach."""
-        result: dict[str, dict[str, float]] = {}
-        for field in ("censored", "excluded"):
-            grouped: dict[str, list[float]] = {}
-            for record in self.document[field]:
-                grouped.setdefault(record["reason"], []).append(record["target_mass"])
-            result[field] = {reason: _finite_sum(masses) for reason, masses in sorted(grouped.items())}
-        return result
+        return self._coverage_reasons
+
+    @cached_property
+    def _coverage_reasons(self) -> dict[str, dict[str, float]]:
+        return _coverage_breakdown(self.document, lambda: False)
 
     def reference_deltas(self, index: int, reference: int) -> tuple[tuple[str, float], ...] | None:
         """Return signed percentage-point changes against one supplied decision."""
@@ -633,42 +631,48 @@ def _validate_coverage(
     censored: float,
     excluded: dict[str, Any],
     cancelled: Callable[[], bool],
-) -> None:
+) -> dict[str, dict[str, float]]:
     if cancelled():
         raise InterruptedError()
     for field in ("excluded", "censored", "warnings"):
         if not isinstance(document.get(field), list):
             raise ValueError(f"missing {field}")
-    rejected_mass: dict[str, float] = {}
     coverage_parent = first_context[2] if first_context is not None else None
-    missing_mass = 0.0
     for field in ("excluded", "censored"):
         for record in _checked_rows(document[field], cancelled):
-            parent, mass = _coverage_target(record, mode, seen, boards)
+            parent, _ = _coverage_target(record, mode, seen, boards)
             coverage_parent = _coverage_parent(mode, coverage_parent, parent)
-            if field == "excluded":
-                reason = record["reason"]
-                rejected_mass[reason] = rejected_mass.get(reason, 0) + mass
-            else:
-                missing_mass += mass
-    _validate_censored_reasons(document, cancelled)
+    breakdown = _coverage_breakdown(document, cancelled)
+    rejected_mass = breakdown["excluded"]
+    missing_mass = _finite_sum(record["target_mass"] for record in _checked_rows(document["censored"], cancelled))
+    _validate_censored_reasons(document, breakdown["censored"], cancelled)
     _coverage_mass(missing_mass, censored, rejected_mass, excluded)
+    return breakdown
 
 
-def _validate_censored_reasons(document: dict[str, Any], cancelled: Callable[[], bool]) -> None:
+def _coverage_breakdown(document: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, dict[str, float]]:
+    result: dict[str, dict[str, float]] = {}
+    for field in ("censored", "excluded"):
+        grouped: dict[str, list[float]] = {}
+        for record in _checked_rows(document[field], cancelled):
+            grouped.setdefault(record["reason"], []).append(record["target_mass"])
+        result[field] = {reason: _finite_sum(masses) for reason, masses in sorted(grouped.items())}
+    return result
+
+
+def _validate_censored_reasons(
+    document: dict[str, Any], masses: dict[str, float], cancelled: Callable[[], bool]
+) -> None:
     """Check the optional producer breakdown against the individual records."""
     if "censored_mass_by_reason" not in document:
         return
     reported = document["censored_mass_by_reason"]
     if not isinstance(reported, dict) or any(not isinstance(key, str) or not key for key in reported):
         raise ValueError("invalid censored mass by reason")
-    masses: dict[str, list[float]] = {}
-    for record in _checked_rows(document["censored"], cancelled):
-        masses.setdefault(record["reason"], []).append(record["target_mass"])
     for reason in set(reported) | set(masses):
         if cancelled():
             raise InterruptedError()
-        actual = _finite_sum(masses.get(reason, []))
+        actual = masses.get(reason, 0)
         claimed = _number(reported.get(reason, 0), "censored mass by reason")
         if not _same_mass(actual, claimed):
             raise ValueError("censored mass by reason does not match records")
@@ -712,5 +716,7 @@ def load_reach_report(path: str | Path, cancelled: Callable[[], bool] = lambda: 
     rows = document["rows"]
     seen, boards, context = _validate_rows(rows, mode, cancelled)
     censored, excluded = _validate_totals(document, rows, cancelled)
-    _validate_coverage(document, mode, seen, boards, context, censored, excluded, cancelled)
-    return ReachReport(resolved, digest, document, tuple(rows), selected)
+    breakdown = _validate_coverage(document, mode, seen, boards, context, censored, excluded, cancelled)
+    report = ReachReport(resolved, digest, document, tuple(rows), selected)
+    report.__dict__["_coverage_reasons"] = breakdown
+    return report

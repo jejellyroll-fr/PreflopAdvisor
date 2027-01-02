@@ -290,7 +290,33 @@ def test_legacy_report_without_reason_breakdown_still_displays_reasons(tmp_path,
     qtbot.addWidget(dialog)
     qtbot.waitUntil(lambda: dialog.job is None and dialog.report is not None, timeout=5000)
     dialog.show_coverage()
-    assert "Censored · missing_record 2" in dialog.detail.toPlainText()
+    assert '"missing_record" · 2' in dialog.detail.toPlainText()
+
+
+def test_legacy_coverage_rejects_nonfinite_accurate_sum_on_load(tmp_path):
+    from sys import float_info
+
+    data = document()
+    del data["censored_mass_by_reason"]
+    data.update(censored_mass=float_info.max, expected_mass=float_info.max)
+    data["censored"] = [
+        {"id": str(i), "board": [3, 4, 5 + i], "target_mass": mass, "reason": "missing"}
+        for i, mass in enumerate((float_info.max, 5e291, 5e291))
+    ]
+    with pytest.raises(ValueError, match="numeric sum"):
+        load_reach_report(write_report(tmp_path, data))
+
+
+def test_coverage_labels_escape_separators(tmp_path, qtbot):
+    data = document()
+    del data["censored_mass_by_reason"]
+    data.update(censored_mass=2, expected_mass=6)
+    data["censored"] = [{"id": "c", "board": [2, 3, 4], "target_mass": 2, "reason": "missing,\nother"}]
+    dialog = ReachReportDialog(None, str(write_report(tmp_path, data)))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.job is None and dialog.report is not None, timeout=5000)
+    dialog.show_coverage()
+    assert '"missing,\\nother" · 2' in dialog.detail.toPlainText()
 
 
 @pytest.mark.parametrize("reach, target, exposure", [(0, 1, 1e-14), (1e-100, 1e-300, 0), (1, 0, 1e-14)])
