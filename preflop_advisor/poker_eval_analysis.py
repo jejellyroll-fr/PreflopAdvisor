@@ -42,6 +42,7 @@ _NATIVE_MAX_DECK_CARDS = 64
 _NATIVE_MAX_SEATS = 8
 _NATIVE_MAX_BOARD_CARDS = 7
 _NATIVE_MAX_ACTIONS = 256
+_NATIVE_PROBABILITY_SUM_TOLERANCE = 1e-6  # valid_analysis_row in the pinned source above
 _SHA256 = re.compile(r"^(?:sha256:)?[0-9a-f]{64}$")
 _MASK = re.compile(r"^0x[0-9a-fA-F]{16}$")
 _SIZED_ACTION = re.compile(
@@ -858,7 +859,9 @@ def _parse_actions(
     actions = [_parse_action(row, ev_available, line) for row in action_rows]
     if len({_action_identity(action.descriptor) for action in actions}) != len(actions):
         raise AnalysisImportError("action descriptors must be semantically unique", line)
-    if not math.isclose(sum(action.probability for action in actions), 1.0, rel_tol=0.0, abs_tol=1e-9):
+    if not math.isclose(
+        sum(action.probability for action in actions), 1.0, rel_tol=0.0, abs_tol=_NATIVE_PROBABILITY_SUM_TOLERANCE
+    ):
         raise AnalysisImportError("action probabilities do not sum to one", line)
     return actions, ev_units, ev_available
 
