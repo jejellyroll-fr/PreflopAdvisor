@@ -97,6 +97,14 @@ FPDB_SOURCE=/path/to/fpdb FPDB_PYTHON=/path/to/fpdb-venv/bin/python \
   tests/test_fpdb_three_spot_reference.py
 ```
 
+To compare a second FPDB checkout in the same run, also set
+`FPDB_COMPAT_SOURCE` and, if needed, `FPDB_COMPAT_PYTHON` to its Python
+executable. The three cross-reader probes run against each checkout separately.
+The compatibility interpreter defaults to the Advisor test interpreter.
+The probes check the synthetic reference contract, not live strategy quality.
+FPDB commit `c8c2bb9ea820c06b95b5f3eb8a4385f3a3a9b435` passed these
+checks alongside the earlier `9e8738c4` checkout.
+
 Frequency reference export rechecks the exact bytes of both imported FPDB
 files before and after writing the temporary response. If either file changed
 or disappeared, the export is refused and the existing destination is kept.
