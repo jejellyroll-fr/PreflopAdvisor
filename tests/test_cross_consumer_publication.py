@@ -1,15 +1,21 @@
 """One publication remains identifiable across catalogue, export and practice."""
 
+import json
 from dataclasses import replace
 
 import pytest
 
 from preflop_advisor.hand_review import NodeMatcher, ReviewedTrainingSource, review
-from preflop_advisor.reference_export import reference_snapshot
+from preflop_advisor.reference_export import reference_snapshot, write_reference
 from preflop_advisor.saved_analysis_catalog import saved_from_publication
 from preflop_advisor.simulation_catalog import candidates_of
 from preflop_advisor.strategy import provider_for
-from preflop_advisor.strategy_generation import pin_current_generation, publish_generation
+from preflop_advisor.strategy_generation import (
+    GenerationError,
+    pin_current_generation,
+    pin_saved_generation,
+    publish_generation,
+)
 from preflop_advisor.trainer_panel import TrainerPanel
 
 from .publication_fixtures import PROVENANCE, declaration
@@ -18,7 +24,7 @@ from .test_hand_review import act, hand_of
 
 
 @pytest.mark.parametrize("use_database", ["yes", "no"])
-def test_catalog_export_and_practice_do_not_switch_publication(tmp_path, tree_configs, qtbot, use_database):
+def test_catalog_export_and_practice_do_not_switch_publication(tmp_path, tree_configs, qtbot, monkeypatch, use_database):
     source = tmp_path / "source"
     source.mkdir()
     repository = tmp_path / "repository"
@@ -101,6 +107,28 @@ def test_catalog_export_and_practice_do_not_switch_publication(tmp_path, tree_co
     panel.next_hand()
     assert panel.question is not None and panel.question.results == previous_results
     assert panel.strategy_revision == generation.identity
+
+    # Reusing the label with different manifest bytes must invalidate all
+    # consumers of A, even while the newer publication B remains available.
+    manifest_path = generation.directory / "generation.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["annotation"] = "changed without changing the generation label"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(GenerationError, match="differs"):
+        pin_saved_generation(saved.path, saved.artifact_sha256)
+    output = tmp_path / "reference.json"
+    output.write_bytes(b"previous export")
+    with pytest.raises(GenerationError):
+        write_reference(snapshot, output)
+    assert output.read_bytes() == b"previous export"
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("a changed publication must not be graded")
+
+    monkeypatch.setattr("preflop_advisor.trainer_panel.grade", forbidden)
+    panel.answer(panel.question.results[0].action)
+    assert panel.question is None and panel.session.hands == 0
+    assert "unavailable" in panel.spot_label.text().lower()
     panel.train_spot(spot, source_decision_id=provenance.source_ids[0], reviewed_source=provenance)
     assert panel.question is None
     assert "publication changed" in panel.spot_label.text()
