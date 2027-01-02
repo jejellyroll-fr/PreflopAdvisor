@@ -928,6 +928,7 @@ class AnalyticsPanel(QWidget):
                 strategy_revision=str(tree["strategy_revision"]),
                 economic_context_id=str(tree["economic_context_id"]),
             )
+            self.refresh_performance()
 
     def update_survey_progress(self, done: int, total: int) -> None:
         """Show periodic progress without making the walk's provider cross threads."""
