@@ -227,7 +227,7 @@ def get_store(folder: str, ending: str, *, published_manifest_digest: str | None
         if store is not None:
             # Compared on every use: a re-export while the application is open must not
             # keep serving the previous generation.
-            if store.fingerprint == fingerprint and store.is_open:
+            if store.fingerprint == fingerprint and store._cache_manifest_digest == effective_digest and store.is_open:
                 # clear_stores()/forget() may have detached and closed this instance
                 # after the first registry snapshot. Validate identity once more; a
                 # concurrent invalidation after this point is ordered after this cache
@@ -293,7 +293,7 @@ def get_store(folder: str, ending: str, *, published_manifest_digest: str | None
                 _STORES.move_to_end(key)
                 _FAILED.pop(key, None)
                 published = store
-            elif current.fingerprint == fingerprint:
+            elif current.fingerprint == fingerprint and current._cache_manifest_digest == effective_digest:
                 _FOLDER_EPOCHS.pop(folder, None)
                 published = current
                 _STORES.move_to_end(key)

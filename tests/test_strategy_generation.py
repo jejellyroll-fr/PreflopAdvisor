@@ -409,6 +409,48 @@ def test_sqlite_cache_does_not_modify_immutable_generation(tmp_path):
         sqlite_store.clear_stores()
 
 
+@pytest.mark.parametrize("explicit_digest", [False, True])
+def test_published_store_registry_does_not_reuse_a_different_manifest(tmp_path, monkeypatch, explicit_digest):
+    from preflop_advisor import sqlite_store
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("(3K)(4A)\n0.25;-100\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    _publish(source, repository)
+    generation = current_generation(repository)
+    manifest = generation / "generation.json"
+
+    try:
+        original = sqlite_store.get_store(str(generation), ".rng")
+        assert original is not None
+        # A different byte representation remains a valid manifest, but it has
+        # a different cache identity even though range-file stats are unchanged.
+        replacement_bytes = manifest.read_bytes() + b"\n"
+        fingerprint = sqlite_store.tree_fingerprint
+        changed = False
+
+        def change_manifest_after_fingerprint(folder, ending):
+            nonlocal changed
+            result = fingerprint(folder, ending)
+            if not changed:
+                changed = True
+                manifest.write_bytes(replacement_bytes)
+            return result
+
+        monkeypatch.setattr(sqlite_store, "tree_fingerprint", change_manifest_after_fingerprint)
+        digest = hashlib.sha256(replacement_bytes).hexdigest() if explicit_digest else None
+        replacement = sqlite_store.get_store(str(generation), ".rng", published_manifest_digest=digest)
+        verify_generation(generation)
+        assert replacement is not None
+        assert replacement is not original
+        assert replacement.db_path != original.db_path
+        assert replacement.lookup_hand("0.rng", "(3K)(4A)") == pytest.approx((0.25, -100))
+        assert sqlite_store.get_store(str(generation), ".rng", published_manifest_digest=digest) is replacement
+    finally:
+        sqlite_store.clear_stores()
+
+
 def test_published_cache_rebuilds_corruption_without_writing_readonly_generation(tmp_path):
     from preflop_advisor import sqlite_store
 
