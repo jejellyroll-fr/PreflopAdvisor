@@ -143,3 +143,32 @@ def test_closing_waits_for_filter_worker(qtbot, monkeypatch, kind):
     dialog.reject()
     qtbot.waitUntil(lambda: not dialog.filter_controller.busy, timeout=5000)
     assert not dialog.isVisible()
+
+
+def test_cancelled_family_return_preserves_navigation_history(qtbot, monkeypatch):
+    dialog = PairedReachDialog(None)
+    qtbot.addWidget(dialog)
+    dialog.load(str(FIXTURES / "paired-reach-upstream/output.json"))
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    monkeypatch.setattr(paired_reach_dialog, "BACKGROUND_FILTER_ROWS", 1)
+    dialog.actor.setCurrentIndex(1)
+    dialog.change.setCurrentIndex(dialog.change.findData("overcard"))
+    dialog.search.setText("enforced")
+    qtbot.waitUntil(lambda: not dialog.filter_controller.busy, timeout=5000)
+    dialog.table.selectRow(0)
+    original = dialog.selected_indices()
+    dialog.focus_family()
+    qtbot.waitUntil(lambda: not dialog.filter_controller.busy, timeout=5000)
+    assert dialog.back.isEnabled()
+    dialog.leave_family()
+    assert dialog.filter_controller.busy
+    dialog.filter_controller.cancel()
+    qtbot.waitUntil(lambda: not dialog.filter_controller.busy, timeout=5000)
+    assert dialog.back.isEnabled() and dialog.focused_index == original[0]
+    dialog.leave_family()
+    qtbot.waitUntil(lambda: not dialog.filter_controller.busy, timeout=5000)
+    assert dialog.search.text() == "enforced"
+    assert dialog.actor.currentData() == 0
+    assert dialog.change.currentData() == "overcard"
+    assert dialog.selected_indices() == original
+    assert not dialog.back.isEnabled()

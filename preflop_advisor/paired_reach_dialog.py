@@ -717,6 +717,9 @@ class PairedReachDialog(QDialog):
                 self.table.selectRow(index.row())
                 self.table.scrollTo(index)
         self._pending_focus = None
+        if filters.family is None:
+            self.previous_filters = None
+            self.focused_index = None
 
     def _restore_applied_filters(self) -> None:
         if self.proxy is None:
@@ -735,8 +738,15 @@ class PairedReachDialog(QDialog):
         self.search.blockSignals(False)
         self.family = filters.family
         self._pending_focus = None
+        if self.family is None:
+            self.previous_filters = None
+            self.focused_index = None
         self.back.setEnabled(self.family is not None)
-        self.family_label.setText("River family" if self.family else "")
+        if self.family and self.report is not None and self.focused_index is not None:
+            key = self.report.rows[self.focused_index]["key"]
+            self.family_label.setText(f"River family · turn board {_board(key['board'][:4])} · actor {key['actor']}")
+        else:
+            self.family_label.clear()
         self.status.setText("Filter cancelled. Previous view retained.")
 
     def _filter_failed(self, message: str) -> None:
@@ -794,7 +804,7 @@ class PairedReachDialog(QDialog):
     def leave_family(self) -> None:
         previous = self.previous_filters
         self._pending_focus = self.focused_index
-        self.family = self.previous_filters = None
+        self.family = None
         if previous is not None:
             actor, search, change, distance = previous
             self.actor.setCurrentIndex(actor)
@@ -805,7 +815,9 @@ class PairedReachDialog(QDialog):
         self.family_label.clear()
         self.back.setEnabled(False)
         self.restore_focused_row()
-        self.focused_index = None
+        if not self.filter_controller.busy:
+            self.previous_filters = None
+            self.focused_index = None
         self.selection_changed()
 
     def export_selected(self) -> None:
