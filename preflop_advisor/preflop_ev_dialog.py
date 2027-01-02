@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
 
 from .preflop_ev_diagnostics import PreflopEVDiagnostics
-from .preflop_ev_pilot import preflop_pilot_evidence
+from .preflop_ev_pilot import EQUITY, preflop_pilot_evidence
 
 
 class PreflopEVDialog(QDialog):
@@ -53,8 +53,11 @@ class PreflopEVDialog(QDialog):
                 self.decisions.setItem(index, column, QTableWidgetItem(str(value)))
         self.decisions.resizeColumnsToContents()
         layout.addWidget(self.decisions)
-        self.action_table = QTableWidget(0, 4, self)
-        self.action_table.setHorizontalHeaderLabels(("Action", "Probability", "EV (bb)", "Standard error (bb)"))
+        headers = ["Action", "Probability", "EV (bb)", "Standard error (bb)"]
+        if self.pilot:
+            headers.append("Fixed-holding reference (bb)")
+        self.action_table = QTableWidget(0, len(headers), self)
+        self.action_table.setHorizontalHeaderLabels(headers)
         self.action_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         layout.addWidget(self.action_table)
         self.pilot_label = QLabel(self.pilot.description if self.pilot else "No independent pilot evidence")
@@ -76,18 +79,23 @@ class PreflopEVDialog(QDialog):
             self.pilot_label.setText(
                 f"{self.pilot.description}\n{comparison.action}: reference {comparison.expected_bb:.4f} bb · "
                 f"estimate {comparison.observed_bb:.4f} bb · "
-                f"comparison tolerance {comparison.tolerance_bb:.4f} bb"
+                f"comparison tolerance {comparison.tolerance_bb:.4f} bb\n"
+                f"Actor 0 AsAhKdQd {EQUITY:.4%} · Actor 1 QcQhJsJh {1 - EQUITY:.4%}\n"
+                "Diagnostic reference assumes a half-fold, half-call response to the shove. Grading remains unavailable."
             )
         actions = self.report.preview[row]["actions"]
         self.action_table.setRowCount(len(actions))
         for index, action in enumerate(actions):
             ev, error = action.get("ev_bb"), action.get("standard_error_bb")
-            values = (
+            values: tuple[str, ...] = (
                 action["descriptor"],
                 f"{action['probability']:.2%}",
                 f"{ev:.6g}" if ev is not None else "Unavailable",
                 f"{error:.6g} ({action['samples']} samples)" if error is not None else "Unavailable",
             )
+            if self.pilot:
+                reference = (-0.5 if row == 0 else -1.0) if index == 0 else self.pilot.comparisons[row].expected_bb
+                values += (f"{reference:.6g}",)
             for column, value in enumerate(values):
                 self.action_table.setItem(index, column, QTableWidgetItem(value))
         self.action_table.resizeColumnsToContents()

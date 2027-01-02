@@ -228,3 +228,7 @@ fixture README and the sample's 50/50 response policy. The tolerance includes
 the producer's 4,096-board equity estimate and reported continuation error.
 Other report bytes receive no pilot evidence. This comparison does not
 establish complete context, verified reach, convergence or grading eligibility.
+
+The diagnostic action table also shows the fixed-holding reference beside each
+action, including the posted-blind fold value. The comparison label states the
+hero's exact showdown equity and the assumed half-fold, half-call shove response.

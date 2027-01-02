@@ -57,7 +57,14 @@ def _matches_sample(report: PreflopEVDiagnostics) -> bool:
         return False
     if report.manifest.get("game") != "plo4" or report.manifest.get("players") != 2:
         return False
+    if (
+        report.manifest.get("trainer_compatible") is not False
+        or report.manifest.get("context_identity_complete") is not False
+    ):
+        return False
     root, facing = report.preview
+    if root.get("actor") != 0 or facing.get("actor") != 1:
+        return False
     expected_rows = (
         (root, "QdKdAhAs", ("fold", "all-in"), (1.5, 1.0)),
         (facing, "QcJhQhJs", ("fold", "call"), (51.0, 50.0)),
@@ -71,6 +78,7 @@ def _matches_row(row: dict[str, Any], hand: str, actions: tuple[str, str], pot: 
     actual = row["actions"]
     return bool(
         row.get("hand") == hand
+        and row.get("context_identity") is None
         and (row.get("pot_bb"), row.get("to_call_bb")) == pot
         and tuple(action.get("descriptor") for action in actual) == actions
         and tuple(action.get("probability") for action in actual) == (0.5, 0.5)
