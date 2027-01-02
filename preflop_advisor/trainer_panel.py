@@ -47,6 +47,7 @@ from .history_dialog import HistoryDialog
 from .observed_practice import ATTEMPT_LABELS, ERROR_LABELS, AttemptKind, ErrorKind, ObservedNode, observed_nodes
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .paths import SOURCE_CSV, SOURCE_MKR, SOURCE_MONKER, names_simulation_file
+from .pilot_cohort import PILOT_SCENARIOS
 from .pilot_export import pilot_scenario_for_item, pilot_scenario_for_node
 from .pilot_spots import pilot_spots
 from .practice_scoring import brier_loss
@@ -1452,7 +1453,11 @@ class TrainerPanel(QWidget):
         results = reading.results
         if not self.asks(results, hand, legal_actions):
             return None
-        return self.question_for(provider, spot, hand, results, legal_actions)
+        question = self.question_for(provider, spot, hand, results, legal_actions)
+        if self.target_frequencies(question) is None:
+            self.spot_label.setText("Study item unavailable: its frequency vector cannot be recorded exactly.")
+            return None
+        return question
 
     def start_study(self) -> None:
         """Create or resume one arm in a shared, equal-budget study assignment."""
@@ -1495,6 +1500,15 @@ class TrainerPanel(QWidget):
         except PreflopAdvisorError as error:
             self.study_status_label.setText(f"Study unavailable: {error}")
             return
+        if pilot:
+            missing = PILOT_SCENARIOS - {item.scenario_id for item in unique.values()}
+            if missing:
+                self.study_status_label.setText(
+                    "Pilot scenarios unavailable with this source or filters: "
+                    + ", ".join(sorted(missing))
+                    + ". Clear restrictive filters or select another publication."
+                )
+                return
         self.study_generation = generation
         key = self.study_context_key(seed, budget)
         request_key = self.study_context_key(seed, budget, logical=True)
@@ -1649,7 +1663,7 @@ class TrainerPanel(QWidget):
         self.rng = random.Random(seed)  # nosec B311 -- deterministic study assignment only
         try:
             if self.study_pilot_check.isChecked():
-                spots = pilot_spots(provider, self.seats)
+                spots = [spot for spot in pilot_spots(provider, self.seats) if self.filter.allows_spot(spot)]
             questions = self.study_candidate_questions(provider, spots, CARDS_PER_GAME.get(game.upper(), 4))
         finally:
             self.rng = previous_rng
@@ -1675,7 +1689,7 @@ class TrainerPanel(QWidget):
         for spot in spots:
             for _ in range(attempts):
                 question = self.candidate(provider, spot, cards)
-                if question is not None and self.gradable(question.results, question.legal_actions):
+                if question is not None and self.study_question_recordable(question):
                     questions.append(question)
         return questions
 
@@ -1692,12 +1706,16 @@ class TrainerPanel(QWidget):
             for _ in range(16):
                 for spot in group:
                     question = self.candidate(provider, spot, cards)
-                    if question is not None and self.gradable(question.results, question.legal_actions):
+                    if question is not None and self.study_question_recordable(question):
                         questions.append(question)
                         families.add(canonical_hand_key(question.hand))
                 if len(families) >= 8:
                     break
         return questions
+
+    def study_question_recordable(self, question: Question) -> bool:
+        """Only assign items whose targets can be persisted and scored without normalization."""
+        return self.gradable(question.results, question.legal_actions) and self.target_frequencies(question) is not None
 
     def load_study_assignment(
         self, key: str, candidates: dict[str, StudyCandidate], seed: int, budget: int
