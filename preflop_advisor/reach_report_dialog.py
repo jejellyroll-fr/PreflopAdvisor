@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,7 @@ from PySide6.QtWidgets import (
 )
 
 from .reach_report import ReachReport, ReachSummary, board_changes, flop_family, load_reach_report
+from .report_filter_job import BACKGROUND_FILTER_ROWS, ReportFilterController
 from .strategy_generation import require_output_outside_publications
 
 DISPLAY = Qt.ItemDataRole.DisplayRole
@@ -203,23 +205,17 @@ class ReachModel(QAbstractTableModel):
         return value
 
 
-class ReachFilter(QSortFilterProxyModel):
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.actor = ""
-        self.street = ""
-        self.change = ""
-        self.line = ""
-        self.texture = ""
-        self.family = ""
-        self.search = ""
-        self.setSortRole(SORT)
+@dataclass(frozen=True)
+class ReachFilters:
+    actor: str = ""
+    street: str = ""
+    change: str = ""
+    line: str = ""
+    texture: str = ""
+    family: str = ""
+    search: str = ""
 
-    def filterAcceptsRow(self, row: int, parent: QModelIndex | QPersistentModelIndex) -> bool:
-        model = self.sourceModel()
-        if not isinstance(model, ReachModel):
-            return False
-        record = model.report.rows[row]
+    def matches(self, record: dict[str, Any]) -> bool:
         identity = record["identity"]
         if self.actor and str(identity["actor"]) != self.actor:
             return False
@@ -241,7 +237,45 @@ class ReachFilter(QSortFilterProxyModel):
         text = _search_text(record, changes)
         return all(term in text.lower() for term in self.search.lower().split())
 
+    def indices(self, report: ReachReport, cancelled: Callable[[], bool]) -> frozenset[int]:
+        result = set()
+        for index, row in enumerate(report.rows):
+            if cancelled():
+                raise InterruptedError()
+            if self.matches(row):
+                result.add(index)
+        return frozenset(result)
+
+
+class ReachFilter(QSortFilterProxyModel):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.actor = self.street = self.change = self.line = self.texture = self.family = self.search = ""
+        self.matches: frozenset[int] | None = None
+        self.setSortRole(SORT)
+
+    def set_filters(self, filters: ReachFilters, matches: frozenset[int] | None = None) -> None:
+        self.actor, self.street, self.change = filters.actor, filters.street, filters.change
+        self.line, self.texture, self.family, self.search = (
+            filters.line,
+            filters.texture,
+            filters.family,
+            filters.search,
+        )
+        self.matches = matches
+        self.invalidateFilter()
+
+    def filters(self) -> ReachFilters:
+        return ReachFilters(self.actor, self.street, self.change, self.line, self.texture, self.family, self.search)
+
+    def filterAcceptsRow(self, row: int, parent: QModelIndex | QPersistentModelIndex) -> bool:
+        model = self.sourceModel()
+        if not isinstance(model, ReachModel):
+            return False
+        return row in self.matches if self.matches is not None else self.filters().matches(model.report.rows[row])
+
     def update(self, *_: Any) -> None:
+        self.matches = None
         self.invalidateFilter()
 
 
@@ -506,6 +540,12 @@ class ReachReportDialog(QDialog):
         self.expected_sha256 = expected_sha256
         self.model: ReachModel | None = None
         self.proxy: ReachFilter | None = None
+        self._filter_close_pending = False
+        self.filter_controller = ReportFilterController(self)
+        self.filter_controller.ready.connect(self._filter_ready)
+        self.filter_controller.failed.connect(self._filter_failed)
+        self.filter_controller.cancelled.connect(self._restore_applied_filters)
+        self.filter_controller.busy_changed.connect(self._filter_busy_changed)
         layout = QVBoxLayout(self)
         buttons = QHBoxLayout()
         self.open_button = QPushButton("Open report…")
@@ -615,7 +655,12 @@ class ReachReportDialog(QDialog):
             self.load(path)
 
     def load(self, path: str) -> None:
-        if self.job is not None or self.export_job is not None or self.inspect_job is not None:
+        if (
+            self.job is not None
+            or self.export_job is not None
+            or self.inspect_job is not None
+            or self.filter_controller.busy
+        ):
             return
         self._stop_summary()
         # A failed or cancelled replacement must not leave the previous report
@@ -682,7 +727,10 @@ class ReachReportDialog(QDialog):
             f"{doc['expected_mass']:.6g} · censored {doc['censored_mass']:.6g} · "
             f"excluded {doc['excluded_mass']} · warnings {doc['warnings']} · descriptive only"
         )
-        self._show_impact_summary([])
+        if self.filter_controller.busy:
+            self.status.setText("Filtering report…")
+        else:
+            self._show_impact_summary([])
 
     def _show_impact_summary(self, indices: list[int]) -> None:
         if self.report is None:
@@ -692,7 +740,10 @@ class ReachReportDialog(QDialog):
             scope = "Selected rows"
         elif self.proxy is not None and self.proxy.rowCount() != len(self.report.rows):
             scope = "Visible rows"
-            indices = [self.proxy.mapToSource(self.proxy.index(i, 0)).row() for i in range(self.proxy.rowCount())]
+            if self.proxy.matches is not None:
+                indices = sorted(self.proxy.matches)
+            else:
+                indices = [self.proxy.mapToSource(self.proxy.index(i, 0)).row() for i in range(self.proxy.rowCount())]
         else:
             scope = "All supplied rows"
         if len(indices) >= BACKGROUND_SUMMARY_ROWS:
@@ -757,20 +808,73 @@ class ReachReportDialog(QDialog):
 
     def _update_cancel(self) -> None:
         jobs = (self.job, self.export_job, self.summary_job, self.inspect_job)
-        self.cancel.setEnabled(any(job is not None and not job.isInterruptionRequested() for job in jobs))
+        self.cancel.setEnabled(
+            self.filter_controller.busy or any(job is not None and not job.isInterruptionRequested() for job in jobs)
+        )
 
     def filter_changed(self, *_: Any) -> None:
         if self.proxy is None:
             return
-        self.proxy.actor = "" if self.actor.currentIndex() == 0 else self.actor.currentText()
-        self.proxy.street = "" if self.street.currentIndex() == 0 else self.street.currentText()
-        self.proxy.change = "" if self.change.currentIndex() == 0 else self.change.currentText()
-        self.proxy.line = self.line.currentData() or ""
-        self.proxy.texture = self.texture.currentData() or ""
-        self.proxy.family = self.family.currentData() or ""
-        self.proxy.search = self.search.text()
-        self.proxy.update()
+        filters = ReachFilters(
+            "" if self.actor.currentIndex() == 0 else self.actor.currentText(),
+            "" if self.street.currentIndex() == 0 else self.street.currentText(),
+            "" if self.change.currentIndex() == 0 else self.change.currentText(),
+            self.line.currentData() or "",
+            self.texture.currentData() or "",
+            self.family.currentData() or "",
+            self.search.text(),
+        )
+        if self.report is not None and len(self.report.rows) >= BACKGROUND_FILTER_ROWS:
+            report = self.report
+            self.filter_controller.request(filters, lambda cancelled: filters.indices(report, cancelled))
+            return
+        self.proxy.set_filters(filters)
         self._show_impact_summary(self.selected_indices())
+
+    def _filter_ready(self, filters: ReachFilters, matches: frozenset[int]) -> None:
+        if self.proxy:
+            self.proxy.set_filters(filters, matches)
+            self.status.setText(f"Filter applied · {len(matches):,} supplied rows.")
+
+    def _restore_applied_filters(self) -> None:
+        if self.proxy is None:
+            return
+        filters = self.proxy.filters()
+        for widget, value, by_data in (
+            (self.actor, filters.actor, False),
+            (self.street, filters.street, False),
+            (self.change, filters.change, False),
+            (self.line, filters.line, True),
+            (self.texture, filters.texture, True),
+            (self.family, filters.family, True),
+        ):
+            widget.blockSignals(True)
+            index = widget.findData(value) if by_data else widget.findText(value)
+            widget.setCurrentIndex(max(0, index))
+            widget.blockSignals(False)
+        self.search.blockSignals(True)
+        self.search.setText(filters.search)
+        self.search.blockSignals(False)
+        self.status.setText("Filter cancelled. Previous view retained.")
+
+    def _filter_failed(self, message: str) -> None:
+        self._restore_applied_filters()
+        self.status.setText(f"Filter unavailable: {message}")
+
+    def _filter_busy_changed(self, busy: bool) -> None:
+        self.table.setEnabled(not busy)
+        self.open_button.setEnabled(
+            not busy and self.job is None and self.export_job is None and self.inspect_job is None
+        )
+        if busy:
+            self._stop_summary()
+            self.status.setText("Filtering report…")
+            self.impact_summary.setText("Filtering report…")
+        self.selection_changed()
+        self._update_cancel()
+        if not busy and self._filter_close_pending:
+            self._filter_close_pending = False
+            self.reject()
 
     def _set_filter_options(self, options: FilterOptions) -> None:
         """Install the choices prepared by the loading worker."""
@@ -804,6 +908,7 @@ class ReachReportDialog(QDialog):
             or not index.isValid()
             or self.inspect_job is not None
             or self.export_job is not None
+            or self.filter_controller.busy
         ):
             return
         source = self.proxy.mapToSource(index)
@@ -856,6 +961,11 @@ class ReachReportDialog(QDialog):
 
     def selection_changed(self, *_: Any) -> None:
         indices = self.selected_indices()
+        if self.filter_controller.busy:
+            self.inspect.setEnabled(False)
+            self.export.setEnabled(False)
+            self.use_reference.setEnabled(False)
+            return
         self._show_impact_summary(indices)
         self.inspect.setEnabled(len(indices) == 1 and self.inspect_job is None and self.export_job is None)
         self.export.setEnabled(bool(indices) and self.export_job is None and self.inspect_job is None)
@@ -897,6 +1007,8 @@ class ReachReportDialog(QDialog):
         self.comparison.setText(f"{heading}\nSelected row changes {changes}")
 
     def export_selected(self) -> None:
+        if self.filter_controller.busy:
+            return
         indices = self.selected_indices()
         if (
             self.report is None
@@ -958,10 +1070,12 @@ class ReachReportDialog(QDialog):
                 self.status.setText("Loading cancelled.")
             self.job.deleteLater()
             self.job = None
-        self.open_button.setEnabled(True)
+        self.open_button.setEnabled(not self.filter_controller.busy)
         self._update_cancel()
 
     def cancel_operation(self) -> None:
+        if self.filter_controller.busy:
+            self.filter_controller.cancel()
         if self.job:
             self.job.requestInterruption()
         if self.export_job:
@@ -975,6 +1089,10 @@ class ReachReportDialog(QDialog):
         self._update_cancel()
 
     def reject(self) -> None:
+        if self.filter_controller.busy:
+            self._filter_close_pending = True
+            self.filter_controller.cancel()
+            return
         if self.job or self.export_job or self.summary_job or self.inspect_job:
             self.cancel_operation()
             return

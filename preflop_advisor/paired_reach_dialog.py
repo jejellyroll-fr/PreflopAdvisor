@@ -43,6 +43,7 @@ from .paired_reach import (
 )
 from .reach_report import board_changes
 from .reach_report_dialog import ReachTableView, _board, _line
+from .report_filter_job import BACKGROUND_FILTER_ROWS, ReportFilterController
 from .strategy_generation import require_output_outside_publications
 
 HEADERS = (
@@ -207,17 +208,25 @@ class PairedFilter(QSortFilterProxyModel):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.filters = PairedFilters()
+        self.matches: frozenset[int] | None = None
 
     def update_filters(
         self, actor: int | None, change: str, search: str, family: tuple[Any, ...] | None, distance: float | None = None
     ) -> None:
         self.filters = PairedFilters(actor, change, search.casefold(), family, distance)
+        self.matches = None
+        self.invalidateFilter()
+
+    def install_matches(self, filters: PairedFilters, matches: frozenset[int]) -> None:
+        self.filters, self.matches = filters, matches
         self.invalidateFilter()
 
     def filterAcceptsRow(self, row: int, parent: QModelIndex | QPersistentModelIndex) -> bool:
         model = self.sourceModel()
         if not isinstance(model, PairedModel):
             return False
+        if self.matches is not None:
+            return row in self.matches
         return self.filters.matches(model.report.rows[row])
 
 
@@ -472,6 +481,8 @@ class PairedReachDialog(QDialog):
         self.previous_filters: tuple[int, str, int, int] | None = None
         self.focused_index: int | None = None
         self._inspect_target: tuple[PairedReachReport, int] | None = None
+        self._filter_close_pending = False
+        self._pending_focus: int | None = None
 
         self._summary_indices: list[int] | None = None
         self._summary_filters: PairedFilters | None = None
@@ -561,6 +572,11 @@ class PairedReachDialog(QDialog):
         self.status = QLabel("Descriptive only. Reported locks and EVs are not independently certified.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.filter_controller = ReportFilterController(self)
+        self.filter_controller.ready.connect(self._filter_ready)
+        self.filter_controller.failed.connect(self._filter_failed)
+        self.filter_controller.cancelled.connect(self._restore_applied_filters)
+        self.filter_controller.busy_changed.connect(self._filter_busy_changed)
 
     def choose(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -570,7 +586,7 @@ class PairedReachDialog(QDialog):
             self.load(path)
 
     def load(self, path: str, *, expected_sha256: str | None = None) -> None:
-        if self.job is not None:
+        if self.job is not None or self.filter_controller.busy:
             return
         self.table.setModel(None)
         if self.proxy:
@@ -636,6 +652,12 @@ class PairedReachDialog(QDialog):
 
     def selection_changed(self, *_: Any) -> None:
         indices = self.selected_indices()
+        if self.filter_controller.busy:
+            self.export.setEnabled(False)
+            self.inspect.setEnabled(False)
+            self.summarize.setEnabled(False)
+            self.focus.setEnabled(False)
+            return
         self.selection_summary.clear()
         self.summarize.setEnabled(bool(indices) and self.job is None)
         self.export.setEnabled(bool(indices) and self.job is None)
@@ -662,6 +684,18 @@ class PairedReachDialog(QDialog):
     def filter_changed(self, *_: Any) -> None:
         if self.proxy:
             previous = self.proxy.filters
+            filters = PairedFilters(
+                self.actor.currentData(),
+                self.change.currentData(),
+                self.search.text().casefold(),
+                self.family,
+                self.distance.currentData(),
+            )
+            if self.report is not None and len(self.report.rows) >= BACKGROUND_FILTER_ROWS:
+                report = self.report
+                self.filter_controller.request(filters, lambda cancelled: frozenset(filters.indices(report, cancelled)))
+                self.selection_summary.clear()
+                return
             self.proxy.update_filters(
                 self.actor.currentData(),
                 self.change.currentData(),
@@ -671,6 +705,59 @@ class PairedReachDialog(QDialog):
             )
             if previous != self.proxy.filters:
                 self.selection_summary.clear()
+
+    def _filter_ready(self, filters: PairedFilters, matches: frozenset[int]) -> None:
+        if self.proxy is None:
+            return
+        self.proxy.install_matches(filters, matches)
+        self.status.setText(f"Filter applied · {len(matches):,} supplied rows.")
+        if self._pending_focus is not None and self.model is not None:
+            index = self.proxy.mapFromSource(self.model.index(self._pending_focus, 0))
+            if index.isValid():
+                self.table.selectRow(index.row())
+                self.table.scrollTo(index)
+        self._pending_focus = None
+
+    def _restore_applied_filters(self) -> None:
+        if self.proxy is None:
+            return
+        filters = self.proxy.filters
+        for widget, value in (
+            (self.actor, filters.actor),
+            (self.change, filters.change),
+            (self.distance, filters.distance),
+        ):
+            widget.blockSignals(True)
+            widget.setCurrentIndex(max(0, widget.findData(value)))
+            widget.blockSignals(False)
+        self.search.blockSignals(True)
+        self.search.setText(filters.search)
+        self.search.blockSignals(False)
+        self.family = filters.family
+        self._pending_focus = None
+        self.back.setEnabled(self.family is not None)
+        self.family_label.setText("River family" if self.family else "")
+        self.status.setText("Filter cancelled. Previous view retained.")
+
+    def _filter_failed(self, message: str) -> None:
+        self._restore_applied_filters()
+        self.status.setText(f"Filter unavailable: {message}")
+
+    def _filter_busy_changed(self, busy: bool) -> None:
+        self.table.setEnabled(not busy)
+        self.open_button.setEnabled(not busy and self.job is None)
+        self.cancel.setEnabled(busy or self.job is not None)
+        if busy:
+            self.status.setText("Filtering report…")
+            self.summarize_filtered.setEnabled(False)
+            self.export_filtered.setEnabled(False)
+        else:
+            self.summarize_filtered.setEnabled(self.report is not None and self.job is None)
+            self.export_filtered.setEnabled(self.report is not None and self.job is None)
+        self.selection_changed()
+        if not busy and self._filter_close_pending:
+            self._filter_close_pending = False
+            self.reject()
 
     def focus_family(self) -> None:
         indices = self.selected_indices()
@@ -685,6 +772,7 @@ class PairedReachDialog(QDialog):
         )
         self.family = _family_key(key)
         self.focused_index = indices[0]
+        self._pending_focus = indices[0]
         self.actor.setCurrentIndex(0)
         self.change.setCurrentIndex(0)
         self.distance.setCurrentIndex(0)
@@ -705,6 +793,7 @@ class PairedReachDialog(QDialog):
 
     def leave_family(self) -> None:
         previous = self.previous_filters
+        self._pending_focus = self.focused_index
         self.family = self.previous_filters = None
         if previous is not None:
             actor, search, change, distance = previous
@@ -737,13 +826,13 @@ class PairedReachDialog(QDialog):
 
     def inspect_selected(self) -> None:
         indices = self.selected_indices()
-        if self.report is None or len(indices) != 1 or self.job is not None:
+        if self.report is None or len(indices) != 1 or self.job is not None or self.filter_controller.busy:
             return
         self._inspect_source(indices[0])
 
     def inspect_row(self, index: QModelIndex | QPersistentModelIndex) -> None:
         """Inspect the activated source row, including after sorting or filtering."""
-        if self.proxy is None or not index.isValid() or self.job is not None:
+        if self.proxy is None or not index.isValid() or self.job is not None or self.filter_controller.busy:
             return
         source = self.proxy.mapToSource(index)
         if source.isValid():
@@ -790,7 +879,7 @@ class PairedReachDialog(QDialog):
         self.summarize.setEnabled(False)
 
     def summarize_filtered_rows(self) -> None:
-        if self.report is None or self.proxy is None or self.job is not None:
+        if self.report is None or self.proxy is None or self.job is not None or self.filter_controller.busy:
             return
         self._summary_indices = None
         self._summary_filters = self.proxy.filters
@@ -800,7 +889,7 @@ class PairedReachDialog(QDialog):
         self.start_job(job)
 
     def summary_ready(self, summary: dict[str, Any]) -> None:
-        if self.job is None or self.job.isInterruptionRequested() or self.report is None:
+        if self.job is None or self.job.isInterruptionRequested() or self.report is None or self.filter_controller.busy:
             return
         if self._summary_filters is not None:
             if self.proxy is not None and self._summary_filters == self.proxy.filters:
@@ -814,6 +903,8 @@ class PairedReachDialog(QDialog):
             self.summary.setText("No report loaded.")
 
     def cancel_job(self) -> None:
+        if self.filter_controller.busy:
+            self.filter_controller.cancel()
         if self.job:
             self.job.requestInterruption()
             self.status.setText("Cancelling…")
@@ -826,21 +917,25 @@ class PairedReachDialog(QDialog):
                     self.summary.setText("No report loaded.")
             self.job.deleteLater()
             self.job = None
-        self.open_button.setEnabled(True)
-        self.cancel.setEnabled(False)
-        self.export.setEnabled(bool(self.selected_indices()))
-        self.inspect.setEnabled(len(self.selected_indices()) == 1)
+        self.open_button.setEnabled(not self.filter_controller.busy)
+        self.cancel.setEnabled(self.filter_controller.busy)
+        self.export.setEnabled(bool(self.selected_indices()) and not self.filter_controller.busy)
+        self.inspect.setEnabled(len(self.selected_indices()) == 1 and not self.filter_controller.busy)
         self._inspect_target = None
 
-        self.summarize.setEnabled(bool(self.selected_indices()))
-        self.summarize_filtered.setEnabled(self.report is not None)
-        self.export_filtered.setEnabled(self.report is not None)
+        self.summarize.setEnabled(bool(self.selected_indices()) and not self.filter_controller.busy)
+        self.summarize_filtered.setEnabled(self.report is not None and not self.filter_controller.busy)
+        self.export_filtered.setEnabled(self.report is not None and not self.filter_controller.busy)
         if self.selection_summary.text() in ("Calculating selected evidence…", "Calculating filtered evidence…"):
             self.selection_summary.clear()
         self._summary_indices = None
         self._summary_filters = None
 
     def reject(self) -> None:
+        if self.filter_controller.busy:
+            self._filter_close_pending = True
+            self.filter_controller.cancel()
+            return
         if self.job:
             self.cancel_job()
             return
