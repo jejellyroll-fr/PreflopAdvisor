@@ -184,3 +184,39 @@ def test_rejects_wrong_scenario_and_missing_preflight_metadata():
     del manifest["environment"]
     with pytest.raises(ValueError, match="environment"):
         build_pilot_export(study, manifest, complete=True)
+
+
+@pytest.mark.parametrize("phase", ["baseline", "training", "delayed_assessment"])
+def test_interrupted_retry_is_preserved_without_consuming_another_slot(phase):
+    study, manifest = pilot_inputs()
+    presentations = study["arms"]["fixed"]
+    index = next(i for i, row in enumerate(presentations) if row["phase"] == phase)
+    answered = presentations[index]
+    interrupted = dict(
+        answered,
+        presentation_id="interrupted-retry",
+        prompted_at=(datetime.fromisoformat(answered["prompted_at"]) - timedelta(seconds=1)).isoformat(),
+        answered_at=None,
+        feedback_at=None,
+        chosen_action=None,
+        chosen_frequencies=None,
+        interrupted=True,
+    )
+    presentations.insert(index, interrupted)
+    output, rows = build_pilot_export(study, manifest, complete=True)
+    assert validate_pilot_data(output, rows).valid
+    assert len(rows) == 28
+    assert (
+        next(row for row in rows if row["presentation_id"] == "interrupted-retry")["response_status"] == "interrupted"
+    )
+    presentations.remove(answered)
+    with pytest.raises(ValueError):
+        build_pilot_export(study, manifest, complete=True)
+
+
+def test_duplicate_answered_assessment_is_still_rejected():
+    study, manifest = pilot_inputs()
+    presentations = study["arms"]["fixed"]
+    presentations.append(dict(presentations[0], presentation_id="duplicate-answer"))
+    with pytest.raises(ValueError, match="duplicate presentation"):
+        build_pilot_export(study, manifest)
