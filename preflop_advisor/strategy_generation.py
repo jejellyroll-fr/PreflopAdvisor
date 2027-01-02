@@ -175,10 +175,12 @@ def _version_is_stable(version: tuple[int, int, int, int, int]) -> bool:
     return version[4] != -1 and time.time_ns() - max(version[3:]) >= 3_000_000_000
 
 
-def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGeneration:
+def pin_current_generation(
+    repository: str | os.PathLike[str], *, cancelled: Callable[[], bool] | None = None
+) -> PinnedGeneration:
     """Resolve CURRENT and verify its inventory once before a unit of work."""
-    directory, manifest, digest, version = _verified_current_generation(repository)
-    return _pin_verified_generation(directory, manifest, digest, version)
+    directory, manifest, digest, version = _verified_current_generation(repository, cancelled)
+    return _pin_verified_generation(directory, manifest, digest, version, cancelled)
 
 
 def pin_saved_generation(
@@ -192,12 +194,18 @@ def pin_saved_generation(
     manifest, digest = _verify_generation_with_digest(path.parent, cancelled=cancelled)
     if _file_version(path) != version or digest != expected_digest:
         raise GenerationError("Generation manifest differs from the indexed report; rescan it.")
-    return _pin_verified_generation(path.parent, manifest, digest, version), manifest
+    return _pin_verified_generation(path.parent, manifest, digest, version, cancelled), manifest
 
 
 def _pin_verified_generation(
-    directory: Path, manifest: dict[str, Any], digest: str, version: tuple[int, int, int, int, int]
+    directory: Path,
+    manifest: dict[str, Any],
+    digest: str,
+    version: tuple[int, int, int, int, int],
+    cancelled: Callable[[], bool] | None = None,
 ) -> PinnedGeneration:
+    if cancelled and cancelled():
+        raise InterruptedError("Generation verification cancelled")
     contract = manifest.get("distribution_contract", {})
     nodes = {prefix: tuple(names) for prefix, names in contract.get("nodes", {}).items()}
     hashes = contract.get("files", {})
@@ -208,6 +216,8 @@ def _pin_verified_generation(
         grouped: dict[str, list[str]] = {}
         hashes = {}
         for item in manifest["files"]:
+            if cancelled and cancelled():
+                raise InterruptedError("Generation verification cancelled")
             name = item["path"]
             if "/" in name or not name.endswith(".rng"):
                 continue
@@ -288,23 +298,36 @@ def publication_source_complete(manifest: dict[str, Any]) -> bool:
     return type(manifest.get("validated_hand_card_count")) is int and manifest["validated_hand_card_count"] == count
 
 
-def pin_monker_tree(tree: dict[str, Any]) -> tuple[dict[str, Any], PinnedGeneration | None]:
-    """Resolve a Monker publication repository, leaving legacy folders untouched."""
+def _publication_folder(tree: dict[str, Any]) -> Path | None:
     from .paths import resolve_range_folder
 
+    if str(tree.get("kind", "")).lower() not in {"", "monker"}:
+        return None
+    resolved = resolve_range_folder(str(tree.get("folder", "")))
+    if resolved is None:
+        return None
+    folder = Path(resolved)
+    return folder if (folder / CURRENT_NAME).exists() or (folder / "generations").is_dir() else None
+
+
+def pin_monker_tree(
+    tree: dict[str, Any], *, cancelled: Callable[[], bool] | None = None
+) -> tuple[dict[str, Any], PinnedGeneration | None]:
+    """Resolve a Monker publication repository, leaving legacy folders untouched."""
+    if cancelled and cancelled():
+        raise InterruptedError("Generation verification cancelled")
     pinned = tree.get("_pinned_generation")
     if isinstance(pinned, PinnedGeneration):
         pinned.check_available()
         return tree, pinned
     folder_name = str(tree.get("folder", ""))
-    resolved = resolve_range_folder(folder_name)
-    if str(tree.get("kind", "")).lower() not in {"", "monker"} or resolved is None:
-        return tree, None
-    folder = Path(resolved)
-    if not (folder / CURRENT_NAME).exists() and not (folder / "generations").is_dir():
+    folder = _publication_folder(tree)
+    if folder is None:
         return tree, None
     try:
-        generation = pin_current_generation(folder)
+        generation = pin_current_generation(folder, cancelled=cancelled)
+    except InterruptedError:
+        raise
     except OSError as error:
         raise GenerationError(f"Cannot pin strategy generation: {error}") from error
     return {
@@ -721,6 +744,8 @@ def _verified_current_generation(
     cancelled: Callable[[], bool] | None = None,
 ) -> tuple[Path, dict[str, Any], str, tuple[int, int, int, int, int]]:
     """Return the manifest and identity from the same verified file version."""
+    if cancelled and cancelled():
+        raise InterruptedError("Generation verification cancelled")
     repository_root = Path(repository).resolve(strict=True)
     try:
         generation_id = (repository_root / CURRENT_NAME).read_text(encoding="ascii").strip()
