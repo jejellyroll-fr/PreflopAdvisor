@@ -42,7 +42,7 @@ from .paired_reach import (
     paired_selection_summary,
 )
 from .reach_report import board_changes
-from .reach_report_dialog import _board, _line
+from .reach_report_dialog import ReachTableView, _board, _line
 from .strategy_generation import require_output_outside_publications
 
 HEADERS = (
@@ -545,7 +545,9 @@ class PairedReachDialog(QDialog):
         layout.addLayout(filters)
         self.family_label = QLabel("")
         layout.addWidget(self.family_label)
-        self.table = QTableView()
+        self.table = ReachTableView()
+        self.table.setToolTip("Double-click a row or press Enter to inspect the paired decision.")
+        self.table.activated.connect(self.inspect_row)
         self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
         self.table.setSortingEnabled(True)
@@ -737,7 +739,20 @@ class PairedReachDialog(QDialog):
         indices = self.selected_indices()
         if self.report is None or len(indices) != 1 or self.job is not None:
             return
-        self._inspect_target = self.report, indices[0]
+        self._inspect_source(indices[0])
+
+    def inspect_row(self, index: QModelIndex | QPersistentModelIndex) -> None:
+        """Inspect the activated source row, including after sorting or filtering."""
+        if self.proxy is None or not index.isValid() or self.job is not None:
+            return
+        source = self.proxy.mapToSource(index)
+        if source.isValid():
+            self._inspect_source(source.row())
+
+    def _inspect_source(self, index: int) -> None:
+        if self.report is None or self.job is not None:
+            return
+        self._inspect_target = self.report, index
         self.status.setText("Verifying source before inspection…")
         self.start_job(PairedJob(self, "", self.report, inspect=True))
 
