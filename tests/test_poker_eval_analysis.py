@@ -827,3 +827,19 @@ def test_invalid_weight_field_types_report_an_import_error(tmp_path, field, reas
     with pytest.raises(AnalysisImportError, match=reason) as error:
         inspect_analysis_jsonl(write_rows(tmp_path, [item]))
     assert error.value.line == 1
+
+
+@pytest.mark.parametrize("delta", [-0.9e-6, 0.9e-6])
+def test_accepts_native_probability_tolerance_without_renormalizing(tmp_path, delta):
+    item = row(0)
+    item["action_probabilities"][2]["probability"] += delta
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+    assert next(inspection.iter_rows()).actions[2].probability == item["action_probabilities"][2]["probability"]
+
+
+@pytest.mark.parametrize("delta", [-1.1e-6, 1.1e-6])
+def test_rejects_probability_sums_outside_native_tolerance(tmp_path, delta):
+    item = row(0)
+    item["action_probabilities"][2]["probability"] += delta
+    with pytest.raises(AnalysisImportError, match="sum to one"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))

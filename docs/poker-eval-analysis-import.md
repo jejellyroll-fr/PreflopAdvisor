@@ -56,6 +56,10 @@ weight provenance digests. Supplied conditional EVs must also share their
 provenance digest. The temporary file is released with the inspection.
 Duplicate hand IDs are checked using a private temporary SQLite index with a bounded page cache. The index is removed after validation, including on cancellation or failure. The validated byte snapshot remains available for streaming.
 
+Action probabilities must sum to one within the native `1e-6` tolerance used by
+`valid_analysis_row` in poker-eval at `6fab91d7`. The reader preserves the supplied
+values and rejects sums outside that tolerance.
+
 ### Replaying exact-reach evidence
 
 For weighted aggregation, explicitly select a trusted local
