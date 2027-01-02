@@ -85,11 +85,11 @@ def _pilot_context(study: dict[str, Any], output: dict[str, Any], complete: bool
 
 
 def _check_seats(context: dict[str, Any], seats: Any) -> list[str]:
+    if not isinstance(seats, list) or len(seats) != 6:
+        raise ValueError("Pilot context requires PLO4 and an explicit six-seat action order")
     if (
         context.get("variant") != "PLO4"
         or str(context.get("players")) != "6"
-        or not isinstance(seats, list)
-        or len(seats) != 6
         or any(not isinstance(seat, str) or not seat.strip() for seat in seats)
         or len(set(seats)) != 6
         or seats[3] not in {"BU", "BTN"}
@@ -152,19 +152,25 @@ def _convert_row(
 
 
 def _training_completion(rows: list[dict[str, Any]], budget: int) -> str | None:
-    training_finished = all(
-        sum(row["arm"] == arm and row["phase"] == "training" and row["response_status"] == "answered" for row in rows)
-        == budget
-        for arm in POLICIES
-    )
-    times = [
+    if not all(_arm_training_finished(rows, arm, budget) for arm in POLICIES):
+        return None
+    times = _training_event_times(rows)
+    return max(times).isoformat() if times else None
+
+
+def _arm_training_finished(rows: list[dict[str, Any]], arm: str, budget: int) -> bool:
+    training = (row for row in rows if row["arm"] == arm and row["phase"] == "training")
+    return sum(row["response_status"] == "answered" for row in training) == budget
+
+
+def _training_event_times(rows: list[dict[str, Any]]) -> list[datetime]:
+    return [
         _event_time(row[field])
         for row in rows
         if row["phase"] == "training"
         for field in ("prompted_at", "answered_at", "feedback_at")
         if row[field]
     ]
-    return max(times).isoformat() if training_finished and times else None
 
 
 def _event_time(value: Any) -> datetime:
