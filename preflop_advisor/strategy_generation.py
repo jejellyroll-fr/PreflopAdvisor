@@ -135,6 +135,10 @@ class PinnedGeneration:
         return self._matches_file(path, self.file_hashes.get(name), version)
 
     def _matches_file(self, path: Path, digest: str | None, version: tuple[int, int, int, int, int]) -> bool:
+        # A publication must never resolve an action or manifest outside its
+        # verified directory, even if a symlink points to identical bytes.
+        if path.is_symlink():
+            return False
         name = path.name
         previous = self.file_versions.get(name)
         # Windows ctime can be the creation time. A same-size rewrite with
