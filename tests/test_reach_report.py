@@ -475,6 +475,15 @@ def test_board_change_filters_use_rank_and_suit():
     assert "straight change" in board_changes([0, 1, 3, 4])
 
 
+def test_straight_change_detects_new_windows_without_a_larger_global_count():
+    # 2-3-5 already occupies one window. The river 7 creates a second
+    # three-rank window with 5 and 8, without increasing the global maximum.
+    assert "straight change" in board_changes([0, 1, 3, 6, 5])
+    assert "straight change" in board_changes([0, 1, 4, 12])  # Ace completes a wheel draw.
+    assert "straight change" not in board_changes([0, 1, 2, 8, 11])
+    assert "straight change" not in board_changes([0, 1, 3, 6, 16])  # Repeated rank.
+
+
 def test_exposure_weighted_summary_and_partial_ev_coverage(tmp_path):
     data = document()
     data["rows"][1]["ev"] = [2.0, 4.0]
