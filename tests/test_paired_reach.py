@@ -168,6 +168,28 @@ def test_paired_source_verification_tracks_symlinks_and_cancellation(tmp_path):
         write_paired_selection(report, str(tmp_path / "export.json"), [0], lambda: False)
 
 
+def test_paired_export_rejects_source_changed_during_verification(tmp_path, monkeypatch):
+    from preflop_advisor import reach_report
+
+    source = tmp_path / "source.json"
+    source.write_bytes(GOLDEN.read_bytes())
+    report = load_paired_reach(source)
+    validate = reach_report.read_is_current
+
+    def replace_before_validation(path, *args, **kwargs):
+        replacement = tmp_path / "replacement.json"
+        replacement.write_bytes(source.read_bytes())
+        replacement.replace(path)
+        return validate(path, *args, **kwargs)
+
+    monkeypatch.setattr(reach_report, "read_is_current", replace_before_validation)
+    assert not report.unchanged()
+    destination = tmp_path / "export.json"
+    with pytest.raises(ValueError, match="Source changed"):
+        write_paired_selection(report, str(destination), [0], lambda: False)
+    assert not destination.exists()
+
+
 def test_cancelled_load_and_invalid_replacement_clear_previous_report(qtbot, tmp_path):
     dialog = PairedReachDialog(None)
     qtbot.addWidget(dialog)
