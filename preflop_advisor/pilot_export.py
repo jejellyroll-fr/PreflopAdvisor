@@ -163,7 +163,7 @@ def _training_completion(rows: list[dict[str, Any]], budget: int) -> str | None:
 
 def _arm_training_finished(rows: list[dict[str, Any]], arm: str, budget: int) -> bool:
     training = (row for row in rows if row["arm"] == arm and row["phase"] == "training")
-    return sum(row["response_status"] == "answered" for row in training) == budget
+    return sum(1 for row in training if row["response_status"] == "answered") == budget
 
 
 def _training_event_times(rows: list[dict[str, Any]]) -> list[datetime]:
