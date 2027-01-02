@@ -212,3 +212,10 @@ with independent sampled and exact fixed-holding Omaha showdown equity. The
 exact enumeration is reproducible using the command in the linked fixture
 README. The sample has no verified decision identity or reach and cannot
 enable grading or navigation.
+
+For the byte-identical preflop fixture, the diagnostics dialog shows
+fixed-holding reference EVs derived from the independently enumerated showdown
+counts. These values assume the fixture's half-fold, half-call response to a
+shove and 50 bb committed per player. The comparison allows for the producer's
+sampled equity and reported continuation error. Other artifacts receive no
+reference values. This check grants no training or economic scoring capability.
