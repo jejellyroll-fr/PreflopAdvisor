@@ -1,5 +1,6 @@
 """Verify replay against explicit local inputs and reject altered evidence."""
 
+import io
 import json
 import os
 import shutil
@@ -81,6 +82,47 @@ def test_hashing_replay_inputs_can_be_cancelled(tmp_path):
         poker_eval_replay._input_digests(inputs, lambda: True)
     with pytest.raises(InterruptedError, match="cancelled"):
         poker_eval_replay._snapshot_inputs(inputs, tmp_path, lambda: True)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows may deny replacement of the open source")
+@pytest.mark.parametrize("copy", [False, True])
+def test_replay_rejects_replaced_input_during_hash_or_copy(tmp_path, copy):
+    source, replacement = tmp_path / "source", tmp_path / "replacement"
+    source.write_bytes(b"input")
+    replacement.write_bytes(b"input")
+    checks = 0
+
+    def replace_during_read():
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            os.replace(replacement, source)
+        return False
+
+    with pytest.raises(AnalysisImportError, match="changed while reading"):
+        poker_eval_replay._verified_digest(source, replace_during_read, io.BytesIO() if copy else None)
+
+
+def test_replay_unknown_windows_change_time_checks_locked_bytes(tmp_path, monkeypatch):
+    from preflop_advisor import file_identity
+
+    source = tmp_path / "source"
+    source.write_bytes(b"input")
+    opened = []
+    locked_open = file_identity._open_windows_locked
+
+    def track_locked(path):
+        opened.append(path)
+        return locked_open(path)
+
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda _: None)
+    monkeypatch.setattr(file_identity, "_open_windows_locked", track_locked)
+    output = io.BytesIO()
+    digest = poker_eval_replay._verified_digest(source, None, output)
+    assert output.getvalue() == b"input"
+    assert digest == poker_eval_replay.hashlib.sha256(b"input").hexdigest()
+    assert opened == [source]
 
 
 def test_replay_uses_snapshot_when_original_changes_and_is_restored(tmp_path, monkeypatch):

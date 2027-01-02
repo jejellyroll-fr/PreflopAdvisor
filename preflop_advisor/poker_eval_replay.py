@@ -5,13 +5,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess  # nosec B404 - explicit local producer execution
 import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import BinaryIO
 
+from .file_identity import read_is_current, read_version
 from .poker_eval_analysis import AnalysisImportError, inspect_analysis_jsonl
 
 EXACT_REACH = "exact_traversal_for_supplied_game_and_context_artifacts_verified"
@@ -55,14 +58,31 @@ class ReplayEvidence:
     input_sha256: tuple[tuple[str, str], ...] = ()
 
 
-def _file_sha256(path: Path, cancelled: Callable[[], bool] | None = None) -> str:
+def _verified_digest(
+    path: Path, cancelled: Callable[[], bool] | None, output: BinaryIO | None = None
+) -> str:
+    """Hash the same stable bytes that are optionally copied for replay."""
+    if cancelled is not None and cancelled():
+        raise InterruptedError("producer replay cancelled")
+    path_before = path.stat()
+    version_before = read_version(path)
     digest = hashlib.sha256()
     with path.open("rb") as source:
+        before = os.fstat(source.fileno())
         for block in iter(lambda: source.read(1024 * 1024), b""):
             if cancelled is not None and cancelled():
                 raise InterruptedError("producer replay cancelled")
             digest.update(block)
+            if output is not None:
+                output.write(block)
+        after = os.fstat(source.fileno())
+    if not read_is_current(path, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before):
+        raise AnalysisImportError(f"producer input changed while reading: {path}")
     return digest.hexdigest()
+
+
+def _file_sha256(path: Path, cancelled: Callable[[], bool] | None = None) -> str:
+    return _verified_digest(path, cancelled)
 
 
 def _input_digests(inputs: ReplayInputs, cancelled: Callable[[], bool] | None) -> tuple[tuple[str, str], ...]:
@@ -90,16 +110,15 @@ def _snapshot_inputs(
     for name, source in _input_files(inputs):
         if source is None:
             continue
+        if cancelled is not None and cancelled():
+            raise InterruptedError("producer replay cancelled")
         destination = directory / name
-        digest = hashlib.sha256()
-        with source.open("rb") as reader, destination.open("wb") as writer:
-            for block in iter(lambda: reader.read(1024 * 1024), b""):
-                if cancelled is not None and cancelled():
-                    raise InterruptedError("producer replay cancelled")
-                writer.write(block)
-                digest.update(block)
+        if source.resolve() == destination.resolve():
+            raise AnalysisImportError("replay snapshot must be separate from its source")
+        with destination.open("wb") as writer:
+            digest = _verified_digest(source, cancelled, writer)
         copies[name] = destination
-        digests.append((name, digest.hexdigest()))
+        digests.append((name, digest))
     return ReplayInputs(
         inputs.tool,
         copies["solution"],

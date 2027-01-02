@@ -92,6 +92,9 @@ to a private temporary directory while their hashes are computed. Allow enough
 temporary disk space for these files. The producer verifies referenced context
 artifacts against the copied context hashes. Temporary copies are removed after
 replay, including on failure or cancellation.
+Input copies and identity hashes reject files that change during the read.
+On Windows, uncertain change times require a digest check while writes and
+replacement are denied.
 Replaying runs in a cancellable background job. A changed input or mismatched replay cannot
 unlock weighted results.
 
