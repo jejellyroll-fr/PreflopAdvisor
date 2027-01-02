@@ -923,6 +923,9 @@ class PairedReachDialog(QDialog):
 
     def job_finished(self) -> None:
         if self.job:
+            # QThread.finished can arrive before native thread cleanup is complete.
+            # Join before dropping the last reference, especially on Windows.
+            self.job.wait()
             if self.job.isInterruptionRequested():
                 self.status.setText("Operation cancelled.")
                 if self.report is None:
