@@ -88,6 +88,10 @@ or training without an independently eligible provider. Missing EVs remain
 unavailable.
 Cancellation is checked while selecting and summarizing rows as well as while
 writing the export. A cancelled export leaves the destination unchanged.
+Loading and checking a report verify that its file identity remains stable
+during the read. On Windows, uncertain change times require a second digest
+check with writes and replacement denied. Source changes prevent inspection
+or export of the indexed report.
 
 The synthetic golden fixture in `tests/fixtures/poker-eval/reach` was produced
 from `research/runout_strategy_reports/example.json` at poker-eval commit

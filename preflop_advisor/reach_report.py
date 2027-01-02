@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -14,6 +15,8 @@ from functools import cached_property, lru_cache
 from pathlib import Path
 from sys import float_info
 from typing import Any
+
+from .file_identity import read_is_current, read_version
 
 SCHEMA = "pe-reach-report/v1"
 SELECTION_SCHEMA = "preflop-reach-selection/v1"
@@ -99,25 +102,13 @@ class ReachReport:
             selected = self.selected_path or self.path
             if selected.resolve(strict=True) != self.path:
                 return False
-            digest = hashlib.sha256()
-            with self.path.open("rb") as source:
-                total = 0
-                while True:
-                    if cancelled():
-                        raise InterruptedError()
-                    chunk = source.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > MAX_BYTES:
-                        return False
-                    digest.update(chunk)
+            _, digest = _read_report_bytes(self.path, cancelled, collect=False)
             if cancelled():
                 raise InterruptedError()
-            return digest.hexdigest() == self.sha256 and selected.resolve(strict=True) == self.path
+            return digest == self.sha256 and selected.resolve(strict=True) == self.path
         except InterruptedError:
             raise
-        except OSError:
+        except (OSError, ValueError):
             return False
 
     def selection(
@@ -430,22 +421,33 @@ def _with_straight_change(tags: list[str], board: list[int], before: list[int]) 
     return tuple(tags)
 
 
-def _read_report_bytes(path: Path, cancelled: Callable[[], bool]) -> tuple[bytearray, str]:
+def _read_report_bytes(
+    path: Path, cancelled: Callable[[], bool], *, collect: bool = True
+) -> tuple[bytearray, str]:
     raw = bytearray()
     digest = hashlib.sha256()
+    path_before = path.stat()
+    version_before = read_version(path)
+    total = 0
     with path.open("rb") as source:
+        before = os.fstat(source.fileno())
         while True:
             if cancelled():
                 raise InterruptedError()
-            chunk = source.read(min(1024 * 1024, MAX_BYTES + 1 - len(raw)))
+            chunk = source.read(min(1024 * 1024, MAX_BYTES + 1 - total))
             if not chunk:
                 break
-            raw.extend(chunk)
-            if len(raw) > MAX_BYTES:
+            total += len(chunk)
+            if total > MAX_BYTES:
                 raise ValueError("report exceeds the supported size")
+            if collect:
+                raw.extend(chunk)
             digest.update(chunk)
+        after = os.fstat(source.fileno())
     if cancelled():
         raise InterruptedError()
+    if not read_is_current(path, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before):
+        raise ValueError("Report changed while reading.")
     return raw, digest.hexdigest()
 
 
