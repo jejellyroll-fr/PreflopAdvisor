@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -843,3 +844,25 @@ def test_rejects_probability_sums_outside_native_tolerance(tmp_path, delta):
     item["action_probabilities"][2]["probability"] += delta
     with pytest.raises(AnalysisImportError, match="sum to one"):
         inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+@pytest.mark.parametrize("accepted", [True, False])
+def test_native_probability_tolerance_at_adjacent_floats(tmp_path, direction, accepted):
+    # 1e-6 is not exactly representable as a difference from 1.0. Test the
+    # closest representable sums on either side of the native tolerance.
+    inside = 1.0 + direction * 1e-6
+    if abs(inside - 1.0) > 1e-6:
+        inside = math.nextafter(inside, 1.0)
+    outside = math.nextafter(inside, math.inf if direction > 0 else -math.inf)
+    assert abs(inside - 1.0) <= 1e-6 < abs(outside - 1.0)
+    total = inside if accepted else outside
+    item = row(0)
+    for action, probability in zip(item["action_probabilities"], (total / 2, total / 2, 0), strict=True):
+        action["probability"] = probability
+    if accepted:
+        inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+        assert sum(action.probability for action in next(inspection.iter_rows()).actions) == total
+    else:
+        with pytest.raises(AnalysisImportError, match="sum to one"):
+            inspect_analysis_jsonl(write_rows(tmp_path, [item]))
