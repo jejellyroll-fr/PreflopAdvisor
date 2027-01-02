@@ -95,6 +95,37 @@ def test_unavailable_ev_and_cancellation_remain_explicit(tmp_path):
         inspect_preflop_ev(FIXTURE, cancelled=lambda: True)
 
 
+def test_paged_decisions_use_the_validated_snapshot(tmp_path, qtbot):
+    from preflop_advisor.preflop_ev_diagnostics import PREVIEW_ROWS
+    from preflop_advisor.preflop_ev_dialog import PreflopEVDialog
+
+    original = records()
+    count = PREVIEW_ROWS + 3
+    decisions = [dict(original[1], infoset_key=f"0x{i:016x}", hand=f"hand-{i}") for i in range(count)]
+    manifest = dict(original[0], solver_infosets=count, report_row_limit=0)
+    summary = dict(original[-1], emitted_rows=count, scope_complete=True)
+    path = write_records(tmp_path / "report.jsonl", [manifest, *decisions, summary])
+    report = inspect_preflop_ev(path)
+    path.write_text("replaced", encoding="utf-8")
+    assert len(report.preview) == PREVIEW_ROWS
+    assert report.read_page(PREVIEW_ROWS, 2)[0]["hand"] == f"hand-{PREVIEW_ROWS}"
+    assert report.read_page(count) == ()
+    for start, limit in ((-1, 1), (count + 1, 1), (0, 0), (0, PREVIEW_ROWS + 1)):
+        with pytest.raises(ValueError):
+            report.read_page(start, limit)
+
+    dialog = PreflopEVDialog(report, None)
+    qtbot.addWidget(dialog)
+    assert not dialog.previous.isEnabled() and dialog.next.isEnabled()
+    dialog.next.click()
+    assert dialog.decisions.rowCount() == 3
+    assert dialog.decisions.item(0, 0).text() == f"hand-{PREVIEW_ROWS}"
+    assert dialog.action_table.rowCount() == len(decisions[PREVIEW_ROWS]["actions"])
+    assert not dialog.next.isEnabled() and dialog.previous.isEnabled()
+    dialog.previous.click()
+    assert dialog.decisions.item(0, 0).text() == "hand-0"
+
+
 @pytest.mark.parametrize(
     "change",
     [

@@ -8,10 +8,13 @@ import hashlib
 import json
 import math
 import re
+import tempfile
+import threading
+import weakref
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 SCHEMA = "pe-preflop-action-ev/v1"
 MAX_BYTES = 64 * 1024 * 1024
@@ -28,6 +31,34 @@ class PreflopEVDiagnostics:
     row_count: int
     rows_with_ev: int
     preview: tuple[dict[str, Any], ...]
+    _snapshot: _DecisionSnapshot | None = field(default=None, repr=False, compare=False)
+
+    def read_page(self, start: int, limit: int = PREVIEW_ROWS) -> tuple[dict[str, Any], ...]:
+        """Read validated decisions from the original artifact snapshot."""
+        if not 0 <= start <= self.row_count or not 1 <= limit <= PREVIEW_ROWS:
+            raise ValueError("Invalid preflop EV page")
+        if self._snapshot is None:
+            raise ValueError("Preflop EV snapshot is unavailable")
+        return self._snapshot.read_page(start, limit)
+
+
+class _DecisionSnapshot:
+    """Disk-backed decision rows with bounded page reads and independent cursors."""
+
+    def __init__(self, source: BinaryIO, offsets: list[int]):
+        self._source = source
+        self._offsets = offsets
+        self._lock = threading.Lock()
+        self._close = weakref.finalize(self, source.close)
+
+    def read_page(self, start: int, limit: int) -> tuple[dict[str, Any], ...]:
+        rows = []
+        for offset in self._offsets[start : start + limit]:
+            with self._lock:
+                self._source.seek(offset)
+                raw = self._source.readline(MAX_LINE + 1)
+            rows.append(_decode(raw))
+        return tuple(rows)
 
 
 def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -238,16 +269,29 @@ def _records(path: str | Path, cancelled: Callable[[], bool]) -> Iterator[bytes]
 
 
 def inspect_preflop_ev(path: str | Path, *, cancelled: Callable[[], bool] = lambda: False) -> PreflopEVDiagnostics:
-    """Validate the stream and retain a bounded preview. No economic grade is possible."""
+    """Validate the stream and retain a disk snapshot for diagnostic paging."""
     digest = hashlib.sha256()
     state = _InspectionState()
-    for raw in _records(path, cancelled):
-        digest.update(raw)
-        state.consume(_decode(raw))
-    if cancelled():
-        raise InterruptedError("Preflop EV inspection cancelled")
-    if state.manifest is None or state.summary is None:
-        raise ValueError("Incomplete preflop EV report")
+    # Ownership transfers to the report after validation succeeds.
+    snapshot = tempfile.TemporaryFile(mode="w+b")  # noqa: SIM115
+    offsets: list[int] = []
+    try:
+        for raw in _records(path, cancelled):
+            digest.update(raw)
+            record = _decode(raw)
+            state.consume(record)
+            if record.get("record") == "decision":
+                offsets.append(snapshot.tell())
+                snapshot.write(raw if raw.endswith(b"\n") else raw + b"\n")
+        if cancelled():
+            raise InterruptedError("Preflop EV inspection cancelled")
+        if state.manifest is None or state.summary is None:
+            raise ValueError("Incomplete preflop EV report")
+        snapshot.flush()
+    except BaseException:
+        snapshot.close()
+        raise
     return PreflopEVDiagnostics(
-        digest.hexdigest(), state.manifest, state.summary, state.count, state.with_ev, tuple(state.preview)
+        digest.hexdigest(), state.manifest, state.summary, state.count, state.with_ev, tuple(state.preview),
+        _DecisionSnapshot(snapshot, offsets),
     )
