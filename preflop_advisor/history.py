@@ -360,6 +360,7 @@ class HistoryFilter:
     source_decision_id: str | None = None
     identity_status: str | None = None
     hand_feature_taxonomy: str | None = None
+    require_complete_identity: bool = False
 
     def where(self) -> tuple[str, list[object]]:
         """The SQL predicate and its parameters, which is also where injection cannot happen."""
@@ -386,6 +387,8 @@ class HistoryFilter:
         if self.source:
             clauses.append("a.source = ?")
             parameters.append(self.source)
+        if self.require_complete_identity:
+            clauses.extend(("length(trim(a.strategy_revision)) > 0", "length(trim(a.economic_context_id)) > 0"))
         for column in (
             "game",
             "stack_bb",
@@ -1100,6 +1103,21 @@ class TrainingHistory:
             row["simulation"]
             for row in self.connection.execute("SELECT DISTINCT simulation FROM answers ORDER BY simulation")
         ]
+
+    def verified_contexts(self, simulation: str) -> list[tuple[str, str]]:
+        """List complete strategy and economic identities, most recently used first."""
+        rows = self.connection.execute(
+            """
+            SELECT strategy_revision, economic_context_id, MAX(answered_at) AS latest
+            FROM answers
+            WHERE simulation = ? AND identity_status = 'verified'
+              AND length(trim(strategy_revision)) > 0 AND length(trim(economic_context_id)) > 0
+            GROUP BY strategy_revision, economic_context_id
+            ORDER BY latest DESC, strategy_revision, economic_context_id
+            """,
+            (simulation,),
+        )
+        return [(str(row["strategy_revision"]), str(row["economic_context_id"])) for row in rows]
 
     def sessions(self, limit: int = 50) -> list[str]:
         """The most recent sittings, newest first."""
