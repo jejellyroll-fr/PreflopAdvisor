@@ -89,6 +89,8 @@ class PinnedGeneration:
 
     def check_available(self) -> None:
         """Check the pinned manifest without rescanning the strategy tree."""
+        if not self._directory_is_canonical():
+            raise GenerationError("Pinned strategy directory is unavailable or redirected; start a new study.")
         path = self.directory / MANIFEST_NAME
         try:
             version = _file_version(path)
@@ -100,11 +102,20 @@ class PinnedGeneration:
 
     def manifest_unchanged(self) -> bool:
         """Check the pinned manifest, including files with coarse timestamps."""
+        if not self._directory_is_canonical():
+            return False
         try:
             path = self.directory / MANIFEST_NAME
             version = _file_version(path)
             return self.manifest_version == version and self._matches_file(path, self.manifest_digest, version)
         except OSError:
+            return False
+
+    def _directory_is_canonical(self) -> bool:
+        """Reject redirection of the pinned directory or any of its parents."""
+        try:
+            return self.directory.resolve(strict=True) == self.directory
+        except (OSError, RuntimeError):
             return False
 
     def check_node(self, names: list[str]) -> bool:
