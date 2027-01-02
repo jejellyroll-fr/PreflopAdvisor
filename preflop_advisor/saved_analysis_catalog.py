@@ -72,6 +72,23 @@ FILTER_LABELS = {
 }
 
 
+def _change_time_status(path: Path, expected: float | str | None, prefix: str = "") -> str:
+    """Return a location hint when Windows change times are relevant."""
+    if not file_identity.WINDOWS:
+        return "available"
+    if expected is None:
+        return f"{prefix}unverified"
+    if expected == -1:
+        return "verification required"
+    try:
+        change = file_identity.file_version(path)[4]
+    except OSError:
+        return f"{prefix}missing"
+    if change == -1:
+        return "verification required"
+    return "available" if change == expected else f"{prefix}changed"
+
+
 @dataclass(frozen=True)
 class SavedAnalysis:
     """One inspected artifact at one location; prior revisions remain listed."""
@@ -146,21 +163,9 @@ class SavedAnalysis:
             return "unverified"
         if (stat.st_dev, stat.st_ino, stat.st_ctime_ns) != identity:
             return "changed"
-        status = "available"
-        if file_identity.WINDOWS:
-            if self.file_change_time_ns is None:
-                return "unverified"
-            if self.file_change_time_ns == -1:
-                status = "verification required"
-            else:
-                try:
-                    change = file_identity.file_version(Path(self.path))[4]
-                except OSError:
-                    return "missing"
-                if change == -1:
-                    status = "verification required"
-                elif change != self.file_change_time_ns:
-                    return "changed"
+        status = _change_time_status(Path(self.path), self.file_change_time_ns)
+        if status not in {"available", "verification required"}:
+            return status
         if self.kind == NATIVE_TURN_KIND:
             manifest_status = self._native_manifest_status()
             if manifest_status != "available":
@@ -210,21 +215,7 @@ class SavedAnalysis:
         actual = (stat.st_size, stat.st_mtime_ns, stat.st_dev, stat.st_ino, stat.st_ctime_ns)
         if actual != expected:
             return "manifest changed"
-        if file_identity.WINDOWS:
-            expected_change = self.evidence.get("Manifest change time ns")
-            if expected_change is None:
-                return "manifest unverified"
-            if expected_change == -1:
-                return "verification required"
-            try:
-                change = file_identity.file_version(Path(path))[4]
-            except OSError:
-                return "manifest missing"
-            if change == -1:
-                return "verification required"
-            if change != expected_change:
-                return "manifest changed"
-        return "available"
+        return _change_time_status(Path(path), self.evidence.get("Manifest change time ns"), "manifest ")
 
     def searchable(self) -> str:
         return " ".join(
