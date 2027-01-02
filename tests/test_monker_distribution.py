@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from collections import OrderedDict
 
 import pytest
@@ -589,6 +590,8 @@ def test_windows_rechecks_published_bytes_when_stat_is_unchanged(tmp_path, monke
     publish(source, repository, declaration(source))
     target = strategy_generation.current_generation(repository) / filename
     monkeypatch.setattr(file_identity, "WINDOWS", True)
+    if os.name != "nt":
+        monkeypatch.setattr(file_identity, "_open_windows_locked", lambda path: path.open("rb"))
     monkeypatch.setattr(file_identity, "_windows_change_time", lambda _: None)
     version = strategy_generation._file_version(target)
     original_version = strategy_generation._file_version
@@ -612,6 +615,8 @@ def test_windows_change_time_reuses_verified_files_and_detects_rewrites(tmp_path
     target = strategy_generation.current_generation(repository) / "0.rng"
     changes = {target: 10}
     monkeypatch.setattr(file_identity, "WINDOWS", True)
+    if os.name != "nt":
+        monkeypatch.setattr(file_identity, "_open_windows_locked", lambda path: path.open("rb"))
     monkeypatch.setattr(file_identity, "_windows_change_time", lambda path: changes.get(path, 10))
     monkeypatch.setattr(strategy_generation, "_version_is_stable", lambda _: True)
     generation = pin_current_generation(repository)

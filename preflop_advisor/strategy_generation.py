@@ -304,12 +304,22 @@ def pin_monker_tree(tree: dict[str, Any]) -> tuple[dict[str, Any], PinnedGenerat
 
 
 def _sha256(path: Path, cancelled: Callable[[], bool] | None = None) -> str:
+    """Hash a stable file, denying Windows writes and replacement during the scan."""
     digest = hashlib.sha256()
-    with path.open("rb") as source:
+    before = file_identity.stat_version(path.stat())
+    opener = file_identity._open_windows_locked(path) if file_identity.WINDOWS else path.open("rb")
+    with opener as source:
+        descriptor_before = file_identity.stat_version(os.fstat(source.fileno()))
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             if cancelled and cancelled():
                 raise InterruptedError("Generation verification cancelled")
             digest.update(chunk)
+        descriptor_after = file_identity.stat_version(os.fstat(source.fileno()))
+        after = file_identity.stat_version(path.stat())
+        if before != after or descriptor_before != descriptor_after or (
+            not file_identity.WINDOWS and descriptor_after != after
+        ):
+            raise OSError(f"File changed during generation verification: {path}")
     return digest.hexdigest()
 
 

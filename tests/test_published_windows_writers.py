@@ -1,5 +1,6 @@
 """An active Windows writer must not become trusted publication evidence."""
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -23,6 +24,12 @@ def simulate_writer(monkeypatch, locked: Path):
         return native_probe(path) if native_probe is not None else path.stat().st_ctime_ns
 
     monkeypatch.setattr(file_identity, "_windows_change_time", change_time)
+    if os.name != "nt":
+        def locked_open(path):
+            change_time(path)
+            return path.open("rb")
+
+        monkeypatch.setattr(file_identity, "_open_windows_locked", locked_open)
 
 
 @pytest.mark.parametrize("database", ["yes", "no"])
