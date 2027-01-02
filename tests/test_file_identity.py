@@ -98,6 +98,12 @@ def different_handle_stat(stat):
     )
 
 
+
+@pytest.fixture(autouse=True)
+def simulate_windows_locked_open_on_non_windows(monkeypatch):
+    if os.name != "nt":
+        monkeypatch.setattr(file_identity, "_open_windows_locked", lambda path: path.open("rb"))
+
 def test_windows_stat_disagreement_requires_matching_bytes(tmp_path, monkeypatch):
     path = tmp_path / "source"
     path.write_bytes(b"first")
@@ -158,11 +164,14 @@ def test_windows_rejects_change_time_transition_during_content_verification(tmp_
     path = tmp_path / "source"
     path.write_bytes(b"first")
     reported = path.stat()
-    digest = hashlib.sha256(b"first").hexdigest()
-    versions = iter([(1, 2, 5, 6, 7), (1, 2, 5, 6, 8)])
+    previous = (reported.st_dev, reported.st_ino, reported.st_size, reported.st_mtime_ns, 7)
+    changed = (*previous[:4], 8)
     monkeypatch.setattr(file_identity, "WINDOWS", True)
-    monkeypatch.setattr(file_identity, "file_version", lambda _: next(versions))
-    assert not file_identity.read_is_current(path, reported, reported, reported, digest)
+    monkeypatch.setattr(file_identity, "file_version", lambda _: changed)
+    # A changed version must take the locked scan, which rejects a different digest.
+    assert not file_identity.read_is_current(
+        path, reported, reported, reported, hashlib.sha256(b"other").hexdigest(), version_before=previous
+    )
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows file metadata API")
@@ -175,3 +184,64 @@ def test_native_windows_read_rejects_rewrite_with_restored_mtime(tmp_path):
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     reported = path.stat()
     assert not file_identity.read_is_current(path, reported, reported, reported, digest)
+
+
+def test_windows_settled_version_avoids_rescanning_while_locked(tmp_path, monkeypatch):
+    path = tmp_path / "source"
+    path.write_bytes(b"first")
+    reported = path.stat()
+    version = (reported.st_dev, reported.st_ino, reported.st_size, reported.st_mtime_ns, 123)
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    monkeypatch.setattr(file_identity, "file_version", lambda _: version)
+
+    def unexpected_scan(*args):
+        raise AssertionError("settled versions should not require a second scan")
+
+    monkeypatch.setattr(file_identity, "_path_digest_matches", unexpected_scan)
+    assert file_identity.read_is_current(path, reported, reported, reported, "unused", version_before=version)
+
+
+def test_windows_unknown_version_requires_locked_scan(tmp_path, monkeypatch):
+    path = tmp_path / "source"
+    path.write_bytes(b"first")
+    reported = path.stat()
+    opened = []
+
+    def locked(location):
+        opened.append(location)
+        return location.open("rb")
+
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    monkeypatch.setattr(file_identity, "_open_windows_locked", locked)
+    unknown = (reported.st_dev, reported.st_ino, reported.st_size, reported.st_mtime_ns, -1)
+    digest = hashlib.sha256(b"first").hexdigest()
+    assert file_identity.read_is_current(path, reported, reported, reported, digest, version_before=unknown)
+    assert opened == [path]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing semantics")
+def test_native_windows_locked_read_denies_writers_and_replacement(tmp_path):
+    path = tmp_path / "source"
+    replacement = tmp_path / "replacement"
+    path.write_bytes(b"first")
+    replacement.write_bytes(b"other")
+    with file_identity._open_windows_locked(path) as source:
+        assert source.read() == b"first"
+        with pytest.raises(OSError):
+            path.write_bytes(b"other")
+        with pytest.raises(OSError):
+            os.replace(replacement, path)
+    assert path.read_bytes() == b"first"
+
+
+def test_read_version_requires_settled_change_time(tmp_path, monkeypatch):
+    path = tmp_path / "source"
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    monkeypatch.setattr(file_identity.time, "time_ns", lambda: 10_000_000_000)
+    monkeypatch.setattr(file_identity, "file_version", lambda _: (1, 2, 3, 1, -1))
+    assert file_identity.read_version(path) is None
+    monkeypatch.setattr(file_identity, "file_version", lambda _: (1, 2, 3, 1, 9_000_000_000))
+    assert file_identity.read_version(path) is None
+    version = (1, 2, 3, 1, 2)
+    monkeypatch.setattr(file_identity, "file_version", lambda _: version)
+    assert file_identity.read_version(path) == version
