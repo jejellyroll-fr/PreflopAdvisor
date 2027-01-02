@@ -298,12 +298,22 @@ def publication_source_complete(manifest: dict[str, Any]) -> bool:
     return type(manifest.get("validated_hand_card_count")) is int and manifest["validated_hand_card_count"] == count
 
 
+def _publication_folder(tree: dict[str, Any]) -> Path | None:
+    from .paths import resolve_range_folder
+
+    if str(tree.get("kind", "")).lower() not in {"", "monker"}:
+        return None
+    resolved = resolve_range_folder(str(tree.get("folder", "")))
+    if resolved is None:
+        return None
+    folder = Path(resolved)
+    return folder if (folder / CURRENT_NAME).exists() or (folder / "generations").is_dir() else None
+
+
 def pin_monker_tree(
     tree: dict[str, Any], *, cancelled: Callable[[], bool] | None = None
 ) -> tuple[dict[str, Any], PinnedGeneration | None]:
     """Resolve a Monker publication repository, leaving legacy folders untouched."""
-    from .paths import resolve_range_folder
-
     if cancelled and cancelled():
         raise InterruptedError("Generation verification cancelled")
     pinned = tree.get("_pinned_generation")
@@ -311,11 +321,8 @@ def pin_monker_tree(
         pinned.check_available()
         return tree, pinned
     folder_name = str(tree.get("folder", ""))
-    resolved = resolve_range_folder(folder_name)
-    if str(tree.get("kind", "")).lower() not in {"", "monker"} or resolved is None:
-        return tree, None
-    folder = Path(resolved)
-    if not (folder / CURRENT_NAME).exists() and not (folder / "generations").is_dir():
+    folder = _publication_folder(tree)
+    if folder is None:
         return tree, None
     try:
         generation = pin_current_generation(folder, cancelled=cancelled)
