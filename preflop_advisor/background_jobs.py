@@ -241,7 +241,10 @@ class StrategySurveyJob(QThread):
             if self.isInterruptionRequested():
                 self.cancelled.emit(self.request_id)
                 return
-            tree, _ = pin_monker_tree(self.tree)
+            tree, _ = pin_monker_tree(self.tree, cancelled=self.isInterruptionRequested)
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+                return
             self.pinned.emit(self.request_id, tree)
             provider = provider_for(tree, self.configs)
             explorer = NodeExplorer(provider)
@@ -253,5 +256,10 @@ class StrategySurveyJob(QThread):
                 self.cancelled.emit(self.request_id)
                 return
             self.completed.emit(self.request_id, survey)
+        except InterruptedError as error:
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.request_id)
+            else:
+                self.failed.emit(self.request_id, str(error))
         except Exception as error:  # noqa: BLE001 - delivered to the owning panel
             self.failed.emit(self.request_id, str(error))
