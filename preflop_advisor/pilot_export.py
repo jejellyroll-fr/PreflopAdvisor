@@ -127,6 +127,17 @@ def _arm_rows(
     return [_convert_row(row, manifest, context, items, seats, arm, references) for row in presentations]
 
 
+def _check_presentation_reference(row: dict[str, Any], item_id: str, references: dict[str, tuple[Any, Any]]) -> None:
+    reason = row.get("selection_reason")
+    if reason is not None and (row.get("phase") != "training" or not isinstance(reason, str) or not reason.strip()):
+        raise ValueError("Selection reasons are only recorded for training presentations")
+    reference = (row.get("target_frequencies"), row.get("reference_evs_bb"))
+    if references.setdefault(item_id, reference) != reference:
+        raise ValueError("Captured references differ for the same pinned item")
+    if row.get("interrupted") and row.get("answered_at"):
+        raise ValueError("An interrupted presentation cannot contain an answer")
+
+
 def _convert_row(
     row: Any,
     manifest: dict[str, Any],
@@ -143,14 +154,7 @@ def _convert_row(
     if item is None:
         raise ValueError("A captured item is absent from the pilot manifest")
     _check_item(item, row, seats)
-    reason = row.get("selection_reason")
-    if reason is not None and (row.get("phase") != "training" or not isinstance(reason, str) or not reason.strip()):
-        raise ValueError("Selection reasons are only recorded for training presentations")
-    reference = (row.get("target_frequencies"), row.get("reference_evs_bb"))
-    if references.setdefault(item_id, reference) != reference:
-        raise ValueError("Captured references differ for the same pinned item")
-    if row.get("interrupted") and row.get("answered_at"):
-        raise ValueError("An interrupted presentation cannot contain an answer")
+    _check_presentation_reference(row, item_id, references)
     return _response(manifest, context, item, row, arm)
 
 
