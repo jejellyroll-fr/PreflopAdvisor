@@ -1458,7 +1458,7 @@ class TrainerPanel(QWidget):
             )
             return
         try:
-            unique = self.study_candidates(provider, spots, metadata.game, seed, pilot=pilot)
+            unique = self.study_candidates(provider, spots, metadata.game, seed)
         except PreflopAdvisorError as error:
             self.study_status_label.setText(f"Study unavailable: {error}")
             return
@@ -1580,7 +1580,7 @@ class TrainerPanel(QWidget):
         )
 
     def study_candidates(
-        self, provider: StrategyProvider, spots: list[Spot], game: str, seed: int, *, pilot: bool = False
+        self, provider: StrategyProvider, spots: list[Spot], game: str, seed: int
     ) -> dict[str, StudyCandidate]:
         """Build a stable cohort without changing the trainer's regular random stream."""
         previous_rng = self.rng
@@ -1590,6 +1590,7 @@ class TrainerPanel(QWidget):
         finally:
             self.rng = previous_rng
         unique: dict[str, StudyCandidate] = {}
+        pilot = self.study_pilot_check.isChecked()
         for question in questions:
             if question.node is None:
                 continue
