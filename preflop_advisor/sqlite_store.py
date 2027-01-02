@@ -33,6 +33,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Protocol
 
+from . import file_identity
 from .errors import RangeFilesChanging
 from .hand_convert_helper import normalize_monker_hand
 from .path_identity import canonical_resource_path
@@ -226,7 +227,7 @@ def get_store(folder: str, ending: str, *, published_manifest_digest: str | None
         if store is not None:
             # Compared on every use: a re-export while the application is open must not
             # keep serving the previous generation.
-            if store.fingerprint == fingerprint and store.is_open:
+            if store.fingerprint == fingerprint and store._cache_manifest_digest == effective_digest and store.is_open:
                 # clear_stores()/forget() may have detached and closed this instance
                 # after the first registry snapshot. Validate identity once more; a
                 # concurrent invalidation after this point is ordered after this cache
@@ -292,7 +293,7 @@ def get_store(folder: str, ending: str, *, published_manifest_digest: str | None
                 _STORES.move_to_end(key)
                 _FAILED.pop(key, None)
                 published = store
-            elif current.fingerprint == fingerprint:
+            elif current.fingerprint == fingerprint and current._cache_manifest_digest == effective_digest:
                 _FOLDER_EPOCHS.pop(folder, None)
                 published = current
                 _STORES.move_to_end(key)
@@ -407,8 +408,7 @@ def _check_generation_cache_path(database: Path) -> None:
 
 
 def _cache_file_version(path: Path) -> tuple[int, int, int, int, int]:
-    stat = path.stat()
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    return file_identity.file_version(path)
 
 
 def _cache_content_digest(path: Path) -> str:
@@ -849,10 +849,10 @@ class TreeStore:
             version = _cache_file_version(path)
             if version != self._published_cache_version:
                 raise sqlite3.DatabaseError("Published cache changed after verification")
-            if not self._published_cache_stable:
+            if not self._published_cache_stable or version[4] == -1:
                 # Coarse timestamps can conceal an in-place, same-size write.
-                # Verify until the timestamp window has passed, including one
-                # final digest check before trusting the settled version.
+                # Windows ctime can be creation time, so stat alone cannot
+                # establish that the bytes remain unchanged there.
                 if _cache_content_digest(path) != self._published_cache_digest or _cache_file_version(path) != version:
                     raise sqlite3.DatabaseError("Published cache changed after verification")
                 self._published_cache_stable = _version_is_stable(version)

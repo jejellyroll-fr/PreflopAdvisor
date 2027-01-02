@@ -45,6 +45,7 @@ from .settings import ConfigSource, Settings, normalize
 from .simulation_catalog import candidates_of, catalog_of, read_profiles
 from .simulation_catalog_panel import CatalogPanel
 from .strategy import Node, node_identity
+from .strategy_generation import PinnedGeneration
 from .table_skin import load_skin
 from .trainer import Spot
 from .trainer_panel import TrainerPanel
@@ -247,7 +248,9 @@ class MainWindow(QMainWindow):
             matcher_source=self.opportunity_matcher,
         )
         self.analytics.trainRequested.connect(self.train_spots)
+        self.analytics.trainPublicationRequested.connect(self.train_published_spots)
         self.analytics.openRequested.connect(self.open_node)
+        self.analytics.openPublicationRequested.connect(self.open_published_node)
 
         # The catalog screen edits what a user declares about their own simulations -- rake,
         # room aliases, cash or tournament -- which is what decides whether a real hand may be
@@ -394,8 +397,17 @@ class MainWindow(QMainWindow):
         """
         if not isinstance(spot, Spot):  # pragma: no cover - the signal only ever carries one
             return
-        self.trainer.train_spot(spot)
+        provider = self.explorer.explorer.provider if self.explorer.explorer is not None else None
+        generation = getattr(provider, "generation", None)
+        if isinstance(generation, PinnedGeneration):
+            self.trainer.train_spot(spot, reviewed_source=ReviewedTrainingSource((), generation.identity))
+        else:
+            self.trainer.train_spot(spot)
         self.tabs.setCurrentWidget(self.trainer)
+
+    def train_published_spots(self, spots: list[Spot], identity: str) -> None:
+        """Keep an Analytics queue bound to the publication that supplied its nodes."""
+        self.train_spots(spots, provenance=ReviewedTrainingSource((), identity))
 
     def open_review(self, path: str) -> None:
         """Show the Review Hands tab with the document at *path* loaded.
@@ -420,6 +432,14 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.explorer)
         if not self.explorer.reveal(node):
             self.report_error(f"The selected tree holds no decision at {node_identity(node)}.")
+
+    def open_published_node(self, node: object, tree: object) -> None:
+        """Open the exact publication used by the Analytics survey."""
+        if not isinstance(node, Node) or not isinstance(tree, dict):
+            return
+        self.tabs.setCurrentWidget(self.explorer)
+        if not self.explorer.reveal(node, tree_override=tree):
+            self.report_error(f"The surveyed publication holds no decision at {node_identity(node)}.")
 
     def train_spots(self, spots: object, simulation: str = "", provenance: object = None) -> None:
         """Drill one decision the review asked for, or several in turn.

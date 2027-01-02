@@ -142,9 +142,9 @@ class NodeExplorerPanel(QWidget):
         super().showEvent(event)
         self.refresh()
 
-    def refresh(self) -> None:
+    def refresh(self, tree_override: dict[str, Any] | None = None) -> None:
         """Rebuild from the selected tree, or say why there is nothing to walk."""
-        tree = self.tree_source()
+        tree = tree_override if tree_override is not None else self.tree_source()
         if tree is None:
             self.explorer = None
             self.heading.setText(EMPTY_STATE)
@@ -223,7 +223,7 @@ class NodeExplorerPanel(QWidget):
     # Opening on one decision
     # ------------------------------------------------------------------
 
-    def reveal(self, node: Node) -> bool:
+    def reveal(self, node: Node, tree_override: dict[str, Any] | None = None) -> bool:
         """Open the tree on one exact decision, expanding the line that leads to it.
 
         This is how the dashboard hands a decision over: the line is walked one action at a
@@ -235,7 +235,9 @@ class NodeExplorerPanel(QWidget):
             this export stopped short of, is reported rather than silently shown as the
             nearest thing to it.
         """
-        if self.explorer is None:
+        if tree_override is not None:
+            self.refresh(tree_override)
+        elif self.explorer is None:
             self.refresh()
         if self.explorer is None:
             return False

@@ -99,10 +99,11 @@ def test_native_plo4_action_estimates_against_independent_showdowns():
         assert abs(action["ev_bb"] - value) < 4 * error
 
 
-def test_regenerate_native_plo4_preflop(tmp_path):
-    executable = os.environ.get("POKER_EVAL_PREFLOP_SOLVE")
+@pytest.mark.parametrize("variable", ["POKER_EVAL_PREFLOP_SOLVE", "POKER_EVAL_COMPAT_PREFLOP_SOLVE"])
+def test_regenerate_native_plo4_preflop(tmp_path, variable):
+    executable = os.environ.get(variable)
     if not executable:
-        pytest.skip("Set POKER_EVAL_PREFLOP_SOLVE to the pinned poker-eval executable")
+        pytest.skip(f"Set {variable} to a poker-eval executable")
     output = tmp_path / "report.jsonl"
     subprocess.run(
         [executable, *OPTIONS, "--ev-output", str(output)],

@@ -171,7 +171,7 @@ class NodeExplorer:
 
     def strategy(self, node: Node, hand: str) -> tuple[StrategyResult, ...]:
         """What the node does with one hand."""
-        return self.provider.strategy(node, hand)
+        return read_strategy(self.provider, node, hand).results
 
     def hands_at(self, node: Node) -> list[str]:
         """The hands the node holds, as the source stores them."""

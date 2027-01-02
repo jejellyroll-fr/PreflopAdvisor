@@ -1505,7 +1505,10 @@ class NodeMatcher:
             node = provider.resolve(node_for(action.seat, list(line)))
             if node is None:
                 return None, "no node", f"the tree holds no decision for {action.seat} on this line"
-            mix = action_set(provider, node, hand)
+            reading = read_strategy(provider, node, hand)
+            if reading.diagnostic:
+                return None, "no node", f"strategy unavailable: {reading.diagnostic}"
+            mix = reading.results or action_set(provider, node)
 
         candidates = [result.action for result in mix if _provider_action_kind(result.action, sizings) in RAISE_KINDS]
         if not candidates:
@@ -1565,6 +1568,8 @@ def review(decisions: Iterable[RealDecision], matcher: NodeMatcher) -> list[Revi
     EVs: an unmatched decision, or a tree without prices, comes back with ``None`` rather
     than with a zero that would rank it as perfectly played.
     """
+    generations = generations_of(matcher)
+    check_review_generation_coherence(generations)
     reviewed: list[ReviewedDecision] = []
     selected_generations = {
         candidate.name: _generation_identity(candidate.provider) for candidate in matcher.candidates
@@ -1687,8 +1692,23 @@ def generations_of(matcher: NodeMatcher) -> tuple[PinnedGeneration, ...]:
 
 def check_review_generations(generations: Sequence[PinnedGeneration]) -> None:
     """Fail the whole review if a selected publication has been retired or changed."""
+    check_review_generation_coherence(generations)
     for generation in generations:
         generation.check_available()
+
+
+def check_review_generation_coherence(generations: Sequence[PinnedGeneration]) -> None:
+    """Reject conflicting pins of the same publication repository."""
+    selected: dict[Path, str] = {}
+    for generation in generations:
+        directory = generation.directory.resolve()
+        canonical = directory.parent.name == "generations" and directory.name == generation.generation_id
+        source = directory.parent if canonical else directory
+        previous = selected.setdefault(source, generation.identity)
+        if previous != generation.identity:
+            raise GenerationError(
+                "Review selected different generations of the same publication. Select one generation and retry."
+            )
 
 
 def review_hands(hands: Iterable[RealHand], matcher: NodeMatcher) -> list[ReviewedDecision]:

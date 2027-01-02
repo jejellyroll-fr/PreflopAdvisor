@@ -22,6 +22,7 @@ from preflop_advisor.outputframe import (
 from preflop_advisor.tree_reader import TreeReader
 
 from .conftest import REFERENCE_HAND, REFERENCE_HAND_MONKER
+from .publication_fixtures import declaration, publish, setup_source
 
 # Trash in the shipped HU tree: folds 100% of the time facing a raise.
 FOLDING_HAND = "2c3d4h9s"
@@ -56,6 +57,55 @@ def test_advisor_marks_incomplete_strategy_unavailable(frame, tmp_path, tree_con
     assert cell.info_text.text() == "Unavailable"
     assert "sum to 0.58" in cell.toolTip()
     assert "RaisePot=2.rng" in cell.toolTip()
+
+
+@pytest.mark.parametrize("database", ["yes", "no"])
+@pytest.mark.parametrize("damage", ["action", "manifest", "directory"])
+def test_roll_rechecks_pinned_publication_before_highlighting(
+    frame, tmp_path, tree_configs, monkeypatch, database, damage
+):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    frame.tree_reader_configs = dict(tree_configs) | {"usedatabase": database}
+    tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
+    frame.update_output_frame(REFERENCE_HAND, "SB", tree)
+    assert frame._last_render and frame._last_render[0][1][0]["Results"]
+    assert frame._published_reader is not None
+    generation = frame._published_reader.provider.generation
+    assert generation is not None
+    if damage == "directory":
+        generation.directory.rename(tmp_path / "moved")
+    else:
+        path = generation.directory / ("2.rng" if damage == "action" else "generation.json")
+        path.write_text("changed", encoding="utf-8")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("A roll must retain the pinned generation")
+
+    monkeypatch.setattr("preflop_advisor.strategy_generation.pin_current_generation", forbidden)
+    frame.set_roll(50)
+    cell = frame.table_entries[1][0]
+    assert cell.info_text.text() == "Unavailable"
+    assert "generation" in cell.toolTip().lower()
+    assert frame._last_render and not frame._last_render[0][1][0]["Results"]
+
+
+def test_roll_keeps_original_publication_after_current_changes(frame, tmp_path):
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "infos": "no Rake"}
+    frame.update_output_frame(REFERENCE_HAND, "SB", tree)
+    assert frame._last_render and frame._published_reader
+    original = frame._last_render[0][1][0]["Results"]
+    (source / "0.rng").write_text("(3K)(4A)\n0.6;-100\n", encoding="utf-8")
+    (source / "2.rng").write_text("(3K)(4A)\n0.4;1500\n", encoding="utf-8")
+    publish(source, repository, declaration(source))
+    frame.set_roll(50)
+    assert frame._last_render and frame._last_render[0][1][0]["Results"] == original
+    frame.update_output_frame(REFERENCE_HAND, "SB", tree)
+    assert frame._last_render and frame._last_render[0][1][0]["Results"] != original
 
 
 # --------------------------------------------------------------------------------------

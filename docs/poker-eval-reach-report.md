@@ -35,6 +35,18 @@ where required, conditional reach and weighted totals. Independent jobs retain
 their individual tree and generation identities. A source change requires
 reindexing before reopening a saved report.
 
+Next-card and ordered-runout reports also accept the producer's
+`joint_private_deals_uniform_remaining_deck` chance model. It derives public
+chance from weighted private deals and the remaining deck. The viewer retains
+that model in selections and uses the reported target mass and conditional
+reach once each. The model does not certify the underlying policy. Independent
+flop jobs cannot claim this shared-prefix chance model.
+
+The synthetic joint-chance fixtures were generated with poker-eval commit
+`6fab91d77d10ce24851cacc0efa8d2af98551376`. To regenerate them, run
+`tests/fixtures/poker-eval/reach/generate_joint.py` with that checkout on
+`PYTHONPATH`.
+
 Loading is limited to 128 MiB. Cancellation is checked between 1 MiB reads,
 during row and coverage validation, and while calculating the initial summary.
 The JSON decoding step runs as one operation.
@@ -45,8 +57,9 @@ are labeled unavailable. Selecting a row shows its full source identity.
 Coverage details retain excluded
 and censored targets. Filters use the actor, street, line, supplied texture labels
 and board characteristics. Board characteristics use clubs-first card indices.
-A straight change means the last card increases the maximum number of distinct
-ranks in a five-rank window to at least three. A flush change means the last
+A straight change means the last card adds a distinct rank to a five-rank
+window containing at least two other board ranks, including ace-low windows.
+Another window can already contain as many ranks. A flush change means the last
 card brings its suit to at least three board cards. These are descriptive
 board filters and do not establish strategy or equity.
 
@@ -57,6 +70,11 @@ verification leaves the current selection in place.
 Sort the `Δ vs report (pp)` column to find rows with the largest absolute
 action-frequency difference from the report's exposure-weighted mean. This is
 descriptive for the supplied rows and is unavailable for zero-exposure rows.
+
+For the Actions and Conditional EVs columns, choose the action in the numeric
+sorting selector, then sort the column header. Unavailable EVs sort before
+finite values in ascending order. Changing the action preserves the selected
+source rows.
 Summary, deviation and export queries require valid source row indices.
 Negative indices, booleans and non-integer values are rejected.
 The summary switches to the selected rows when a selection is made. It weights
@@ -76,6 +94,10 @@ or training without an independently eligible provider. Missing EVs remain
 unavailable.
 Cancellation is checked while selecting and summarizing rows as well as while
 writing the export. A cancelled export leaves the destination unchanged.
+Loading and checking a report verify that its file identity remains stable
+during the read. On Windows, uncertain change times require a second digest
+check with writes and replacement denied. Source changes prevent inspection
+or export of the indexed report.
 
 The synthetic golden fixture in `tests/fixtures/poker-eval/reach` was produced
 from `research/runout_strategy_reports/example.json` at poker-eval commit

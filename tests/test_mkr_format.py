@@ -362,6 +362,47 @@ def provider(run_path):
     return MkrStrategyProvider(run_path, SEATS)
 
 
+def test_a_save_changed_during_snapshot_is_refused(run_path, monkeypatch):
+    from preflop_advisor import file_identity
+
+    check_current = file_identity.read_is_current
+
+    def change_before_check(path, *args, **kwargs):
+        with path.open("ab") as source:
+            source.write(b"changed")
+        return check_current(path, *args, **kwargs)
+
+    monkeypatch.setattr(file_identity, "read_is_current", change_before_check)
+    with pytest.raises(NativeFormatError, match="changed while the saved simulation was being read"):
+        MkrStrategyProvider(run_path, SEATS)
+
+
+def test_a_retargeted_save_link_is_refused_during_snapshot(run_path, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from preflop_advisor import file_identity
+
+    original = Path(run_path)
+    other = tmp_path / "other.mkr"
+    other.write_bytes(original.read_bytes())
+    link = tmp_path / "selected.mkr"
+    try:
+        link.symlink_to(original)
+    except OSError:
+        pytest.skip("File symlinks are unavailable")
+    assert MkrStrategyProvider(str(link), SEATS).review_identity == MkrStrategyProvider(run_path, SEATS).review_identity
+    check_current = file_identity.read_is_current
+
+    def retarget_before_check(path, *args, **kwargs):
+        link.unlink()
+        link.symlink_to(other)
+        return check_current(path, *args, **kwargs)
+
+    monkeypatch.setattr(file_identity, "read_is_current", retarget_before_check)
+    with pytest.raises(NativeFormatError, match="changed while the saved simulation was being read"):
+        MkrStrategyProvider(str(link), SEATS)
+
+
 @pytest.fixture
 def archive_of(tmp_path):
     """An archive holding one stored-strategy entry, for testing that entry on its own."""
@@ -1342,6 +1383,40 @@ def test_both_kinds_of_save_answer_the_same_hand_the_same_way(run_path, calc_pat
     assert [result.frequency for result in calculated.strategy(Node(hero="SB", path=()), "7h2c")] == [0.5, 0.5]
     assert calculated.raw_frequencies(Node(hero="SB", path=()), "AsAd") == (1, 3)
     assert "saved for calculation" in calculated.metadata().infos
+
+
+def test_unreached_calculation_fallback_cannot_be_scored_or_displayed(calc_path, monkeypatch):
+    from preflop_advisor.analytics import StrategySurvey
+    from preflop_advisor.node_explorer import NodeExplorer
+    from preflop_advisor.scoring import distribution_issue, score_choice
+    from preflop_advisor.strategy import read_strategy
+    from preflop_advisor.trainer import gradable
+    from preflop_advisor.tree_reader import TreeReader
+
+    provider = MkrStrategyProvider(calc_path, SEATS)
+    node = Node(hero="SB", path=())
+    assert provider.raw_frequencies(node, "7h2c") == (0, 0)
+    fallback = provider.strategy(node, "7h2c")
+    assert [action.frequency for action in fallback] == [0.5, 0.5]
+    assert all(action.ev is not None for action in fallback)
+    assert distribution_issue(fallback) == "native_unreached_strategy"
+    assert not score_choice(fallback, "Fold", provider.metadata().chips_per_bb).eligible
+    reading = read_strategy(provider, node, "7h2c")
+    assert not reading.results
+    assert reading.diagnostic and "native_unreached_strategy" in reading.diagnostic
+    assert not gradable(fallback, provider.metadata().chips_per_bb, provider.legal_actions(node))
+    view = NodeExplorer(provider).describe(node, "7h2c")
+    assert not view.gradable and all(action.frequency is None for action in view.actions)
+    explorer = NodeExplorer(provider)
+    monkeypatch.setattr(explorer, "example_hand", lambda _: "7h2c")
+    reading = StrategySurvey(explorer).read(node)
+    assert not reading.graded and not reading.mix and reading.diagnostic
+    advisor = TreeReader("7h2c", "SB", {"kind": "mkr", "folder": str(calc_path), "plrs": 2}, SEATS)
+    cell = advisor.node_results([], "SB")
+    assert not cell and "native_unreached_strategy" in cell.diagnostic
+    assert str(calc_path) in reading.diagnostic
+    assert read_strategy(provider, node, "AsAd").results
+    assert provider.last_diagnostic is None
 
 
 def test_a_hand_the_calculation_never_weighted_has_no_ev(tmp_path):

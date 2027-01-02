@@ -52,12 +52,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from . import file_identity
 from .errors import NativeFormatError
 from .hand_classes import CARDS_PER_GAME
 from .mkr_classes import class_of_hand, class_table
@@ -78,16 +80,40 @@ GAME_NAMES: dict[int, str] = {0: "NL", 1: "PLO", 2: "PLO8"}
 GENERIC_RAISE = "Raise"
 
 
-def _read_identified_structure(path: str) -> tuple[MkrStructure, str]:
+def _copy_mkr_snapshot(source: Any, target: Any, digest: Any) -> tuple[os.stat_result, os.stat_result, int, bytes]:
+    before = os.fstat(source.fileno())
+    remaining = before.st_size
+    while remaining and (chunk := source.read(min(1024 * 1024, remaining))):
+        digest.update(chunk)
+        target.write(chunk)
+        remaining -= len(chunk)
+    extra = source.read(1)
+    return before, os.fstat(source.fileno()), remaining, extra
+
+
+def _read_identified_structure(path: str) -> tuple[MkrStructure, str, Path]:
     """Parse the same private snapshot whose bytes identify the legacy save."""
     digest = hashlib.sha256()
     try:
+        location = Path(path).absolute()
+        canonical_path = location.resolve()
+        path_before = location.stat()
+        location_version = file_identity.file_version(location) if file_identity.WINDOWS else None
+        version_before = file_identity.read_version(location)
         with tempfile.TemporaryDirectory(prefix="preflop-mkr-") as directory:
             snapshot = Path(directory) / "snapshot.mkr"
-            with open(path, "rb") as source, snapshot.open("wb") as target:
-                while chunk := source.read(1024 * 1024):
-                    digest.update(chunk)
-                    target.write(chunk)
+            with location.open("rb") as source, snapshot.open("wb") as target:
+                before, after, remaining, extra = _copy_mkr_snapshot(source, target, digest)
+            if (
+                remaining
+                or extra
+                or not file_identity.read_is_current(
+                    location, path_before, before, after, digest.hexdigest(), version_before=version_before
+                )
+                or location.resolve() != canonical_path
+                or (location_version is not None and file_identity.file_version(location) != location_version)
+            ):
+                raise NativeFormatError(f"{path} changed while the saved simulation was being read. Try again.")
             try:
                 structure = read_structure(str(snapshot))
             except NativeFormatError as error:
@@ -97,7 +123,7 @@ def _read_identified_structure(path: str) -> tuple[MkrStructure, str]:
     # The parsed strategy is materialized in memory. Keep the original path for
     # diagnostics and for callers inspecting the archive index.
     structure = replace(structure, path=path, archive=replace(structure.archive, path=path))
-    return structure, digest.hexdigest()
+    return structure, digest.hexdigest(), canonical_path
 
 
 class MkrStrategyProvider:
@@ -115,9 +141,10 @@ class MkrStrategyProvider:
 
     def __init__(self, path: str, configs: ConfigSource, declared_ante: float | None = None) -> None:
         self.path = path
+        self.last_diagnostic: str | None = None
         #: The ante the tree entry declares, used only where the save cannot say its own.
         self.declared_ante = declared_ante
-        self.structure, source_digest = _read_identified_structure(path)
+        self.structure, source_digest, canonical_path = _read_identified_structure(path)
         self._require_readable(self.structure)
         # Checked here rather than on the first metadata() call, so a file whose game is
         # unknown is refused when it is opened, like every other refusal.
@@ -127,7 +154,7 @@ class MkrStrategyProvider:
         self._spelling = {seat.lower(): seat for seat in self.seats}
         # This identifies a legacy file and its interpretation without asserting
         # that the producer completed or certified the simulation.
-        identity = repr((str(Path(path).resolve()), source_digest, declared_ante, self.seats))
+        identity = repr((str(canonical_path), source_digest, declared_ante, self.seats))
         self.review_identity = "legacy-mkr:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
         self._nodes: dict[str, int] = {}
         for index in self.structure.tree.decisions:
@@ -341,6 +368,7 @@ class MkrStrategyProvider:
         each action on its own. A hand the file holds nothing for comes back empty rather
         than uniform: "nothing stored here" is an answer, and a uniform strategy is not it.
         """
+        self.last_diagnostic = None
         index = self._index_of(node)
         hand_class = self._class_of(hand)
         if index is None or hand_class is None:
@@ -348,6 +376,13 @@ class MkrStrategyProvider:
         frequencies = self.structure.frequencies(index, hand_class)
         if frequencies is None:
             return EMPTY_NODE
+        # Calculation saves use a uniform fallback for a zero-count block.
+        # Keep the native representation available for format inspection, but
+        # never treat that fallback as an observed strategy or a scoring target.
+        counts = self.structure.raw(index, hand_class) if self.structure.mode == "calculation" else ()
+        issue = "native_unreached_strategy" if counts and not any(counts) else None
+        if issue:
+            self.last_diagnostic = f"{issue}: source={self.path} node={node} hand={hand} (zero accumulated counts)"
         evs = self.structure.evs(index, hand_class) or (None,) * len(frequencies)
         total = sum(frequencies)
         tree = self.structure.tree
@@ -356,7 +391,11 @@ class MkrStrategyProvider:
             name = action_name(tree.nodes[child].action or 0)
             if name is None:  # pragma: no cover - refused by the action-code check
                 return EMPTY_NODE
-            results.append(StrategyResult(action=name, frequency=frequency / total, ev=ev))
+            results.append(
+                StrategyResult(
+                    action=name, frequency=frequency / total, ev=ev, economic_refusal=issue, source_issue=issue
+                )
+            )
         return tuple(results)
 
     def legal_actions(self, node: Node) -> tuple[str, ...]:

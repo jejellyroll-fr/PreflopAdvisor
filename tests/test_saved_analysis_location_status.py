@@ -68,3 +68,73 @@ def test_old_catalog_entries_without_file_identity_require_rescan(tmp_path):
     config.set(SECTION, entry.key, json.dumps(raw))
     (restored,) = saved_analyses(config)
     assert restored.location_status == "unverified"
+
+
+def test_windows_catalog_detects_same_stat_rewrite_and_requires_rescan_for_old_entries(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from preflop_advisor import file_identity
+
+    path = Path(write_rows(tmp_path, [row(0)]))
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    change_time = [123]
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda _: change_time[0])
+    entry = saved_from_inspection(inspect_analysis_jsonl(path))
+    assert entry.file_change_time_ns == 123
+    assert entry.location_status == "available"
+    assert replace(entry, file_change_time_ns=None).location_status == "unverified"
+    change_time[0] = 124
+    assert entry.location_status == "changed"
+    change_time[0] = None
+    assert entry.location_status == "verification required"
+
+
+def test_windows_catalog_distinguishes_unavailable_files_from_missing_files(tmp_path, monkeypatch):
+    from preflop_advisor import file_identity
+    from preflop_advisor.saved_analysis_catalog import _change_time_status
+
+    path = tmp_path / "analysis.jsonl"
+    path.write_text("data")
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+
+    def denied(_):
+        raise PermissionError("File is open for writing")
+
+    monkeypatch.setattr(file_identity, "file_version", denied)
+    assert _change_time_status(path, 123) == "unavailable"
+    assert _change_time_status(path, 123, "manifest ") == "manifest unavailable"
+
+    def missing(_):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(file_identity, "file_version", missing)
+    assert _change_time_status(path, 123) == "missing"
+
+
+def test_fresh_windows_scan_without_change_time_can_verify_publication(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from preflop_advisor import file_identity
+    from preflop_advisor.saved_analysis_catalog import saved_from_publication
+    from preflop_advisor.saved_analysis_dialog import _publication_repository
+    from preflop_advisor.strategy_generation import GenerationError, pin_saved_generation
+
+    from .publication_fixtures import declaration, publish, setup_source
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "repository"
+    publish(source, repository, declaration(source))
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda _: None)
+    entry = saved_from_publication(repository)
+    assert entry.file_change_time_ns == -1
+    assert entry.location_status == "verification required"
+    assert entry.explorer_unavailable_reason is None
+    assert _publication_repository(entry) == repository
+    assert replace(entry, file_change_time_ns=None).location_status == "unverified"
+    generation, _ = pin_saved_generation(entry.path, entry.artifact_sha256)
+    assert generation.generation_id == entry.evidence["Generation"]
+    manifest = Path(entry.path)
+    manifest.write_bytes(manifest.read_bytes() + b" ")
+    with pytest.raises(GenerationError, match="differs"):
+        pin_saved_generation(entry.path, entry.artifact_sha256)
