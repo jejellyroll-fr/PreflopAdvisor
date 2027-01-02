@@ -353,6 +353,75 @@ def test_blind_assessment_feedback_waits_until_all_arms_finish(monkeypatch, main
     assert "withheld" in trainer.verdict_label.text()
 
 
+def test_study_persists_raw_presentation_and_blocks_early_export(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.start_study()
+    assert trainer.question is not None
+    assert trainer.study_progress is not None and trainer.study_key is not None
+    assert trainer.question_presentation_id is not None
+    first = trainer.study_progress.presentation(trainer.question_presentation_id)
+    assert first.answered_at is None
+    trainer.frequency_estimate = dict(first.target_frequencies)
+    trainer.answer(trainer.question.actions()[0])
+    saved = trainer.history.load_study(f"{trainer.study_key}:{trainer.study_progress.policy}")
+    assert saved is not None
+    assert saved.presentations[0].chosen_action is not None
+    assert saved.presentations[0].chosen_frequencies == first.target_frequencies
+    assert saved.presentations[0].feedback_at is not None
+
+    def unexpected_dialog(*_args, **_kwargs):
+        raise AssertionError("Blind answers must not be exported early")
+
+    from PySide6.QtWidgets import QFileDialog
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", unexpected_dialog)
+    trainer.export_study_presentations()
+    assert "Finish all delayed assessments" in trainer.study_status_label.text()
+
+
+def test_study_blind_baselines_gate_all_arms(monkeypatch, main_window):
+    trainer = main_window.trainer
+    trainer.study_budget.setValue(2)
+    trainer.study_baseline_check.setChecked(True)
+    revealed = []
+    monkeypatch.setattr(trainer, "reveal", lambda *_args, **_kwargs: revealed.append(True))
+    from preflop_advisor.practice_study import POLICIES, StudyAssignment
+
+    order = StudyAssignment(61, 2, ("practice",), ("holdout",), 60, True).arm_order
+    for arm in order:
+        trainer.study_policy_choice.setCurrentIndex(trainer.study_policy_choice.findData(arm))
+        trainer.start_study()
+        assert trainer.study_progress is not None, trainer.study_status_label.text()
+        while trainer.study_question_phase == "baseline":
+            assert trainer.question is not None
+            trainer.answer(trainer.question.actions()[0])
+            assert "withheld" in trainer.verdict_label.text()
+            trainer.next_hand()
+            if trainer.question is None:
+                break
+        assert not revealed
+        if arm != order[-1]:
+            assert trainer.question is None
+            assert "every arm" in trainer.study_status_label.text()
+        else:
+            assert trainer.question is None
+            assert "saved arm order" in trainer.study_status_label.text()
+        assert trainer.study_progress.completed == 0
+
+    assert set(order) == set(POLICIES)
+    trainer.study_policy_choice.setCurrentIndex(trainer.study_policy_choice.findData(order[0]))
+    trainer.start_study()
+    assert trainer.question is not None and trainer.study_question_phase == "training"
+    trainer.answer(trainer.question.actions()[0])
+    trainer.next_hand()
+    assert trainer.question is not None
+    trainer.answer(trainer.question.actions()[0])
+    trainer.next_hand()
+    assert trainer.question is None
+    assert "training in every arm" in trainer.study_status_label.text()
+
+
 def test_study_candidate_generation_uses_its_seed_not_the_trainers_prior_rng(qtbot, main_window, tmp_path):
     first = main_window.trainer
     second_window = MainWindow(history_path=default_path(tmp_path / "second"))
