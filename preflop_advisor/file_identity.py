@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
-import importlib
 import os
 from collections.abc import Callable
 from functools import lru_cache
@@ -26,27 +25,45 @@ class _FileBasicInfo(ctypes.Structure):
 
 
 @lru_cache(maxsize=1)
-def _windows_basic_info_reader() -> Any:
+def _windows_file_api() -> Any:
     kernel = vars(ctypes)["WinDLL"]("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [
+        ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+    ]
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel.CloseHandle.restype = ctypes.c_int
     reader = kernel.GetFileInformationByHandleEx
     reader.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
     reader.restype = ctypes.c_int
-    return reader
+    return kernel
 
 
 def _windows_change_time(path: Path) -> int | None:
-    """Read Windows ChangeTime, which Python's Windows ctime may not expose."""
+    """Probe ChangeTime while denying concurrent writers to the file."""
     try:
-        get_handle = importlib.import_module("msvcrt").get_osfhandle
-        with path.open("rb") as source:
+        kernel = _windows_file_api()
+        # Windows only guarantees timestamps after writing handles close. A read
+        # handle that denies writes detects an outstanding writer even if the
+        # timestamps have not changed yet. Allow deletion for normal replacement.
+        handle = kernel.CreateFileW(str(path), 0x80000000, 0x1 | 0x4, None, 3, 0x80, None)
+        if handle == ctypes.c_void_p(-1).value:
+            error = vars(ctypes)["get_last_error"]()
+            raise PermissionError(f"Cannot verify file while it is in use (Windows error {error}): {path}")
+        try:
             info = _FileBasicInfo()
             # FileBasicInfo is 0. FILETIME counts 100 ns ticks since 1601.
-            if not _windows_basic_info_reader()(
-                get_handle(source.fileno()), 0, ctypes.byref(info), ctypes.sizeof(info)
+            if not kernel.GetFileInformationByHandleEx(
+                handle, 0, ctypes.byref(info), ctypes.sizeof(info)
             ):
                 return None
             return (info.change - 116444736000000000) * 100 if info.change > 116444736000000000 else None
-    except (AttributeError, ImportError, KeyError, OSError):
+        finally:
+            kernel.CloseHandle(handle)
+    except PermissionError:
+        raise
+    except (AttributeError, KeyError, OSError):
         return None
 
 
