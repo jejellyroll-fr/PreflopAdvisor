@@ -67,7 +67,7 @@ from .strategy import (
     read_strategy,
     review_source_identity,
 )
-from .strategy_generation import GenerationError, PinnedGeneration, pin_monker_tree
+from .strategy_generation import GenerationError, PinnedGeneration, pin_monker_tree, verified_publication_identity
 from .strategy_knowledge_dialog import open_strategy_knowledge
 from .table_state import table_state
 from .trainer import Question, Session, Spot, Verdict, deal, gradable, grade, hand_for_key
@@ -1829,22 +1829,7 @@ class TrainerPanel(QWidget):
         economic_context = tree.get("economic_context_id") or tree.get("context_id")
         self.strategy_revision = str(revision) if revision else None
         self.economic_context_id = str(economic_context) if economic_context else None
-        declared_status = str(tree.get("identity_status", "")).lower()
-        generation = tree.get("_pinned_generation")
-        if (
-            isinstance(generation, PinnedGeneration)
-            and generation.economic_eligible
-            and self.strategy_revision == generation.identity
-            and self.economic_context_id == generation.context_id
-        ):
-            declared_status = "verified"
-        self.identity_status = (
-            "verified"
-            if self.strategy_revision
-            and self.economic_context_id
-            and declared_status in {"verified", "complete_references_verified"}
-            else "unverified"
-        )
+        self.identity_status = "verified" if verified_publication_identity(tree) else "unverified"
 
     def remember(self, question: Question, verdict: Verdict) -> None:
         """Write an answer down, when the application has a history to write it in.

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -78,6 +79,7 @@ from .preflop_ev_dialog import PreflopEVDialog
 from .reach_report_dialog import ReachReportDialog
 from .reference_export_dialog import ReferenceExportDialog
 from .sampler import VIABLE_GAP_BB, TrackRecord
+from .strategy_generation import verified_publication_identity
 from .trainer import Spot
 
 logger = logging.getLogger(__name__)
@@ -875,22 +877,15 @@ class AnalyticsPanel(QWidget):
             self.clear(f"Simulation folder was not found: {folder}")
             self.refresh_performance()
             return
-        revision = tree.get("strategy_revision") or tree.get("policy_id")
-        economic_context = tree.get("economic_context_id") or tree.get("context_id")
-        declared_status = str(tree.get("identity_status", "")).lower()
-        identity_status = (
-            "verified"
-            if revision and economic_context and declared_status in {"verified", "complete_references_verified"}
-            else "unverified"
-        )
+        ante = tree.get("ante", tree.get("ante_bb"))
         self._history_context_filters = HistoryFilter(
             simulation_id=str(tree.get("table_key") or tree.get("folder") or tree.get("name") or "") or None,
             game=str(tree.get("game")) if tree.get("game") else None,
             stack_bb=float(cast(float, tree.get("bb"))) if tree.get("bb") is not None else None,
             table_size=int(cast(int, tree.get("plrs"))) if tree.get("plrs") is not None else None,
-            ante_bb=float(cast(float, tree.get("ante_bb"))) if tree.get("ante_bb") is not None else None,
-            strategy_revision=str(revision) if identity_status == "verified" else "",
-            economic_context_id=str(economic_context) if identity_status == "verified" else "",
+            ante_bb=float(cast(float, ante)) if ante is not None else None,
+            strategy_revision="",
+            economic_context_id="",
             identity_status="verified",
         )
         self._survey_request_id += 1
@@ -909,8 +904,9 @@ class AnalyticsPanel(QWidget):
             request_id,
             tree,
             self.tree_reader_configs,
-            TrackRecord.of(self.history, "node", self.active_context_filters()),
+            None,
         )
+        job.pinned.connect(self.survey_pinned)
         job.progress.connect(self.update_survey_progress)
         job.completed.connect(self.finish_survey)
         job.failed.connect(self.fail_survey)
@@ -921,6 +917,17 @@ class AnalyticsPanel(QWidget):
         self.survey_button.setEnabled(False)
         self._survey_progress.show()
         job.start()
+
+    def survey_pinned(self, request_id: int, tree: dict[str, Any]) -> None:
+        """Use only the publication selected by the survey worker for history."""
+        if request_id != self._survey_request_id or self._history_context_filters is None:
+            return
+        if verified_publication_identity(tree):
+            self._history_context_filters = replace(
+                self._history_context_filters,
+                strategy_revision=str(tree["strategy_revision"]),
+                economic_context_id=str(tree["economic_context_id"]),
+            )
 
     def update_survey_progress(self, done: int, total: int) -> None:
         """Show periodic progress without making the walk's provider cross threads."""
@@ -961,7 +968,7 @@ class AnalyticsPanel(QWidget):
         if tree is None or str(tree.get("folder", "")) != self._survey_folder:
             self.survey_tree()
             return
-        self.survey = survey
+        self.survey = survey.with_record(TrackRecord.of(self.history, "node", self.active_context_filters()))
         self.explorer = None  # The worker-owned provider must never be read from the GUI thread.
         self._surveyed = self._survey_folder
         self.survey_button.setEnabled(True)
