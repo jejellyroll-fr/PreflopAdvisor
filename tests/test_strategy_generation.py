@@ -76,6 +76,40 @@ def test_verifier_rejects_tampered_or_undeclared_files(tmp_path):
         verify_generation(generation)
 
 
+@pytest.mark.parametrize("operation", ["verify", "current", "saved", "select"])
+def test_manifest_replacement_during_verification_is_rejected_even_with_coarse_stat(tmp_path, monkeypatch, operation):
+    from preflop_advisor import strategy_generation as generation_module
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("range", encoding="utf-8")
+    repository = tmp_path / "published"
+    generation_id = _publish(source, repository)
+    directory = repository / "generations" / generation_id
+    manifest_path = directory / "generation.json"
+    original = manifest_path.read_bytes()
+    replacement = original.replace(b"synthetic-test", b"synthetic-best")
+    assert replacement != original and len(replacement) == len(original)
+    original_inventory = generation_module._validate_inventory
+
+    def replace_after_inventory(*args, **kwargs):
+        original_inventory(*args, **kwargs)
+        manifest_path.write_bytes(replacement)
+
+    monkeypatch.setattr(generation_module, "_validate_inventory", replace_after_inventory)
+    monkeypatch.setattr(generation_module, "_file_version", lambda _: (1, 2, len(original), 0, 0))
+    digest = hashlib.sha256(replacement).hexdigest()
+    with pytest.raises(GenerationError, match="manifest changed"):
+        if operation == "verify":
+            verify_generation(directory)
+        elif operation == "current":
+            generation_module.pin_current_generation(repository)
+        elif operation == "saved":
+            generation_module.pin_saved_generation(manifest_path, digest)
+        else:
+            select_generation(repository, generation_id, expected_manifest_digest=digest)
+
+
 def test_verifier_rejects_unsafe_paths_and_manifest_identity_mismatch(tmp_path):
     generation = tmp_path / "generation"
     generation.mkdir()
