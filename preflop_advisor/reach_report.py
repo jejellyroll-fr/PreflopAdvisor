@@ -424,9 +424,7 @@ def _with_straight_change(tags: list[str], board: list[int], before: list[int]) 
     return tuple(tags)
 
 
-def _read_report_bytes(
-    path: Path, cancelled: Callable[[], bool], *, collect: bool = True
-) -> tuple[bytearray, str]:
+def _read_report_bytes(path: Path, cancelled: Callable[[], bool], *, collect: bool = True) -> tuple[bytearray, str]:
     raw = bytearray()
     digest = hashlib.sha256()
     path_before = path.stat()
@@ -449,7 +447,9 @@ def _read_report_bytes(
         after = os.fstat(source.fileno())
     if cancelled():
         raise InterruptedError()
-    if not read_is_current(path, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before):
+    if not read_is_current(
+        path, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before
+    ):
         raise ValueError("Report changed while reading.")
     return raw, digest.hexdigest()
 

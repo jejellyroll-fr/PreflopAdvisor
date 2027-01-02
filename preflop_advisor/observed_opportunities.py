@@ -125,7 +125,9 @@ def _read_bounded_bytes(path: Path, cancelled: Callable[[], bool] | None) -> byt
             if len(raw) > MAX_EXPORT_BYTES:
                 raise ValueError(f"{path.name} exceeds the {MAX_EXPORT_BYTES} byte import limit")
         after = os.fstat(source.fileno())
-    if not read_is_current(path, path_before, before, after, hashlib.sha256(raw).hexdigest(), cancelled, version_before=version_before):
+    if not read_is_current(
+        path, path_before, before, after, hashlib.sha256(raw).hexdigest(), cancelled, version_before=version_before
+    ):
         raise ValueError(f"{path.name} changed during import; reopen the export")
     return raw
 

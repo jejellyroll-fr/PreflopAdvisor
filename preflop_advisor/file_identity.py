@@ -30,8 +30,13 @@ class _FileBasicInfo(ctypes.Structure):
 def _windows_file_api() -> Any:
     kernel = vars(ctypes)["WinDLL"]("kernel32", use_last_error=True)
     kernel.CreateFileW.argtypes = [
-        ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
-        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
     ]
     kernel.CreateFileW.restype = ctypes.c_void_p
     kernel.CloseHandle.argtypes = [ctypes.c_void_p]
@@ -56,9 +61,7 @@ def _windows_change_time(path: Path) -> int | None:
         try:
             info = _FileBasicInfo()
             # FileBasicInfo is 0. FILETIME counts 100 ns ticks since 1601.
-            if not kernel.GetFileInformationByHandleEx(
-                handle, 0, ctypes.byref(info), ctypes.sizeof(info)
-            ):
+            if not kernel.GetFileInformationByHandleEx(handle, 0, ctypes.byref(info), ctypes.sizeof(info)):
                 return None
             return (info.change - 116444736000000000) * 100 if info.change > 116444736000000000 else None
         finally:

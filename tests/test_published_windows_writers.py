@@ -25,6 +25,7 @@ def simulate_writer(monkeypatch, locked: Path):
 
     monkeypatch.setattr(file_identity, "_windows_change_time", change_time)
     if os.name != "nt":
+
         def locked_open(path):
             change_time(path)
             return path.open("rb")
@@ -39,9 +40,7 @@ def test_published_decision_refuses_an_active_writer(tmp_path, tree_configs, mon
     repository = tmp_path / "published"
     publish(source, repository, declaration(source))
     generation = pin_current_generation(repository)
-    provider = provider_for(
-        {"plrs": 2, "folder": str(repository)}, dict(tree_configs) | {"usedatabase": database}
-    )
+    provider = provider_for({"plrs": 2, "folder": str(repository)}, dict(tree_configs) | {"usedatabase": database})
     node = node_for("SB", [])
     assert read_strategy(provider, node, REFERENCE_HAND).results
     original = (generation.directory / locked_file).read_bytes()
