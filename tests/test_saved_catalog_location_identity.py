@@ -61,5 +61,5 @@ def test_verified_location_compares_handle_and_path_identity_portably(tmp_path, 
 
     monkeypatch.setattr(file_identity, "WINDOWS", True)
     monkeypatch.setattr(catalog.os, "fstat", windows_fstat)
-    result = catalog._verified_location(path, hashlib.sha256(b"report").hexdigest(), 100, None)
+    result, _ = catalog._verified_location(path, hashlib.sha256(b"report").hexdigest(), 100, None)
     assert catalog._file_version(result) == catalog._file_version(path.stat())

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import file_identity
 from .config_store import LayeredConfig
 from .file_identity import read_is_current
 from .native_pilot import native_pilot_evidence
@@ -92,6 +93,7 @@ class SavedAnalysis:
     file_inode: int | None = None
     file_ctime_ns: int | None = None
     contexts: list[dict[str, str]] = field(default_factory=list)
+    file_change_time_ns: int | None = None
 
     @property
     def key(self) -> str:
@@ -133,6 +135,17 @@ class SavedAnalysis:
             return "unverified"
         if (stat.st_dev, stat.st_ino, stat.st_ctime_ns) != identity:
             return "changed"
+        if file_identity.WINDOWS:
+            if self.file_change_time_ns is None:
+                return "unverified"
+            try:
+                change = file_identity.file_version(Path(self.path))[4]
+            except OSError:
+                return "missing"
+            if change == -1:
+                return "unverified"
+            if change != self.file_change_time_ns:
+                return "changed"
         if self.kind == NATIVE_TURN_KIND:
             return self._native_manifest_status()
         return "available"
@@ -175,6 +188,18 @@ class SavedAnalysis:
         if None in expected:
             return "manifest unverified"
         actual = (stat.st_size, stat.st_mtime_ns, stat.st_dev, stat.st_ino, stat.st_ctime_ns)
+        if file_identity.WINDOWS:
+            expected_change = self.evidence.get("Manifest change time ns")
+            if expected_change is None:
+                return "manifest unverified"
+            try:
+                change = file_identity.file_version(Path(path))[4]
+            except OSError:
+                return "manifest missing"
+            if change == -1:
+                return "manifest unverified"
+            if change != expected_change:
+                return "manifest changed"
         return "available" if actual == expected else "manifest changed"
 
     def searchable(self) -> str:
@@ -329,10 +354,11 @@ def _file_version(stat: os.stat_result) -> tuple[int, int, int, int, int]:
 
 def _verified_location(
     path: Path, expected_digest: str, max_bytes: int, cancelled: Callable[[], bool] | None
-) -> os.stat_result:
+) -> tuple[os.stat_result, int | None]:
     """Bind location metadata to the validated bytes, even if the file was replaced."""
     digest = hashlib.sha256()
     path_before = path.stat()
+    version = file_identity.file_version(path) if file_identity.WINDOWS else None
     with path.open("rb") as source:
         before = os.fstat(source.fileno())
         if before.st_size > max_bytes:
@@ -353,14 +379,17 @@ def _verified_location(
         path, path_before, before, after, digest.hexdigest(), cancelled
     ):
         raise ValueError("Analysis file changed during indexing; rescan the file")
-    return path_before
+    if version is not None and file_identity.file_version(path) != version:
+        raise ValueError("Analysis file changed during indexing; rescan the file")
+    change = version[4] if version is not None and version[4] != -1 else None
+    return path_before, change
 
 
 def saved_from_inspection(
     inspection: AnalysisInspection, *, cancelled: Callable[[], bool] | None = None
 ) -> SavedAnalysis:
     """Record only facts exposed by the validated artifact."""
-    stat = _verified_location(inspection.path, inspection.artifact_sha256, MAX_ANALYSIS_BYTES, cancelled)
+    stat, change = _verified_location(inspection.path, inspection.artifact_sha256, MAX_ANALYSIS_BYTES, cancelled)
     eligibility = inspection.producer_eligibility
     evidence: dict[str, str | int | float] = {
         "Hand mapping": inspection.hand_mapping or "Unknown",
@@ -399,6 +428,7 @@ def saved_from_inspection(
         file_device=stat.st_dev,
         file_inode=stat.st_ino,
         file_ctime_ns=stat.st_ctime_ns,
+        file_change_time_ns=change,
         evidence=evidence,
     )
 
@@ -408,7 +438,7 @@ def saved_from_preflop_ev(
 ) -> SavedAnalysis:
     """Index an incomplete-context EV export without promoting it to a policy."""
     location = Path(path).resolve()
-    stat = _verified_location(location, report.sha256, MAX_PREFLOP_EV_BYTES, cancelled)
+    stat, change = _verified_location(location, report.sha256, MAX_PREFLOP_EV_BYTES, cancelled)
     manifest = report.manifest
     return SavedAnalysis(
         path=str(location),
@@ -425,6 +455,7 @@ def saved_from_preflop_ev(
         file_device=stat.st_dev,
         file_inode=stat.st_ino,
         file_ctime_ns=stat.st_ctime_ns,
+        file_change_time_ns=change,
         kind="preflop EV diagnostics",
         evidence={
             "Game fingerprint": manifest["context_identity"],
@@ -441,7 +472,7 @@ def saved_from_preflop_ev(
 
 def saved_from_reach(report: ReachReport, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
     """Index a descriptive reach report using the existing local catalog."""
-    stat = _verified_location(report.path, report.sha256, MAX_BYTES, cancelled)
+    stat, change = _verified_location(report.path, report.sha256, MAX_BYTES, cancelled)
     contexts = [row["identity"] for row in report.rows]
     context_hash = hashlib.sha256(
         json.dumps(contexts, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -473,6 +504,7 @@ def saved_from_reach(report: ReachReport, *, cancelled: Callable[[], bool] | Non
         file_device=stat.st_dev,
         file_inode=stat.st_ino,
         file_ctime_ns=stat.st_ctime_ns,
+        file_change_time_ns=change,
         kind="reach report",
         evidence=evidence,
         contexts=_reach_contexts(report, cancelled),
@@ -539,7 +571,7 @@ def _paired_row_has_ev(row: dict[str, Any]) -> bool:
 
 def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
     """Index the paired evidence without implying certification or grading."""
-    stat = _verified_location(report.path, report.sha256, MAX_BYTES, cancelled)
+    stat, change = _verified_location(report.path, report.sha256, MAX_BYTES, cancelled)
     digest = hashlib.sha256()
     studies = _paired_study_contexts(report.document)
     identity = {
@@ -580,6 +612,7 @@ def saved_from_paired_reach(report: PairedReachReport, *, cancelled: Callable[[]
         file_device=stat.st_dev,
         file_inode=stat.st_ino,
         file_ctime_ns=stat.st_ctime_ns,
+        file_change_time_ns=change,
         kind="paired reach report",
         evidence=_paired_catalog_evidence(report.document),
         contexts=contexts or studies,
@@ -607,7 +640,7 @@ def _reach_contexts(report: ReachReport, cancelled: Callable[[], bool] | None) -
 
 def _indexed_publication_manifest(
     path: str | Path, cancelled: Callable[[], bool] | None
-) -> tuple[Path, dict[str, Any], str, os.stat_result]:
+) -> tuple[Path, dict[str, Any], str, os.stat_result, int | None]:
     selected = Path(path).resolve()
     if cancelled and cancelled():
         raise InterruptedError("Analysis indexing cancelled")
@@ -625,10 +658,10 @@ def _indexed_publication_manifest(
     if len(raw) > MAX_MANIFEST_BYTES:
         raise ValueError("Generation manifest exceeds the size limit")
     digest = hashlib.sha256(raw).hexdigest()
-    after = _verified_location(manifest_path, digest, MAX_MANIFEST_BYTES, cancelled)
+    after, change = _verified_location(manifest_path, digest, MAX_MANIFEST_BYTES, cancelled)
     if _file_version(before) != _file_version(after) or json.loads(raw) != manifest:
         raise ValueError("Generation manifest changed during indexing")
-    return manifest_path, manifest, digest, after
+    return manifest_path, manifest, digest, after, change
 
 
 def _publication_dimensions(manifest: dict[str, Any]) -> dict[str, int | str]:
@@ -677,7 +710,7 @@ def _publication_inventory_evidence(
 
 def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | None = None) -> SavedAnalysis:
     """Index one verified generation, retaining its manifest rather than the mutable CURRENT pointer."""
-    manifest_path, manifest, digest, after = _indexed_publication_manifest(path, cancelled)
+    manifest_path, manifest, digest, after, change = _indexed_publication_manifest(path, cancelled)
     dimensions = _publication_dimensions(manifest)
     return SavedAnalysis(
         path=str(manifest_path),
@@ -694,6 +727,7 @@ def saved_from_publication(path: str | Path, *, cancelled: Callable[[], bool] | 
         file_device=after.st_dev,
         file_inode=after.st_ino,
         file_ctime_ns=after.st_ctime_ns,
+        file_change_time_ns=change,
         kind="published strategy generation",
         evidence={
             **_publication_inventory_evidence(manifest, cancelled),
@@ -775,7 +809,7 @@ def _valid_catalog_publication(entry: SavedAnalysis) -> bool:
 def _valid_catalog_file_identity(entry: SavedAnalysis) -> bool:
     if type(entry.file_mtime_ns) is not int or any(
         value is not None and type(value) is not int
-        for value in (entry.file_device, entry.file_inode, entry.file_ctime_ns)
+        for value in (entry.file_device, entry.file_inode, entry.file_ctime_ns, entry.file_change_time_ns)
     ):
         return False
     try:

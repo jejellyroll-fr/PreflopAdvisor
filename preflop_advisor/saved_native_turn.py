@@ -28,8 +28,10 @@ def saved_from_native_turn(
 ) -> SavedAnalysis:
     """Record the verified file pair and its limited, frequency-only evidence."""
     policy_path, manifest_path = policy_path.resolve(), manifest_path.resolve()
-    stat = _verified_location(policy_path, inspection.export_sha256, MAX_POLICY_BYTES, cancelled)
-    manifest_stat = _verified_location(manifest_path, inspection.manifest_sha256, MAX_MANIFEST_BYTES, cancelled)
+    stat, change = _verified_location(policy_path, inspection.export_sha256, MAX_POLICY_BYTES, cancelled)
+    manifest_stat, manifest_change = _verified_location(
+        manifest_path, inspection.manifest_sha256, MAX_MANIFEST_BYTES, cancelled
+    )
     contexts = [
         {"actor": str(actor), "line": "Facing bet" if facing else "No bet faced"}
         for actor, facing in sorted({(row.actor, row.facing_bet) for row in inspection.decisions})
@@ -57,14 +59,15 @@ def saved_from_native_turn(
         file_device=stat.st_dev,
         file_inode=stat.st_ino,
         file_ctime_ns=stat.st_ctime_ns,
+        file_change_time_ns=change,
         kind=NATIVE_TURN_KIND,
-        evidence=_native_evidence(inspection, manifest_path, manifest_stat),
+        evidence=_native_evidence(inspection, manifest_path, manifest_stat, manifest_change),
         contexts=contexts,
     )
 
 
 def _native_evidence(
-    inspection: NativeTurnInspection, manifest_path: Path, manifest_stat: stat_result
+    inspection: NativeTurnInspection, manifest_path: Path, manifest_stat: stat_result, manifest_change: int | None
 ) -> dict[str, str | int | float]:
     available = sum(row.probabilities is not None for row in inspection.decisions)
     return {
@@ -75,6 +78,7 @@ def _native_evidence(
         "Manifest file device": manifest_stat.st_dev,
         "Manifest file inode": manifest_stat.st_ino,
         "Manifest file ctime ns": manifest_stat.st_ctime_ns,
+        **({"Manifest change time ns": manifest_change} if manifest_change is not None else {}),
         "Policy rows present": f"{available}/{len(inspection.decisions)}",
         "Compatible private pairs": inspection.compatible_pairs,
         "Solver": inspection.algorithm,

@@ -83,6 +83,26 @@ def test_native_turn_inspection_can_be_cancelled():
         )
 
 
+def test_windows_native_manifest_change_time_is_checked(tmp_path, monkeypatch):
+    from preflop_advisor import file_identity
+    from preflop_advisor.saved_native_turn import saved_from_native_turn
+
+    policy, manifest = tmp_path / "policy.json", tmp_path / "manifest.json"
+    shutil.copy(FIXTURE / "policy.json", policy)
+    shutil.copy(FIXTURE / "manifest.json", manifest)
+    inspection = inspect_native_turn_policy(policy, manifest, trusted_manifest_sha256=MANIFEST_SHA)
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    change_time = {policy: 123, manifest: 456}
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda path: change_time[path])
+    entry = saved_from_native_turn(policy, manifest, inspection)
+    assert entry.location_status == "available"
+    change_time[manifest] += 1
+    assert entry.location_status == "manifest changed"
+    change_time[manifest] -= 1
+    change_time[policy] += 1
+    assert entry.location_status == "changed"
+
+
 def test_native_turn_cancellation_interrupts_pair_enumeration():
     checks = 0
 

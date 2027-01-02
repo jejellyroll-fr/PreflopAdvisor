@@ -68,3 +68,22 @@ def test_old_catalog_entries_without_file_identity_require_rescan(tmp_path):
     config.set(SECTION, entry.key, json.dumps(raw))
     (restored,) = saved_analyses(config)
     assert restored.location_status == "unverified"
+
+
+def test_windows_catalog_detects_same_stat_rewrite_and_requires_rescan_for_old_entries(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from preflop_advisor import file_identity
+
+    path = Path(write_rows(tmp_path, [row(0)]))
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    change_time = [123]
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda _: change_time[0])
+    entry = saved_from_inspection(inspect_analysis_jsonl(path))
+    assert entry.file_change_time_ns == 123
+    assert entry.location_status == "available"
+    assert replace(entry, file_change_time_ns=None).location_status == "unverified"
+    change_time[0] = 124
+    assert entry.location_status == "changed"
+    change_time[0] = None
+    assert entry.location_status == "unverified"
