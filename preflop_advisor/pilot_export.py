@@ -42,8 +42,6 @@ def build_pilot_export(
     _check_scenario_assignment(items, plan)
     for item in items.values():
         _check_item(item, None, seats)
-    if complete:
-        _check_node_metadata(items, context)
     rows = _collect_rows(arms, output, context, items, seats)
     _check_baseline_order(rows)
     output["training_completed_at"] = _training_completion(rows, plan.budget)
@@ -129,6 +127,17 @@ def _arm_rows(
     return [_convert_row(row, manifest, context, items, seats, arm, references) for row in presentations]
 
 
+def _check_presentation_reference(row: dict[str, Any], item_id: str, references: dict[str, tuple[Any, Any]]) -> None:
+    reason = row.get("selection_reason")
+    if reason is not None and (row.get("phase") != "training" or not isinstance(reason, str) or not reason.strip()):
+        raise ValueError("Selection reasons are only recorded for training presentations")
+    reference = (row.get("target_frequencies"), row.get("reference_evs_bb"))
+    if references.setdefault(item_id, reference) != reference:
+        raise ValueError("Captured references differ for the same pinned item")
+    if row.get("interrupted") and row.get("answered_at"):
+        raise ValueError("An interrupted presentation cannot contain an answer")
+
+
 def _convert_row(
     row: Any,
     manifest: dict[str, Any],
@@ -145,14 +154,7 @@ def _convert_row(
     if item is None:
         raise ValueError("A captured item is absent from the pilot manifest")
     _check_item(item, row, seats)
-    reason = row.get("selection_reason")
-    if reason is not None and (row.get("phase") != "training" or not isinstance(reason, str) or not reason.strip()):
-        raise ValueError("Selection reasons are only recorded for training presentations")
-    reference = (row.get("target_frequencies"), row.get("reference_evs_bb"))
-    if references.setdefault(item_id, reference) != reference:
-        raise ValueError("Captured references differ for the same pinned item")
-    if row.get("interrupted") and row.get("answered_at"):
-        raise ValueError("An interrupted presentation cannot contain an answer")
+    _check_presentation_reference(row, item_id, references)
     return _response(manifest, context, item, row, arm)
 
 
@@ -212,26 +214,6 @@ def _check_scenario_assignment(items: dict[str, dict[str, Any]], plan: StudyAssi
     for item_id, scenario in plan.scenario_by_item:
         if items[item_id].get("scenario_id") != scenario:
             raise ValueError("Pilot scenario differs from the saved assignment")
-
-
-def _check_node_metadata(items: dict[str, dict[str, Any]], context: dict[str, Any]) -> None:
-    stack = context.get("effective_stack")
-    if not _has_metadata(stack):
-        raise ValueError("Complete pilot context requires effective_stack")
-    for item in items.values():
-        if item.get("effective_stack") != stack:
-            raise ValueError("Pilot item effective stack differs from the declared context")
-        fields = ["source_node_id", "pot"]
-        if item.get("scenario_id") == "BB_VS_BTN_OPEN":
-            fields.append("open_size")
-        for field in fields:
-            value = item.get(field)
-            if not _has_metadata(value):
-                raise ValueError(f"Complete pilot items require {field}")
-
-
-def _has_metadata(value: Any) -> bool:
-    return not isinstance(value, bool) and isinstance(value, (str, int, float)) and bool(str(value).strip())
 
 
 def _check_baseline_order(rows: list[dict[str, Any]]) -> None:

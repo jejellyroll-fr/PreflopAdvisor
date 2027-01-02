@@ -202,6 +202,14 @@ class StudyProgress:
         reference_evs_bb: dict[str, float] | None = None,
     ) -> StudyPresentation:
         index = self.completed if phase == "training" else None
+        self._check_presentation(item_id, phase, now)
+        reason = self.selection_reason(item_id) if phase == "training" else None
+        row = StudyPresentation.start(item_id, phase, index, targets, now, reference_evs_bb, selection_reason=reason)
+        self.interrupt_presentations()
+        self.presentations.append(row)
+        return row
+
+    def _check_presentation(self, item_id: str, phase: StudyPhase, now: datetime) -> None:
         if phase == "training":
             if self.next_baseline_item_id() is not None:
                 raise ValueError("Complete the blind baseline before training")
@@ -212,11 +220,6 @@ class StudyProgress:
                 raise ValueError("Baseline item is unavailable")
         elif item_id not in self.assessment_ids(now) or item_id in self.assessment_results:
             raise ValueError("Presentation is not an available assessment item")
-        reason = self.selection_reason(item_id) if phase == "training" else None
-        row = StudyPresentation.start(item_id, phase, index, targets, now, reference_evs_bb, selection_reason=reason)
-        self.interrupt_presentations()
-        self.presentations.append(row)
-        return row
 
     def selection_reason(self, item_id: str) -> str:
         prior = tuple(loss for selected, loss in zip(self.presented_ids, self.losses_bb) if selected == item_id)

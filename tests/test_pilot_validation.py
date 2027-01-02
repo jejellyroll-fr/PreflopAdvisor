@@ -1,4 +1,9 @@
+import json
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from preflop_advisor.pilot_validation import SCENARIOS, SCHEMA, validate_pilot_data
 
@@ -27,6 +32,7 @@ def pilot_data():
             "blinds": "0.5/1",
             "antes": "0",
             "rake": "none",
+            "effective_stack": "100bb",
         },
         "items": [
             {
@@ -167,7 +173,15 @@ def pilot_data():
             ]
         )
     for item in manifest["items"]:
-        item.update(position="BTN", hero_hand="AsKsQsJs", action_prefix="[]", effective_stack="100bb")
+        item.update(
+            position="BTN",
+            hero_hand="AsKsQsJs",
+            action_prefix="[]",
+            effective_stack="100bb",
+            source_node_id=f"node-{item['item_id']}",
+            pot="1.5bb",
+            open_size="2.5bb",
+        )
     items = {item["item_id"]: item for item in manifest["items"]}
     for row in rows:
         row.update({field: manifest["context"][field] for field in ("variant", "players", "blinds", "antes", "rake")})
@@ -521,3 +535,75 @@ def test_partial_export_checks_declared_completion_and_malformed_fields():
     result = validate_pilot_data(manifest, rows)
     assert not result.valid
     assert any("no earlier than the latest training event" in error for error in result.errors)
+
+
+def test_complete_pilot_requires_actual_node_context():
+    manifest, rows = pilot_data()
+    assert validate_pilot_data(manifest, rows).valid
+    item = next(item for item in manifest["items"] if item["scenario_id"] == "BB_VS_BTN_OPEN")
+    item.pop("source_node_id")
+    item["pot"] = "unknown"
+    item["open_size"] = float("nan")
+    item["effective_stack"] = "50bb"
+    errors = validate_pilot_data(manifest, rows).errors
+    assert any("source_node_id" in error for error in errors)
+    assert any("positive finite pot" in error for error in errors)
+    assert any("positive finite open_size" in error for error in errors)
+    assert any("effective_stack differs" in error for error in errors)
+
+
+def test_partial_pilot_can_omit_unavailable_node_metadata():
+    manifest, rows = pilot_data()
+    manifest["export_state"] = "partial"
+    manifest["context"].pop("effective_stack")
+    for item in manifest["items"]:
+        for field in ("source_node_id", "pot", "open_size"):
+            item.pop(field, None)
+    assert validate_pilot_data(manifest, rows).valid
+
+
+@pytest.mark.parametrize("node", ["", "   ", "\t", None, True])
+def test_complete_pilot_rejects_missing_or_blank_node_ids(node):
+    manifest, rows = pilot_data()
+    manifest["items"][0]["source_node_id"] = node
+    assert any("source_node_id" in error for error in validate_pilot_data(manifest, rows).errors)
+
+
+def test_complete_pilot_accepts_integer_node_id_and_equivalent_amounts():
+    manifest, rows = pilot_data()
+    manifest["items"][0].update(source_node_id=42, effective_stack="+1e2 BB", pot="+1.5e0bb")
+    for row in rows:
+        if row["item_id"] == manifest["items"][0]["item_id"]:
+            row["effective_stack"] = "+1e2 BB"
+    assert validate_pilot_data(manifest, rows).valid
+
+
+@pytest.mark.parametrize("stack", ["100.0 BB", "1e2bb", "+100bb"])
+def test_complete_pilot_compares_stack_amounts_in_the_same_unit(stack):
+    manifest, rows = pilot_data()
+    manifest["items"][0]["effective_stack"] = stack
+    for row in rows:
+        if row["item_id"] == manifest["items"][0]["item_id"]:
+            row["effective_stack"] = stack
+    assert validate_pilot_data(manifest, rows).valid
+
+
+@pytest.mark.parametrize(
+    "stack", ["100chips", "99bb", "100.00000000000000001bb", "nan", "1e999bb", "0bb", "1 " * 10000 + "x"]
+)
+def test_complete_pilot_rejects_different_or_invalid_stacks(stack):
+    manifest, rows = pilot_data()
+    manifest["items"][0]["effective_stack"] = stack
+    assert any("effective_stack differs" in error for error in validate_pilot_data(manifest, rows).errors)
+
+
+def test_documented_synthetic_rehearsal_runs():
+    result = subprocess.run(
+        [sys.executable, "-m", "scripts.validate_trainer_pilot", "--rehearse"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    output = json.loads(result.stdout)
+    assert output["valid"] and output["trainer_plan_rehearsal"] == "passed"
+    assert output["human_outcomes_present"] is False

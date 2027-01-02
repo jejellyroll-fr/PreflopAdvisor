@@ -238,6 +238,9 @@ Each manifest item must use the exact saved `item_id`, its canonical hand
 pairs from the item ID). For complete exports also supply the verified
 `source_node_id` and `pot`, and `open_size` for BB versus BTN open. Check the
 actual source node, stack, pot and sizing against the preflight protocol.
+Complete exports require positive finite amounts, expressed as numbers or
+numeric strings optionally labeled `bb` or `chips`. The standalone validator
+checks these fields and the item stack against the manifest context.
 Optional item `evidence` may contain `frequency_id` and `frequency`, or
 `ev_id` and `ev`, with vectors matching the captured references, and a
 `reach_id` for a separately verified reach claim. Omit claims without supporting
