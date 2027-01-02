@@ -230,10 +230,11 @@ def test_native_board_query_preserves_board_and_ignores_report_cap():
     assert report.manifest["trainer_compatible"] is False
 
 
-def test_regenerate_native_board_query(tmp_path):
-    executable = os.environ.get("POKER_EVAL_PREFLOP_SOLVE")
+@pytest.mark.parametrize("variable", ["POKER_EVAL_PREFLOP_SOLVE", "POKER_EVAL_COMPAT_PREFLOP_SOLVE"])
+def test_regenerate_native_board_query(tmp_path, variable):
+    executable = os.environ.get(variable)
     if not executable:
-        pytest.skip("Set POKER_EVAL_PREFLOP_SOLVE to the pinned poker-eval executable")
+        pytest.skip(f"Set {variable} to a poker-eval executable")
     output = tmp_path / "board-query.jsonl"
     subprocess.run(
         [executable, *BOARD_QUERY_OPTIONS, "--ev-output", str(output)],
