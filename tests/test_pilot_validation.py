@@ -1,4 +1,9 @@
+import json
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from preflop_advisor.pilot_validation import SCENARIOS, SCHEMA, validate_pilot_data
 
@@ -169,8 +174,13 @@ def pilot_data():
         )
     for item in manifest["items"]:
         item.update(
-            position="BTN", hero_hand="AsKsQsJs", action_prefix="[]", effective_stack="100bb",
-            source_node_id=f"node-{item['item_id']}", pot="1.5bb", open_size="2.5bb",
+            position="BTN",
+            hero_hand="AsKsQsJs",
+            action_prefix="[]",
+            effective_stack="100bb",
+            source_node_id=f"node-{item['item_id']}",
+            pot="1.5bb",
+            open_size="2.5bb",
         )
     items = {item["item_id"]: item for item in manifest["items"]}
     for row in rows:
@@ -550,3 +560,50 @@ def test_partial_pilot_can_omit_unavailable_node_metadata():
         for field in ("source_node_id", "pot", "open_size"):
             item.pop(field, None)
     assert validate_pilot_data(manifest, rows).valid
+
+
+@pytest.mark.parametrize("node", ["", "   ", "\t", None, True])
+def test_complete_pilot_rejects_missing_or_blank_node_ids(node):
+    manifest, rows = pilot_data()
+    manifest["items"][0]["source_node_id"] = node
+    assert any("source_node_id" in error for error in validate_pilot_data(manifest, rows).errors)
+
+
+def test_complete_pilot_accepts_integer_node_id_and_equivalent_amounts():
+    manifest, rows = pilot_data()
+    manifest["items"][0].update(source_node_id=42, effective_stack="+1e2 BB", pot="+1.5e0bb")
+    for row in rows:
+        if row["item_id"] == manifest["items"][0]["item_id"]:
+            row["effective_stack"] = "+1e2 BB"
+    assert validate_pilot_data(manifest, rows).valid
+
+
+@pytest.mark.parametrize("stack", ["100.0 BB", "1e2bb", "+100bb"])
+def test_complete_pilot_compares_stack_amounts_in_the_same_unit(stack):
+    manifest, rows = pilot_data()
+    manifest["items"][0]["effective_stack"] = stack
+    for row in rows:
+        if row["item_id"] == manifest["items"][0]["item_id"]:
+            row["effective_stack"] = stack
+    assert validate_pilot_data(manifest, rows).valid
+
+
+@pytest.mark.parametrize(
+    "stack", ["100chips", "99bb", "100.00000000000000001bb", "nan", "1e999bb", "0bb", "1 " * 10000 + "x"]
+)
+def test_complete_pilot_rejects_different_or_invalid_stacks(stack):
+    manifest, rows = pilot_data()
+    manifest["items"][0]["effective_stack"] = stack
+    assert any("effective_stack differs" in error for error in validate_pilot_data(manifest, rows).errors)
+
+
+def test_documented_synthetic_rehearsal_runs():
+    result = subprocess.run(
+        [sys.executable, "-m", "scripts.validate_trainer_pilot", "--rehearse"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    output = json.loads(result.stdout)
+    assert output["valid"] and output["trainer_plan_rehearsal"] == "passed"
+    assert output["human_outcomes_present"] is False

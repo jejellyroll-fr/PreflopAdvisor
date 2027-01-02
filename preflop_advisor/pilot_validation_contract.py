@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from preflop_advisor.pilot_cohort import PILOT_SCENARIOS
@@ -14,7 +15,7 @@ SCENARIOS = set(PILOT_SCENARIOS)
 PHASES = {"baseline", "training", "delayed_assessment"}
 GAME_FIELDS = ("variant", "players", "blinds", "antes", "rake")
 ITEM_FIELDS = ("position", "hero_hand", "action_prefix", "effective_stack")
-_AMOUNT = re.compile(r"\s*(?:\d+(?:\.\d*)?|\.\d+)\s*(?:bb|chips?)?\s*", re.IGNORECASE)
+_AMOUNT = re.compile(r"\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 
 
 def validate_manifest_header(manifest: dict[str, Any], errors: list[str]) -> dict[str, Any]:
@@ -115,17 +116,28 @@ def validate_manifest_items(manifest: dict[str, Any], errors: list[str]) -> dict
 
 def _positive_amount(value: Any) -> bool:
     """Accept finite positive amounts, optionally labeled in BB or chips."""
+    return _amount_with_unit(value) is not None
+
+
+def _amount_with_unit(value: Any) -> tuple[Decimal, str] | None:
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        return False
+        return None
+    unit = ""
     if isinstance(value, str):
+        value = value.strip()
+        for suffix, normalized in (("chips", "chips"), ("chip", "chips"), ("bb", "bb")):
+            if value.lower().endswith(suffix):
+                value = value[: -len(suffix)].rstrip()
+                unit = normalized
+                break
         if not _AMOUNT.fullmatch(value):
-            return False
-        value = re.sub(r"\s*(?:bb|chips?)\s*$", "", value.strip(), flags=re.IGNORECASE)
+            return None
     try:
-        amount = float(value)
-    except (ValueError, OverflowError):
-        return False
-    return math.isfinite(amount) and amount > 0
+        amount = Decimal(str(value))
+        finite_float = math.isfinite(float(amount))
+    except (InvalidOperation, ValueError, OverflowError):
+        return None
+    return (amount, unit) if amount.is_finite() and finite_float and amount > 0 else None
 
 
 def _validate_complete_node_metadata(context: Any, items: dict[str, dict[str, Any]], errors: list[str]) -> None:
@@ -134,9 +146,9 @@ def _validate_complete_node_metadata(context: Any, items: dict[str, dict[str, An
         errors.append("complete pilot context requires a positive finite effective_stack")
     for item_id, item in items.items():
         node = item.get("source_node_id")
-        if not isinstance(node, str) or not node.strip():
+        if isinstance(node, bool) or not (isinstance(node, int) or isinstance(node, str) and node.strip()):
             errors.append(f"item {item_id} requires source_node_id")
-        if item.get("effective_stack") != stack:
+        if _amount_with_unit(item.get("effective_stack")) != _amount_with_unit(stack):
             errors.append(f"item {item_id} effective_stack differs from manifest context")
         fields = ("pot", "open_size") if item.get("scenario_id") == "BB_VS_BTN_OPEN" else ("pot",)
         for field in fields:
