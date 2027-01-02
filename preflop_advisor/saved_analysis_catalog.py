@@ -82,8 +82,10 @@ def _change_time_status(path: Path, expected: float | str | None, prefix: str = 
         return "verification required"
     try:
         change = file_identity.file_version(path)[4]
-    except OSError:
+    except FileNotFoundError:
         return f"{prefix}missing"
+    except OSError:
+        return f"{prefix}unavailable"
     if change == -1:
         return "verification required"
     return "available" if change == expected else f"{prefix}changed"
@@ -154,8 +156,10 @@ class SavedAnalysis:
         """Probe the current location. Call from a worker for interactive catalogs."""
         try:
             stat = Path(self.path).stat()
-        except OSError:
+        except FileNotFoundError:
             return "missing"
+        except OSError:
+            return "unavailable"
         if (stat.st_size, stat.st_mtime_ns) != (self.file_size, self.file_mtime_ns):
             return "changed"
         identity = (self.file_device, self.file_inode, self.file_ctime_ns)
@@ -198,8 +202,10 @@ class SavedAnalysis:
             return "manifest unverified"
         try:
             stat = Path(path).stat()
-        except OSError:
+        except FileNotFoundError:
             return "manifest missing"
+        except OSError:
+            return "manifest unavailable"
         expected = tuple(
             self.evidence.get(key)
             for key in (

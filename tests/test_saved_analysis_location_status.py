@@ -89,6 +89,28 @@ def test_windows_catalog_detects_same_stat_rewrite_and_requires_rescan_for_old_e
     assert entry.location_status == "verification required"
 
 
+def test_windows_catalog_distinguishes_unavailable_files_from_missing_files(tmp_path, monkeypatch):
+    from preflop_advisor import file_identity
+    from preflop_advisor.saved_analysis_catalog import _change_time_status
+
+    path = tmp_path / "analysis.jsonl"
+    path.write_text("data")
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+
+    def denied(_):
+        raise PermissionError("File is open for writing")
+
+    monkeypatch.setattr(file_identity, "file_version", denied)
+    assert _change_time_status(path, 123) == "unavailable"
+    assert _change_time_status(path, 123, "manifest ") == "manifest unavailable"
+
+    def missing(_):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(file_identity, "file_version", missing)
+    assert _change_time_status(path, 123) == "missing"
+
+
 def test_fresh_windows_scan_without_change_time_can_verify_publication(tmp_path, monkeypatch):
     from dataclasses import replace
 
