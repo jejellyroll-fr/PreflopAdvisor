@@ -813,6 +813,19 @@ class AnalyticsPanel(QWidget):
         self.include_unverified.toggled.connect(self.refresh_history_views)
         controls.addWidget(self.include_unverified)
         layout.addLayout(controls)
+        context_controls = QHBoxLayout()
+        self.historical_context_label = QLabel("Historical strategy and economic context:")
+        self.historical_context_choice = QComboBox()
+        self.historical_context_choice.setMinimumContentsLength(24)
+        self.historical_context_choice.setPlaceholderText("No verified context available")
+        self.historical_context_choice.currentIndexChanged.connect(self.refresh_performance)
+        self._historical_contexts: list[tuple[str, str]] = []
+        self._historical_simulation: str | None = None
+        context_controls.addWidget(self.historical_context_label)
+        context_controls.addWidget(self.historical_context_choice, 1)
+        layout.addLayout(context_controls)
+        self.historical_context_label.hide()
+        self.historical_context_choice.hide()
 
         tables = QHBoxLayout()
         self.breakdown_table = QTableWidget(0, 4)
@@ -891,6 +904,7 @@ class AnalyticsPanel(QWidget):
             strategy_revision="",
             economic_context_id="",
             identity_status="verified",
+            require_complete_identity=True,
         )
         self._survey_request_id += 1
         self._pending_survey_tree = None
@@ -1233,15 +1247,56 @@ class AnalyticsPanel(QWidget):
         simulation = value_of(self.simulation_choice)
         if self.include_unverified.isChecked():
             return HistoryFilter(simulation=simulation)
+        if self._is_current_simulation(simulation):
+            return self._history_context_filters or HistoryFilter(
+                identity_status="verified", strategy_revision="", require_complete_identity=True
+            )
+        index = self.historical_context_choice.currentIndex()
+        revision, context = self._historical_contexts[index] if 0 <= index < len(self._historical_contexts) else ("", "")
+        return HistoryFilter(
+            simulation=simulation, strategy_revision=revision, economic_context_id=context,
+            identity_status="verified", require_complete_identity=True,
+        )
+
+    def _is_current_simulation(self, simulation: str | None) -> bool:
         tree = self.tree_source()
-        current_labels = set()
-        if tree is not None:
-            current_labels = {
-                str(value) for value in (tree.get("folder"), tree.get("name"), tree.get("table_key")) if value
-            }
-        if simulation is None or simulation in current_labels:
-            return self._history_context_filters or HistoryFilter(identity_status="verified")
-        return HistoryFilter(simulation=simulation, identity_status="verified")
+        labels = (
+            {str(value) for value in (tree.get("folder"), tree.get("name"), tree.get("table_key")) if value}
+            if tree else set()
+        )
+        return simulation is None or simulation in labels
+
+    def _refresh_historical_contexts(self, simulation: str | None) -> None:
+        """Keep historical results scoped to one verified publication and economic context."""
+        visible = not self.include_unverified.isChecked() and not self._is_current_simulation(simulation)
+        self.historical_context_label.setVisible(visible)
+        self.historical_context_choice.setVisible(visible)
+        if not visible or simulation is None:
+            return
+        index = self.historical_context_choice.currentIndex()
+        previous = (
+            self._historical_contexts[index]
+            if self._historical_simulation == simulation and 0 <= index < len(self._historical_contexts)
+            else None
+        )
+        contexts = self.history.verified_contexts(simulation) if self.history is not None else []
+        self._historical_contexts = contexts
+        self._historical_simulation = simulation
+        self.historical_context_choice.blockSignals(True)
+        try:
+            self.historical_context_choice.clear()
+            for revision, context in contexts:
+                label = f"{revision[:16]} · {context.removeprefix('sha256:')[:12]}"
+                self.historical_context_choice.addItem(label)
+                self.historical_context_choice.setItemData(
+                    self.historical_context_choice.count() - 1,
+                    f"Strategy {revision}\nEconomic context {context}",
+                    Qt.ItemDataRole.ToolTipRole,
+                )
+            index = contexts.index(previous) if previous in contexts else 0 if contexts else -1
+            self.historical_context_choice.setCurrentIndex(index)
+        finally:
+            self.historical_context_choice.blockSignals(False)
 
     def active_context_filters(self) -> HistoryFilter | None:
         """Context for the current tree, unless the user opted into a combined view."""
@@ -1274,6 +1329,7 @@ class AnalyticsPanel(QWidget):
             self.simulation_choice.setCurrentIndex(max(index, 0))
         finally:
             self._filling = False
+        self._refresh_historical_contexts(value_of(self.simulation_choice))
         self.training_record = performance(self.history, self.performance_filters())
         self.training_summary.setText(self.training_record.summary())
         self.fill_breakdown()
