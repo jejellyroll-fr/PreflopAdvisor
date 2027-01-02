@@ -102,6 +102,13 @@ def study_generation_context(generation: PinnedGeneration | None, status: str) -
     )
 
 
+def same_study_publication(recorded: StudyGenerationContext | None, current: StudyGenerationContext | None) -> bool:
+    """A relocated copy is compatible only when all publication evidence still matches."""
+    if recorded is None or current is None:
+        return recorded is current
+    return replace(recorded, provider_directory=current.provider_directory) == current
+
+
 #: Chooser entry standing for the whole catalogue.
 ANY_SPOT = "Any situation"
 #: Labels of the filter bar's list entries that stand for "no restriction".
@@ -1334,10 +1341,17 @@ class TrainerPanel(QWidget):
                 self.study_status_label.setText(f"Saved study state is invalid: {error}")
                 return
         if linked is not None and linked != key:
-            self.study_status_label.setText(
-                "The saved study belongs to a different generation. Start a new study with a different seed or budget."
-            )
-            return
+            try:
+                relocated = self.matches_relocated_study(linked, seed, budget)
+            except ValueError as error:
+                self.study_status_label.setText(f"Saved study state is invalid: {error}")
+                return
+            if not relocated:
+                self.study_status_label.setText(
+                    "The saved study belongs to a different generation. Start a new study with a different seed or budget."
+                )
+                return
+            key = linked
         study_state = self.load_study_assignment(key, unique, seed, budget)
         if study_state is None:
             return
@@ -1360,6 +1374,25 @@ class TrainerPanel(QWidget):
             if self.study_context_key(seed, budget, recorded=context) == key:
                 return self.history.bind_study(request_key, key)
         return None
+
+    def matches_relocated_study(self, key: str, seed: int, budget: int) -> bool:
+        """Check the original key and all saved arms before accepting a new location."""
+        if self.history is None or self.study_generation is None:
+            return False
+        current = study_generation_context(self.study_generation, self.identity_status)
+        contexts = []
+        for policy in POLICIES:
+            progress = self.history.load_study(f"{key}:{policy}")
+            if progress is not None:
+                if progress.assignment.seed != seed or progress.assignment.budget != budget:
+                    return False
+                contexts.append(progress.generation_context)
+        if not contexts or contexts[0] is None or any(context != contexts[0] for context in contexts):
+            return False
+        recorded = contexts[0]
+        return (
+            same_study_publication(recorded, current) and self.study_context_key(seed, budget, recorded=recorded) == key
+        )
 
     def prepare_study_context(self) -> None:
         """Clear the previous question and review provenance before changing tree context."""
@@ -1405,7 +1438,10 @@ class TrainerPanel(QWidget):
         progress = arms.get(policy)
         if progress is None:
             progress = StudyProgress.start(assignment, policy)
-            progress.generation_context = study_generation_context(self.study_generation, self.identity_status)
+            progress.generation_context = next(
+                (arm.generation_context for arm in arms.values() if arm is not None),
+                study_generation_context(self.study_generation, self.identity_status),
+            )
             arms[policy] = progress
             self.history.save_study(f"{key}:{policy}", progress)
         self.study_progress = progress
@@ -1473,7 +1509,7 @@ class TrainerPanel(QWidget):
             return None
         existing = [progress for progress in arms.values() if progress is not None]
         expected = study_generation_context(self.study_generation, self.identity_status)
-        if any(progress.generation_context != expected for progress in existing):
+        if any(not same_study_publication(progress.generation_context, expected) for progress in existing):
             self.study_status_label.setText(
                 "Saved study generation is incompatible. Start a new study with a different seed or budget."
             )
