@@ -152,6 +152,20 @@ class PinnedGeneration:
         return True
 
 
+def verified_publication_identity(tree: Mapping[str, Any]) -> bool:
+    """Accept history identity only from the matching, available publication."""
+    generation = tree.get("_pinned_generation")
+    if not isinstance(generation, PinnedGeneration) or not generation.economic_eligible:
+        return False
+    if tree.get("strategy_revision") != generation.identity or tree.get("economic_context_id") != generation.context_id:
+        return False
+    try:
+        generation.check_available()
+    except GenerationError:
+        return False
+    return True
+
+
 def _file_version(path: Path) -> tuple[int, int, int, int, int]:
     return file_identity.file_version(path)
 
@@ -316,8 +330,10 @@ def _sha256(path: Path, cancelled: Callable[[], bool] | None = None) -> str:
             digest.update(chunk)
         descriptor_after = file_identity.stat_version(os.fstat(source.fileno()))
         after = file_identity.stat_version(path.stat())
-        if before != after or descriptor_before != descriptor_after or (
-            not file_identity.WINDOWS and descriptor_after != after
+        if (
+            before != after
+            or descriptor_before != descriptor_after
+            or (not file_identity.WINDOWS and descriptor_after != after)
         ):
             raise OSError(f"File changed during generation verification: {path}")
     return digest.hexdigest()
