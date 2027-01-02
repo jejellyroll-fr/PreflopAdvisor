@@ -37,6 +37,14 @@ MAX_ANALYSIS_BYTES = 64 * 1024 * 1024
 MAX_ROW_BYTES = 1024 * 1024
 MAX_ANALYSIS_ROWS = 100_000
 MAX_PAGE_ROWS = 1000
+# poker-eval 6fab91d77d10ce24851cacc0efa8d2af98551376
+# https://github.com/jejellyroll-fr/poker-eval/blob/6fab91d77d10ce24851cacc0efa8d2af98551376/src/solver/domain/strategy_analysis.c
+# pe_strategy_context_v1_is_complete; action cap from include/poker_eval/solver/pe_strategy_analysis.h.
+_NATIVE_UINT32_MAX = (1 << 32) - 1
+_NATIVE_MAX_DECK_CARDS = 64
+_NATIVE_MAX_SEATS = 8
+_NATIVE_MAX_BOARD_CARDS = 7
+_NATIVE_MAX_ACTIONS = 256
 _SHA256 = re.compile(r"^(?:sha256:)?[0-9a-f]{64}$")
 _MASK = re.compile(r"^0x[0-9a-fA-F]{16}$")
 _SIZED_ACTION = re.compile(
@@ -817,9 +825,9 @@ def _parse_weight(item: dict[str, Any], line: int) -> tuple[str, str, str, bool,
     weight_kind = item.get("weight_kind")
     semantics = item.get("weight_semantics_status")
     context_status = item.get("context_identity_status")
-    if weight_kind not in _WEIGHT_KINDS:
+    if not isinstance(weight_kind, str) or weight_kind not in _WEIGHT_KINDS:
         raise AnalysisImportError("unknown reach-weight semantics", line)
-    if semantics not in _WEIGHT_SEMANTICS:
+    if not isinstance(semantics, str) or semantics not in _WEIGHT_SEMANTICS:
         raise AnalysisImportError("unknown reach-weight verification status", line)
     verified = context_status == "component_artifacts_verified"
     if context_status not in ("component_artifacts_verified", "complete_references_unverified"):
@@ -874,7 +882,14 @@ def _action_identity(descriptor: str) -> tuple[str, Decimal | None, str, str]:
     parts = descriptor.split(":")
     amount = match.group(1) or match.group(2)
     unit = parts[1][len(amount) :]
-    return parts[0], Decimal(amount), "chips" if unit == "chip" else unit, parts[2] if len(parts) > 2 else ""
+    value = Decimal(amount)
+    if unit == "%pot":
+        # Match the producer's exact decimal normalization without rounding
+        # long values through the current Decimal context.
+        digits = value.as_tuple()
+        value = Decimal((digits.sign, digits.digits, int(digits.exponent) - 2))
+        unit = "pot"
+    return parts[0], value, "chips" if unit == "chip" else unit, parts[2] if len(parts) > 2 else ""
 
 
 def _parse_ev_declaration(item: dict[str, Any], line: int) -> tuple[bool, str | None]:
@@ -943,13 +958,19 @@ def _validate_context_dimensions(context: dict[str, Any], line: int) -> None:
         "legal_action_count",
     )
     for key in fields:
-        _integer(context.get(key), key, line, minimum=0)
+        _integer(context.get(key), key, line, minimum=0, maximum=_NATIVE_UINT32_MAX)
     deck_count = context["deck_card_count"]
     seat_count = context["seat_count"]
-    if not 2 <= deck_count <= 64 or not 2 <= seat_count <= 10:
+    if context["game_id"] == 0:
+        raise AnalysisImportError("game_id must be nonzero", line)
+    # The native context contract permits a one-card deck. Concrete hands
+    # still have to fit in the deck and cannot overlap the board.
+    if not 1 <= deck_count <= _NATIVE_MAX_DECK_CARDS or not 2 <= seat_count <= _NATIVE_MAX_SEATS:
         raise AnalysisImportError("unsupported deck or seat count", line)
-    if context["acting_seat"] >= seat_count or context["legal_action_count"] < 1:
+    if context["acting_seat"] >= seat_count or not 1 <= context["legal_action_count"] <= _NATIVE_MAX_ACTIONS:
         raise AnalysisImportError("acting seat or legal action count is invalid", line)
+    if context["board_card_count"] > _NATIVE_MAX_BOARD_CARDS:
+        raise AnalysisImportError("board card count exceeds the producer limit", line)
     if context["board_card_count"] > deck_count:
         raise AnalysisImportError("board card count exceeds the deck", line)
 
@@ -1003,6 +1024,8 @@ def _finite_number(value: Any, label: str, line: int) -> float:
 
 
 def _valid_action_descriptor(value: str) -> bool:
+    if len(value) >= 64:  # Native descriptor storage includes the terminating NUL.
+        return False
     if value in {"fold", "check", "call", "all_in_call"}:
         return True
     match = _SIZED_ACTION.fullmatch(value)

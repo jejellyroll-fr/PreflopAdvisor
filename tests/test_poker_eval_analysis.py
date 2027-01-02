@@ -654,6 +654,42 @@ def test_concrete_mask_must_match_card_count_and_not_overlap_board(tmp_path):
         inspect_analysis_jsonl(write_rows(tmp_path, [overlapping]))
 
 
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"game_id": 0}, "game_id"),
+        ({"game_id": 1 << 32}, "game_id"),
+        ({"variant_id": 1 << 32}, "variant_id"),
+        ({"deck_card_count": 0}, "deck or seat count"),
+        ({"deck_card_count": 65}, "deck or seat count"),
+        ({"seat_count": 9}, "deck or seat count"),
+        ({"seat_count": 10}, "deck or seat count"),
+        ({"acting_seat": 2}, "acting seat"),
+        ({"legal_action_count": 257}, "legal action count"),
+        ({"board_card_count": 8, "board_mask": "0x00000000000000ff"}, "producer limit"),
+    ],
+)
+def test_rejects_contexts_outside_native_domain_limits(tmp_path, changes, reason):
+    item = row(0, decision_context=context() | changes)
+    with pytest.raises(AnalysisImportError, match=reason):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+def test_accepts_native_context_dimension_boundaries():
+    from preflop_advisor.poker_eval_analysis import _validate_context
+
+    largest = context() | {
+        "deck_card_count": 64,
+        "seat_count": 8,
+        "acting_seat": 7,
+        "board_card_count": 7,
+        "board_mask": "0x000000000000007f",
+        "legal_action_count": 256,
+    }
+    _validate_context(largest, 1)
+    _validate_context(context() | {"deck_card_count": 1}, 1)
+
+
 @pytest.mark.parametrize("descriptor", ["raise_to:0bb", "raise_to:2", "all_in_bet:2bb", "raise_to:2bb:reopens"])
 def test_rejects_malformed_or_ambiguous_action_sizes(tmp_path, descriptor):
     item = row(0)
@@ -746,6 +782,9 @@ def test_rejects_an_oversized_line_with_a_bounded_read(tmp_path):
         ("raise_to:2bb", "raise_to:2.00bb"),
         ("bet:.5pot", "bet:0.500pot"),
         ("bet:5chip", "bet:5.0chips"),
+        ("bet:50%pot", "bet:0.5pot"),
+        ("all_in_raise_by:25%pot:reopens", "all_in_raise_by:0.25pot:reopens"),
+        ("bet:12.345678901234567890123456789%pot", "bet:0.12345678901234567890123456789pot"),
         ("all_in_raise_to:2bb:reopens", "all_in_raise_to:2.0bb:reopens"),
     ],
 )
@@ -764,3 +803,27 @@ def test_distinct_sizes_and_action_semantics_remain_separate(tmp_path):
         action["action"] = descriptor
     inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
     assert inspection.action_descriptors == descriptors
+
+
+def test_native_action_descriptor_length_limit(tmp_path):
+    item = row(0)
+    item["action_probabilities"][2]["action"] = "bet:" + "1" * 54 + "chips"
+    assert inspect_analysis_jsonl(write_rows(tmp_path, [item])).action_descriptors[-1].startswith("bet:")
+    item["action_probabilities"][2]["action"] = "bet:" + "1" * 55 + "chips"
+    with pytest.raises(AnalysisImportError, match="action descriptor"):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+@pytest.mark.parametrize("value", [[], {}, None, 1, True])
+@pytest.mark.parametrize(
+    ("field", "reason"),
+    [
+        ("weight_kind", "unknown reach-weight semantics"),
+        ("weight_semantics_status", "unknown reach-weight verification status"),
+    ],
+)
+def test_invalid_weight_field_types_report_an_import_error(tmp_path, field, reason, value):
+    item = row(0, **{field: value})
+    with pytest.raises(AnalysisImportError, match=reason) as error:
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+    assert error.value.line == 1
