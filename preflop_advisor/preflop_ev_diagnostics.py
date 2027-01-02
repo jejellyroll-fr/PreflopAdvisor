@@ -303,6 +303,11 @@ def inspect_preflop_ev(
             source.close()
         raise
     return PreflopEVDiagnostics(
-        digest, state.manifest, state.summary, state.count, state.with_ev, tuple(state.preview),
+        digest,
+        state.manifest,
+        state.summary,
+        state.count,
+        state.with_ev,
+        tuple(state.preview),
         _DecisionSnapshot(source, offsets) if source is not None else None,
     )
