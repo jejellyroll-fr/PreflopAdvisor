@@ -553,15 +553,15 @@ def test_manifest_changed_during_verification_cannot_be_pinned(tmp_path, monkeyp
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
     publish(source, repository, declaration(source))
-    verify = strategy_generation.verify_generation
+    verify = strategy_generation._verify_generation_with_digest
 
-    def replace_manifest_after_verification(directory):
-        manifest = verify(directory)
+    def replace_manifest_after_verification(directory, **kwargs):
+        manifest = verify(directory, **kwargs)
         path = directory / "generation.json"
         path.write_bytes(path.read_bytes() + b" ")
         return manifest
 
-    monkeypatch.setattr(strategy_generation, "verify_generation", replace_manifest_after_verification)
+    monkeypatch.setattr(strategy_generation, "_verify_generation_with_digest", replace_manifest_after_verification)
     resolve = (
         strategy_generation.current_generation if operation == "current" else strategy_generation.pin_current_generation
     )

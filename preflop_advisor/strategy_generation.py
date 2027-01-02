@@ -175,8 +175,7 @@ def pin_saved_generation(
     if path.name != MANIFEST_NAME:
         raise GenerationError("Select a generation manifest")
     version = _file_version(path)
-    manifest = verify_generation(path.parent, cancelled=cancelled)
-    digest = _sha256(path, cancelled)
+    manifest, digest = _verify_generation_with_digest(path.parent, cancelled=cancelled)
     if _file_version(path) != version or digest != expected_digest:
         raise GenerationError("Generation manifest differs from the indexed report; rescan it.")
     return _pin_verified_generation(path.parent, manifest, digest, version), manifest
@@ -375,7 +374,7 @@ def _inventory(
     return files
 
 
-def _read_manifest(root: Path) -> dict[str, Any]:
+def _read_manifest(root: Path) -> tuple[dict[str, Any], str]:
     try:
         path = root / MANIFEST_NAME
         if path.stat().st_size > MAX_MANIFEST_BYTES:
@@ -389,7 +388,7 @@ def _read_manifest(root: Path) -> dict[str, Any]:
         raise GenerationError(f"cannot read generation manifest: {error}") from error
     if not isinstance(document, dict):
         raise GenerationError("generation manifest must be an object")
-    return document
+    return document, hashlib.sha256(raw).hexdigest()
 
 
 def _validate_schema_and_generation_id(manifest: dict[str, Any]) -> None:
@@ -516,18 +515,28 @@ def verify_generation(
     directory: str | os.PathLike[str], *, cancelled: Callable[[], bool] | None = None
 ) -> dict[str, Any]:
     """Verify a generation manifest and all listed files; return its document."""
+    manifest, _ = _verify_generation_with_digest(directory, cancelled=cancelled)
+    return manifest
+
+
+def _verify_generation_with_digest(
+    directory: str | os.PathLike[str], *, cancelled: Callable[[], bool] | None = None
+) -> tuple[dict[str, Any], str]:
+    """Bind the parsed manifest to its exact bytes throughout verification."""
     try:
         root = Path(directory).resolve(strict=True)
     except OSError as error:
         raise GenerationError(f"cannot locate generation: {error}") from error
     if not root.is_dir():
         raise GenerationError("generation path is not a directory")
-    manifest = _read_manifest(root)
+    manifest, digest = _read_manifest(root)
     _validate_manifest_identity(manifest)
     _validate_inventory(root, manifest, cancelled)
     if publication_source_complete(manifest):
         _verify_complete_distributions(root, manifest, cancelled)
-    return manifest
+    if _sha256(root / MANIFEST_NAME, cancelled) != digest:
+        raise GenerationError("Strategy manifest changed while verifying the generation.")
+    return manifest, digest
 
 
 def _verify_complete_distributions(root: Path, manifest: dict[str, Any], cancelled: Callable[[], bool] | None) -> None:
@@ -700,8 +709,7 @@ def _verified_current_generation(
     manifest_path = directory / MANIFEST_NAME
     try:
         version = _file_version(manifest_path)
-        manifest = verify_generation(directory, cancelled=cancelled) if cancelled else verify_generation(directory)
-        digest = _sha256(manifest_path)
+        manifest, digest = _verify_generation_with_digest(directory, cancelled=cancelled)
         if _file_version(manifest_path) != version:
             raise GenerationError("Strategy manifest changed while verifying the generation.")
     except InterruptedError:
@@ -744,10 +752,10 @@ def select_generation(
     directory = _generation_directory(root, generation_id)
     manifest_path = directory / MANIFEST_NAME
     version = _file_version(manifest_path)
-    manifest = verify_generation(directory, cancelled=cancelled)
+    manifest, digest = _verify_generation_with_digest(directory, cancelled=cancelled)
     if manifest["generation_id"] != generation_id:
         raise GenerationError("generation directory does not match manifest")
-    if expected_manifest_digest is not None and _sha256(manifest_path, cancelled) != expected_manifest_digest:
+    if expected_manifest_digest is not None and digest != expected_manifest_digest:
         raise GenerationError("Generation manifest differs from the indexed report; rescan it.")
     if _file_version(manifest_path) != version:
         raise GenerationError("Generation manifest changed during selection.")
