@@ -268,23 +268,30 @@ def _records(path: str | Path, cancelled: Callable[[], bool]) -> Iterator[bytes]
             yield raw
 
 
+def _consume_records(
+    path: str | Path, cancelled: Callable[[], bool], source: BinaryIO | None
+) -> tuple[_InspectionState, str, list[int]]:
+    digest = hashlib.sha256()
+    state = _InspectionState()
+    offsets: list[int] = []
+    for raw in _records(path, cancelled):
+        digest.update(raw)
+        record = _decode(raw)
+        state.consume(record)
+        if source is not None and record.get("record") == "decision":
+            offsets.append(source.tell())
+            source.write(raw if raw.endswith(b"\n") else raw + b"\n")
+    return state, digest.hexdigest(), offsets
+
+
 def inspect_preflop_ev(
     path: str | Path, *, cancelled: Callable[[], bool] = lambda: False, snapshot: bool = True
 ) -> PreflopEVDiagnostics:
     """Validate the stream and retain a disk snapshot for diagnostic paging."""
-    digest = hashlib.sha256()
-    state = _InspectionState()
     # Ownership transfers to the report after validation succeeds.
     source = tempfile.TemporaryFile(mode="w+b") if snapshot else None  # noqa: SIM115
-    offsets: list[int] = []
     try:
-        for raw in _records(path, cancelled):
-            digest.update(raw)
-            record = _decode(raw)
-            state.consume(record)
-            if source is not None and record.get("record") == "decision":
-                offsets.append(source.tell())
-                source.write(raw if raw.endswith(b"\n") else raw + b"\n")
+        state, digest, offsets = _consume_records(path, cancelled, source)
         if cancelled():
             raise InterruptedError("Preflop EV inspection cancelled")
         if state.manifest is None or state.summary is None:
@@ -296,6 +303,6 @@ def inspect_preflop_ev(
             source.close()
         raise
     return PreflopEVDiagnostics(
-        digest.hexdigest(), state.manifest, state.summary, state.count, state.with_ev, tuple(state.preview),
+        digest, state.manifest, state.summary, state.count, state.with_ev, tuple(state.preview),
         _DecisionSnapshot(source, offsets) if source is not None else None,
     )
