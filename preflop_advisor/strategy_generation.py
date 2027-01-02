@@ -139,7 +139,7 @@ class PinnedGeneration:
         previous = self.file_versions.get(name)
         # Windows ctime can be the creation time. A same-size rewrite with
         # restored mtime can therefore preserve every field in the stat tuple.
-        if previous is not None and not file_identity.WINDOWS:
+        if previous is not None and version[4] != -1:
             return previous == version
         stable = _version_is_stable(version)
         if _sha256(path) != digest or _file_version(path) != version:
@@ -153,13 +153,12 @@ class PinnedGeneration:
 
 
 def _file_version(path: Path) -> tuple[int, int, int, int, int]:
-    stat = path.stat()
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    return file_identity.file_version(path)
 
 
 def _version_is_stable(version: tuple[int, int, int, int, int]) -> bool:
     """Wait past coarse filesystem timestamp ticks before trusting metadata."""
-    return time.time_ns() - max(version[3:]) >= 3_000_000_000
+    return version[4] != -1 and time.time_ns() - max(version[3:]) >= 3_000_000_000
 
 
 def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGeneration:

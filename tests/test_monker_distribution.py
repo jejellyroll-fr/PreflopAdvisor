@@ -587,19 +587,38 @@ def test_windows_rechecks_published_bytes_when_stat_is_unchanged(tmp_path, monke
     source = setup_source(tmp_path)
     repository = tmp_path / "published"
     publish(source, repository, declaration(source))
-    generation = pin_current_generation(repository)
-    target = generation.directory / filename
-    version = strategy_generation._file_version(target)
+    target = strategy_generation.current_generation(repository) / filename
     monkeypatch.setattr(file_identity, "WINDOWS", True)
-    monkeypatch.setattr(strategy_generation, "_version_is_stable", lambda _: True)
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda _: None)
+    version = strategy_generation._file_version(target)
     original_version = strategy_generation._file_version
     monkeypatch.setattr(
         strategy_generation, "_file_version", lambda path: version if path == target else original_version(path)
     )
+    generation = pin_current_generation(repository)
     assert generation.check_node(["0.rng", "2.rng"])
     assert generation.check_node(["0.rng", "2.rng"])
     contents = target.read_bytes()
     target.write_bytes(bytes([contents[0] ^ 1]) + contents[1:])
+    assert not generation.check_node(["0.rng", "2.rng"])
+
+
+def test_windows_change_time_reuses_verified_files_and_detects_rewrites(tmp_path, monkeypatch):
+    from preflop_advisor import file_identity
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    target = strategy_generation.current_generation(repository) / "0.rng"
+    changes = {target: 10}
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda path: changes.get(path, 10))
+    monkeypatch.setattr(strategy_generation, "_version_is_stable", lambda _: True)
+    generation = pin_current_generation(repository)
+    assert generation.check_node(["0.rng", "2.rng"])
+    monkeypatch.setattr(strategy_generation, "_sha256", lambda *_: pytest.fail("unexpected full-file hash"))
+    assert generation.check_node(["0.rng", "2.rng"])
+    changes[target] = 11
     assert not generation.check_node(["0.rng", "2.rng"])
 
 

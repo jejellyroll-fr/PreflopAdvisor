@@ -422,15 +422,34 @@ def test_windows_published_cache_rechecks_bytes_with_unchanged_stat(tmp_path, mo
     try:
         store.ensure_ready()
         database = Path(store.db_path)
-        version = sqlite_store._cache_file_version(database)
+        version = (*sqlite_store._cache_file_version(database)[:4], -1)
         monkeypatch.setattr(file_identity, "WINDOWS", True)
         monkeypatch.setattr(sqlite_store, "_cache_file_version", lambda _: version)
+        store._published_cache_version = version
         store._published_cache_stable = True
         store._check_cache_version()
         contents = database.read_bytes()
         database.write_bytes(bytes([contents[0] ^ 1]) + contents[1:])
         with pytest.raises(sqlite3.DatabaseError, match="changed"):
             store._check_cache_version()
+    finally:
+        store.close()
+
+
+def test_published_cache_uses_settled_change_time_without_rescanning(tmp_path, monkeypatch):
+    from preflop_advisor import sqlite_store
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "0.rng").write_text("(3K)(4A)\n0.25;-100\n", encoding="utf-8")
+    repository = tmp_path / "published"
+    _publish(source, repository)
+    store = sqlite_store.TreeStore(str(current_generation(repository)), ".rng")
+    try:
+        store.ensure_ready()
+        store._published_cache_stable = True
+        monkeypatch.setattr(sqlite_store, "_cache_content_digest", lambda _: pytest.fail("unexpected cache scan"))
+        store._check_cache_version()
     finally:
         store.close()
 

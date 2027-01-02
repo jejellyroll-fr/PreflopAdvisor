@@ -408,8 +408,7 @@ def _check_generation_cache_path(database: Path) -> None:
 
 
 def _cache_file_version(path: Path) -> tuple[int, int, int, int, int]:
-    stat = path.stat()
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    return file_identity.file_version(path)
 
 
 def _cache_content_digest(path: Path) -> str:
@@ -850,7 +849,7 @@ class TreeStore:
             version = _cache_file_version(path)
             if version != self._published_cache_version:
                 raise sqlite3.DatabaseError("Published cache changed after verification")
-            if not self._published_cache_stable or file_identity.WINDOWS:
+            if not self._published_cache_stable or version[4] == -1:
                 # Coarse timestamps can conceal an in-place, same-size write.
                 # Windows ctime can be creation time, so stat alone cannot
                 # establish that the bytes remain unchanged there.
