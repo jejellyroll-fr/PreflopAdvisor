@@ -8,6 +8,86 @@ import pytest
 from preflop_advisor import file_identity, sqlite_store
 
 
+def test_windows_change_time_reads_basic_info_and_falls_back(tmp_path, monkeypatch):
+    path = tmp_path / "source"
+    path.write_bytes(b"first")
+    closed = []
+
+    def read_info(handle, kind, output, size):
+        assert handle >= 0 and kind == 0 and size == file_identity.ctypes.sizeof(file_identity._FileBasicInfo)
+        output._obj.change = 116444736000000123
+        return 1
+
+    kernel = SimpleNamespace(CreateFileW=lambda *_: 42, CloseHandle=closed.append, GetFileInformationByHandleEx=read_info)
+    monkeypatch.setattr(file_identity, "_windows_file_api", lambda: kernel)
+    assert file_identity._windows_change_time(path) == 12300
+    assert closed == [42]
+    kernel.GetFileInformationByHandleEx = lambda *_: 0
+    assert file_identity._windows_change_time(path) is None
+    assert closed == [42, 42]
+
+
+def test_windows_open_writer_fails_closed_even_with_unchanged_timestamps(tmp_path, monkeypatch):
+    path = tmp_path / "source"
+    path.write_bytes(b"first")
+    calls = []
+
+    def create_file(*args):
+        calls.append(args)
+        return file_identity.ctypes.c_void_p(-1).value
+
+    kernel = SimpleNamespace(CreateFileW=create_file)
+    monkeypatch.setattr(file_identity, "_windows_file_api", lambda: kernel)
+    monkeypatch.setattr(file_identity.ctypes, "get_last_error", lambda: 32, raising=False)
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    with pytest.raises(PermissionError, match="Windows error 32"):
+        file_identity.file_version(path)
+    assert calls[0][2] & 0x2 == 0  # FILE_SHARE_WRITE is deliberately absent.
+
+
+def test_windows_file_version_requires_stable_path_stat(tmp_path, monkeypatch):
+    path = tmp_path / "source"
+    path.write_bytes(b"first")
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+
+    def change_during_probe(_):
+        path.write_bytes(b"longer content")
+        return 123
+
+    monkeypatch.setattr(file_identity, "_windows_change_time", change_during_probe)
+    assert file_identity.file_version(path)[4] == -1
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file metadata API")
+def test_native_windows_rejects_an_open_writer(tmp_path):
+    path = tmp_path / "source"
+    path.write_bytes(b"first")
+    with path.open("r+b") as writer:
+        writer.write(b"other")
+        writer.flush()
+        with pytest.raises(PermissionError):
+            file_identity.file_version(path)
+    assert file_identity.file_version(path)[2] == 5
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file metadata API")
+def test_native_windows_change_time_detects_restored_mtime(tmp_path):
+    import time
+
+    path = tmp_path / "source"
+    path.write_bytes(b"first")
+    original = path.stat()
+    before = file_identity.file_version(path)
+    if before[4] == -1:
+        pytest.skip("Filesystem does not expose Windows ChangeTime")
+    time.sleep(0.05)
+    path.write_bytes(b"other")
+    os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+    after = file_identity.file_version(path)
+    assert before[2:4] == after[2:4]
+    assert before[4] != after[4]
+
+
 def different_handle_stat(stat):
     return SimpleNamespace(
         st_dev=stat.st_dev + 1,
