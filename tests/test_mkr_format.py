@@ -362,6 +362,47 @@ def provider(run_path):
     return MkrStrategyProvider(run_path, SEATS)
 
 
+def test_a_save_changed_during_snapshot_is_refused(run_path, monkeypatch):
+    from preflop_advisor import file_identity
+
+    check_current = file_identity.read_is_current
+
+    def change_before_check(path, *args, **kwargs):
+        with path.open("ab") as source:
+            source.write(b"changed")
+        return check_current(path, *args, **kwargs)
+
+    monkeypatch.setattr(file_identity, "read_is_current", change_before_check)
+    with pytest.raises(NativeFormatError, match="changed while the saved simulation was being read"):
+        MkrStrategyProvider(run_path, SEATS)
+
+
+def test_a_retargeted_save_link_is_refused_during_snapshot(run_path, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from preflop_advisor import file_identity
+
+    original = Path(run_path)
+    other = tmp_path / "other.mkr"
+    other.write_bytes(original.read_bytes())
+    link = tmp_path / "selected.mkr"
+    try:
+        link.symlink_to(original)
+    except OSError:
+        pytest.skip("File symlinks are unavailable")
+    assert MkrStrategyProvider(str(link), SEATS).review_identity == MkrStrategyProvider(run_path, SEATS).review_identity
+    check_current = file_identity.read_is_current
+
+    def retarget_before_check(path, *args, **kwargs):
+        link.unlink()
+        link.symlink_to(other)
+        return check_current(path, *args, **kwargs)
+
+    monkeypatch.setattr(file_identity, "read_is_current", retarget_before_check)
+    with pytest.raises(NativeFormatError, match="changed while the saved simulation was being read"):
+        MkrStrategyProvider(str(link), SEATS)
+
+
 @pytest.fixture
 def archive_of(tmp_path):
     """An archive holding one stored-strategy entry, for testing that entry on its own."""
