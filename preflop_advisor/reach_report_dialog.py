@@ -149,6 +149,15 @@ class ReachModel(QAbstractTableModel):
         super().__init__(parent)
         self.report = report
         self.reference: int | None = None
+        self.sort_action = 0
+
+    def set_sort_action(self, action: int) -> None:
+        """Sort action frequencies and EVs by the selected action's numeric value."""
+        if not self.report.rows or not 0 <= action < len(self.report.rows[0]["identity"]["actions"]):
+            return
+        self.sort_action = action
+        for column in (5, 10):
+            self.dataChanged.emit(self.index(0, column), self.index(len(self.report.rows) - 1, column), [SORT])
 
     def set_reference(self, row: int | None) -> None:
         if row is not None and not 0 <= row < len(self.report.rows):
@@ -184,7 +193,11 @@ class ReachModel(QAbstractTableModel):
             if role == SORT:
                 return -1.0 if deviation is None else deviation
             return "Unavailable" if deviation is None else f"{deviation:.2f}"
-        value = _cell_value(self.report.rows[index.row()], index.column())
+        row = self.report.rows[index.row()]
+        if role == SORT and index.column() in (5, 10):
+            values = row["frequencies"] if index.column() == 5 else row.get("ev")
+            return float("-inf") if values is None else float(values[self.sort_action])
+        value = _cell_value(row, index.column())
         if role == DISPLAY and index.column() in (6, 7):
             return f"{value:.6g}"
         return value
@@ -556,6 +569,19 @@ class ReachReportDialog(QDialog):
         for widget in (self.actor, self.street, self.change, self.line, self.texture, self.family, self.search):
             filters.addWidget(widget)
         layout.addLayout(filters)
+        sorting = QHBoxLayout()
+        sorting.addWidget(QLabel("Action for numeric frequency / EV sorting:"))
+        self.sort_action_choice = QComboBox()
+        self.sort_action_choice.setEnabled(False)
+        self.sort_action_choice.currentIndexChanged.connect(self._sort_action_changed)
+        sorting.addWidget(self.sort_action_choice, 1)
+        layout.addLayout(sorting)
+
+    def _sort_action_changed(self, index: int) -> None:
+        if self.model is not None:
+            self.model.set_sort_action(index)
+            if self.proxy is not None:
+                self.proxy.invalidate()
 
     def _add_report_view(self, layout: QVBoxLayout) -> None:
         self.table = ReachTableView()
@@ -598,6 +624,10 @@ class ReachReportDialog(QDialog):
         self.table.setModel(None)
         self.model = self.proxy = None
         self.report = None
+        self.sort_action_choice.blockSignals(True)
+        self.sort_action_choice.clear()
+        self.sort_action_choice.setEnabled(False)
+        self.sort_action_choice.blockSignals(False)
         self.export.setEnabled(False)
         self.inspect.setEnabled(False)
         self.coverage.setEnabled(False)
@@ -628,6 +658,12 @@ class ReachReportDialog(QDialog):
         old_model, old_proxy = self.model, self.proxy
         self.report = report
         self._set_filter_options(options)
+        self.sort_action_choice.blockSignals(True)
+        self.sort_action_choice.clear()
+        if report.rows:
+            self.sort_action_choice.addItems(report.rows[0]["identity"]["actions"])
+        self.sort_action_choice.setEnabled(bool(report.rows))
+        self.sort_action_choice.blockSignals(False)
         self.coverage.setEnabled(True)
         self.model = ReachModel(report, self)
         self.proxy = ReachFilter(self)
