@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from preflop_advisor.pilot_cohort import PILOT_SCENARIOS
 from preflop_advisor.practice_study import POLICIES
 
 SCHEMA = "preflopadvisor-pilot/v2"
-SCENARIOS = {"BTN_FIRST_IN", "BTN_VS_LIMPERS", "BB_VS_BTN_OPEN"}
+SCENARIOS = set(PILOT_SCENARIOS)
 PHASES = {"baseline", "training", "delayed_assessment"}
 GAME_FIELDS = ("variant", "players", "blinds", "antes", "rake")
 ITEM_FIELDS = ("position", "hero_hand", "action_prefix", "effective_stack")

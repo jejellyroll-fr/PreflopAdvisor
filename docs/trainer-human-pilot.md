@@ -210,6 +210,15 @@ order. Feedback remains hidden during baseline and delayed assessment.
 The shared delay begins after the last arm finishes training. Reopen the study
 with the same seed, budget and baseline setting to resume it.
 
+For the three-scenario pilot, select **Balance the three PLO4 pilot scenarios**.
+This opt-in mode requires a verified six-max PLO4 publication, a blind
+baseline and at least three training items per arm. The Trainer classifies
+exact node prefixes, keeps suit-isomorphic families on one side of the split,
+and refuses setup if it cannot cover every scenario in both practice and
+holdout. Each successive group of three training slots visits every scenario
+in a seeded order. Fixed, random and adaptive selection operate within the
+current scenario. Resume with the same pilot setting, seed and budget.
+
 The raw export remains incomplete for the pilot v2 contract and is marked
 `pilot_v2_complete=false`. Delayed mixed-strategy
 fidelity requires repeated choices for the same item and is unavailable for a
