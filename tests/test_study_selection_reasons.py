@@ -30,3 +30,17 @@ def test_training_reason_survives_restart(policy):
 def test_blind_presentations_reject_selection_reasons(phase):
     with pytest.raises(ValueError, match="only recorded for training"):
         StudyPresentation.start("holdout", phase, None, TARGET, NOW, selection_reason="prior loss")
+
+
+def test_adaptive_reason_uses_only_prior_attempts_for_the_selected_item():
+    plan = StudyAssignment(7, 2, ("practice",), ("holdout",), 60)
+    progress = StudyProgress.start(plan, "adaptive")
+    first = progress.next_item_id()
+    assert first is not None
+    progress.present(first, "training", TARGET, NOW)
+    progress.record(0.75, answered_at=NOW)
+    second = progress.next_item_id()
+    assert second is not None
+    row = progress.present(second, "training", TARGET, NOW)
+    assert row.selection_reason is not None
+    assert "prior attempts: 1, mean loss 0.75 bb" in row.selection_reason
