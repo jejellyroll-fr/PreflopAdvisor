@@ -189,7 +189,8 @@ class StudyProgress:
                 raise ValueError("Baseline item is unavailable")
         elif item_id not in self.assessment_ids(now) or item_id in self.assessment_results:
             raise ValueError("Presentation is not an available assessment item")
-        row = StudyPresentation.start(item_id, phase, index, targets, now, reference_evs_bb)
+        reason = study_selection_reason(self.policy) if phase == "training" else None
+        row = StudyPresentation.start(item_id, phase, index, targets, now, reference_evs_bb, selection_reason=reason)
         self.interrupt_presentations()
         self.presentations.append(row)
         return row
@@ -487,6 +488,15 @@ def _validate_candidates(candidates: tuple[StudyCandidate, ...]) -> None:
     candidate_ids = [item.item_id for item in candidates]
     if len(set(candidate_ids)) != len(candidate_ids):
         raise ValueError("Study candidate IDs must be unique")
+
+
+def study_selection_reason(policy: StudyPolicy) -> str:
+    """Describe the actual schedule without revealing the strategy reference."""
+    return {
+        "fixed": "Fixed schedule · seeded rotation through the practice items.",
+        "random": "Random schedule · seeded uniform sampling with replacement.",
+        "adaptive": "Adaptive schedule · seeded sampling weighted by prior mean loss and an exploration weight.",
+    }[policy]
 
 
 def _initial_schedule(assignment: StudyAssignment, policy: StudyPolicy) -> tuple[str, ...]:

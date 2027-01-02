@@ -33,6 +33,7 @@ class StudyPresentation:
     answered_at: str | None = None
     feedback_at: str | None = None
     interrupted: bool = False
+    selection_reason: str | None = None
 
     @classmethod
     def start(
@@ -43,11 +44,14 @@ class StudyPresentation:
         targets: dict[str, float],
         now: datetime,
         reference_evs_bb: dict[str, float] | None = None,
+        *,
+        selection_reason: str | None = None,
     ) -> StudyPresentation:
         if not item_id or phase not in ("baseline", "training", "delayed_assessment"):
             raise ValueError("Invalid study presentation")
         brier_loss(targets, targets)
         _validate_evs(reference_evs_bb, targets)
+        _validate_selection_reason(phase, selection_reason)
         return cls(
             str(uuid4()),
             item_id,
@@ -56,6 +60,7 @@ class StudyPresentation:
             _time(now),
             dict(targets),
             dict(reference_evs_bb) if reference_evs_bb is not None else None,
+            selection_reason=selection_reason,
         )
 
     def answer(self, action: str, frequencies: dict[str, float] | None, now: datetime) -> None:
@@ -109,6 +114,7 @@ def validate_presentations(
         _validate_phase(row, practice, completed, holdouts, results, answered_training, seen)
         brier_loss(row.target_frequencies, row.target_frequencies)
         _validate_evs(row.reference_evs_bb, row.target_frequencies)
+        _validate_selection_reason(row.phase, row.selection_reason)
         _validate_response(row)
         if row.answered_at is None:
             pending += not row.interrupted
@@ -176,6 +182,11 @@ def _validate_response(row: StudyPresentation) -> None:
 def _validate_feedback_time(row: StudyPresentation, answered: datetime) -> None:
     if row.feedback_at is not None and (row.phase != "training" or _parse_time(row.feedback_at) < answered):
         raise ValueError("Invalid study presentation feedback")
+
+
+def _validate_selection_reason(phase: StudyPhase, reason: str | None) -> None:
+    if reason is not None and (phase != "training" or not isinstance(reason, str) or not reason.strip()):
+        raise ValueError("Selection reasons are only recorded for training presentations")
 
 
 def _parse_time(value: str) -> datetime:

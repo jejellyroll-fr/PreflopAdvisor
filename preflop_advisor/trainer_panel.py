@@ -780,6 +780,8 @@ class TrainerPanel(QWidget):
                 presentation = self.study_progress.present(
                     self.question_study_item_id, phase, targets, datetime.now(timezone.utc), evs
                 )
+                if phase == "training":
+                    self.selection_reason = presentation.selection_reason or ""
                 self.question_presentation_id = presentation.presentation_id
                 self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)
         self.question_source = self.source
