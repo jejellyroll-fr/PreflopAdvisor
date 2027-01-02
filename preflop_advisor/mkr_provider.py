@@ -80,6 +80,17 @@ GAME_NAMES: dict[int, str] = {0: "NL", 1: "PLO", 2: "PLO8"}
 GENERIC_RAISE = "Raise"
 
 
+def _copy_mkr_snapshot(source: Any, target: Any, digest: Any) -> tuple[os.stat_result, os.stat_result, int, bytes]:
+    before = os.fstat(source.fileno())
+    remaining = before.st_size
+    while remaining and (chunk := source.read(min(1024 * 1024, remaining))):
+        digest.update(chunk)
+        target.write(chunk)
+        remaining -= len(chunk)
+    extra = source.read(1)
+    return before, os.fstat(source.fileno()), remaining, extra
+
+
 def _read_identified_structure(path: str) -> tuple[MkrStructure, str, Path]:
     """Parse the same private snapshot whose bytes identify the legacy save."""
     digest = hashlib.sha256()
@@ -92,14 +103,7 @@ def _read_identified_structure(path: str) -> tuple[MkrStructure, str, Path]:
         with tempfile.TemporaryDirectory(prefix="preflop-mkr-") as directory:
             snapshot = Path(directory) / "snapshot.mkr"
             with location.open("rb") as source, snapshot.open("wb") as target:
-                before = os.fstat(source.fileno())
-                remaining = before.st_size
-                while remaining and (chunk := source.read(min(1024 * 1024, remaining))):
-                    digest.update(chunk)
-                    target.write(chunk)
-                    remaining -= len(chunk)
-                extra = source.read(1)
-                after = os.fstat(source.fileno())
+                before, after, remaining, extra = _copy_mkr_snapshot(source, target, digest)
             if (
                 remaining
                 or extra

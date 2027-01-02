@@ -53,17 +53,25 @@ def _values(strategy: str) -> tuple[float, float, float]:
     return policy, responses[0], responses[1]
 
 
+def _match_mapping(actual: Any, expected: dict[str, Any], location: str) -> None:
+    if not isinstance(actual, dict) or set(actual) != set(expected):
+        raise ValueError(f"{location}: unexpected fields")
+    for key, value in expected.items():
+        _match(actual[key], value, f"{location}.{key}")
+
+
+def _match_vector(actual: Any, expected: list[Any], location: str) -> None:
+    if not isinstance(actual, list) or len(actual) != len(expected):
+        raise ValueError(f"{location}: unexpected vector")
+    for index, value in enumerate(expected):
+        _match(actual[index], value, f"{location}[{index}]")
+
+
 def _match(actual: Any, expected: Any, location: str) -> None:
     if isinstance(expected, dict):
-        if not isinstance(actual, dict) or set(actual) != set(expected):
-            raise ValueError(f"{location}: unexpected fields")
-        for key, value in expected.items():
-            _match(actual[key], value, f"{location}.{key}")
+        _match_mapping(actual, expected, location)
     elif isinstance(expected, list):
-        if not isinstance(actual, list) or len(actual) != len(expected):
-            raise ValueError(f"{location}: unexpected vector")
-        for index, value in enumerate(expected):
-            _match(actual[index], value, f"{location}[{index}]")
+        _match_vector(actual, expected, location)
     elif isinstance(expected, float):
         if (
             type(actual) not in (int, float)
@@ -83,16 +91,9 @@ def _units(chips: float | list[float]) -> dict[str, Any]:
     return {"chips": chips, "bb": scale(0.5), "mbb_per_game": scale(500)}
 
 
-def verify_river_certificate(certificate: dict[str, Any]) -> dict[str, float]:
-    """Return independently checked values or reject an unsupported certificate."""
-    if not isinstance(certificate, dict) or not isinstance(certificate.get("input"), dict):
-        raise ValueError("certificate.input: missing")  # noqa: TRY004
-    strategy = certificate["input"].get("strategy")
-    if strategy not in ("uniform", "mixed"):
-        raise ValueError("certificate.input.strategy: unsupported policy")
-    policy, br0, br1 = _values(strategy)
+def _expected_certificate(strategy: str, policy: float, br0: float, br1: float) -> dict[str, Any]:
     nashconv = br0 + br1
-    expected = {
+    return {
         "schema": "pe-plo4-certification/v1",
         "generated_by": "pe-plo4-certify",
         "issue": 283,
@@ -124,14 +125,32 @@ def verify_river_certificate(certificate: dict[str, Any]) -> dict[str, float]:
             "max_iterations": 64,
         },
     }
-    iterations = certificate.get("br_iterations")
-    if (
-        not isinstance(iterations, list)
-        or len(iterations) != 2
-        or any(type(value) is not int or not 1 <= value <= 64 for value in iterations)
-    ):
+
+
+def _check_iterations(iterations: Any) -> None:
+    if not isinstance(iterations, list) or len(iterations) != 2:
         raise ValueError("certificate.br_iterations: invalid iteration count")
-    _match({key: value for key, value in certificate.items() if key != "br_iterations"}, expected, "certificate")
+    if any(type(value) is not int or not 1 <= value <= 64 for value in iterations):
+        raise ValueError("certificate.br_iterations: invalid iteration count")
+
+
+def _check_certificate_fields(certificate: dict[str, Any], expected: dict[str, Any]) -> None:
+    fields = {key: value for key, value in certificate.items() if key != "br_iterations"}
+    _match(fields, expected, "certificate")
+
+
+def verify_river_certificate(certificate: dict[str, Any]) -> dict[str, float]:
+    """Return independently checked values or reject an unsupported certificate."""
+    if not isinstance(certificate, dict) or not isinstance(certificate.get("input"), dict):
+        raise ValueError("certificate.input: missing")  # noqa: TRY004
+    strategy = certificate["input"].get("strategy")
+    if strategy not in ("uniform", "mixed"):
+        raise ValueError("certificate.input.strategy: unsupported policy")
+    policy, br0, br1 = _values(strategy)
+    nashconv = br0 + br1
+    expected = _expected_certificate(strategy, policy, br0, br1)
+    _check_iterations(certificate.get("br_iterations"))
+    _check_certificate_fields(certificate, expected)
     return {"policy_value_chips": policy, "br0_chips": br0, "br1_chips": br1, "nashconv_chips": nashconv}
 
 
