@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+from . import file_identity
 from .file_identity import read_is_current, read_version
 
 MAGIC = b"PECHKPT2"
@@ -35,6 +36,7 @@ class CheckpointInspection:
     tree_hash: int
     weighted_priors: bool
     file_version: tuple[int, int, int, int, int]
+    change_time_ns: int | None = None
 
 
 def is_native_checkpoint(path: str | Path) -> bool:
@@ -109,6 +111,7 @@ def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool]
     location = Path(path).resolve()
     digest = hashlib.sha256()
     path_before = location.stat()
+    location_version = file_identity.file_version(location) if file_identity.WINDOWS else None
     version_before = read_version(location)
     with location.open("rb") as source:
         before = os.fstat(source.fileno())
@@ -125,6 +128,8 @@ def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool]
         raise InterruptedError("checkpoint inspection cancelled")
     if not read_is_current(location, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before):
         raise ValueError("Checkpoint changed during inspection")
+    if location_version is not None and file_identity.file_version(location) != location_version:
+        raise ValueError("Checkpoint changed during inspection")
     return CheckpointInspection(
         location,
         digest.hexdigest(),
@@ -136,4 +141,5 @@ def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool]
         tree,
         weighted,
         _version(path_before),
+        location_version[4] if location_version is not None else None,
     )

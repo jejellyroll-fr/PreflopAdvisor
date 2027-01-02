@@ -61,6 +61,20 @@ SOLVE_ARGS = (
 )
 
 
+def test_windows_checkpoint_change_time_is_bound_to_inspection(monkeypatch):
+    from preflop_advisor import file_identity
+
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    change_time = [123]
+    monkeypatch.setattr(file_identity, "_windows_change_time", lambda _: change_time[0])
+    inspection = inspect_native_checkpoint(GOLDEN)
+    assert inspection.change_time_ns == 123
+    entry = saved_from_checkpoint(inspection)
+    assert entry.location_status == "available"
+    change_time[0] += 1
+    assert entry.location_status == "changed"
+
+
 def test_native_checkpoint_catalog_roundtrip(tmp_path, qtbot):
     assert is_native_checkpoint(GOLDEN)
     inspection = inspect_native_checkpoint(GOLDEN)

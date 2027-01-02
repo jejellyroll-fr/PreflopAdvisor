@@ -67,6 +67,25 @@ from .trainer_panel import TrainerPanel
 PREVIEW_ROWS = 100
 
 
+class CatalogStatusJob(QThread):
+    """Probe catalog locations away from the UI thread."""
+
+    loaded = Signal(object)
+
+    def __init__(self, parent: QWidget, entries: list[SavedAnalysis]) -> None:
+        super().__init__(parent)
+        self.entries = entries
+
+    def run(self) -> None:
+        snapshots = []
+        for entry in self.entries:
+            if self.isInterruptionRequested():
+                return
+            snapshots.append(entry.with_location_hint(entry.live_location_status()))
+        if not self.isInterruptionRequested():
+            self.loaded.emit(snapshots)
+
+
 @dataclass(frozen=True)
 class AnalysisPreview:
     """A bounded view of the same validated snapshot used for indexing."""
@@ -415,7 +434,9 @@ class AnalysisIndexJob(QThread):
 
 
 def _publication_repository(entry: SavedAnalysis | None) -> Path | None:
-    if entry is None or entry.kind != "published strategy generation" or entry.location_status != "available":
+    if entry is None or entry.kind != "published strategy generation":
+        return None
+    if entry.location_status not in {"available", "verification required"}:
         return None
     path = Path(entry.path)
     generation = entry.evidence.get("Generation")
@@ -470,6 +491,10 @@ class SavedAnalysisDialog(QDialog):
         self.output_configs = output_configs or {}
         self.history = history
         self.job: AnalysisIndexJob | None = None
+        self.status_job: CatalogStatusJob | None = None
+        self.catalog: list[SavedAnalysis] = []
+        self._status_pending = False
+        self._close_pending = False
         self.pending_publication: Path | None = None
         self.operation = ""
         self.target: SavedAnalysis | None = None
@@ -545,8 +570,39 @@ class SavedAnalysisDialog(QDialog):
         self.status = QLabel("Reports are read only. Select a file to index it.")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.reload_catalog()
+
+    def reload_catalog(self) -> None:
+        """Reload indexed records and refresh their location hints in the background."""
+        entries = saved_analyses(self.config)
+        self.catalog = [entry.with_location_hint("checking") for entry in entries]
         self.update_filter_fields()
         self.refresh()
+        if self.status_job is not None:
+            self._status_pending = True
+            self.status_job.requestInterruption()
+        elif entries:
+            self.status_job = CatalogStatusJob(self, entries)
+            self.status_job.loaded.connect(self.catalog_loaded)
+            self.status_job.finished.connect(self.catalog_status_finished)
+            self.status_job.start()
+
+    def catalog_loaded(self, entries: list[SavedAnalysis]) -> None:
+        if self._status_pending or self._close_pending:
+            return
+        self.catalog = entries
+        self.update_filter_values()
+        self.refresh()
+
+    def catalog_status_finished(self) -> None:
+        if self.status_job is not None:
+            self.status_job.deleteLater()
+            self.status_job = None
+        if self._close_pending:
+            super().reject()
+        elif self._status_pending:
+            self._status_pending = False
+            self.reload_catalog()
 
     def browse_configurations(self) -> None:
         """Browse existing declarations without treating them as solved artifacts."""
@@ -556,7 +612,7 @@ class SavedAnalysisDialog(QDialog):
         selected = self.filter_field.currentData()
         self.filter_field.blockSignals(True)
         self.filter_field.clear()
-        for key, label in analysis_filter_fields(saved_analyses(self.config)).items():
+        for key, label in analysis_filter_fields(self.catalog).items():
             self.filter_field.addItem(label, key)
         index = self.filter_field.findData(selected)
         if index >= 0:
@@ -569,7 +625,7 @@ class SavedAnalysisDialog(QDialog):
         self.filter_value.clear()
         self.filter_value.addItem("Unknown / unavailable", None)
         if key is not None:
-            values = {value for entry in saved_analyses(self.config) for value in entry.filter_values(key)}
+            values = {value for entry in self.catalog for value in entry.filter_values(key)}
             for value in sorted(value for value in values if value is not None):
                 self.filter_value.addItem(value, value)
             if key in self.filters:
@@ -596,7 +652,7 @@ class SavedAnalysisDialog(QDialog):
     def refresh(self) -> None:
         selected = self.selected()
         selected_key = selected.key if selected else None
-        catalog = saved_analyses(self.config)
+        catalog = self.catalog
         entries = filter_analyses(catalog, self.filters, self.search.text())
         labels = analysis_filter_fields(catalog)
         self.active_filters.setText(
@@ -920,8 +976,7 @@ class SavedAnalysisDialog(QDialog):
                     and (root / "CURRENT").is_file()
                 ):
                     self.pending_publication = root
-            self.update_filter_fields()
-            self.refresh()
+            self.reload_catalog()
             self.status.setText("Analysis indexed.")
 
     def scan_failed(self, message: str) -> None:
@@ -949,5 +1004,9 @@ class SavedAnalysisDialog(QDialog):
     def reject(self) -> None:
         if self.job is not None:
             self.cancel_scan()
+            return
+        if self.status_job is not None:
+            self._close_pending = True
+            self.status_job.requestInterruption()
             return
         super().reject()
