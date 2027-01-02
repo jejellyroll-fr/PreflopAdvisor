@@ -53,8 +53,15 @@ swap in bytes that were not checked. It rejects mixed contexts, changed action o
 non-finite numbers, invalid masks, incomplete action vectors, numerically duplicate sized actions, and unsupported
 schema or evidence states. Rows must share the context artifact manifest and
 weight provenance digests. Supplied conditional EVs must also share their
-provenance digest. The temporary file is released with the inspection.
+provenance digest, binding status, source-digest verification status and units.
+Rows without EV remain valid. The catalogue and Analytics show the producer's
+declared verification status and provenance digest. This declaration alone
+does not establish local verification or enable grading. The temporary file is released with the inspection.
 Duplicate hand IDs are checked using a private temporary SQLite index with a bounded page cache. The index is removed after validation, including on cancellation or failure. The validated byte snapshot remains available for streaming.
+
+Action probabilities must sum to one within the native `1e-6` tolerance used by
+`valid_analysis_row` in poker-eval at `6fab91d7`. The reader preserves the supplied
+values and rejects sums outside that tolerance.
 
 ### Replaying exact-reach evidence
 

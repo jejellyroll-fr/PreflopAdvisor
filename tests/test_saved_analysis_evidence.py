@@ -75,6 +75,26 @@ def test_jsonl_evidence_does_not_infer_capabilities(tmp_path):
     assert "Unknown" in entry.details()
 
 
+@pytest.mark.parametrize("verified", [True, False])
+def test_ev_provenance_is_visible_without_enabling_grading(tmp_path, verified):
+    from preflop_advisor.analytics_panel import AnalyticsPanel
+
+    from .test_poker_eval_analysis import exact_reach_row
+
+    item = exact_reach_row(0, "0x000000000000000f", 0.5, [1.0, 0.0, 0.0], with_ev=True)
+    item["ev_source_digest_verified"] = verified
+    inspection = inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+    entry = saved_from_inspection(inspection)
+    expected = "Producer verified" if verified else "Producer unverified"
+    assert entry.evidence["EV source digest"] == expected
+    assert entry.evidence["EV binding"] == "bound_to_source_context_and_actions"
+    assert entry.evidence["EV provenance SHA-256"] == item["conditional_action_ev_provenance_sha256"]
+    assert entry.evidence["Economic grading"] == "Unavailable"
+    lines = AnalyticsPanel.strategy_analysis_metadata_lines(inspection, inspection.weighted_summary())
+    assert any(expected.lower() in line for line in lines)
+    assert not inspection.trainer_compatible
+
+
 @pytest.mark.parametrize("kind", ["jsonl", "reach"])
 def test_index_rejects_replaced_bytes_even_with_same_size_and_timestamp(tmp_path, kind):
     if kind == "jsonl":
