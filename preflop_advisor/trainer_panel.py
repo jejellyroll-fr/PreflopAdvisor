@@ -46,7 +46,8 @@ from .history_dialog import HistoryDialog
 from .observed_practice import ATTEMPT_LABELS, ERROR_LABELS, AttemptKind, ErrorKind, ObservedNode, observed_nodes
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .paths import SOURCE_CSV, SOURCE_MKR, SOURCE_MONKER, names_simulation_file
-from .pilot_export import pilot_scenario_for_item
+from .pilot_export import pilot_scenario_for_item, pilot_scenario_for_node
+from .pilot_spots import pilot_spots
 from .practice_scoring import brier_loss
 from .practice_study import (
     POLICIES,
@@ -1586,6 +1587,8 @@ class TrainerPanel(QWidget):
         previous_rng = self.rng
         self.rng = random.Random(seed)  # nosec B311 -- deterministic study assignment only
         try:
+            if self.study_pilot_check.isChecked():
+                spots = pilot_spots(provider, self.seats)
             questions = self.study_candidate_questions(provider, spots, CARDS_PER_GAME.get(game.upper(), 4))
         finally:
             self.rng = previous_rng
@@ -1604,6 +1607,8 @@ class TrainerPanel(QWidget):
 
     def study_candidate_questions(self, provider: StrategyProvider, spots: list[Spot], cards: int) -> list[Question]:
         """Sample a bounded set of concrete holdings from every selected situation."""
+        if self.study_pilot_check.isChecked():
+            return self.pilot_candidate_questions(provider, spots, cards)
         attempts = min(16, max(2, 32 // max(1, len(spots))))
         questions = []
         for spot in spots:
@@ -1611,6 +1616,26 @@ class TrainerPanel(QWidget):
                 question = self.candidate(provider, spot, cards)
                 if question is not None and self.gradable(question.results, question.legal_actions):
                     questions.append(question)
+        return questions
+
+    def pilot_candidate_questions(self, provider: StrategyProvider, spots: list[Spot], cards: int) -> list[Question]:
+        """Sample enough distinct hand families in each supported pilot scenario."""
+        groups: dict[str, list[Spot]] = {}
+        for spot in spots:
+            scenario = pilot_scenario_for_node(spot.hero, [list(step) for step in spot.line], self.seats)
+            if scenario is not None:
+                groups.setdefault(scenario, []).append(spot)
+        questions = []
+        for group in groups.values():
+            families: set[str] = set()
+            for _ in range(16):
+                for spot in group:
+                    question = self.candidate(provider, spot, cards)
+                    if question is not None and self.gradable(question.results, question.legal_actions):
+                        questions.append(question)
+                        families.add(canonical_hand_key(question.hand))
+                if len(families) >= 8:
+                    break
         return questions
 
     def load_study_assignment(

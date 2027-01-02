@@ -304,11 +304,18 @@ def pilot_scenario_for_item(item_id: str, seats: list[str]) -> str | None:
         return None
     try:
         identity = json.loads(item_id)
-        for scenario in sorted(SCENARIOS):
-            if _scenario_matches(scenario, identity["hero"], identity["line"], seats):
-                return scenario
+        return pilot_scenario_for_node(identity["hero"], identity["line"], seats)
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def pilot_scenario_for_node(hero: str, line: Any, seats: list[str]) -> str | None:
+    """Classify an explicit provider path using the same rules as export."""
+    if len(seats) != 6:
+        return None
+    for scenario in sorted(SCENARIOS):
+        if _scenario_matches(scenario, hero, line, seats):
+            return scenario
     return None
 
 
