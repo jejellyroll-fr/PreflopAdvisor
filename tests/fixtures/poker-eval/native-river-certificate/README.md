@@ -30,3 +30,17 @@ Set `POKER_EVAL_PLO4_CERTIFY` to the trusted native executable to also check
 regeneration. This is a fixed uniform policy on a two-combo game. It does not
 establish a production solve, a strategy-analysis row binding, or Trainer
 grading eligibility.
+
+The offline verifier can check either reference against an independent
+enumeration.
+
+```sh
+python -m preflop_advisor.native_river_certificate \
+  tests/fixtures/poker-eval/native-river-certificate/mixed.json
+```
+
+It accepts only the documented board, sampled holdings, betting rules and
+uniform or mixed policy. It compares policy value, both best responses,
+NashConv and unit conversions. The iteration counts are checked for valid
+range only. Successful verification does not imply the policy is an
+equilibrium or bind the certificate to an arbitrary solve.
