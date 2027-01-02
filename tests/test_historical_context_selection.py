@@ -12,9 +12,18 @@ def test_historical_simulation_selects_one_verified_context(tmp_path, qtbot):
     history = TrainingHistory(str(tmp_path / "history.db"))
     history.open()
     base = TrainingAnswer(
-        hero="SB", line=[], hand=REFERENCE_HAND, chosen="Call", best="Raise75",
-        ev_loss=0.1, verdict="Mistake", simulation="old", strategy_revision="revision-a",
-        economic_context_id="context-a", identity_status="verified", answered_at="2026-01-01",
+        hero="SB",
+        line=[],
+        hand=REFERENCE_HAND,
+        chosen="Call",
+        best="Raise75",
+        ev_loss=0.1,
+        verdict="Mistake",
+        simulation="old",
+        strategy_revision="revision-a",
+        economic_context_id="context-a",
+        identity_status="verified",
+        answered_at="2026-01-01",
     )
     try:
         history.record(base)
@@ -23,7 +32,9 @@ def test_historical_simulation_selects_one_verified_context(tmp_path, qtbot):
         history.record(replace(base, strategy_revision="", economic_context_id="", ev_loss=9.0))
         history.record(replace(base, identity_status="unverified", ev_loss=10.0))
         assert history.verified_contexts("old") == [
-            ("revision-a", "context-c"), ("revision-b", "context-a"), ("revision-a", "context-a")
+            ("revision-a", "context-c"),
+            ("revision-b", "context-a"),
+            ("revision-a", "context-a"),
         ]
         panel = AnalyticsPanel(lambda: {"folder": "current"}, {}, history)
         qtbot.addWidget(panel)

@@ -1252,17 +1252,23 @@ class AnalyticsPanel(QWidget):
                 identity_status="verified", strategy_revision="", require_complete_identity=True
             )
         index = self.historical_context_choice.currentIndex()
-        revision, context = self._historical_contexts[index] if 0 <= index < len(self._historical_contexts) else ("", "")
+        revision, context = (
+            self._historical_contexts[index] if 0 <= index < len(self._historical_contexts) else ("", "")
+        )
         return HistoryFilter(
-            simulation=simulation, strategy_revision=revision, economic_context_id=context,
-            identity_status="verified", require_complete_identity=True,
+            simulation=simulation,
+            strategy_revision=revision,
+            economic_context_id=context,
+            identity_status="verified",
+            require_complete_identity=True,
         )
 
     def _is_current_simulation(self, simulation: str | None) -> bool:
         tree = self.tree_source()
         labels = (
             {str(value) for value in (tree.get("folder"), tree.get("name"), tree.get("table_key")) if value}
-            if tree else set()
+            if tree
+            else set()
         )
         return simulation is None or simulation in labels
 
