@@ -12,9 +12,10 @@ import logging
 import random
 import sqlite3
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
 from PySide6.QtCore import Qt
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDoubleSpinBox,
+    QFileDialog,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -45,6 +47,8 @@ from .history_dialog import HistoryDialog
 from .observed_practice import ATTEMPT_LABELS, ERROR_LABELS, AttemptKind, ErrorKind, ObservedNode, observed_nodes
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .paths import SOURCE_CSV, SOURCE_MKR, SOURCE_MONKER, names_simulation_file
+from .pilot_export import pilot_scenario_for_item, pilot_scenario_for_node
+from .pilot_spots import pilot_spots
 from .practice_scoring import brier_loss
 from .practice_study import (
     POLICIES,
@@ -59,6 +63,7 @@ from .scoring import SCORING_VERSION, distribution_issue
 from .settings import ConfigSource, get
 from .sizings import Sizing
 from .strategy import (
+    Node,
     StrategyProvider,
     StrategyResult,
     node_for,
@@ -69,6 +74,8 @@ from .strategy import (
 )
 from .strategy_generation import GenerationError, PinnedGeneration, pin_monker_tree, verified_publication_identity
 from .strategy_knowledge_dialog import open_strategy_knowledge
+from .study_export import write_study_presentations
+from .study_presentations import StudyPhase
 from .table_state import table_state
 from .trainer import Question, Session, Spot, Verdict, deal, gradable, grade, hand_for_key
 from .trainer_filters import FilterOptions, TrainerFilter, filtered_spots
@@ -188,6 +195,7 @@ class TrainerPanel(QWidget):
         self.sampling = sampler.MODES[0]
         self.selection_reason = ""
         self.observed_empty_reason = ""
+        self.observed_skip_reasons: Counter[str] = Counter()
         #: The reviewed hand this session was started from, when it was started from one.
         self.source = ""
         self.exercise_mode = "node-practice"
@@ -215,6 +223,7 @@ class TrainerPanel(QWidget):
         self.study_question_phase: str = "training"
         self.pending_study_item_id: str | None = None
         self.question_study_item_id: str | None = None
+        self.question_presentation_id: str | None = None
 
         # What the table is worth, replaced by whichever tree the next hand comes from.
         # Held from the start rather than only once a hand has been dealt: a panel whose
@@ -385,9 +394,21 @@ class TrainerPanel(QWidget):
         self.study_seed.setValue(61)
         settings_row.addWidget(self.study_seed)
         study_controls.addLayout(settings_row)
+        self.study_baseline_check = QCheckBox("Record a blind baseline before training")
+        study_controls.addWidget(self.study_baseline_check)
+        self.study_pilot_check = QCheckBox("Balance the three PLO4 pilot scenarios")
+        self.study_pilot_check.setToolTip("Requires a verified six-max PLO4 publication and a blind baseline.")
+        self.study_pilot_check.toggled.connect(
+            lambda checked: self.study_baseline_check.setChecked(True) if checked else None
+        )
+        study_controls.addWidget(self.study_pilot_check)
         self.start_study_button = QPushButton("Start / resume selected arm")
         self.start_study_button.clicked.connect(self.start_study)
         study_controls.addWidget(self.start_study_button)
+        self.export_study_button = QPushButton("Export study presentations…")
+        self.export_study_button.setToolTip("Export raw local study evidence for all arms.")
+        self.export_study_button.clicked.connect(self.export_study_presentations)
+        study_controls.addWidget(self.export_study_button)
         self.knowledge_button = QPushButton("Open strategy knowledge examples…")
         self.knowledge_button.setToolTip("Verify a local PLO4 bundle and compare its evidence-linked examples.")
         self.knowledge_button.clicked.connect(lambda: open_strategy_knowledge(self.study_dialog))
@@ -756,6 +777,31 @@ class TrainerPanel(QWidget):
         self.question = question
         self.question_study_item_id = self.pending_study_item_id
         self.pending_study_item_id = None
+        self.question_presentation_id = None
+        if self.study_progress is not None and self.question_study_item_id is not None and self.history is not None:
+            targets = self.target_frequencies(question)
+            if targets:
+                phase = self.study_presentation_phase()
+                evs = None
+                if (
+                    self.study_generation is not None
+                    and self.study_generation.economic_eligible
+                    and self.chips_per_bb > 0
+                ):
+                    values = {
+                        result.action: result.ev / self.chips_per_bb
+                        for result in question.results
+                        if result.ev is not None
+                    }
+                    if values.keys() == targets.keys():
+                        evs = values
+                presentation = self.study_progress.present(
+                    self.question_study_item_id, phase, targets, datetime.now(timezone.utc), evs
+                )
+                if phase == "training":
+                    self.selection_reason = presentation.selection_reason or ""
+                self.question_presentation_id = presentation.presentation_id
+                self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)
         self.question_source = self.source
         self.question_exercise_mode = self.exercise_mode
         self.question_source_decision_id = self.source_decision_id
@@ -1095,13 +1141,12 @@ class TrainerPanel(QWidget):
                     "Study paused because the tree or filters changed. Resume it from the same context."
                 )
                 return None
-            item_id = self.study_progress.next_item_id()
-            self.study_question_phase = "training"
             now = datetime.now(timezone.utc)
+            item_id = self.next_study_item(now)
             if item_id is None:
-                item_id = self.study_progress.next_assessment_item_id(now)
-                self.study_question_phase = "assessment"
-            if item_id is None:
+                if self.study_gate_message:
+                    self.study_status_label.setText(self.study_gate_message)
+                    return None
                 if self.study_progress.completed < self.study_progress.assignment.budget:
                     status = "training in progress"
                 elif len(self.study_progress.assessment_results) == len(self.study_progress.assignment.holdout_ids):
@@ -1120,6 +1165,8 @@ class TrainerPanel(QWidget):
             question = self.question_from_study_id(provider, item_id)
             if question is None:
                 self.study_status_label.setText("The saved study item is no longer available in this tree.")
+            elif self.study_question_phase == "baseline":
+                self.selection_reason = ""
             elif self.study_question_phase == "assessment":
                 self.selection_reason = "Delayed blind assessment item"
             self.pending_study_item_id = item_id if question is not None else None
@@ -1142,6 +1189,92 @@ class TrainerPanel(QWidget):
         )
         return selected
 
+    def study_presentation_phase(self) -> StudyPhase:
+        if self.study_question_phase == "baseline":
+            return "baseline"
+        return "delayed_assessment" if self.study_question_phase == "assessment" else "training"
+
+    def next_study_item(self, now: datetime) -> str | None:
+        """Keep blind baselines ahead of training and delay assessment across all arms."""
+        self.study_gate_message = ""
+        progress = self.study_progress
+        if progress is None:
+            return None
+        self.study_question_phase = "training"
+        if progress.assignment.baseline_required:
+            handled, baseline = self._study_baseline_gate(progress)
+            if handled:
+                return baseline
+        item = progress.next_item_id()
+        if item is not None:
+            return item
+        if progress.assignment.baseline_required and not self._study_delay_ready(progress, now):
+            return None
+        self.study_question_phase = "assessment"
+        return progress.next_assessment_item_id(now)
+
+    def _study_baseline_gate(self, progress: StudyProgress) -> tuple[bool, str | None]:
+        arms = self.study_arms_for_gate()
+        if arms is None:
+            return True, None
+        order = progress.assignment.arm_order
+        preceding = set(order[: order.index(progress.policy)])
+        earlier = [arm for arm in arms if arm.policy in preceding]
+        baseline = progress.next_baseline_item_id()
+        if baseline is not None:
+            if any(arm.next_baseline_item_id() is not None for arm in earlier):
+                self.study_gate_message = f"Complete baselines in the saved arm order: {', '.join(order)}."
+                return True, None
+            self.study_question_phase = "baseline"
+            return True, baseline
+        if any(arm.next_baseline_item_id() is not None for arm in arms):
+            self.study_gate_message = "Complete the blind baseline in every arm before training."
+            return True, None
+        return self._study_training_gate(progress, earlier, order)
+
+    def _study_training_gate(
+        self, progress: StudyProgress, earlier: list[StudyProgress], order: tuple[StudyPolicy, ...]
+    ) -> tuple[bool, str | None]:
+        if progress.completed < progress.assignment.budget and any(
+            arm.completed < arm.assignment.budget for arm in earlier
+        ):
+            self.study_gate_message = f"Complete training in the saved arm order: {', '.join(order)}."
+            return True, None
+        return False, None
+
+    def _study_delay_ready(self, progress: StudyProgress, now: datetime) -> bool:
+        arms = self.study_arms_for_gate()
+        if arms is None:
+            return False
+        if any(arm.completed_at is None for arm in arms):
+            self.study_gate_message = "Complete training in every arm before delayed assessment."
+            return False
+        latest = max(datetime.fromisoformat(arm.completed_at) for arm in arms if arm.completed_at is not None)
+        if now < latest + timedelta(seconds=progress.assignment.assessment_delay_seconds):
+            self.study_gate_message = "The shared delayed-assessment interval has not elapsed."
+            return False
+        return True
+
+    def study_arms_for_gate(self) -> list[StudyProgress] | None:
+        if self.history is None or self.study_key is None or self.study_progress is None:
+            return None
+        try:
+            arms = [self.history.load_study(f"{self.study_key}:{policy}") for policy in POLICIES]
+            if any(not self._compatible_study_arm(arm, self.study_progress) for arm in arms):
+                raise ValueError("Study arms are missing or incompatible")
+        except (ValueError, sqlite3.Error) as error:
+            self.study_gate_message = f"Study unavailable: {error}"
+            return None
+        return [arm for arm in arms if arm is not None]
+
+    @staticmethod
+    def _compatible_study_arm(arm: StudyProgress | None, reference: StudyProgress) -> bool:
+        return (
+            arm is not None
+            and arm.assignment == reference.assignment
+            and arm.generation_context == reference.generation_context
+        )
+
     def draw_observed_error(self, provider: StrategyProvider, spots: list[Spot], cards: int) -> Question | None:
         """Resample a gradeable hand at a node with matching, verified historical errors."""
         self.observed_empty_reason = ""
@@ -1160,9 +1293,10 @@ class TrainerPanel(QWidget):
             )
             return None
         pool, skipped = self.observed_pool(provider, spots, cards, nodes)
+        skipped_detail = ", ".join(f"{reason}: {count}" for reason, count in sorted(self.observed_skip_reasons.items()))
         if not pool:
             self.observed_empty_reason = (
-                f"No gradeable hand is available at the {skipped} matching nodes in the selected filters."
+                f"No gradeable hand is available at the {skipped} matching nodes. Skipped nodes · {skipped_detail}."
                 if skipped
                 else "No recorded error node matches the selected seats and situations."
             )
@@ -1175,6 +1309,7 @@ class TrainerPanel(QWidget):
             f"Observed errors · {evidence.first_errors} first and {evidence.repeat_errors} repeat answers "
             f"at this node in the selected generation · {evidence.total_loss:.2f} bb recorded loss. "
             f"A new hand is sampled at the node. {skipped} matching nodes skipped without a gradeable hand."
+            + (f" Skipped nodes · {skipped_detail}." if skipped_detail else "")
         )
         return selected
 
@@ -1206,6 +1341,7 @@ class TrainerPanel(QWidget):
     ) -> tuple[list[Question], int]:
         """Build a bounded pool of gradeable questions at the observed nodes."""
         eligible = []
+        self.observed_skip_reasons.clear()
         for spot in spots:
             node = provider.resolve(node_for(spot.hero, spot.line))
             if node is not None and node_identity(node) in nodes:
@@ -1214,9 +1350,21 @@ class TrainerPanel(QWidget):
         pool = []
         skipped = 0
         for spot in eligible:
-            question = self.candidate(provider, spot, cards)
+            rejections: set[str] = set()
+            question = self.candidate(provider, spot, cards, rejections, True)
             if question is None or not self.gradable(question.results, question.legal_actions):
                 skipped += 1
+                # Count each skipped node once, using the most specific reason
+                # observed among its matching hands.
+                reason = next(
+                    (label for label in (
+                        "strategy filter", "economic grading unavailable", "strategy unavailable", "no strategy rows"
+                    ) if label in rejections),
+                    "hand filter or no matching hands",
+                )
+                if question is not None:
+                    reason = "economic grading unavailable"
+                self.observed_skip_reasons[reason] += 1
                 continue
             pool.append(question)
             if len(pool) >= self.pool_size():
@@ -1253,6 +1401,10 @@ class TrainerPanel(QWidget):
         if not legacy:
             context["provider_directory"] = str(self.study_generation.directory) if self.study_generation else None
             context["source"] = self.study_generation.source if self.study_generation else None
+            if getattr(self, "study_baseline_check", None) is not None and self.study_baseline_check.isChecked():
+                context["baseline_required"] = True
+            if getattr(self, "study_pilot_check", None) is not None and self.study_pilot_check.isChecked():
+                context["pilot_scenarios"] = True
         _apply_study_key_identity(context, recorded, logical, self.study_generation is not None)
         digest = hashlib.sha256(json.dumps(context, sort_keys=True).encode("utf-8")).hexdigest()
         version = "request-v1" if logical else "v1" if legacy else "v2"
@@ -1325,6 +1477,12 @@ class TrainerPanel(QWidget):
         spots = self.chosen_spots(list(metadata.seats))
         seed = self.study_seed.value()
         budget = self.study_budget.value()
+        pilot = self.study_pilot_check.isChecked()
+        if pilot and not self._pilot_study_available(generation, metadata.game):
+            self.study_status_label.setText(
+                "Pilot studies require a verified six-max PLO4 publication and a blind baseline."
+            )
+            return
         try:
             unique = self.study_candidates(provider, spots, metadata.game, seed)
         except PreflopAdvisorError as error:
@@ -1451,6 +1609,7 @@ class TrainerPanel(QWidget):
             + f" · {policy.title()} arm · {progress.completed}/{budget} answers · "
             f"shared family holdout: {len(assignment.holdout_ids)} items · seed {seed}"
             + (" · legacy source, session only" if self.study_generation is None else "")
+            + (f" · arm order: {', '.join(assignment.arm_order)}" if assignment.baseline_required else "")
         )
         comparison = self.study_comparison_summary(key)
         if comparison:
@@ -1466,6 +1625,15 @@ class TrainerPanel(QWidget):
             return
         self.next_hand()
 
+    def _pilot_study_available(self, generation: PinnedGeneration | None, game: str) -> bool:
+        return (
+            generation is not None
+            and generation.economic_eligible
+            and game.upper() in {"PLO", "PLO4"}
+            and len(self.seats) == 6
+            and self.study_baseline_check.isChecked()
+        )
+
     def study_candidates(
         self, provider: StrategyProvider, spots: list[Spot], game: str, seed: int
     ) -> dict[str, StudyCandidate]:
@@ -1473,20 +1641,28 @@ class TrainerPanel(QWidget):
         previous_rng = self.rng
         self.rng = random.Random(seed)  # nosec B311 -- deterministic study assignment only
         try:
+            if self.study_pilot_check.isChecked():
+                spots = pilot_spots(provider, self.seats)
             questions = self.study_candidate_questions(provider, spots, CARDS_PER_GAME.get(game.upper(), 4))
         finally:
             self.rng = previous_rng
         unique: dict[str, StudyCandidate] = {}
+        pilot = self.study_pilot_check.isChecked()
         for question in questions:
             if question.node is None:
                 continue
             item_id = self.study_item_id(question)
-            unique[item_id] = StudyCandidate(item_id, canonical_hand_key(question.hand))
+            scenario = pilot_scenario_for_item(item_id, self.seats) if pilot else None
+            if pilot and scenario is None:
+                continue
+            unique[item_id] = StudyCandidate(item_id, canonical_hand_key(question.hand), scenario)
 
         return unique
 
     def study_candidate_questions(self, provider: StrategyProvider, spots: list[Spot], cards: int) -> list[Question]:
         """Sample a bounded set of concrete holdings from every selected situation."""
+        if self.study_pilot_check.isChecked():
+            return self.pilot_candidate_questions(provider, spots, cards)
         attempts = min(16, max(2, 32 // max(1, len(spots))))
         questions = []
         for spot in spots:
@@ -1494,6 +1670,26 @@ class TrainerPanel(QWidget):
                 question = self.candidate(provider, spot, cards)
                 if question is not None and self.gradable(question.results, question.legal_actions):
                     questions.append(question)
+        return questions
+
+    def pilot_candidate_questions(self, provider: StrategyProvider, spots: list[Spot], cards: int) -> list[Question]:
+        """Sample enough distinct hand families in each supported pilot scenario."""
+        groups: dict[str, list[Spot]] = {}
+        for spot in spots:
+            scenario = pilot_scenario_for_node(spot.hero, [list(step) for step in spot.line], self.seats)
+            if scenario is not None:
+                groups.setdefault(scenario, []).append(spot)
+        questions = []
+        for group in groups.values():
+            families: set[str] = set()
+            for _ in range(16):
+                for spot in group:
+                    question = self.candidate(provider, spot, cards)
+                    if question is not None and self.gradable(question.results, question.legal_actions):
+                        questions.append(question)
+                        families.add(canonical_hand_key(question.hand))
+                if len(families) >= 8:
+                    break
         return questions
 
     def load_study_assignment(
@@ -1541,7 +1737,15 @@ class TrainerPanel(QWidget):
         if self.history is None:
             return None
         try:
-            assignment = StudyAssignment.create(tuple(candidates.values()), seed=seed, budget=budget)
+            if self.study_pilot_check.isChecked():
+                assignment = StudyAssignment.create_pilot(tuple(candidates.values()), seed=seed, budget=budget)
+            else:
+                assignment = StudyAssignment.create(
+                    tuple(candidates.values()),
+                    seed=seed,
+                    budget=budget,
+                    baseline_required=self.study_baseline_check.isChecked(),
+                )
         except ValueError as error:
             self.study_status_label.setText(str(error))
             return None
@@ -1559,11 +1763,42 @@ class TrainerPanel(QWidget):
         self.study_dialog.raise_()
         self.study_dialog.activateWindow()
 
+    def export_study_presentations(self) -> None:
+        """Export the current study's raw presentations for every schedule arm."""
+        if self.history is None or self.study_key is None:
+            self.study_status_label.setText("Start or resume a study before exporting presentations.")
+            return
+        try:
+            arms: dict[StudyPolicy, StudyProgress] = {}
+            for policy in POLICIES:
+                arm = self.history.load_study(f"{self.study_key}:{policy}")
+                if arm is None:
+                    raise ValueError("A study arm is missing.")
+                arms[policy] = arm
+            if any(
+                arm.completed != arm.assignment.budget or set(arm.assessment_results) != set(arm.assignment.holdout_ids)
+                for arm in arms.values()
+            ):
+                raise ValueError("Finish all delayed assessments before exporting answers.")
+            destination, _ = QFileDialog.getSaveFileName(
+                self.study_dialog, "Export raw study presentations", "", "JSON files (*.json)"
+            )
+            if not destination:
+                return
+            write_study_presentations(destination, arms, history_path=self.history.path)
+        except (OSError, ValueError, TypeError, sqlite3.Error) as error:
+            self.study_status_label.setText(f"Study export failed: {error}")
+            return
+        self.study_status_label.setText(
+            "Raw study presentations exported. Baseline and certification remain unavailable."
+        )
+
     def pause_study(self, reason: str) -> None:
         """Stop study scoring while preserving its unanswered item for resumption."""
         if self.study_progress is None or self.study_key is None or self.history is None:
             return
         progress = self.study_progress
+        progress.interrupt_presentations()
         self.history.save_study(f"{self.study_key}:{progress.policy}", progress)
         self.study_progress = None
         self.study_key = None
@@ -1571,6 +1806,7 @@ class TrainerPanel(QWidget):
         self.study_source_tree = None
         self.study_tree = None
         self.question_study_item_id = None
+        self.question_presentation_id = None
         self.pending_study_item_id = None
         self.study_status_label.setText(f"Study paused: {reason} Open Study to resume the pending item.")
 
@@ -1653,7 +1889,10 @@ class TrainerPanel(QWidget):
             self.history, filters=filters, include_frequency=self.sampling == "frequency-recall"
         )
 
-    def candidate(self, provider: StrategyProvider, spot: Spot, cards: int) -> Question | None:
+    def candidate(
+        self, provider: StrategyProvider, spot: Spot, cards: int, rejections: set[str] | None = None,
+        require_gradeable: bool = False,
+    ) -> Question | None:
         """A question this spot can answer, or ``None`` when the filters leave it nothing.
 
         The spot did not answer for the hand dealt? Rather than deal again and hope, the
@@ -1668,16 +1907,15 @@ class TrainerPanel(QWidget):
         node = provider.resolve(node_for(spot.hero, spot.line))
         if node is None or not provider.has_node(node):
             # Nothing behind this line at all: no hand would find anything.
+            if rejections is not None:
+                rejections.add("strategy unavailable")
             return None
 
         hand = deal(cards, self.rng)
         legal_actions = provider.legal_actions(node)
-        reading = read_strategy(provider, node, hand)
-        if reading.diagnostic:
-            self._range_diagnostic = reading.diagnostic
-        results = reading.results
-        if self.asks(results, hand, legal_actions):
-            return self.question_for(provider, spot, hand, results, legal_actions)
+        question = self.candidate_hand(provider, node, spot, hand, legal_actions, rejections, require_gradeable)
+        if question is not None:
+            return question
 
         keys = provider.hands_at(node)
         if not keys:
@@ -1692,13 +1930,40 @@ class TrainerPanel(QWidget):
             held = hand_for_key(key, self.rng)
             if held is None or not self.filter.allows_hand(held):
                 continue
-            reading = read_strategy(provider, node, held)
-            if reading.diagnostic:
-                self._range_diagnostic = reading.diagnostic
-            results = reading.results
-            if self.asks(results, held, legal_actions):
-                return self.question_for(provider, spot, held, results, legal_actions)
+            question = self.candidate_hand(provider, node, spot, held, legal_actions, rejections, require_gradeable)
+            if question is not None:
+                return question
         return None
+
+    def candidate_hand(
+        self, provider: StrategyProvider, node: Node, spot: Spot, hand: str, legal_actions: Sequence[str],
+        rejections: set[str] | None, require_gradeable: bool,
+    ) -> Question | None:
+        reading = read_strategy(provider, node, hand)
+        if reading.diagnostic:
+            self._range_diagnostic = reading.diagnostic
+        results = reading.results
+        if self.asks(results, hand, legal_actions) and (not require_gradeable or self.gradable(results, legal_actions)):
+            return self.question_for(provider, spot, hand, results, legal_actions)
+        if rejections is not None:
+            self.note_candidate_rejection(rejections, hand, results, legal_actions, reading.diagnostic)
+        return None
+
+    def note_candidate_rejection(
+        self, rejections: set[str], hand: str, results: tuple[StrategyResult, ...],
+        legal_actions: Sequence[str], diagnostic: str | None,
+    ) -> None:
+        """Record why a hand passing the hand filter cannot be practiced."""
+        if not self.filter.allows_hand(hand):
+            return
+        if diagnostic:
+            rejections.add("strategy unavailable")
+        elif not results:
+            rejections.add("no strategy rows")
+        elif not self.gradable(results, legal_actions):
+            rejections.add("economic grading unavailable")
+        else:
+            rejections.add("strategy filter")
 
     def asks(self, results: tuple[StrategyResult, ...], hand: str, legal_actions: Sequence[str] = ()) -> bool:
         """Whether this hand can be practiced under the current mode and filters."""
@@ -1972,7 +2237,9 @@ class TrainerPanel(QWidget):
             self.verdict_label.setText("Frequency inspection only · no EV grade or history recorded.")
             self.next_button.setText("Next hand")
             return
-        blind_assessment = self.study_question_phase == "assessment" and self.question_study_item_id is not None
+        blind_assessment = (
+            self.study_question_phase in ("baseline", "assessment") and self.question_study_item_id is not None
+        )
 
         verdict = grade(
             question.results,
@@ -1984,11 +2251,12 @@ class TrainerPanel(QWidget):
         # from how many actions preceded, which made "EV lost / pot" a ratio of a real
         # number to an invented one.
         target_frequencies = self.target_frequencies(question)
-        self.session.record(verdict, question.table.pot if question.table else None)
-        if target_frequencies:
-            self.session.record_mix(self.mix_context_key(question), target_frequencies, action)
-        if self.frequency_estimate is not None and target_frequencies:
-            self.session.record_frequency(self.frequency_estimate, target_frequencies)
+        if not blind_assessment:
+            self.session.record(verdict, question.table.pot if question.table else None)
+            if target_frequencies:
+                self.session.record_mix(self.mix_context_key(question), target_frequencies, action)
+            if self.frequency_estimate is not None and target_frequencies:
+                self.session.record_frequency(self.frequency_estimate, target_frequencies)
         comparison = ""
         study_item_id = self.question_study_item_id
         if (
@@ -2004,7 +2272,11 @@ class TrainerPanel(QWidget):
                 if self.frequency_estimate is not None and target_frequencies
                 else None
             )
-            if self.study_question_phase == "assessment":
+            if self.study_question_phase == "baseline":
+                self.study_progress.record_baseline(
+                    study_item_id, verdict.loss, frequency_brier=brier, answered_at=answered_at
+                )
+            elif self.study_question_phase == "assessment":
                 self.study_progress.record_assessment(
                     study_item_id, verdict.loss, frequency_brier=brier, answered_at=answered_at
                 )
@@ -2017,6 +2289,11 @@ class TrainerPanel(QWidget):
                     target_frequencies=target_frequencies or None,
                     answered_at=answered_at,
                 )
+            if self.question_presentation_id is not None:
+                presentation = self.study_progress.presentation(self.question_presentation_id)
+                phase = self.study_presentation_phase()
+                if presentation.item_id == study_item_id and presentation.phase == phase:
+                    presentation.answer(action, self.frequency_estimate if target_frequencies else None, answered_at)
             self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)
             self.study_status_label.setText(
                 f"{self.study_progress.policy.title()} arm · "
@@ -2027,10 +2304,10 @@ class TrainerPanel(QWidget):
             comparison = self.study_comparison_summary(self.study_key)
             if comparison:
                 self.study_status_label.setText(comparison)
-        if blind_assessment and not comparison:
+        if blind_assessment:
             for button in self.buttons:
                 button.setEnabled(False)
-            self.verdict_label.setText("Assessment recorded; feedback is withheld until all study arms finish.")
+            self.verdict_label.setText("Blind response recorded; feedback is withheld.")
             self.next_button.setText("Next hand")
             return
         self.remember(question, verdict)
@@ -2038,6 +2315,17 @@ class TrainerPanel(QWidget):
         for button in self.buttons:
             button.setEnabled(False)
         self.reveal(question, chosen=action)
+        if (
+            self.study_progress is not None
+            and self.study_key is not None
+            and self.history is not None
+            and self.question_presentation_id is not None
+            and self.study_question_phase == "training"
+        ):
+            presentation = self.study_progress.presentation(self.question_presentation_id)
+            if presentation.phase == "training" and presentation.answered_at is not None:
+                presentation.feedback(datetime.now(timezone.utc))
+                self.history.save_study(f"{self.study_key}:{self.study_progress.policy}", self.study_progress)
         # Nothing given up is worth saying as nothing, not as a signed zero.
         cost = "" if verdict.loss < 0.005 else f"   -{verdict.loss:.2f} bb"
         self.verdict_label.setText(f"{verdict.label}{cost}")

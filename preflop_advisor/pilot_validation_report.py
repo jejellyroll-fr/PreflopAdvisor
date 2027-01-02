@@ -64,7 +64,7 @@ def _validate_assessment_coverage(
     required = {
         (phase, arm, item_id) for arm in arms for phase in ("baseline", "delayed_assessment") for item_id in holdouts
     }
-    if not required.issubset(state["seen"]):
+    if not required.issubset(state["answered_assessments"]):
         errors.append("complete export is missing a held-out item assessment")
 
 

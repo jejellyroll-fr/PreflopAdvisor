@@ -12,7 +12,14 @@ from pathlib import Path
 from typing import Any
 
 from preflop_advisor.pilot_validation import SCENARIOS, SCHEMA, validate_pilot_data
-from preflop_advisor.practice_study import POLICIES, StudyAssignment, StudyComparison, StudyPolicy, StudyProgress
+from preflop_advisor.practice_study import (
+    POLICIES,
+    StudyAssignment,
+    StudyComparison,
+    StudyGenerationContext,
+    StudyPolicy,
+    StudyProgress,
+)
 
 
 def _synthetic_rehearsal() -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -48,7 +55,15 @@ def _synthetic_items(scenarios: list[str]) -> list[dict[str, Any]]:
             }
         )
     for item in items:
-        item.update(position="BTN", hero_hand="AsKsQsJs", action_prefix="[]", effective_stack="100bb")
+        item.update(
+            position="BTN",
+            hero_hand="AsKsQsJs",
+            action_prefix="[]",
+            effective_stack="100bb",
+            source_node_id=f"synthetic-{item['item_id']}",
+            pot="1.5bb",
+            open_size="2.5bb",
+        )
     return items
 
 
@@ -75,6 +90,7 @@ def _synthetic_manifest(items: list[dict[str, Any]], now: datetime) -> dict[str,
             "blinds": "0.5/1",
             "antes": "0",
             "rake": "none",
+            "effective_stack": "100bb",
         },
         "items": items,
     }
@@ -167,6 +183,10 @@ def _rehearse_trainer_plan() -> None:
 
 def _complete_policy_assignment(assignment: StudyAssignment, policy: StudyPolicy, moment: datetime) -> StudyProgress:
     progress = StudyProgress.start(assignment, policy)
+    # This context identifies the synthetic fixture only. It makes no claim about a real publication.
+    progress.generation_context = StudyGenerationContext(
+        "synthetic", "0" * 64, "synthetic-context", "synthetic", "synthetic", "synthetic", True, True
+    )
     for attempt in range(assignment.budget):
         item_id = progress.next_item_id()
         if item_id is None:
