@@ -68,7 +68,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from .settings import ConfigSource, normalize
 from .sizings import Sizing
-from .strategy import Node, SimulationMetadata, StrategyProvider, StrategyResult, node_for, provider_for
+from .strategy import Node, SimulationMetadata, StrategyProvider, StrategyResult, node_for, provider_for, read_strategy
 from .table_state import table_state
 from .trainer import hand_for_key
 from .types import ActionSequence
@@ -1246,9 +1246,9 @@ def action_set(provider: StrategyProvider, node: Node, hand: str = "") -> Sequen
     nothing at all, which is the caller's answer.
     """
     if hand:
-        mix = provider.strategy(node, hand)
-        if mix:
-            return mix
+        reading = read_strategy(provider, node, hand)
+        if reading.diagnostic or reading.results:
+            return reading.results
     for key in provider.hands_at(node)[:NODE_HANDS]:
         # The key dealt back out when it can be, and the key itself when it cannot: a source
         # that stores concrete cards rather than a solver's canonical ranks returns something
@@ -1256,9 +1256,9 @@ def action_set(provider: StrategyProvider, node: Node, hand: str = "") -> Sequen
         for asked in (hand_for_key(key), str(key)):
             if not asked:
                 continue
-            held = provider.strategy(node, asked)
-            if held:
-                return held
+            reading = read_strategy(provider, node, asked)
+            if reading.results:
+                return reading.results
     return ()
 
 

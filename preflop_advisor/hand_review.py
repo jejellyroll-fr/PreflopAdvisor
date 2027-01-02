@@ -1505,7 +1505,10 @@ class NodeMatcher:
             node = provider.resolve(node_for(action.seat, list(line)))
             if node is None:
                 return None, "no node", f"the tree holds no decision for {action.seat} on this line"
-            mix = action_set(provider, node, hand)
+            reading = read_strategy(provider, node, hand)
+            if reading.diagnostic:
+                return None, "no node", f"strategy unavailable: {reading.diagnostic}"
+            mix = reading.results or action_set(provider, node)
 
         candidates = [result.action for result in mix if _provider_action_kind(result.action, sizings) in RAISE_KINDS]
         if not candidates:
