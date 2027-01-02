@@ -85,18 +85,19 @@ def _pilot_context(study: dict[str, Any], output: dict[str, Any], complete: bool
 
 
 def _check_seats(context: dict[str, Any], seats: Any) -> list[str]:
+    if not _valid_seat_order(seats):
+        raise ValueError("Pilot context requires PLO4 and an explicit six-seat action order")
+    if context.get("variant") != "PLO4" or str(context.get("players")) != "6":
+        raise ValueError("Pilot context requires PLO4 and an explicit six-seat action order")
+    return list(seats)
+
+
+def _valid_seat_order(seats: Any) -> bool:
     if not isinstance(seats, list) or len(seats) != 6:
-        raise ValueError("Pilot context requires PLO4 and an explicit six-seat action order")
-    if (
-        context.get("variant") != "PLO4"
-        or str(context.get("players")) != "6"
-        or any(not isinstance(seat, str) or not seat.strip() for seat in seats)
-        or len(set(seats)) != 6
-        or seats[3] not in {"BU", "BTN"}
-        or seats[4:] != ["SB", "BB"]
-    ):
-        raise ValueError("Pilot context requires PLO4 and an explicit six-seat action order")
-    return seats
+        return False
+    if any(not isinstance(seat, str) or not seat.strip() for seat in seats):
+        return False
+    return len(set(seats)) == 6 and seats[3] in {"BU", "BTN"} and seats[4:] == ["SB", "BB"]
 
 
 def _collect_rows(
