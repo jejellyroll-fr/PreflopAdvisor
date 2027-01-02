@@ -1,6 +1,7 @@
 """Observed-error practice stays within verified generations and separates attempts."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -181,6 +182,7 @@ def test_trainer_samples_only_matching_verified_nodes(
             patch.setattr(panel, "candidate", lambda *_: None)
             assert panel.draw_observed_error(provider, spots, 4) is None
             assert "matching nodes" in panel.nothing_to_ask()
+            assert "hand filter or no matching hands" in panel.nothing_to_ask()
         assert panel.draw_observed_error(provider, [spots[1]], 4) is None
         assert "selected seats" in panel.nothing_to_ask()
         panel.error_filter.setCurrentIndex(panel.error_filter.findData("aggressive"))
@@ -196,3 +198,42 @@ def test_trainer_samples_only_matching_verified_nodes(
         panel.note_simulation(tree)
         assert panel.identity_status == "unverified"
         assert panel.draw_observed_error(provider, spots, 4) is None
+
+
+def test_observed_candidate_searches_past_frequency_only_hands(tree_configs, output_configs, qtbot, monkeypatch):
+    from preflop_advisor import trainer_panel
+
+    panel = TrainerPanel(dict, tree_configs, output_configs)
+    qtbot.addWidget(panel)
+    hands = ("AsKhQdJc", "AhKdQsJc")
+    incomplete = (StrategyResult("Fold", 0.5), StrategyResult("Call", 0.5))
+    complete = (StrategyResult("Fold", 0.5, 0), StrategyResult("Call", 0.5, 100))
+    provider = SimpleNamespace(
+        resolve=lambda _: object(),
+        has_node=lambda _: True,
+        legal_actions=lambda _: ("Fold", "Call"),
+        hands_at=lambda _: list(hands),
+        strategy=lambda _, hand: incomplete if hand == hands[0] else complete,
+    )
+    monkeypatch.setattr(trainer_panel, "deal", lambda *_: hands[0])
+    monkeypatch.setattr(trainer_panel, "hand_for_key", lambda key, _: key)
+    monkeypatch.setattr(panel, "asks", lambda *_: True)
+    monkeypatch.setattr(panel, "gradable", lambda results, _: results[0].ev is not None)
+    monkeypatch.setattr(type(panel.filter), "allows_hand", lambda *_: True)
+    monkeypatch.setattr(panel, "question_for", lambda _, spot, hand, results, actions: SimpleNamespace(hand=hand))
+    rejections = set()
+    question = panel.candidate(provider, Spot("SB", "SB", []), 4, rejections, True)
+    assert question.hand == hands[1]
+    assert rejections == {"economic grading unavailable"}
+
+
+def test_candidate_rejections_distinguish_integrity_and_filters(tree_configs, output_configs, qtbot, monkeypatch):
+    panel = TrainerPanel(dict, tree_configs, output_configs)
+    qtbot.addWidget(panel)
+    monkeypatch.setattr(type(panel.filter), "allows_hand", lambda *_: True)
+    monkeypatch.setattr(panel, "gradable", lambda *_: True)
+    reasons = set()
+    panel.note_candidate_rejection(reasons, "AsKhQdJc", (), (), "incomplete_frequency_distribution")
+    panel.note_candidate_rejection(reasons, "AsKhQdJc", (), (), None)
+    panel.note_candidate_rejection(reasons, "AsKhQdJc", (StrategyResult("Fold", 1, 0),), ("Fold",), None)
+    assert reasons == {"strategy unavailable", "no strategy rows", "strategy filter"}

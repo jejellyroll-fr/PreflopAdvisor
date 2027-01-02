@@ -491,8 +491,11 @@ class AnalyticsPanel(QWidget):
         ev_units = inspection.conditional_ev_units or "not supplied"
         ev_binding = inspection.conditional_ev_status or "not supplied"
         ev_digest_status = (
-            "not supplied" if inspection.ev_source_digest_verified is None
-            else "producer verified" if inspection.ev_source_digest_verified else "producer unverified"
+            "not supplied"
+            if inspection.ev_source_digest_verified is None
+            else "producer verified"
+            if inspection.ev_source_digest_verified
+            else "producer unverified"
         )
         eligibility = inspection.producer_eligibility
         if eligibility is None:
