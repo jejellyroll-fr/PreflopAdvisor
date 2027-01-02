@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QItemSelectionModel
+from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtWidgets import QDialog, QTextEdit
 
 from preflop_advisor.paired_reach import load_paired_reach, paired_policy_deltas, paired_policy_distance
@@ -145,6 +145,34 @@ def test_inspection_verifies_source_and_preserves_selection(tmp_path, qtbot, mon
     assert len(opened) == 1
     assert "Source changed" in dialog.status.text()
     assert dialog.selected_indices() == selected
+
+
+def test_keyboard_activation_verifies_sorted_paired_row(tmp_path, qtbot, monkeypatch):
+    source = tmp_path / "source.json"
+    source.write_bytes(GOLDEN.read_bytes())
+    dialog = PairedReachDialog(None)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.load(str(source))
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    assert dialog.proxy is not None and dialog.report is not None
+    dialog.search.setText("enforced")
+    dialog.table.sortByColumn(4, Qt.SortOrder.DescendingOrder)
+    index = dialog.proxy.index(0, 0)
+    expected = dialog.proxy.mapToSource(index).row()
+    dialog.table.setCurrentIndex(index)
+    dialog.table.setFocus()
+    opened = []
+    monkeypatch.setattr(QDialog, "exec", lambda window: opened.append(window.findChild(QTextEdit).toPlainText()))
+    qtbot.keyClick(dialog.table, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    assert opened == [paired_decision_detail(dialog.report, expected)]
+
+    source.write_text("changed", encoding="utf-8")
+    qtbot.keyClick(dialog.table, Qt.Key.Key_Enter)
+    qtbot.waitUntil(lambda: dialog.job is None, timeout=10000)
+    assert len(opened) == 1
+    assert "Source changed" in dialog.status.text()
 
 
 def test_paired_source_verification_tracks_symlinks_and_cancellation(tmp_path):
