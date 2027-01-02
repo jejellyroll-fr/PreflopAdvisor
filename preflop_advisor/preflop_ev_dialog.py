@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -146,6 +147,14 @@ class PreflopEVDialog(QDialog):
 
     def reject(self) -> None:
         self.done(QDialog.DialogCode.Rejected)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._page_job is not None:
+            # WA_DeleteOnClose must not destroy the child thread during read_page.
+            event.ignore()
+            self.reject()
+            return
+        super().closeEvent(event)
 
     def _render_page(self, start: int, rows: tuple[dict[str, Any], ...]) -> None:
         if self.report is None:
