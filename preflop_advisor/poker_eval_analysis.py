@@ -932,13 +932,18 @@ def _validate_context_dimensions(context: dict[str, Any], line: int) -> None:
         "legal_action_count",
     )
     for key in fields:
-        _integer(context.get(key), key, line, minimum=0)
+        _integer(context.get(key), key, line, minimum=0, maximum=(1 << 32) - 1)
     deck_count = context["deck_card_count"]
     seat_count = context["seat_count"]
-    if not 2 <= deck_count <= 64 or not 2 <= seat_count <= 10:
+    # Match pe_strategy_context_v1_is_complete and its action limit.
+    if context["game_id"] == 0:
+        raise AnalysisImportError("game_id must be nonzero", line)
+    if not 1 <= deck_count <= 64 or not 2 <= seat_count <= 8:
         raise AnalysisImportError("unsupported deck or seat count", line)
-    if context["acting_seat"] >= seat_count or context["legal_action_count"] < 1:
+    if context["acting_seat"] >= seat_count or not 1 <= context["legal_action_count"] <= 256:
         raise AnalysisImportError("acting seat or legal action count is invalid", line)
+    if context["board_card_count"] > 7:
+        raise AnalysisImportError("board card count exceeds the producer limit", line)
     if context["board_card_count"] > deck_count:
         raise AnalysisImportError("board card count exceeds the deck", line)
 

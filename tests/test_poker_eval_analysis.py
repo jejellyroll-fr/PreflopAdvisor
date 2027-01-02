@@ -654,6 +654,41 @@ def test_concrete_mask_must_match_card_count_and_not_overlap_board(tmp_path):
         inspect_analysis_jsonl(write_rows(tmp_path, [overlapping]))
 
 
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"game_id": 0}, "game_id"),
+        ({"game_id": 1 << 32}, "game_id"),
+        ({"variant_id": 1 << 32}, "variant_id"),
+        ({"deck_card_count": 0}, "deck or seat count"),
+        ({"deck_card_count": 65}, "deck or seat count"),
+        ({"seat_count": 9}, "deck or seat count"),
+        ({"acting_seat": 2}, "acting seat"),
+        ({"legal_action_count": 257}, "legal action count"),
+        ({"board_card_count": 8, "board_mask": "0x00000000000000ff"}, "producer limit"),
+    ],
+)
+def test_rejects_contexts_outside_native_domain_limits(tmp_path, changes, reason):
+    item = row(0, decision_context=context() | changes)
+    with pytest.raises(AnalysisImportError, match=reason):
+        inspect_analysis_jsonl(write_rows(tmp_path, [item]))
+
+
+def test_accepts_native_context_dimension_boundaries():
+    from preflop_advisor.poker_eval_analysis import _validate_context
+
+    largest = context() | {
+        "deck_card_count": 64,
+        "seat_count": 8,
+        "acting_seat": 7,
+        "board_card_count": 7,
+        "board_mask": "0x000000000000007f",
+        "legal_action_count": 256,
+    }
+    _validate_context(largest, 1)
+    _validate_context(context() | {"deck_card_count": 1}, 1)
+
+
 @pytest.mark.parametrize("descriptor", ["raise_to:0bb", "raise_to:2", "all_in_bet:2bb", "raise_to:2bb:reopens"])
 def test_rejects_malformed_or_ambiguous_action_sizes(tmp_path, descriptor):
     item = row(0)
