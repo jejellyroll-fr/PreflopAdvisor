@@ -204,10 +204,11 @@ practice, economic grading or tree navigation.
 Analytics → Inspect poker-eval analysis also accepts the
 `pe-preflop-action-ev/v1` JSONL output from `pe-preflop-solve --ev-output`.
 The reader validates the manifest, decision vectors and final row count while
-streaming at most 64 MiB, 100,000 rows and 1 MiB per line. The UI retains the
-first 100 decisions and shows action probabilities, estimated values in big
-blinds, standard errors and sample counts. The artifact SHA-256 identifies
-the inspected bytes.
+streaming at most 64 MiB, 100,000 rows and 1 MiB per line. The UI pages through
+validated decisions in groups of 100 and shows action probabilities, estimated
+values in big blinds, standard errors and sample counts. Pages read from a
+temporary snapshot, so replacing the source file does not change the displayed
+decisions. The artifact SHA-256 identifies the inspected bytes.
 
 The producer declares incomplete context identity and no trainer compatibility.
 These estimates cannot enable grading, reach aggregation or tree navigation.
@@ -222,3 +223,16 @@ with independent sampled and exact fixed-holding Omaha showdown equity. The
 exact enumeration is reproducible using the command in the linked fixture
 README. The sample has no verified decision identity or reach and cannot
 enable grading or navigation.
+
+For the byte-identical PLO4 sample, the diagnostic viewer and saved catalog
+also expose the fixed-holding comparison. The viewer shows the independent
+reference, producer estimate and comparison tolerance for each non-fold
+action. The reference uses the exact showdown counts documented in the
+fixture README and the sample's 50/50 response policy. The tolerance includes
+the producer's 4,096-board equity estimate and reported continuation error.
+Other report bytes receive no pilot evidence. This comparison does not
+establish complete context, verified reach, convergence or grading eligibility.
+
+The diagnostic action table also shows the fixed-holding reference beside each
+action, including the posted-blind fold value. The comparison label states the
+hero's exact showdown equity and the assumed half-fold, half-call shove response.
