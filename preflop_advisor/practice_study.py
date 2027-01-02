@@ -637,6 +637,10 @@ def _validate_baseline_order(progress: StudyProgress, expected: tuple[str, ...])
     answered = [row for row in progress.presentations if row.phase == "baseline" and row.answered_at is not None]
     if tuple(row.item_id for row in answered) != expected:
         raise ValueError("Baseline presentations differ from the seeded order")
+    _validate_baseline_chronology(progress, answered)
+
+
+def _validate_baseline_chronology(progress: StudyProgress, answered: list[StudyPresentation]) -> None:
     if answered:
         latest = max(datetime.fromisoformat(row.answered_at) for row in answered if row.answered_at is not None)
         if any(

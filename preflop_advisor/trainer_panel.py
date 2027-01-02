@@ -1210,6 +1210,11 @@ class TrainerPanel(QWidget):
         if any(arm.next_baseline_item_id() is not None for arm in arms):
             self.study_gate_message = "Complete the blind baseline in every arm before training."
             return True, None
+        return self._study_training_gate(progress, earlier, order)
+
+    def _study_training_gate(
+        self, progress: StudyProgress, earlier: list[StudyProgress], order: tuple[StudyPolicy, ...]
+    ) -> tuple[bool, str | None]:
         if progress.completed < progress.assignment.budget and any(
             arm.completed < arm.assignment.budget for arm in earlier
         ):
