@@ -13,7 +13,7 @@ from typing import Any
 
 from .history import canonical_hand_key
 from .pilot_validation import validate_pilot_data
-from .pilot_validation_contract import GAME_FIELDS, ITEM_FIELDS
+from .pilot_validation_contract import GAME_FIELDS, ITEM_FIELDS, SCENARIOS
 from .pilot_validation_metrics import timestamp
 from .practice_study import POLICIES, StudyAssignment
 from .simulation_catalog import kind_of_action
@@ -39,6 +39,7 @@ def build_pilot_export(
     )
     items = _index_items(output.get("items"))
     _check_splits(items, plan)
+    _check_scenario_assignment(items, plan)
     for item in items.values():
         _check_item(item, None, seats)
     if complete:
@@ -193,6 +194,7 @@ def _assignment(raw: dict[str, Any]) -> StudyAssignment:
             holdout_ids=tuple(raw["holdout_ids"]),
             assessment_delay_seconds=raw["assessment_delay_seconds"],
             baseline_required=raw["baseline_required"],
+            scenario_by_item=tuple((item, scenario) for item, scenario in raw.get("scenario_by_item", ())),
         )
     except (KeyError, TypeError) as error:
         raise ValueError("Invalid study assignment") from error
@@ -204,6 +206,12 @@ def _check_splits(items: dict[str, dict[str, Any]], plan: StudyAssignment) -> No
     for split, ids in (("practice", plan.practice_ids), ("holdout", plan.holdout_ids)):
         if any(item_id not in items or items[item_id].get("split") != split for item_id in ids):
             raise ValueError("Pilot item splits differ from the saved assignment")
+
+
+def _check_scenario_assignment(items: dict[str, dict[str, Any]], plan: StudyAssignment) -> None:
+    for item_id, scenario in plan.scenario_by_item:
+        if items[item_id].get("scenario_id") != scenario:
+            raise ValueError("Pilot scenario differs from the saved assignment")
 
 
 def _check_node_metadata(items: dict[str, dict[str, Any]], context: dict[str, Any]) -> None:
@@ -288,6 +296,20 @@ def _scenario_matches(scenario: Any, hero: str, line: Any, seats: list[str]) -> 
     if scenario == "BB_VS_BTN_OPEN":
         return _blind_scenario(hero, line, seats)
     return False
+
+
+def pilot_scenario_for_item(item_id: str, seats: list[str]) -> str | None:
+    """Classify an exact saved node by its ordered action prefix."""
+    if len(seats) != 6:
+        return None
+    try:
+        identity = json.loads(item_id)
+        for scenario in sorted(SCENARIOS):
+            if _scenario_matches(scenario, identity["hero"], identity["line"], seats):
+                return scenario
+    except (KeyError, TypeError, ValueError):
+        return None
+    return None
 
 
 def _valid_line(line: Any) -> bool:

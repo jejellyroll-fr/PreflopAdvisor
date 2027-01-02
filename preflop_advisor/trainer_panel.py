@@ -46,6 +46,7 @@ from .history_dialog import HistoryDialog
 from .observed_practice import ATTEMPT_LABELS, ERROR_LABELS, AttemptKind, ErrorKind, ObservedNode, observed_nodes
 from .outputframe import CHIPS_PER_BB, ActionTile, short_action_label
 from .paths import SOURCE_CSV, SOURCE_MKR, SOURCE_MONKER, names_simulation_file
+from .pilot_export import pilot_scenario_for_item
 from .practice_scoring import brier_loss
 from .practice_study import (
     POLICIES,
@@ -384,6 +385,12 @@ class TrainerPanel(QWidget):
         study_controls.addLayout(settings_row)
         self.study_baseline_check = QCheckBox("Record a blind baseline before training")
         study_controls.addWidget(self.study_baseline_check)
+        self.study_pilot_check = QCheckBox("Balance the three PLO4 pilot scenarios")
+        self.study_pilot_check.setToolTip("Requires a verified six-max PLO4 publication and a blind baseline.")
+        self.study_pilot_check.toggled.connect(
+            lambda checked: self.study_baseline_check.setChecked(True) if checked else None
+        )
+        study_controls.addWidget(self.study_pilot_check)
         self.start_study_button = QPushButton("Start / resume selected arm")
         self.start_study_button.clicked.connect(self.start_study)
         study_controls.addWidget(self.start_study_button)
@@ -1370,6 +1377,8 @@ class TrainerPanel(QWidget):
             context["source"] = self.study_generation.source if self.study_generation else None
             if getattr(self, "study_baseline_check", None) is not None and self.study_baseline_check.isChecked():
                 context["baseline_required"] = True
+            if getattr(self, "study_pilot_check", None) is not None and self.study_pilot_check.isChecked():
+                context["pilot_scenarios"] = True
         _apply_study_key_identity(context, recorded, logical, self.study_generation is not None)
         digest = hashlib.sha256(json.dumps(context, sort_keys=True).encode("utf-8")).hexdigest()
         version = "request-v1" if logical else "v1" if legacy else "v2"
@@ -1442,8 +1451,14 @@ class TrainerPanel(QWidget):
         spots = self.chosen_spots(list(metadata.seats))
         seed = self.study_seed.value()
         budget = self.study_budget.value()
+        pilot = self.study_pilot_check.isChecked()
+        if pilot and not self._pilot_study_available(generation, metadata.game):
+            self.study_status_label.setText(
+                "Pilot studies require a verified six-max PLO4 publication and a blind baseline."
+            )
+            return
         try:
-            unique = self.study_candidates(provider, spots, metadata.game, seed)
+            unique = self.study_candidates(provider, spots, metadata.game, seed, pilot=pilot)
         except PreflopAdvisorError as error:
             self.study_status_label.setText(f"Study unavailable: {error}")
             return
@@ -1555,8 +1570,17 @@ class TrainerPanel(QWidget):
             return
         self.next_hand()
 
+    def _pilot_study_available(self, generation: PinnedGeneration | None, game: str) -> bool:
+        return (
+            generation is not None
+            and generation.economic_eligible
+            and game.upper() in {"PLO", "PLO4"}
+            and len(self.seats) == 6
+            and self.study_baseline_check.isChecked()
+        )
+
     def study_candidates(
-        self, provider: StrategyProvider, spots: list[Spot], game: str, seed: int
+        self, provider: StrategyProvider, spots: list[Spot], game: str, seed: int, *, pilot: bool = False
     ) -> dict[str, StudyCandidate]:
         """Build a stable cohort without changing the trainer's regular random stream."""
         previous_rng = self.rng
@@ -1570,7 +1594,10 @@ class TrainerPanel(QWidget):
             if question.node is None:
                 continue
             item_id = self.study_item_id(question)
-            unique[item_id] = StudyCandidate(item_id, canonical_hand_key(question.hand))
+            scenario = pilot_scenario_for_item(item_id, self.seats) if pilot else None
+            if pilot and scenario is None:
+                continue
+            unique[item_id] = StudyCandidate(item_id, canonical_hand_key(question.hand), scenario)
 
         return unique
 
@@ -1630,12 +1657,15 @@ class TrainerPanel(QWidget):
         if self.history is None:
             return None
         try:
-            assignment = StudyAssignment.create(
-                tuple(candidates.values()),
-                seed=seed,
-                budget=budget,
-                baseline_required=self.study_baseline_check.isChecked(),
-            )
+            if self.study_pilot_check.isChecked():
+                assignment = StudyAssignment.create_pilot(tuple(candidates.values()), seed=seed, budget=budget)
+            else:
+                assignment = StudyAssignment.create(
+                    tuple(candidates.values()),
+                    seed=seed,
+                    budget=budget,
+                    baseline_required=self.study_baseline_check.isChecked(),
+                )
         except ValueError as error:
             self.study_status_label.setText(str(error))
             return None

@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from itertools import permutations
 from typing import Literal
 
+from .pilot_cohort import pilot_holdout_families, pilot_practice_pool, validate_pilot_splits
 from .practice_scoring import mix_total_variation
 from .study_presentations import StudyPhase, StudyPresentation, validate_presentations
 
@@ -34,6 +35,7 @@ class StudyCandidate:
 
     item_id: str
     family: str
+    scenario_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,7 @@ class StudyAssignment:
     holdout_ids: tuple[str, ...]
     assessment_delay_seconds: int
     baseline_required: bool = False
+    scenario_by_item: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         _validate_assignment(self)
@@ -118,6 +121,26 @@ class StudyAssignment:
             assessment_delay_seconds=int(assessment_delay.total_seconds()),
             baseline_required=baseline_required,
         )
+
+    @classmethod
+    def create_pilot(cls, candidates: tuple[StudyCandidate, ...], *, seed: int, budget: int) -> StudyAssignment:
+        """Create a blind, family-isolated assignment covering all pilot scenarios."""
+        _validated_families(candidates, budget, DEFAULT_HOLDOUT_SHARE, DEFAULT_DELAY)
+        if budget < 3:
+            raise ValueError("The pilot requires at least three training items per arm")
+        triples = tuple((item.item_id, item.family, item.scenario_id) for item in candidates)
+        held = pilot_holdout_families(triples, seed, DEFAULT_HOLDOUT_SHARE)
+        practice = tuple(sorted(item.item_id for item in candidates if item.family not in held))
+        holdout = tuple(sorted(item.item_id for item in candidates if item.family in held))
+        scenarios = tuple(
+            sorted((item.item_id, item.scenario_id) for item in candidates if item.scenario_id is not None)
+        )
+        return cls(seed, budget, practice, holdout, int(DEFAULT_DELAY.total_seconds()), True, scenarios)
+
+    def practice_pool(self, attempt: int) -> tuple[str, ...]:
+        if not self.scenario_by_item:
+            return self.practice_ids
+        return pilot_practice_pool(self.scenario_by_item, self.practice_ids, self.seed, attempt)
 
 
 @dataclass
@@ -197,7 +220,11 @@ class StudyProgress:
 
     def selection_reason(self, item_id: str) -> str:
         prior = tuple(loss for selected, loss in zip(self.presented_ids, self.losses_bb) if selected == item_id)
-        return study_selection_reason(self.policy, prior)
+        reason = study_selection_reason(self.policy, prior)
+        if self.assignment.scenario_by_item:
+            scenario = dict(self.assignment.scenario_by_item)[item_id]
+            return f"{reason} Scenario rotation · {scenario}."
+        return reason
 
     def presentation(self, presentation_id: str) -> StudyPresentation:
         for row in reversed(self.presentations):
@@ -343,6 +370,7 @@ class StudyProgress:
                     "holdout_ids": list(self.assignment.holdout_ids),
                     "assessment_delay_seconds": self.assignment.assessment_delay_seconds,
                     "baseline_required": self.assignment.baseline_required,
+                    "scenario_by_item": self.assignment.scenario_by_item,
                 },
                 "policy": self.policy,
                 "scheduled_ids": list(self.scheduled_ids),
@@ -433,6 +461,10 @@ def _validate_assignment(assignment: StudyAssignment) -> None:
     _validate_assignment_id_types(assignment)
     _validate_assignment_id_sets(assignment)
     _validate_assignment_limits(assignment)
+    if assignment.scenario_by_item:
+        validate_pilot_splits(assignment.scenario_by_item, assignment.practice_ids, assignment.holdout_ids)
+        if not assignment.baseline_required or assignment.budget < 3:
+            raise ValueError("Pilot assignments require a blind baseline and at least three training items")
 
 
 def _validate_assignment_id_types(assignment: StudyAssignment) -> None:
@@ -511,6 +543,8 @@ def study_selection_reason(policy: StudyPolicy, prior_losses: tuple[float, ...] 
 def _initial_schedule(assignment: StudyAssignment, policy: StudyPolicy) -> tuple[str, ...]:
     if policy == "adaptive":
         return ()
+    if assignment.scenario_by_item:
+        return _pilot_schedule(assignment, policy)
     if policy == "fixed":
         pool = list(assignment.practice_ids)
         offset = random.Random(assignment.seed).randrange(len(pool))  # nosec B311
@@ -520,13 +554,25 @@ def _initial_schedule(assignment: StudyAssignment, policy: StudyPolicy) -> tuple
     return tuple(source.choice(assignment.practice_ids) for _ in range(assignment.budget))
 
 
+def _pilot_schedule(assignment: StudyAssignment, policy: StudyPolicy) -> tuple[str, ...]:
+    source = random.Random(assignment.seed)  # nosec B311
+    schedule = []
+    for attempt in range(assignment.budget):
+        pool = assignment.practice_pool(attempt)
+        if policy == "fixed":
+            offset = assignment.seed % len(pool)
+            schedule.append(pool[(offset + attempt // 3) % len(pool)])
+        else:
+            schedule.append(source.choice(pool))
+    return tuple(schedule)
+
+
 def _adaptive_draw(assignment: StudyAssignment, attempt: int, counts: dict[str, int], losses: dict[str, float]) -> str:
-    weights = [
-        ADAPTIVE_EXPLORATION_WEIGHT + losses[item_id] / max(1, counts[item_id]) for item_id in assignment.practice_ids
-    ]
+    pool = assignment.practice_pool(attempt)
+    weights = [ADAPTIVE_EXPLORATION_WEIGHT + losses[item_id] / max(1, counts[item_id]) for item_id in pool]
     # B311 is suppressed: deterministic seeded choices support reproducible studies.
     return random.Random(assignment.seed + attempt).choices(  # nosec B311
-        assignment.practice_ids, weights=weights, k=1
+        pool, weights=weights, k=1
     )[0]
 
 
@@ -576,6 +622,7 @@ def _parse_study_progress(raw: object) -> StudyProgress:
         holdout_ids=tuple(source["holdout_ids"]),
         assessment_delay_seconds=int(source["assessment_delay_seconds"]),
         baseline_required=source.get("baseline_required", False),
+        scenario_by_item=tuple(tuple(pair) for pair in source.get("scenario_by_item", ())),
     )
     return StudyProgress(
         assignment=assignment,
