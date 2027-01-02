@@ -1379,20 +1379,27 @@ class TrainerPanel(QWidget):
         """Check the original key and all saved arms before accepting a new location."""
         if self.history is None or self.study_generation is None:
             return False
+        recorded = self._recorded_study_context(key, seed, budget)
         current = study_generation_context(self.study_generation, self.identity_status)
+        return (
+            recorded is not None
+            and same_study_publication(recorded, current)
+            and (self.study_context_key(seed, budget, recorded=recorded) == key)
+        )
+
+    def _recorded_study_context(self, key: str, seed: int, budget: int) -> StudyGenerationContext | None:
+        if self.history is None:
+            return None
         contexts = []
         for policy in POLICIES:
             progress = self.history.load_study(f"{key}:{policy}")
             if progress is not None:
                 if progress.assignment.seed != seed or progress.assignment.budget != budget:
-                    return False
+                    return None
                 contexts.append(progress.generation_context)
         if not contexts or contexts[0] is None or any(context != contexts[0] for context in contexts):
-            return False
-        recorded = contexts[0]
-        return (
-            same_study_publication(recorded, current) and self.study_context_key(seed, budget, recorded=recorded) == key
-        )
+            return None
+        return contexts[0]
 
     def prepare_study_context(self) -> None:
         """Clear the previous question and review provenance before changing tree context."""
