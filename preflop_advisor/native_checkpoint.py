@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from . import file_identity
-from .file_identity import read_is_current
+from .file_identity import read_is_current, read_version
 
 MAGIC = b"PECHKPT2"
 FOOTER = b"PEENDV2!"
@@ -111,7 +111,8 @@ def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool]
     location = Path(path).resolve()
     digest = hashlib.sha256()
     path_before = location.stat()
-    version_before = file_identity.file_version(location) if file_identity.WINDOWS else None
+    location_version = file_identity.file_version(location) if file_identity.WINDOWS else None
+    version_before = read_version(location)
     with location.open("rb") as source:
         before = os.fstat(source.fileno())
         if not HEADER.size + 16 <= before.st_size <= MAX_CHECKPOINT_BYTES:
@@ -125,9 +126,9 @@ def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool]
         after = os.fstat(source.fileno())
     if cancelled is not None and cancelled():
         raise InterruptedError("checkpoint inspection cancelled")
-    if not read_is_current(location, path_before, before, after, digest.hexdigest(), cancelled):
+    if not read_is_current(location, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before):
         raise ValueError("Checkpoint changed during inspection")
-    if version_before is not None and file_identity.file_version(location) != version_before:
+    if location_version is not None and file_identity.file_version(location) != location_version:
         raise ValueError("Checkpoint changed during inspection")
     return CheckpointInspection(
         location,
@@ -140,5 +141,5 @@ def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool]
         tree,
         weighted,
         _version(path_before),
-        version_before[4] if version_before is not None and version_before[4] != -1 else None,
+        location_version[4] if location_version is not None else None,
     )

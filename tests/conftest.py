@@ -23,6 +23,15 @@ REFERENCE_HAND = "AhKs4h3s"
 REFERENCE_HAND_MONKER = "(3K)(4A)"
 
 
+@pytest.fixture(autouse=True)
+def simulated_windows_file_handles(monkeypatch):
+    """Use regular handles when tests simulate Windows metadata on other hosts."""
+    if os.name != "nt":
+        from preflop_advisor import file_identity
+
+        monkeypatch.setattr(file_identity, "_open_windows_locked", lambda path: path.open("rb"))
+
+
 @pytest.fixture
 def raw_config():
     """The package config.ini, reloaded for every test.

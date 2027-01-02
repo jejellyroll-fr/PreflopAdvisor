@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import importlib
 import os
+import time
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 WINDOWS = os.name == "nt"
 FileVersion = tuple[int, int, int, int, int]
@@ -82,6 +84,32 @@ def stat_version(stat: os.stat_result) -> FileVersion:
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
+def read_version(path: Path) -> FileVersion | None:
+    """Capture a settled Windows version before reading the file."""
+    if not WINDOWS:
+        return None
+    version = file_version(path)
+    if version[4] <= 0 or time.time_ns() - max(version[3:]) < 3_000_000_000:
+        return None
+    return version
+
+
+def _open_windows_locked(path: Path) -> BinaryIO:
+    """Open a Windows file while denying writes and deletion until close."""
+    kernel = _windows_file_api()
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0x1, None, 3, 0x80, None)
+    if handle == ctypes.c_void_p(-1).value:
+        error = vars(ctypes)["get_last_error"]()
+        raise PermissionError(f"Cannot lock file for verification (Windows error {error}): {path}")
+    try:
+        msvcrt = importlib.import_module("msvcrt")
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except BaseException:
+        kernel.CloseHandle(handle)
+        raise
+    return os.fdopen(fd, "rb")
+
+
 def read_is_current(
     path: Path,
     path_before: os.stat_result,
@@ -89,22 +117,35 @@ def read_is_current(
     descriptor_after: os.stat_result,
     digest: str,
     cancelled: Callable[[], bool] | None = None,
+    *,
+    version_before: FileVersion | None = None,
 ) -> bool:
-    """Check both observations and verify bytes if Windows stat APIs disagree.
+    """Check both observations and verify bytes when Windows versions are uncertain.
 
-    The path and handle APIs can expose different file identifiers or timestamps.
-    Compare each API with itself, then independently hash the path if their
-    results disagree. Never accept a path replacement or changed bytes.
+    Compare each stat API with itself. On Windows, hold a read-only sharing
+    lock while checking a settled version or hashing the current bytes.
     """
     path_after = path.stat()
     if stat_version(path_before) != stat_version(path_after):
         return False
     if stat_version(descriptor_before) != stat_version(descriptor_after):
         return False
-    if stat_version(descriptor_after) == stat_version(path_after):
-        return True
-    if not WINDOWS or descriptor_after.st_size != path_after.st_size:
+    if not WINDOWS:
+        return stat_version(descriptor_after) == stat_version(path_after)
+    if descriptor_after.st_size != path_after.st_size:
         return False
+    # A settled ChangeTime captured before the original read avoids a second
+    # scan. Check the descriptor identity through the same stat API as well.
+    if version_before is not None and version_before[4] > 0:
+        with _open_windows_locked(path) as current:
+            if (
+                stat_version(os.fstat(current.fileno())) == stat_version(descriptor_after)
+                and file_version(path) == version_before
+                and stat_version(path.stat()) == stat_version(path_after)
+            ):
+                return True
+    # Unknown ChangeTime cannot establish stability. Deny writers and deletion
+    # for the entire fallback scan, including the final path check.
     return _path_digest_matches(path, path_after, digest, cancelled)
 
 
@@ -114,7 +155,7 @@ def _path_digest_matches(
     """Verify bytes when Windows path and descriptor identities differ."""
     actual = hashlib.sha256()
     remaining = path_after.st_size
-    with path.open("rb") as source:
+    with _open_windows_locked(path) as source:
         while True:
             if cancelled is not None and cancelled():
                 raise InterruptedError("File verification cancelled")
@@ -125,4 +166,4 @@ def _path_digest_matches(
             if remaining < 0:
                 return False
             actual.update(chunk)
-    return remaining == 0 and actual.hexdigest() == digest and stat_version(path.stat()) == stat_version(path_after)
+        return remaining == 0 and actual.hexdigest() == digest and stat_version(path.stat()) == stat_version(path_after)
