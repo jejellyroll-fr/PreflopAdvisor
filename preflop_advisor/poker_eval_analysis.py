@@ -814,9 +814,9 @@ def _parse_weight(item: dict[str, Any], line: int) -> tuple[str, str, str, bool,
     weight_kind = item.get("weight_kind")
     semantics = item.get("weight_semantics_status")
     context_status = item.get("context_identity_status")
-    if weight_kind not in _WEIGHT_KINDS:
+    if not isinstance(weight_kind, str) or weight_kind not in _WEIGHT_KINDS:
         raise AnalysisImportError("unknown reach-weight semantics", line)
-    if semantics not in _WEIGHT_SEMANTICS:
+    if not isinstance(semantics, str) or semantics not in _WEIGHT_SEMANTICS:
         raise AnalysisImportError("unknown reach-weight verification status", line)
     verified = context_status == "component_artifacts_verified"
     if context_status not in ("component_artifacts_verified", "complete_references_unverified"):
