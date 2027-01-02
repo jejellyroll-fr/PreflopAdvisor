@@ -1,0 +1,22 @@
+# Native PLO4 river reference
+
+`uniform.json` is the unmodified output of `pe-plo4-certify` built from
+[poker-eval 3308dc51](https://github.com/jejellyroll-fr/poker-eval/tree/3308dc51534995a8871fd6b9754f02facedce7f8).
+Reproduce it with
+
+```sh
+pe-plo4-certify --board 2c7dThJsQc --pot 10 --invested 5 \
+  --stack 5 --bet-size 5 --big-blind 2 --combos 2 --strategy uniform
+```
+
+The native sampler selects `2dJh2s8s` and `Ac6d9h3s` for both ranges.
+Only the two ordered deals with distinct holdings are legal. The test
+reproduces the sampler, evaluates Omaha hands independently using exactly two
+hole cards and three board cards, and computes the fixed-policy value and both
+information-set best responses for the one-size betting tree. It compares
+those values and NashConv to the native certificate.
+
+Set `POKER_EVAL_PLO4_CERTIFY` to the trusted native executable to also check
+regeneration. This is a fixed uniform policy on a two-combo game. It does not
+establish a production solve, a strategy-analysis row binding, or Trainer
+grading eligibility.
