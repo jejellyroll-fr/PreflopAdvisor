@@ -79,7 +79,7 @@ from .preflop_ev_dialog import PreflopEVDialog
 from .reach_report_dialog import ReachReportDialog
 from .reference_export_dialog import ReferenceExportDialog
 from .sampler import VIABLE_GAP_BB, TrackRecord
-from .strategy_generation import verified_publication_identity
+from .strategy_generation import PinnedGeneration, verified_publication_identity
 from .trainer import Spot
 
 logger = logging.getLogger(__name__)
@@ -138,8 +138,10 @@ class AnalyticsPanel(QWidget):
     #: The decisions to drill, by their nodes, and where they came from -- the trainer's two
     #: ways of being asked, as the Explorer and the review screen ask it.
     trainRequested = Signal(list, str)
+    trainPublicationRequested = Signal(list, str)
     #: One decision to show in the Explorer, so the dashboard can hand off what it found.
     openRequested = Signal(object)
+    openPublicationRequested = Signal(object, object)
 
     def __init__(
         self,
@@ -168,6 +170,8 @@ class AnalyticsPanel(QWidget):
         self._analysis_dialog: QDialog | None = None
         self.explorer: NodeExplorer | None = None
         self.survey: Survey | None = None
+        self._survey_tree: dict[str, Any] | None = None
+        self._pending_survey_tree: dict[str, Any] | None = None
         self._history_context_filters: HistoryFilter | None = None
         #: Which simulation the survey is of, so opening the tab again does not re-read a
         #: tree that has not changed underneath it.
@@ -898,6 +902,7 @@ class AnalyticsPanel(QWidget):
             identity_status="verified",
         )
         self._survey_request_id += 1
+        self._pending_survey_tree = None
         request_id = self._survey_request_id
         self._survey_folder = str(tree.get("folder", ""))
         if self._survey_progress is not None:
@@ -931,6 +936,8 @@ class AnalyticsPanel(QWidget):
         """Use only the publication selected by the survey worker for history."""
         if request_id != self._survey_request_id or self._history_context_filters is None:
             return
+        if isinstance(tree.get("_pinned_generation"), PinnedGeneration):
+            self._pending_survey_tree = tree
         if verified_publication_identity(tree):
             self._history_context_filters = replace(
                 self._history_context_filters,
@@ -979,6 +986,7 @@ class AnalyticsPanel(QWidget):
             self.survey_tree()
             return
         self.survey = survey.with_record(TrackRecord.of(self.history, "node", self.active_context_filters()))
+        self._survey_tree = self._pending_survey_tree
         self.explorer = None  # The worker-owned provider must never be read from the GUI thread.
         self._surveyed = self._survey_folder
         self.survey_button.setEnabled(True)
@@ -1030,6 +1038,8 @@ class AnalyticsPanel(QWidget):
         self.heading.setText(message)
         self.explorer = None
         self.survey = None
+        self._survey_tree = None
+        self._pending_survey_tree = None
         self._surveyed = None
         self.overview.setText("")
         self.problems.setText("")
@@ -1208,13 +1218,20 @@ class AnalyticsPanel(QWidget):
         """Ask the window to drill the selected decisions, one after another."""
         spots: list[Spot] = [reading.spot for reading in self.selected()]
         if spots:
-            self.trainRequested.emit(spots, "")
+            generation = self._survey_tree.get("_pinned_generation") if self._survey_tree else None
+            if isinstance(generation, PinnedGeneration):
+                self.trainPublicationRequested.emit(spots, generation.identity)
+            else:
+                self.trainRequested.emit(spots, "")
 
     def open_selected(self) -> None:
         """Ask the window to walk the one selected decision."""
         chosen = self.selected()
         if len(chosen) == 1:
-            self.openRequested.emit(chosen[0].node)
+            if self._survey_tree is not None:
+                self.openPublicationRequested.emit(chosen[0].node, self._survey_tree)
+            else:
+                self.openRequested.emit(chosen[0].node)
 
     # ------------------------------------------------------------------
     # The training record
