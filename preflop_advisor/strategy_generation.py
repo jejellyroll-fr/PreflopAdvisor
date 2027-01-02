@@ -23,6 +23,7 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from . import file_identity
 from .errors import PreflopAdvisorError
 from .monker_distribution import (
     DistributionError,
@@ -136,7 +137,9 @@ class PinnedGeneration:
     def _matches_file(self, path: Path, digest: str | None, version: tuple[int, int, int, int, int]) -> bool:
         name = path.name
         previous = self.file_versions.get(name)
-        if previous is not None:
+        # Windows ctime can be the creation time. A same-size rewrite with
+        # restored mtime can therefore preserve every field in the stat tuple.
+        if previous is not None and not file_identity.WINDOWS:
             return previous == version
         stable = _version_is_stable(version)
         if _sha256(path) != digest or _file_version(path) != version:

@@ -580,6 +580,29 @@ def test_cancelled_distribution_verification_is_never_cached(tmp_path, monkeypat
     assert not strategy_generation._VALIDATED_DISTRIBUTIONS
 
 
+@pytest.mark.parametrize("filename", ["0.rng", "generation.json"])
+def test_windows_rechecks_published_bytes_when_stat_is_unchanged(tmp_path, monkeypatch, filename):
+    from preflop_advisor import file_identity
+
+    source = setup_source(tmp_path)
+    repository = tmp_path / "published"
+    publish(source, repository, declaration(source))
+    generation = pin_current_generation(repository)
+    target = generation.directory / filename
+    version = strategy_generation._file_version(target)
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    monkeypatch.setattr(strategy_generation, "_version_is_stable", lambda _: True)
+    original_version = strategy_generation._file_version
+    monkeypatch.setattr(
+        strategy_generation, "_file_version", lambda path: version if path == target else original_version(path)
+    )
+    assert generation.check_node(["0.rng", "2.rng"])
+    assert generation.check_node(["0.rng", "2.rng"])
+    contents = target.read_bytes()
+    target.write_bytes(bytes([contents[0] ^ 1]) + contents[1:])
+    assert not generation.check_node(["0.rng", "2.rng"])
+
+
 def test_sql_validation_can_be_interrupted():
     import sqlite3
 

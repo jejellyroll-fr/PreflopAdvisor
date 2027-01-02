@@ -33,6 +33,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Protocol
 
+from . import file_identity
 from .errors import RangeFilesChanging
 from .hand_convert_helper import normalize_monker_hand
 from .path_identity import canonical_resource_path
@@ -849,10 +850,10 @@ class TreeStore:
             version = _cache_file_version(path)
             if version != self._published_cache_version:
                 raise sqlite3.DatabaseError("Published cache changed after verification")
-            if not self._published_cache_stable:
+            if not self._published_cache_stable or file_identity.WINDOWS:
                 # Coarse timestamps can conceal an in-place, same-size write.
-                # Verify until the timestamp window has passed, including one
-                # final digest check before trusting the settled version.
+                # Windows ctime can be creation time, so stat alone cannot
+                # establish that the bytes remain unchanged there.
                 if _cache_content_digest(path) != self._published_cache_digest or _cache_file_version(path) != version:
                     raise sqlite3.DatabaseError("Published cache changed after verification")
                 self._published_cache_stable = _version_is_stable(version)
