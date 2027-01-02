@@ -2774,9 +2774,35 @@ def test_analytics_history_uses_the_worker_pinned_publication(qtbot, main_window
     tree = {"folder": str(repository), "plrs": 2, "game": "PLO", "bb": 100, "ante": 0}
     panel = main_window.analytics
     panel.tree_source = lambda: tree
+    main_window.history.record(
+        TrainingAnswer(
+            hero="SB",
+            line=[],
+            hand=REFERENCE_HAND,
+            chosen="Fold",
+            best="RaisePot",
+            ev_loss=0.4,
+            verdict="Mistake",
+            simulation=str(repository),
+            simulation_id=str(repository),
+            game="PLO",
+            stack_bb=100,
+            table_size=2,
+            ante_bb=0,
+            strategy_revision=generation.identity,
+            economic_context_id=generation.context_id,
+            identity_status="verified",
+        )
+    )
     panel.survey_tree()
+    # The tab can refresh before the worker's pinned signal is delivered.
+    panel.refresh_performance()
+    assert panel.training_record.snapshot.hands == 0
     qtbot.waitUntil(lambda: panel.active_context_filters().strategy_revision == generation.identity, timeout=10000)
     assert panel.active_context_filters().economic_context_id == generation.context_id
+    assert panel.training_record.snapshot.hands == 1
+    assert panel.breakdown_table.rowCount() == 1
+    assert panel.trend_table.rowCount() == 1
     qtbot.waitUntil(lambda: panel._survey_job is not None and not panel._survey_job.isRunning(), timeout=10000)
 
 
