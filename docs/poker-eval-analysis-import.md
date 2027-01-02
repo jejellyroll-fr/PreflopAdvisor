@@ -201,10 +201,11 @@ practice, economic grading or tree navigation.
 Analytics → Inspect poker-eval analysis also accepts the
 `pe-preflop-action-ev/v1` JSONL output from `pe-preflop-solve --ev-output`.
 The reader validates the manifest, decision vectors and final row count while
-streaming at most 64 MiB, 100,000 rows and 1 MiB per line. The UI retains the
-first 100 decisions and shows action probabilities, estimated values in big
-blinds, standard errors and sample counts. The artifact SHA-256 identifies
-the inspected bytes.
+streaming at most 64 MiB, 100,000 rows and 1 MiB per line. The UI pages through
+validated decisions in groups of 100 and shows action probabilities, estimated
+values in big blinds, standard errors and sample counts. Pages read from a
+temporary snapshot, so replacing the source file does not change the displayed
+decisions. The artifact SHA-256 identifies the inspected bytes.
 
 The producer declares incomplete context identity and no trainer compatibility.
 These estimates cannot enable grading, reach aggregation or tree navigation.

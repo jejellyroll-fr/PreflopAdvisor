@@ -33,6 +33,12 @@ The scope-complete flag covers the solver's visited infosets, not all PLO4 hands
 Set `POKER_EVAL_PREFLOP_SOLVE` to the built executable at the pinned revision
 to run the optional byte-for-byte regeneration test.
 
+For compatibility checks against another build, set
+`POKER_EVAL_COMPAT_PREFLOP_SOLVE` to its executable. The same byte comparison
+runs for the fixed-holding and board-query fixtures. The CPU reference build
+at poker-eval `6fab91d77d10ce24851cacc0efa8d2af98551376` reproduced both
+fixtures. This verifies these outputs, without establishing policy certification.
+
 ## Reproduce the native export
 
 With Git, CMake, Ninja, a C compiler and the Advisor test environment installed,

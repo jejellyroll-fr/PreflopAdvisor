@@ -2,17 +2,55 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
+from typing import Any
 
-from .preflop_ev_diagnostics import PreflopEVDiagnostics
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .preflop_ev_diagnostics import PREVIEW_ROWS, PreflopEVDiagnostics
 from .preflop_ev_pilot import EQUITY, preflop_pilot_evidence
+
+
+class _PreflopPageJob(QThread):
+    loaded = Signal(int, object)
+    failed = Signal(str)
+
+    def __init__(self, report: PreflopEVDiagnostics, start: int, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.report = report
+        self.start_ordinal = start
+
+    def run(self) -> None:
+        try:
+            if self.isInterruptionRequested():
+                return
+            rows = self.report.read_page(self.start_ordinal)
+            if not self.isInterruptionRequested():
+                self.loaded.emit(self.start_ordinal, rows)
+        except (OSError, ValueError) as error:
+            self.failed.emit(str(error))
 
 
 class PreflopEVDialog(QDialog):
     def __init__(self, report: PreflopEVDiagnostics, parent: QWidget) -> None:
         super().__init__(parent)
-        self.report = report
+        self.report: PreflopEVDiagnostics | None = report
+        self._page_job: _PreflopPageJob | None = None
+        self._pending_result: int | None = None
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.pilot = preflop_pilot_evidence(report)
+        self.page_start = 0
+        self.page_rows: tuple[dict[str, Any], ...] = ()
         self.setWindowTitle("Poker-eval preflop EV diagnostics")
         self.resize(960, 600)
         layout = QVBoxLayout(self)
@@ -30,28 +68,21 @@ class PreflopEVDialog(QDialog):
         )
         heading.setWordWrap(True)
         layout.addWidget(heading)
-        layout.addWidget(QLabel(f"Showing {len(report.preview)} of {report.row_count} decisions"))
-        self.decisions = QTableWidget(len(report.preview), 8, self)
+        paging = QHBoxLayout()
+        self.previous = QPushButton("Previous")
+        self.next = QPushButton("Next")
+        self.page_label = QLabel()
+        paging.addWidget(self.previous)
+        paging.addWidget(self.page_label)
+        paging.addWidget(self.next)
+        layout.addLayout(paging)
+        self.decisions = QTableWidget(0, 8, self)
         self.decisions.setHorizontalHeaderLabels(
             ("Hand", "Actor", "Board", "Infoset", "EV status", "Pot (bb)", "To call (bb)", "Tree node")
         )
         self.decisions.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.decisions.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.decisions.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        for index, row in enumerate(report.preview):
-            values = (
-                row["hand"],
-                str(row["actor"]),
-                row.get("board") or "Preflop",
-                row["infoset_key"],
-                row["status"],
-                f"{row['pot_bb']:.6g}",
-                f"{row['to_call_bb']:.6g}",
-                "Generated" if row["tree_node_index"] == -1 else str(row["tree_node_index"]),
-            )
-            for column, value in enumerate(values):
-                self.decisions.setItem(index, column, QTableWidgetItem(str(value)))
-        self.decisions.resizeColumnsToContents()
         layout.addWidget(self.decisions)
         headers = ["Action", "Probability", "EV (bb)", "Standard error (bb)"]
         if self.pilot:
@@ -64,14 +95,91 @@ class PreflopEVDialog(QDialog):
         self.pilot_label.setWordWrap(True)
         layout.addWidget(self.pilot_label)
         self.decisions.currentCellChanged.connect(self.show_actions)
-        if report.preview:
-            self.decisions.setCurrentCell(0, 0)
+        self.previous.clicked.connect(lambda: self.load_page(max(0, self.page_start - PREVIEW_ROWS)))
+        self.next.clicked.connect(lambda: self.load_page(self.page_start + PREVIEW_ROWS))
+        self._render_page(0, report.preview)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def load_page(self, start: int) -> None:
+        if self.report is None or self._page_job is not None or not 0 <= start < self.report.row_count:
+            return
+        self.previous.setEnabled(False)
+        self.next.setEnabled(False)
+        self.page_label.setText("Loading decisions…")
+        job = _PreflopPageJob(self.report, start, self)
+        self._page_job = job
+        job.loaded.connect(self._page_loaded)
+        job.failed.connect(self._page_failed)
+        job.finished.connect(self._page_finished)
+        job.start()
+
+    def _page_loaded(self, start: int, rows: tuple[dict[str, Any], ...]) -> None:
+        if self._pending_result is None:
+            self._render_page(start, rows)
+
+    def _page_failed(self, message: str) -> None:
+        if self._pending_result is None:
+            self.page_label.setText(f"Page unavailable: {message}")
+
+    def _page_finished(self) -> None:
+        job, self._page_job = self._page_job, None
+        if job is not None:
+            job.deleteLater()
+        if self._pending_result is not None:
+            result, self._pending_result = self._pending_result, None
+            self.done(result)
+        elif self.report is not None:
+            self.previous.setEnabled(self.page_start > 0)
+            self.next.setEnabled(self.page_start + len(self.page_rows) < self.report.row_count)
+
+    def done(self, result: int) -> None:
+        if self._page_job is not None:
+            self._pending_result = result
+            self._page_job.requestInterruption()
+            self.hide()
+            return
+        self.report = None
+        self.page_rows = ()
+        super().done(result)
+
+    def reject(self) -> None:
+        self.done(QDialog.DialogCode.Rejected)
+
+    def _render_page(self, start: int, rows: tuple[dict[str, Any], ...]) -> None:
+        if self.report is None:
+            return
+        self.page_rows = rows
+        self.page_start = start
+        self.previous.setEnabled(start > 0)
+        self.next.setEnabled(start + len(self.page_rows) < self.report.row_count)
+        self.page_label.setText(
+            f"Decisions {start + 1 if self.page_rows else 0}–{start + len(self.page_rows)} of {self.report.row_count}"
+        )
+        self.decisions.blockSignals(True)
+        try:
+            self.decisions.clearContents()
+            self.decisions.setRowCount(len(self.page_rows))
+            for index, row in enumerate(self.page_rows):
+                values = (
+                    row["hand"], str(row["actor"]), row.get("board") or "Preflop", row["infoset_key"],
+                    row["status"], f"{row['pot_bb']:.6g}", f"{row['to_call_bb']:.6g}",
+                    "Generated" if row["tree_node_index"] == -1 else str(row["tree_node_index"]),
+                )
+                for column, value in enumerate(values):
+                    self.decisions.setItem(index, column, QTableWidgetItem(str(value)))
+            self.decisions.resizeColumnsToContents()
+        finally:
+            self.decisions.blockSignals(False)
+        if self.page_rows:
+            self.decisions.setCurrentCell(0, 0)
+            self.show_actions(0, 0, -1, -1)
+        else:
+            self.action_table.setRowCount(0)
+
     def show_actions(self, row: int, _column: int, _old_row: int, _old_column: int) -> None:
-        if not 0 <= row < len(self.report.preview):
+        if self.report is None or not 0 <= row < len(self.page_rows):
             self.action_table.setRowCount(0)
             return
         if self.pilot:
@@ -83,7 +191,7 @@ class PreflopEVDialog(QDialog):
                 f"Actor 0 AsAhKdQd {EQUITY:.4%} · Actor 1 QcQhJsJh {1 - EQUITY:.4%}\n"
                 "Diagnostic reference assumes a half-fold, half-call response to the shove. Grading remains unavailable."
             )
-        actions = self.report.preview[row]["actions"]
+        actions = self.page_rows[row]["actions"]
         self.action_table.setRowCount(len(actions))
         for index, action in enumerate(actions):
             ev, error = action.get("ev_bb"), action.get("standard_error_bb")

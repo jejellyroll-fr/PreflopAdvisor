@@ -95,6 +95,103 @@ def test_unavailable_ev_and_cancellation_remain_explicit(tmp_path):
         inspect_preflop_ev(FIXTURE, cancelled=lambda: True)
 
 
+def test_paged_decisions_use_the_validated_snapshot(tmp_path, qtbot):
+    from preflop_advisor.preflop_ev_diagnostics import PREVIEW_ROWS
+    from preflop_advisor.preflop_ev_dialog import PreflopEVDialog
+
+    original = records()
+    count = PREVIEW_ROWS + 3
+    decisions = [dict(original[1], infoset_key=f"0x{i:016x}", hand=f"hand-{i}") for i in range(count)]
+    decisions[PREVIEW_ROWS] = dict(
+        decisions[PREVIEW_ROWS], actions=[dict(action, ev_bb=123.0) for action in original[1]["actions"]]
+    )
+    manifest = dict(original[0], solver_infosets=count, report_row_limit=0)
+    summary = dict(original[-1], emitted_rows=count, scope_complete=True)
+    path = write_records(tmp_path / "report.jsonl", [manifest, *decisions, summary])
+    report = inspect_preflop_ev(path)
+    path.write_text("replaced", encoding="utf-8")
+    assert len(report.preview) == PREVIEW_ROWS
+    assert report.read_page(PREVIEW_ROWS, 2)[0]["hand"] == f"hand-{PREVIEW_ROWS}"
+    assert report.read_page(count) == ()
+    for start, limit in ((-1, 1), (count + 1, 1), (0, 0), (0, PREVIEW_ROWS + 1)):
+        with pytest.raises(ValueError):
+            report.read_page(start, limit)
+
+    dialog = PreflopEVDialog(report, None)
+    qtbot.addWidget(dialog)
+    assert not dialog.previous.isEnabled() and dialog.next.isEnabled()
+    dialog.next.click()
+    qtbot.waitUntil(lambda: dialog.page_start == PREVIEW_ROWS and dialog._page_job is None)
+    assert dialog.decisions.rowCount() == 3
+    assert dialog.decisions.item(0, 0).text() == f"hand-{PREVIEW_ROWS}"
+    assert dialog.action_table.rowCount() == len(decisions[PREVIEW_ROWS]["actions"])
+    assert dialog.action_table.item(0, 2).text() == "123"
+    assert not dialog.next.isEnabled() and dialog.previous.isEnabled()
+    dialog.previous.click()
+    qtbot.waitUntil(lambda: dialog.page_start == 0 and dialog._page_job is None)
+    assert dialog.decisions.item(0, 0).text() == "hand-0"
+    assert dialog.action_table.item(0, 2).text() != "123"
+
+
+def test_metadata_only_inspection_needs_no_temporary_storage(monkeypatch):
+    from preflop_advisor import preflop_ev_diagnostics
+
+    def unavailable(**_):
+        raise OSError("temporary storage unavailable")
+
+    monkeypatch.setattr(preflop_ev_diagnostics.tempfile, "TemporaryFile", unavailable)
+    report = inspect_preflop_ev(FIXTURE, snapshot=False)
+    assert report.sha256 == hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
+    assert report.row_count == 2 and len(report.preview) == 2
+    with pytest.raises(ValueError, match="snapshot is unavailable"):
+        report.read_page(0)
+
+
+def test_closing_viewers_releases_only_their_own_report_reference(qtbot):
+    from PySide6.QtWidgets import QWidget
+
+    from preflop_advisor.preflop_ev_dialog import PreflopEVDialog
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    report = inspect_preflop_ev(FIXTURE)
+    for _ in range(3):
+        dialog = PreflopEVDialog(report, parent)
+        dialog.reject()
+        assert dialog.report is None
+    assert report.read_page(0, 1) == report.preview[:1]
+
+
+def test_close_during_page_read_waits_without_blocking_ui(qtbot, monkeypatch):
+    import threading
+
+    from preflop_advisor.preflop_ev_diagnostics import PreflopEVDiagnostics
+    from preflop_advisor.preflop_ev_dialog import PreflopEVDialog
+
+    report = inspect_preflop_ev(FIXTURE)
+    entered, release = threading.Event(), threading.Event()
+    read_page = PreflopEVDiagnostics.read_page
+
+    def slow_read(self, start, limit=100):
+        assert threading.current_thread() is not threading.main_thread()
+        entered.set()
+        assert release.wait(5)
+        return read_page(self, start, limit)
+
+    monkeypatch.setattr(PreflopEVDiagnostics, "read_page", slow_read)
+    dialog = PreflopEVDialog(report, None)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.load_page(1)
+    try:
+        qtbot.waitUntil(entered.is_set)
+        dialog.reject()
+        assert dialog.report is report and dialog._pending_result is not None
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: dialog.report is None)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -133,10 +230,11 @@ def test_native_board_query_preserves_board_and_ignores_report_cap():
     assert report.manifest["trainer_compatible"] is False
 
 
-def test_regenerate_native_board_query(tmp_path):
-    executable = os.environ.get("POKER_EVAL_PREFLOP_SOLVE")
+@pytest.mark.parametrize("variable", ["POKER_EVAL_PREFLOP_SOLVE", "POKER_EVAL_COMPAT_PREFLOP_SOLVE"])
+def test_regenerate_native_board_query(tmp_path, variable):
+    executable = os.environ.get(variable)
     if not executable:
-        pytest.skip("Set POKER_EVAL_PREFLOP_SOLVE to the pinned poker-eval executable")
+        pytest.skip(f"Set {variable} to a poker-eval executable")
     output = tmp_path / "board-query.jsonl"
     subprocess.run(
         [executable, *BOARD_QUERY_OPTIONS, "--ev-output", str(output)],
