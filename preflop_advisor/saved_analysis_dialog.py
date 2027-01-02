@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QThread, Signal
@@ -500,6 +501,8 @@ class SavedAnalysisDialog(QDialog):
         self.target: SavedAnalysis | None = None
         self.entries: dict[str, SavedAnalysis] = {}
         self.filters: dict[str, str | None] = {}
+        self.modified_from: date | None = None
+        self.modified_to: date | None = None
         self.setWindowTitle("Saved analysis reports")
         self.resize(1050, 550)
         layout = QVBoxLayout(self)
@@ -523,6 +526,21 @@ class SavedAnalysisDialog(QDialog):
             button.clicked.connect(action)
             filter_row.addWidget(button)
         layout.addLayout(filter_row)
+        period = QHBoxLayout()
+        period.addWidget(QLabel("File modified (UTC)"))
+        self.modified_start = QLineEdit()
+        self.modified_start.setPlaceholderText("From YYYY-MM-DD")
+        self.modified_end = QLineEdit()
+        self.modified_end.setPlaceholderText("To YYYY-MM-DD")
+        period.addWidget(self.modified_start)
+        period.addWidget(self.modified_end)
+        apply_period = QPushButton("Apply period")
+        apply_period.clicked.connect(self.apply_period)
+        period.addWidget(apply_period)
+        layout.addLayout(period)
+        self.period_error = QLabel("")
+        self.period_error.setWordWrap(True)
+        layout.addWidget(self.period_error)
         self.active_filters = QLabel("No structured filters")
         self.active_filters.setWordWrap(True)
         layout.addWidget(self.active_filters)
@@ -646,19 +664,48 @@ class SavedAnalysisDialog(QDialog):
 
     def clear_filters(self) -> None:
         self.filters.clear()
+        self.modified_from = self.modified_to = None
+        self.modified_start.clear()
+        self.modified_end.clear()
+        self.period_error.clear()
         self.update_filter_values()
+        self.refresh()
+
+    def apply_period(self) -> None:
+        """Apply an inclusive UTC date range without changing the last valid filter on error."""
+        def parse(value: str) -> date | None:
+            value = value.strip()
+            if not value:
+                return None
+            parsed = date.fromisoformat(value)
+            if parsed.isoformat() != value:
+                raise ValueError()
+            return parsed
+
+        try:
+            start, end = parse(self.modified_start.text()), parse(self.modified_end.text())
+        except ValueError:
+            self.period_error.setText("Enter dates as YYYY-MM-DD.")
+            return
+        if start and end and start > end:
+            self.period_error.setText("The start date must be on or before the end date.")
+            return
+        self.modified_from, self.modified_to = start, end
+        self.period_error.clear()
         self.refresh()
 
     def refresh(self) -> None:
         selected = self.selected()
         selected_key = selected.key if selected else None
         catalog = self.catalog
-        entries = filter_analyses(catalog, self.filters, self.search.text())
-        labels = analysis_filter_fields(catalog)
-        self.active_filters.setText(
-            " · ".join(f"{labels.get(key, key)} = {value or 'Unknown'}" for key, value in self.filters.items())
-            or "No structured filters"
+        entries = filter_analyses(
+            catalog, self.filters, self.search.text(), modified_from=self.modified_from, modified_to=self.modified_to
         )
+        labels = analysis_filter_fields(catalog)
+        active = [f"{labels.get(key, key)} = {value or 'Unknown'}" for key, value in self.filters.items()]
+        if self.modified_from or self.modified_to:
+            active.append(f"File modified (UTC) {self.modified_from or '…'} – {self.modified_to or '…'}")
+        self.active_filters.setText(" · ".join(active) or "No structured filters")
         self.entries = {entry.key: entry for entry in entries}
         with QSignalBlocker(self.table):
             self.table.clearSelection()
