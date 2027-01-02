@@ -281,7 +281,7 @@ def _identity_fields(value: Any) -> None:
         if not isinstance(value.get(key), str) or not value[key].strip():
             raise ValueError(f"missing identity {key}")
     actor, street = value.get("actor"), value.get("street")
-    if type(actor) is not int or actor not in (0, 1) or street not in STREET_CARDS:
+    if type(actor) is not int or actor not in (0, 1) or not isinstance(street, str) or street not in STREET_CARDS:
         raise ValueError("invalid actor or street")
     board = _cards(value.get("board"))
     if len(board) != STREET_CARDS[street]:
@@ -571,7 +571,7 @@ def _validate_aggregate(
     reported = document.get(field)
     positive = [row for row in _checked_rows(rows, cancelled) if row["exposure"] > 0]
     available = exposure > 0 and (
-        field == "frequencies" or all(row["ev"] is not None for row in _checked_rows(positive, cancelled))
+        field == "frequencies" or all(row.get("ev") is not None for row in _checked_rows(positive, cancelled))
     )
     if not available:
         if reported is not None:

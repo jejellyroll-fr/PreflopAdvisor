@@ -60,6 +60,26 @@ def test_independent_flop_jobs_cannot_claim_joint_card_chance(tmp_path, model):
         load_reach_report(write_report(tmp_path, data))
 
 
+def test_missing_row_ev_remains_unavailable_instead_of_crashing(tmp_path):
+    data = json.loads((GOLDEN.parent / "joint-next-card-v1.json").read_text(encoding="utf-8"))
+    row = next(row for row in data["rows"] if row["exposure"] > 0)
+    row.pop("ev")
+    report = load_reach_report(write_report(tmp_path, data))
+    assert report.summary().conditional_evs is None
+    assert report.summary().ev_coverage == 0
+    data["ev"] = [0, 0]
+    with pytest.raises(ValueError, match="ev must be unavailable"):
+        load_reach_report(write_report(tmp_path, data))
+
+
+@pytest.mark.parametrize("street", [None, [], {}, True])
+def test_invalid_street_types_are_reported_as_invalid_identity(tmp_path, street):
+    data = document()
+    data["rows"][0]["identity"]["street"] = street
+    with pytest.raises(ValueError, match="invalid actor or street"):
+        load_reach_report(write_report(tmp_path, data))
+
+
 @pytest.mark.parametrize("stage", ["_validate_totals", "_validate_aggregate", "_validate_coverage"])
 def test_loading_can_cancel_during_validation(monkeypatch, stage):
     from preflop_advisor import reach_report
