@@ -23,6 +23,7 @@ from itertools import pairwise
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from . import file_identity
 from .errors import PreflopAdvisorError
 from .monker_distribution import (
     DistributionError,
@@ -136,7 +137,9 @@ class PinnedGeneration:
     def _matches_file(self, path: Path, digest: str | None, version: tuple[int, int, int, int, int]) -> bool:
         name = path.name
         previous = self.file_versions.get(name)
-        if previous is not None:
+        # Windows ctime can be the creation time. A same-size rewrite with
+        # restored mtime can therefore preserve every field in the stat tuple.
+        if previous is not None and version[4] != -1:
             return previous == version
         stable = _version_is_stable(version)
         if _sha256(path) != digest or _file_version(path) != version:
@@ -150,13 +153,12 @@ class PinnedGeneration:
 
 
 def _file_version(path: Path) -> tuple[int, int, int, int, int]:
-    stat = path.stat()
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    return file_identity.file_version(path)
 
 
 def _version_is_stable(version: tuple[int, int, int, int, int]) -> bool:
     """Wait past coarse filesystem timestamp ticks before trusting metadata."""
-    return time.time_ns() - max(version[3:]) >= 3_000_000_000
+    return version[4] != -1 and time.time_ns() - max(version[3:]) >= 3_000_000_000
 
 
 def pin_current_generation(repository: str | os.PathLike[str]) -> PinnedGeneration:
@@ -173,8 +175,7 @@ def pin_saved_generation(
     if path.name != MANIFEST_NAME:
         raise GenerationError("Select a generation manifest")
     version = _file_version(path)
-    manifest = verify_generation(path.parent, cancelled=cancelled)
-    digest = _sha256(path, cancelled)
+    manifest, digest = _verify_generation_with_digest(path.parent, cancelled=cancelled)
     if _file_version(path) != version or digest != expected_digest:
         raise GenerationError("Generation manifest differs from the indexed report; rescan it.")
     return _pin_verified_generation(path.parent, manifest, digest, version), manifest
@@ -303,12 +304,22 @@ def pin_monker_tree(tree: dict[str, Any]) -> tuple[dict[str, Any], PinnedGenerat
 
 
 def _sha256(path: Path, cancelled: Callable[[], bool] | None = None) -> str:
+    """Hash a stable file, denying Windows writes and replacement during the scan."""
     digest = hashlib.sha256()
-    with path.open("rb") as source:
+    before = file_identity.stat_version(path.stat())
+    opener = file_identity._open_windows_locked(path) if file_identity.WINDOWS else path.open("rb")
+    with opener as source:
+        descriptor_before = file_identity.stat_version(os.fstat(source.fileno()))
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             if cancelled and cancelled():
                 raise InterruptedError("Generation verification cancelled")
             digest.update(chunk)
+        descriptor_after = file_identity.stat_version(os.fstat(source.fileno()))
+        after = file_identity.stat_version(path.stat())
+        if before != after or descriptor_before != descriptor_after or (
+            not file_identity.WINDOWS and descriptor_after != after
+        ):
+            raise OSError(f"File changed during generation verification: {path}")
     return digest.hexdigest()
 
 
@@ -373,7 +384,7 @@ def _inventory(
     return files
 
 
-def _read_manifest(root: Path) -> dict[str, Any]:
+def _read_manifest(root: Path) -> tuple[dict[str, Any], str]:
     try:
         path = root / MANIFEST_NAME
         if path.stat().st_size > MAX_MANIFEST_BYTES:
@@ -387,7 +398,7 @@ def _read_manifest(root: Path) -> dict[str, Any]:
         raise GenerationError(f"cannot read generation manifest: {error}") from error
     if not isinstance(document, dict):
         raise GenerationError("generation manifest must be an object")
-    return document
+    return document, hashlib.sha256(raw).hexdigest()
 
 
 def _validate_schema_and_generation_id(manifest: dict[str, Any]) -> None:
@@ -514,18 +525,28 @@ def verify_generation(
     directory: str | os.PathLike[str], *, cancelled: Callable[[], bool] | None = None
 ) -> dict[str, Any]:
     """Verify a generation manifest and all listed files; return its document."""
+    manifest, _ = _verify_generation_with_digest(directory, cancelled=cancelled)
+    return manifest
+
+
+def _verify_generation_with_digest(
+    directory: str | os.PathLike[str], *, cancelled: Callable[[], bool] | None = None
+) -> tuple[dict[str, Any], str]:
+    """Bind the parsed manifest to its exact bytes throughout verification."""
     try:
         root = Path(directory).resolve(strict=True)
     except OSError as error:
         raise GenerationError(f"cannot locate generation: {error}") from error
     if not root.is_dir():
         raise GenerationError("generation path is not a directory")
-    manifest = _read_manifest(root)
+    manifest, digest = _read_manifest(root)
     _validate_manifest_identity(manifest)
     _validate_inventory(root, manifest, cancelled)
     if publication_source_complete(manifest):
         _verify_complete_distributions(root, manifest, cancelled)
-    return manifest
+    if _sha256(root / MANIFEST_NAME, cancelled) != digest:
+        raise GenerationError("Strategy manifest changed while verifying the generation.")
+    return manifest, digest
 
 
 def _verify_complete_distributions(root: Path, manifest: dict[str, Any], cancelled: Callable[[], bool] | None) -> None:
@@ -698,8 +719,7 @@ def _verified_current_generation(
     manifest_path = directory / MANIFEST_NAME
     try:
         version = _file_version(manifest_path)
-        manifest = verify_generation(directory, cancelled=cancelled) if cancelled else verify_generation(directory)
-        digest = _sha256(manifest_path)
+        manifest, digest = _verify_generation_with_digest(directory, cancelled=cancelled)
         if _file_version(manifest_path) != version:
             raise GenerationError("Strategy manifest changed while verifying the generation.")
     except InterruptedError:
@@ -742,10 +762,10 @@ def select_generation(
     directory = _generation_directory(root, generation_id)
     manifest_path = directory / MANIFEST_NAME
     version = _file_version(manifest_path)
-    manifest = verify_generation(directory, cancelled=cancelled)
+    manifest, digest = _verify_generation_with_digest(directory, cancelled=cancelled)
     if manifest["generation_id"] != generation_id:
         raise GenerationError("generation directory does not match manifest")
-    if expected_manifest_digest is not None and _sha256(manifest_path, cancelled) != expected_manifest_digest:
+    if expected_manifest_digest is not None and digest != expected_manifest_digest:
         raise GenerationError("Generation manifest differs from the indexed report; rescan it.")
     if _file_version(manifest_path) != version:
         raise GenerationError("Generation manifest changed during selection.")

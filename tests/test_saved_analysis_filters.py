@@ -142,8 +142,45 @@ def test_location_status_filters_live_locations_after_restart(tmp_path, qtbot):
 
     dialog = SavedAnalysisDialog(config, None)
     qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.status_job is None, timeout=5000)
     dialog.filter_field.setCurrentIndex(dialog.filter_field.findData("location_status"))
     dialog.filter_value.setCurrentIndex(dialog.filter_value.findData("missing"))
     dialog.apply_filter()
     assert dialog.table.rowCount() == 1
     assert "Location status = missing" in dialog.active_filters.text()
+
+
+def test_catalog_search_reuses_background_location_hints(tmp_path, qtbot, monkeypatch):
+    from threading import Event, get_ident
+
+    from preflop_advisor.saved_analysis_catalog import SavedAnalysis
+
+    source = Path(write_rows(tmp_path, [row(0)]))
+    entry = saved_from_inspection(inspect_analysis_jsonl(source))
+    config = LayeredConfig(tmp_path / "preset.ini", tmp_path / "user.ini")
+    save_analysis(config, entry)
+    entered, release = Event(), Event()
+    calls = []
+    main_thread = get_ident()
+    live = SavedAnalysis.live_location_status
+
+    def slow_probe(self):
+        calls.append(get_ident())
+        entered.set()
+        assert release.wait(5)
+        return live(self)
+
+    monkeypatch.setattr(SavedAnalysis, "live_location_status", slow_probe)
+    dialog = SavedAnalysisDialog(config, None)
+    qtbot.addWidget(dialog)
+    try:
+        qtbot.waitUntil(entered.is_set, timeout=3000)
+        dialog.search.setText("context source")
+        dialog.search.setText("")
+        assert calls == [calls[0]] and calls[0] != main_thread
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: dialog.status_job is None, timeout=5000)
+    dialog.search.setText("available source")
+    dialog.search.setText("")
+    assert len(calls) == 1
