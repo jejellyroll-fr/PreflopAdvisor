@@ -45,7 +45,11 @@ def test_rejects_mutated_certificate(section, key, value):
         verify_river_certificate(certificate)
 
 
-@pytest.mark.parametrize("raw", [b'{"input":{},"input":{}}', b"x" * (MAX_BYTES + 1), b"[]"])
+@pytest.mark.parametrize(
+    "raw",
+    [b'{"input":{},"input":{}}', b"x" * (MAX_BYTES + 1), b"[]"],
+    ids=["duplicate-keys", "oversize", "array"],
+)
 def test_cli_rejects_invalid_input(tmp_path, raw):
     path = tmp_path / "certificate.json"
     path.write_bytes(raw)
