@@ -4,7 +4,6 @@ from __future__ import annotations
 
 # JSON field type errors are invalid documents.
 # ruff: noqa: TRY004
-import hashlib
 import json
 import math
 from collections.abc import Callable
@@ -13,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from .reach_report import (
-    MAX_BYTES,
     _cards,
     _is_finite_number,
     _number,
@@ -41,31 +39,12 @@ class PairedReachReport:
         try:
             if selected.resolve(strict=True) != self.path:
                 return False
-            digest = _report_digest(self.path, cancelled)
+            _, digest = _read_report_bytes(self.path, cancelled, collect=False)
             return digest == self.sha256 and selected.resolve(strict=True) == self.path
         except InterruptedError:
             raise
-        except OSError:
+        except (OSError, ValueError):
             return False
-
-
-def _report_digest(path: Path, cancelled: Callable[[], bool]) -> str | None:
-    digest = hashlib.sha256()
-    total = 0
-    with path.open("rb") as source:
-        while True:
-            if cancelled():
-                raise InterruptedError()
-            chunk = source.read(1024 * 1024)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > MAX_BYTES:
-                return None
-            digest.update(chunk)
-    if cancelled():
-        raise InterruptedError()
-    return digest.hexdigest()
 
 
 def paired_selection_summary(
