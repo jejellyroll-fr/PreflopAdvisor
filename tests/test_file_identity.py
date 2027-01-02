@@ -138,3 +138,40 @@ def test_range_inventory_uses_path_stat_instead_of_cached_directory_entry(tmp_pa
     )
     monkeypatch.setattr(sqlite_store.os, "scandir", lambda _: nullcontext([entry]))
     assert sqlite_store._range_versions(str(tmp_path), ".rng") == {path.name: file_identity.stat_version(path.stat())}
+
+
+def test_windows_matching_stats_do_not_bypass_content_verification(tmp_path, monkeypatch):
+    path = tmp_path / "source"
+    path.write_bytes(b"first")
+    original = path.stat()
+    digest = hashlib.sha256(b"first").hexdigest()
+    path.write_bytes(b"other")
+    os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+    # Simulate Windows reporting identical path and descriptor metadata.
+    reported = path.stat()
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    assert not file_identity.read_is_current(path, reported, reported, reported, digest)
+    assert file_identity.read_is_current(path, reported, reported, reported, hashlib.sha256(b"other").hexdigest())
+
+
+def test_windows_rejects_change_time_transition_during_content_verification(tmp_path, monkeypatch):
+    path = tmp_path / "source"
+    path.write_bytes(b"first")
+    reported = path.stat()
+    digest = hashlib.sha256(b"first").hexdigest()
+    versions = iter([(1, 2, 5, 6, 7), (1, 2, 5, 6, 8)])
+    monkeypatch.setattr(file_identity, "WINDOWS", True)
+    monkeypatch.setattr(file_identity, "file_version", lambda _: next(versions))
+    assert not file_identity.read_is_current(path, reported, reported, reported, digest)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file metadata API")
+def test_native_windows_read_rejects_rewrite_with_restored_mtime(tmp_path):
+    path = tmp_path / "source"
+    path.write_bytes(b"first")
+    before = path.stat()
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.write_bytes(b"other")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    reported = path.stat()
+    assert not file_identity.read_is_current(path, reported, reported, reported, digest)

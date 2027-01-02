@@ -101,11 +101,15 @@ def read_is_current(
         return False
     if stat_version(descriptor_before) != stat_version(descriptor_after):
         return False
-    if stat_version(descriptor_after) == stat_version(path_after):
-        return True
-    if not WINDOWS or descriptor_after.st_size != path_after.st_size:
+    if not WINDOWS:
+        return stat_version(descriptor_after) == stat_version(path_after)
+    if descriptor_after.st_size != path_after.st_size:
         return False
-    return _path_digest_matches(path, path_after, digest, cancelled)
+    # Windows path and descriptor stat can both report the same creation time
+    # after a same-size rewrite with restored mtime. Matching stat values do
+    # not establish that the bytes read still belong to the current path.
+    version = file_version(path)
+    return _path_digest_matches(path, path_after, digest, cancelled) and file_version(path) == version
 
 
 def _path_digest_matches(
