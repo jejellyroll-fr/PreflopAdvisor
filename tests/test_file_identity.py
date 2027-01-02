@@ -18,7 +18,9 @@ def test_windows_change_time_reads_basic_info_and_falls_back(tmp_path, monkeypat
         output._obj.change = 116444736000000123
         return 1
 
-    kernel = SimpleNamespace(CreateFileW=lambda *_: 42, CloseHandle=closed.append, GetFileInformationByHandleEx=read_info)
+    kernel = SimpleNamespace(
+        CreateFileW=lambda *_: 42, CloseHandle=closed.append, GetFileInformationByHandleEx=read_info
+    )
     monkeypatch.setattr(file_identity, "_windows_file_api", lambda: kernel)
     assert file_identity._windows_change_time(path) == 12300
     assert closed == [42]
@@ -98,11 +100,11 @@ def different_handle_stat(stat):
     )
 
 
-
 @pytest.fixture(autouse=True)
 def simulate_windows_locked_open_on_non_windows(monkeypatch):
     if os.name != "nt":
         monkeypatch.setattr(file_identity, "_open_windows_locked", lambda path: path.open("rb"))
+
 
 def test_windows_stat_disagreement_requires_matching_bytes(tmp_path, monkeypatch):
     path = tmp_path / "source"

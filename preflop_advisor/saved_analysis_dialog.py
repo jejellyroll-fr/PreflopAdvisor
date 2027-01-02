@@ -673,6 +673,7 @@ class SavedAnalysisDialog(QDialog):
 
     def apply_period(self) -> None:
         """Apply an inclusive UTC date range without changing the last valid filter on error."""
+
         def parse(value: str) -> date | None:
             value = value.strip()
             if not value:

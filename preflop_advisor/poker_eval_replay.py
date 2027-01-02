@@ -58,9 +58,7 @@ class ReplayEvidence:
     input_sha256: tuple[tuple[str, str], ...] = ()
 
 
-def _verified_digest(
-    path: Path, cancelled: Callable[[], bool] | None, output: BinaryIO | None = None
-) -> str:
+def _verified_digest(path: Path, cancelled: Callable[[], bool] | None, output: BinaryIO | None = None) -> str:
     """Hash the same stable bytes that are optionally copied for replay."""
     if cancelled is not None and cancelled():
         raise InterruptedError("producer replay cancelled")
@@ -76,7 +74,9 @@ def _verified_digest(
             if output is not None:
                 output.write(block)
         after = os.fstat(source.fileno())
-    if not read_is_current(path, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before):
+    if not read_is_current(
+        path, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before
+    ):
         raise AnalysisImportError(f"producer input changed while reading: {path}")
     return digest.hexdigest()
 

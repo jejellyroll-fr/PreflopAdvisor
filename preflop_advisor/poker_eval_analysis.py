@@ -517,7 +517,9 @@ def _read_analysis_snapshot(path: Path, cancelled: Callable[[], bool] | None = N
                 digest.update(block)
                 snapshot.write(block)
             after = os.fstat(source.fileno())
-        if not read_is_current(path, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before):
+        if not read_is_current(
+            path, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before
+        ):
             raise AnalysisImportError("source changed while creating the analysis snapshot")
         snapshot.flush()
         return _AnalysisSnapshot(snapshot, digest.hexdigest())

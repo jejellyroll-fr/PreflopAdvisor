@@ -126,7 +126,9 @@ def inspect_native_checkpoint(path: str | Path, *, cancelled: Callable[[], bool]
         after = os.fstat(source.fileno())
     if cancelled is not None and cancelled():
         raise InterruptedError("checkpoint inspection cancelled")
-    if not read_is_current(location, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before):
+    if not read_is_current(
+        location, path_before, before, after, digest.hexdigest(), cancelled, version_before=version_before
+    ):
         raise ValueError("Checkpoint changed during inspection")
     if location_version is not None and file_identity.file_version(location) != location_version:
         raise ValueError("Checkpoint changed during inspection")

@@ -24,7 +24,9 @@ from .test_hand_review import act, hand_of
 
 
 @pytest.mark.parametrize("use_database", ["yes", "no"])
-def test_catalog_export_and_practice_do_not_switch_publication(tmp_path, tree_configs, qtbot, monkeypatch, use_database):
+def test_catalog_export_and_practice_do_not_switch_publication(
+    tmp_path, tree_configs, qtbot, monkeypatch, use_database
+):
     source = tmp_path / "source"
     source.mkdir()
     repository = tmp_path / "repository"
