@@ -264,10 +264,33 @@ def test_censored_and_zero_reach_remain_visible(tmp_path):
     data["censored_mass"] = 2
     data["expected_mass"] = 6
     data["censored"] = [{"id": "c", "board": [2, 3, 4], "target_mass": 2, "reason": "missing_record"}]
+    data["censored_mass_by_reason"] = {"missing_record": 2}
     report = load_reach_report(write_report(tmp_path, data))
     assert report.rows[0]["exposure"] == 0
     assert report.document["censored_mass"] == 2
     assert report.document["ev"] is None
+    assert report.coverage_by_reason() == {"censored": {"missing_record": 2}, "excluded": {}}
+
+
+@pytest.mark.parametrize("breakdown", [{"wrong": 2}, {"missing_record": 1}, {"missing_record": -2}, None])
+def test_censored_reason_breakdown_must_match_records(tmp_path, breakdown):
+    data = document()
+    data.update(censored_mass=2, expected_mass=6, censored_mass_by_reason=breakdown)
+    data["censored"] = [{"id": "c", "board": [2, 3, 4], "target_mass": 2, "reason": "missing_record"}]
+    with pytest.raises(ValueError, match="censored mass by reason"):
+        load_reach_report(write_report(tmp_path, data))
+
+
+def test_legacy_report_without_reason_breakdown_still_displays_reasons(tmp_path, qtbot):
+    data = document()
+    del data["censored_mass_by_reason"]
+    data.update(censored_mass=2, expected_mass=6)
+    data["censored"] = [{"id": "c", "board": [2, 3, 4], "target_mass": 2, "reason": "missing_record"}]
+    dialog = ReachReportDialog(None, str(write_report(tmp_path, data)))
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog.job is None and dialog.report is not None, timeout=5000)
+    dialog.show_coverage()
+    assert "Censored · missing_record 2" in dialog.detail.toPlainText()
 
 
 @pytest.mark.parametrize("reach, target, exposure", [(0, 1, 1e-14), (1e-100, 1e-300, 0), (1, 0, 1e-14)])
@@ -626,6 +649,7 @@ def test_coverage_targets_must_match_the_report_parent_and_cards(tmp_path, mode)
     board = [5, 6, 7, 8, 9]
     key = 9 if mode == "next_card" else [8, 9]
     data["censored"] = [{"id": key, "board": board, "target_mass": 1, "reason": "missing"}]
+    data["censored_mass_by_reason"] = {"missing": 1}
     with pytest.raises(ValueError, match="parent"):
         load_reach_report(write_report(tmp_path, data))
     data["censored"][0]["board"] = [0, 1, 2, 3, 9]

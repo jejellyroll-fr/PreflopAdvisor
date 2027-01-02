@@ -904,7 +904,15 @@ class ReachReportDialog(QDialog):
     def show_coverage(self) -> None:
         if self.report:
             summary = {k: v for k, v in self.report.document.items() if k != "rows"}
-            self.detail.setPlainText(json.dumps(summary, indent=2, ensure_ascii=False))
+            breakdown = self.report.coverage_by_reason()
+            lines = ["Target mass by reason (before conditional reach)"]
+            for field in ("censored", "excluded"):
+                reasons = breakdown[field]
+                lines.append(
+                    f"{field.title()} · " + (", ".join(f"{key} {mass:.6g}" for key, mass in reasons.items()) or "None")
+                )
+            lines.extend(("", "Source coverage details", json.dumps(summary, indent=2, ensure_ascii=False)))
+            self.detail.setPlainText("\n".join(lines))
 
     def failed(self, message: str) -> None:
         self.status.setText(f"Report unavailable: {message}")
