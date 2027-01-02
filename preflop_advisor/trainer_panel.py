@@ -12,6 +12,7 @@ import logging
 import random
 import sqlite3
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -186,6 +187,7 @@ class TrainerPanel(QWidget):
         self.sampling = sampler.MODES[0]
         self.selection_reason = ""
         self.observed_empty_reason = ""
+        self.observed_skip_reasons: Counter[str] = Counter()
         #: The reviewed hand this session was started from, when it was started from one.
         self.source = ""
         self.exercise_mode = "node-practice"
@@ -1283,9 +1285,10 @@ class TrainerPanel(QWidget):
             )
             return None
         pool, skipped = self.observed_pool(provider, spots, cards, nodes)
+        skipped_detail = ", ".join(f"{reason}: {count}" for reason, count in sorted(self.observed_skip_reasons.items()))
         if not pool:
             self.observed_empty_reason = (
-                f"No gradeable hand is available at the {skipped} matching nodes in the selected filters."
+                f"No gradeable hand is available at the {skipped} matching nodes. Skipped nodes · {skipped_detail}."
                 if skipped
                 else "No recorded error node matches the selected seats and situations."
             )
@@ -1298,6 +1301,7 @@ class TrainerPanel(QWidget):
             f"Observed errors · {evidence.first_errors} first and {evidence.repeat_errors} repeat answers "
             f"at this node in the selected generation · {evidence.total_loss:.2f} bb recorded loss. "
             f"A new hand is sampled at the node. {skipped} matching nodes skipped without a gradeable hand."
+            + (f" Skipped nodes · {skipped_detail}." if skipped_detail else "")
         )
         return selected
 
@@ -1329,6 +1333,7 @@ class TrainerPanel(QWidget):
     ) -> tuple[list[Question], int]:
         """Build a bounded pool of gradeable questions at the observed nodes."""
         eligible = []
+        self.observed_skip_reasons.clear()
         for spot in spots:
             node = provider.resolve(node_for(spot.hero, spot.line))
             if node is not None and node_identity(node) in nodes:
@@ -1337,9 +1342,21 @@ class TrainerPanel(QWidget):
         pool = []
         skipped = 0
         for spot in eligible:
-            question = self.candidate(provider, spot, cards)
+            rejections: set[str] = set()
+            question = self.candidate(provider, spot, cards, rejections, True)
             if question is None or not self.gradable(question.results, question.legal_actions):
                 skipped += 1
+                # Count each skipped node once, using the most specific reason
+                # observed among its matching hands.
+                reason = next(
+                    (label for label in (
+                        "strategy filter", "economic grading unavailable", "strategy unavailable", "no strategy rows"
+                    ) if label in rejections),
+                    "hand filter or no matching hands",
+                )
+                if question is not None:
+                    reason = "economic grading unavailable"
+                self.observed_skip_reasons[reason] += 1
                 continue
             pool.append(question)
             if len(pool) >= self.pool_size():
@@ -1835,7 +1852,10 @@ class TrainerPanel(QWidget):
             self.history, filters=filters, include_frequency=self.sampling == "frequency-recall"
         )
 
-    def candidate(self, provider: StrategyProvider, spot: Spot, cards: int) -> Question | None:
+    def candidate(
+        self, provider: StrategyProvider, spot: Spot, cards: int, rejections: set[str] | None = None,
+        require_gradeable: bool = False,
+    ) -> Question | None:
         """A question this spot can answer, or ``None`` when the filters leave it nothing.
 
         The spot did not answer for the hand dealt? Rather than deal again and hope, the
@@ -1850,6 +1870,8 @@ class TrainerPanel(QWidget):
         node = provider.resolve(node_for(spot.hero, spot.line))
         if node is None or not provider.has_node(node):
             # Nothing behind this line at all: no hand would find anything.
+            if rejections is not None:
+                rejections.add("strategy unavailable")
             return None
 
         hand = deal(cards, self.rng)
@@ -1858,8 +1880,10 @@ class TrainerPanel(QWidget):
         if reading.diagnostic:
             self._range_diagnostic = reading.diagnostic
         results = reading.results
-        if self.asks(results, hand, legal_actions):
+        if self.asks(results, hand, legal_actions) and (not require_gradeable or self.gradable(results, legal_actions)):
             return self.question_for(provider, spot, hand, results, legal_actions)
+        if rejections is not None:
+            self.note_candidate_rejection(rejections, hand, results, legal_actions, reading.diagnostic)
 
         keys = provider.hands_at(node)
         if not keys:
@@ -1878,9 +1902,27 @@ class TrainerPanel(QWidget):
             if reading.diagnostic:
                 self._range_diagnostic = reading.diagnostic
             results = reading.results
-            if self.asks(results, held, legal_actions):
+            if self.asks(results, held, legal_actions) and (not require_gradeable or self.gradable(results, legal_actions)):
                 return self.question_for(provider, spot, held, results, legal_actions)
+            if rejections is not None:
+                self.note_candidate_rejection(rejections, held, results, legal_actions, reading.diagnostic)
         return None
+
+    def note_candidate_rejection(
+        self, rejections: set[str], hand: str, results: tuple[StrategyResult, ...],
+        legal_actions: Sequence[str], diagnostic: str | None,
+    ) -> None:
+        """Record why a hand passing the hand filter cannot be practiced."""
+        if not self.filter.allows_hand(hand):
+            return
+        if diagnostic:
+            rejections.add("strategy unavailable")
+        elif not results:
+            rejections.add("no strategy rows")
+        elif not self.gradable(results, legal_actions):
+            rejections.add("economic grading unavailable")
+        else:
+            rejections.add("strategy filter")
 
     def asks(self, results: tuple[StrategyResult, ...], hand: str, legal_actions: Sequence[str] = ()) -> bool:
         """Whether this hand can be practiced under the current mode and filters."""
